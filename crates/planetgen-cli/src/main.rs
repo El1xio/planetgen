@@ -269,9 +269,24 @@ fn main() -> anyhow::Result<()> {
                 s.sort_by(|a, b| a.total_cmp(b));
                 let mean = v.iter().sum::<f32>() / v.len() as f32;
                 let nan = v.iter().filter(|x| !x.is_finite()).count();
+                // Grid-scale roughness: mean departure of a cell from its four neighbours (inside
+                // the faces), against the field's spread; numerical noise shows up here.
+                let n = (v.len() as f64 / 6.0).sqrt() as usize;
+                let mut rough = 0.0f64;
+                let mut cnt = 0usize;
+                for f in 0..6 {
+                    for y in 1..n - 1 {
+                        for x in 1..n - 1 {
+                            let at = |x: usize, y: usize| v[f * n * n + y * n + x] as f64;
+                            rough += (at(x, y) - 0.25 * (at(x + 1, y) + at(x - 1, y) + at(x, y + 1) + at(x, y - 1))).abs();
+                            cnt += 1;
+                        }
+                    }
+                }
+                let spread = (s[s.len() * 9 / 10] - s[s.len() / 10]).max(1e-6) as f64;
                 eprintln!(
-                    "  {name:>4}: min {:.4}  p10 {:.4}  moy {:.4}  p90 {:.4}  p99 {:.4}  max {:.4}  NaN {nan}",
-                    s[0], s[s.len() / 10], mean, s[s.len() * 9 / 10], s[s.len() * 99 / 100], s[s.len() - 1]
+                    "  {name:>4}: min {:.4}  p10 {:.4}  moy {:.4}  p90 {:.4}  p99 {:.4}  max {:.4}  NaN {nan}  rugosite {:.5}",
+                    s[0], s[s.len() / 10], mean, s[s.len() * 9 / 10], s[s.len() * 99 / 100], s[s.len() - 1], rough / cnt as f64 / spread
                 );
             }
         }

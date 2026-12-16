@@ -224,6 +224,13 @@ fn scalar_main(@builtin(global_invocation_id) id: vec3u) {
     let tr = temp_rad(n, td, sp);
     let sea = textureSampleLevel(material_tex, lin, n, 2.0).r;
     let land = 1.0 - sea;
+    // Heat spreads between neighbouring columns like the winds and the pressure do. Without
+    // it the loop between rising air (which cools) and the thermal wind aloft (which the
+    // temperature drives) lets grid-scale waves grow into stripes along the grid, worst on dry
+    // worlds where no rain damps them.
+    let tl = (load_at(in_a, normalize(n + bs[0] * d)).x + load_at(in_a, normalize(n - bs[0] * d)).x
+        + load_at(in_a, normalize(n + bs[1] * d)).x + load_at(in_a, normalize(n - bs[1] * d)).x - 4.0 * a0.x) / (d * d);
+    temp += dt * SIM_NU * 1.6 * tl;
     // The star's warmth: land answers within a day or so, the sea in days.
     temp += dt * (tr - temp) / mix(48.0, 24.0, land);
     // Rising air cools, sinking air warms.
