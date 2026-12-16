@@ -3,3 +3,4 @@
 /dist
 *.exe
 *.png
+!docs/images/*.png

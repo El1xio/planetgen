@@ -4,6 +4,8 @@ planetgen pour Windows
 planetgen-app.exe : l'application. Double-clic pour lancer.
   - "Planète au hasard" crée une planète et affiche son code (ex. TER-2C4D2C02).
   - Coller un code puis "Charger" recrée exactement la même planète.
+  - Le code suit chaque réglage : une fois des sliders bougés, il s'allonge
+    (ex. GAZ-00001234.AQUAAIA_...) et recrée la planète avec ces réglages exacts.
   - "Nouvelle variante de…" tire une planète d'un type choisi.
   - Glisser pour tourner autour, molette pour zoomer.
   - "Enregistrer le preset" écrit un fichier JSON dans le dossier presets\ à côté de l'exe.
