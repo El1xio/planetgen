@@ -4,7 +4,7 @@
 
 **Générateur de planètes procédural, entièrement sur le GPU.**
 
-Rust · wgpu · compute shaders WGSL — une planète tient dans un code de 12 caractères.
+Rust · wgpu · compute shaders WGSL — une planète tient dans un code de 12 caractères, un système stellaire aussi.
 
 [![Windows build](https://github.com/El1xio/planetgen/actions/workflows/windows.yml/badge.svg)](https://github.com/El1xio/planetgen/actions/workflows/windows.yml)
 [![Release](https://img.shields.io/github/v/release/El1xio/planetgen?include_prereleases&label=t%C3%A9l%C3%A9charger)](https://github.com/El1xio/planetgen/releases/latest)
@@ -32,10 +32,61 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 | 🌍 **Biomes** | climat et biomes déduits de la température et de l'humidité, calottes glaciaires |
 | ☁️ **Atmosphère** | diffusion Rayleigh + Mie, brume, nuages avec ombres portées |
 | 🪐 **Géantes** | bandes animées, tempêtes, anneaux avec ombres croisées |
+| 🌌 **Systèmes stellaires** | étoile, planètes, lunes, ceintures et nuage de comètes, placés par la physique : zone habitable, ligne des glaces, orbites stables, verrouillage de marée |
 | ⭐ **Catalogue** | des dizaines de types : telluriques, océans, déserts, mondes de lave, lunes glacées, géantes, naines brunes, étoiles… avec leurs données physiques |
 | 🗺️ **Cartes** | export en Mercator ou équirectangulaire : satellite, relief ou plaques |
 
 ![Une planète terrestre vue de près](docs/images/terrestre.png)
+
+## Systèmes stellaires
+
+![Planche d'un système stellaire : tailles à l'échelle, distances, mondes et lunes](docs/images/systeme.png)
+
+L'appli s'ouvre sur un système. Un code comme `SYS-STG-0000B99A` (ou `SYS-0000B99A` pour une étoile tirée au hasard)
+recrée tout le système, et chaque changement s'ajoute au code : `SYS-STG-0000B99A~+0BADCAFE~r3+00000007~x5`
+ajoute une planète, tire à nouveau le corps 3, retire le corps 5.
+
+Ce que la graine décide, et comment :
+
+- **L'étoile** : type spectral (naines rouges et oranges, soleils, plus rarement A, B, O), puis masse, rayon et
+  luminosité cohérents avec sa température (séquence principale), âge borné par sa durée de vie, métallicité.
+- **Les zones** : zone habitable de Kopparapu et al. (2013), bords conservateurs et optimistes ; ligne des glaces.
+- **Les orbites** : du bord intérieur du disque vers l'extérieur, espacées de 14 à 28 rayons de Hill mutuels
+  (des orbites stables), avec parfois un vide ; excentricités et inclinaisons faibles, des géantes parfois excentriques.
+- **Ce qui s'y forme** : selon la lumière reçue — mondes de lave au ras de l'étoile, mondes vénusiens, déserts au bord
+  intérieur de la zone habitable, mondes tempérés au milieu, glaciaires au bord extérieur ; géantes au-delà de la
+  ligne des glaces (plus souvent autour des étoiles massives et riches en métaux), géantes de glace plus loin,
+  planètes naines au bout ; rarement un Jupiter chaud qui a migré.
+- **Les lunes** : entre la limite de Roche (et les anneaux) et un tiers de la sphère de Hill, sur l'équateur de leur
+  planète ; volcaniques au plus près des géantes, glacées au-delà de la ligne des glaces, parfois une lune capturée
+  rétrograde, rarement une lune habitable autour d'une géante tempérée.
+- **Rotation** : verrouillage de marée calculé (Gladman et al. 1996) — les mondes de la zone habitable des naines
+  rouges montrent toujours la même face, les lunes sont synchrones ; ailleurs inclinaison de l'axe et durée du jour
+  tirées, rotations lentes ou rétrogrades pour les mondes freinés (Vénus). Les anneaux sont dans le plan de l'équateur.
+- **Ceintures** : d'astéroïdes là où une géante a empêché une planète de se former, un disque glacé au-delà des planètes,
+  le nuage de comètes jusqu'à près d'une année-lumière ; une errante sur une longue ellipse de temps en temps.
+
+En quelques lignes de Rust :
+
+```rust
+use planetgen_core::StarSystem;
+
+let mut sys = StarSystem::from_code("SYS-STG-0000B99A")?;
+let id = sys.add_planet(0xCAFE).expect("une orbite stable libre");
+sys.add_moon(id, 7);
+println!("{}", sys.code()); // recrée le système tel qu'il est
+
+// Ou à la main :
+let mut s = StarSystem::empty(42, Some("STG"));
+let terre = s.insert_planet("TER-00000001", 1.0)?;   // à 1 UA
+s.insert_moon(terre, "LUN-00000002", 384_400.0)?;    // à 384 400 km
+```
+
+```sh
+planetgen --system SYS-STG-0000B99A            # étoile, zones, et chaque corps : orbite, période, température…
+planetgen --system SYS-STG-0000B99A --system-json > systeme.json
+planetgen-app --system SYS-STM-00000002 --mode complet --screenshot systeme.png --size 1920x1080
+```
 
 ## Codes planète
 
@@ -109,10 +160,10 @@ les nuages. Ils s'enroulent dans les dépressions et s'étirent le long des jets
 
 | Crate | Rôle |
 | --- | --- |
-| `planetgen-core` | Presets, codes, bruit, tectonique, rivières, génération GPU des champs (hauteur, normales, albédo, masque de liquide). Sans fenêtre. |
+| `planetgen-core` | Presets, codes, bruit, tectonique, rivières, génération GPU des champs (hauteur, normales, albédo, masque de liquide), systèmes stellaires (`system.rs`). Sans fenêtre. |
 | `planetgen-render` | Rendu : surface déplacée, liquide, ombres des nuages et des anneaux, simulation météo, composition (étoiles, nuages, atmosphère, anneaux, tonemapping ACES). |
 | `planetgen-cli` | Rendu de presets et de codes en PNG, cartes du monde, mesures. Sans fenêtre. |
-| `planetgen-app` | Appli eframe/egui : panneau de réglages, caméra orbitale, variantes, chargement et enregistrement de presets. |
+| `planetgen-app` | Appli eframe/egui : vues du système (planche relative, système complet), éditeur de planète avec réglages, caméra orbitale, variantes, presets ; captures hors écran (`--screenshot`). |
 
 ## Presets
 

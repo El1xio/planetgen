@@ -451,7 +451,11 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let l = tilt_inv(l_w);
 
     let on_planet = hdr.a > 0.5;
-    var col = select(stars(rd_w), hdr.rgb, on_planet);
+    // Transparent background: no stars, and coverage kept in alpha (premultiplied colour,
+    // so the glow around the body adds light to what lies under it).
+    let transparent = u.view2.z > 0.5;
+    var col = select(select(stars(rd_w), vec3f(0.0), transparent), hdr.rgb, on_planet);
+    var alpha = select(0.0, 1.0, on_planet);
 
     // Distance to the surface: analytic sea-level sphere, or the closest approach at the limb.
     // A flattened giant is a sphere once y is stretched back by 1 / b: the atmosphere
@@ -471,6 +475,7 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         let jitter = fract(sin(dot(frag.xy, vec2f(12.9898, 78.233))) * 43758.5453);
         let v = march_clouds(ros, rds, ls, jitter, t_limit, on_planet);
         col = v.rgb + col * v.w;
+        alpha = 1.0 - (1.0 - alpha) * v.w;
         if (v.w < 0.95 && u.cam.w > 0.0) {
             let te = max(ray_sphere(ros, rds, cloud_shell().y).x, 0.0);
             let nf = spin(normalize(ros + rds * te), -u.ring_color.w);
@@ -494,6 +499,7 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             let cc = u.cloud_color.rgb / PI * u.sun.w * u.sun_color.rgb * light * 1.15
                 + u.cloud_color.rgb * 0.0015 * u.sun.w;
             col = mix(col, cc, dens);
+            alpha = mix(alpha, 1.0, dens);
             let nf = spin(n, -rot);
             col += vec3f(0.8, 0.85, 1.0) * lightning(nf, weather(nf, lod)) * dens * u.sun.w * 0.025;
         }
@@ -508,6 +514,7 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         // The deep layer is shaded by the clouds above it, but a hot interior shines through.
         if (on_planet) { behind *= mix(0.42, 0.85, clamp(u.thermal.y, 0.0, 1.0)); }
         col = v.rgb + behind * v.w;
+        alpha = 1.0 - (1.0 - alpha) * v.w;
     }
 
     // Giants: an upper cloud deck floating above the bands, then a translucent top haze.
@@ -578,6 +585,7 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         let facing = 0.35 + 0.65 * abs(dot(u.ring_normal.xyz, l_w));
         let rc = u.ring_color.rgb / PI * u.sun.w * u.sun_color.rgb * lit * facing;
         col = mix(col, rc, dens);
+        alpha = mix(alpha, 1.0, dens);
     }
 
     // Exposure is set like a photo from orbit: sunlit clouds just below white. ACES at
@@ -589,7 +597,7 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         let ov = climate_layer(nf, max(t_limit, 1e-3) * u.screen.z, frag.xy);
         mapped = mix(mapped, ov.rgb, ov.a * u.view2.y);
     }
-    return vec4f(mapped, 1.0);
+    return vec4f(mapped, select(1.0, alpha, transparent));
 }
 
 // ---------------------------------------------------------------- display layers

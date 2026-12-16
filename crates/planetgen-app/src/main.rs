@@ -15,7 +15,9 @@ use planetgen_core::{
     apparent_size, body_class, facts, parse_code, styles,
 };
 
+mod headless;
 mod info;
+mod system_view;
 mod variants;
 use planetgen_render::{Layer, Legend, Renderer, View, axis_tilt, detail_patch, spin_angle};
 
@@ -23,12 +25,62 @@ const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Texels per cube face while a slider is being dragged.
 const PREVIEW_RESOLUTION: u32 = 512;
 
+/// Command line: `--system CODE`, `--mode relatif|complet|planete`, `--select ID`,
+/// `--size LxH`, `--screenshot FICHIER.png` (saves a frame once everything is drawn, then quits).
+#[derive(Default, Clone)]
+struct Args {
+    system: Option<String>,
+    mode: Option<String>,
+    select: Option<u32>,
+    size: Option<[f32; 2]>,
+    screenshot: Option<PathBuf>,
+    /// Pixels per point of the screenshot (1 by default).
+    scale: Option<f32>,
+}
+
+fn args() -> Args {
+    let mut a = Args::default();
+    let v: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < v.len() {
+        let next = v.get(i + 1).cloned();
+        match v[i].as_str() {
+            "--system" => a.system = next,
+            "--mode" => a.mode = next,
+            "--select" => a.select = next.and_then(|x| x.parse().ok()),
+            "--screenshot" => a.screenshot = next.map(PathBuf::from),
+            "--scale" => a.scale = next.and_then(|x| x.parse().ok()),
+            "--size" => {
+                a.size = next.and_then(|x| {
+                    let (w, h) = x.split_once('x')?;
+                    Some([w.parse().ok()?, h.parse().ok()?])
+                })
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        }
+        i += 2;
+    }
+    a
+}
+
 fn main() -> eframe::Result<()> {
+    let a = args();
+    if a.screenshot.is_some() {
+        // Rendered off screen, no window: the image is written and the program ends.
+        if let Err(e) = headless::run(&a) {
+            eprintln!("capture impossible : {e:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_title("planetgen")
-            .with_inner_size([1400.0, 900.0]),
+            .with_inner_size(a.size.unwrap_or([1500.0, 940.0])),
         ..Default::default()
     };
     eframe::run_native("planetgen", options, Box::new(|cc| Ok(Box::new(App::new(cc)?))))
@@ -79,7 +131,21 @@ struct App {
     last_render: Option<RenderKey>,
     /// Bumped whenever the renderer is given new planet fields or a new detail patch.
     scene_serial: u64,
+    /// The star system (the default view) or the planet editor.
+    mode: Mode,
+    system: system_view::SystemUi,
+    /// The system body being edited in the planet editor, if any.
+    editing: Option<u32>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    System,
+    Planet,
+}
+
+/// The system shown at start.
+const DEFAULT_SYSTEM: &str = "SYS-STG-0000B99A";
 
 #[derive(PartialEq)]
 struct RenderKey {
@@ -105,11 +171,37 @@ struct MapWindow {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
         let rs = cc.wgpu_render_state.as_ref().ok_or_else(|| anyhow::anyhow!("wgpu renderer required"))?;
+        Self::create(&cc.egui_ctx, rs)
+    }
+
+    /// The app on a GPU and an egui context (a window's, or an off-screen one).
+    fn create(ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> anyhow::Result<Self> {
         let presets_dir = find_presets_dir();
         let presets = list_presets(&presets_dir);
         let preset = Preset::generate(&ARCHETYPES[0], 0x2c4d2c02);
         let code_input = preset.exact_code();
+        system_view::install_fonts(ctx);
+        let a = args();
+        let sys = a
+            .system
+            .as_deref()
+            .and_then(|c| planetgen_core::StarSystem::from_code(c).ok())
+            .unwrap_or_else(|| planetgen_core::StarSystem::from_code(DEFAULT_SYSTEM).expect("default system"));
+        let systems_dir = presets_dir.parent().map_or_else(|| PathBuf::from("systemes"), |p| p.join("systemes"));
+        let mut system = system_view::SystemUi::new(&rs.device, sys, systems_dir);
+        system.selected = a.select;
+        let mode = match a.mode.as_deref() {
+            Some("planete" | "planet") => Mode::Planet,
+            Some("complet" | "full") => {
+                system.mode = system_view::SysMode::Full;
+                Mode::System
+            }
+            _ => Mode::System,
+        };
         Ok(App {
+            mode,
+            system,
+            editing: None,
             generator: Generator::new(&rs.device),
             renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
             preset,
@@ -879,7 +971,24 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let Some(rs) = frame.wgpu_render_state().cloned() else { return };
+        self.frame_ui(root, &rs);
+    }
+}
+
+impl App {
+    /// Whether pictures are still being rendered (an off-screen capture waits for them).
+    fn busy(&self) -> bool {
+        if self.mode == Mode::System { self.system.thumbs.busy() } else { self.dirty }
+    }
+
+    fn frame_ui(&mut self, root: &mut egui::Ui, rs: &egui_wgpu::RenderState) {
+        let rs = rs.clone();
         let ctx = root.ctx().clone();
+        self.mode_bar(root);
+        if self.mode == Mode::System {
+            self.system_ui(root, &rs);
+            return;
+        }
 
         // Space plays and pauses, unless text is being typed. Taken before the widgets, so a
         // focused button does not also react to it.
@@ -984,6 +1093,92 @@ impl eframe::App for App {
     }
 }
 
+impl App {
+    /// The tabs across the top: the system's two views and the planet editor; while a
+    /// system body is being edited, applying it back or leaving it.
+    fn mode_bar(&mut self, root: &mut egui::Ui) {
+        egui::Panel::top("modes").show(root, |ui| {
+            ui.horizontal(|ui| {
+                use system_view::SysMode;
+                let sys_mode = self.system.mode;
+                for (label, want, sm) in [
+                    ("Vue relative", Mode::System, Some(SysMode::Relative)),
+                    ("Système complet", Mode::System, Some(SysMode::Full)),
+                    ("Éditeur de planète", Mode::Planet, None),
+                ] {
+                    let on = self.mode == want && sm.is_none_or(|m| m == sys_mode);
+                    if ui.selectable_label(on, egui::RichText::new(label).size(15.0)).clicked() {
+                        self.mode = want;
+                        if let Some(m) = sm {
+                            self.system.mode = m;
+                        }
+                    }
+                }
+                if let Some(id) = self.editing {
+                    ui.separator();
+                    let name = self.system.sys.body(id).map(|b| b.name.clone()).unwrap_or_default();
+                    ui.label(format!("Retouche de « {name} »"));
+                    if ui.button("✔ Appliquer au système").on_hover_text("Remplace ce corps du système par la planète telle qu'elle est dans l'éditeur").clicked() {
+                        let code = self.preset.exact_code();
+                        match self.system.sys.set_code(id, &code) {
+                            Ok(()) => {
+                                self.system.status = format!("{name} mis à jour");
+                                self.system.selected = Some(id);
+                                self.system.changed();
+                                self.editing = None;
+                                self.mode = Mode::System;
+                            }
+                            Err(e) => self.status = format!("Impossible d'appliquer : {e}"),
+                        }
+                    }
+                    if ui.button("Abandonner").clicked() {
+                        self.editing = None;
+                        self.mode = Mode::System;
+                    }
+                }
+            });
+        });
+    }
+
+    fn system_ui(&mut self, root: &mut egui::Ui, rs: &egui_wgpu::RenderState) {
+        let s = &mut self.system;
+        s.thumbs.update(rs, &self.generator, &s.sys, std::time::Duration::from_millis(30));
+        if s.thumbs.busy() {
+            root.ctx().request_repaint();
+        }
+        let mut action = None;
+        egui::Panel::left("sys_controls").resizable(true).default_size(340.0).show(root, |ui| {
+            let f = fresh_seed(ui);
+            self.system.controls(ui, f);
+        });
+        egui::Panel::right("sys_info").resizable(true).default_size(320.0).show(root, |ui| {
+            let f = fresh_seed(ui);
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if let Some(a) = self.system.info(ui, f) {
+                    action = Some(a);
+                }
+            });
+        });
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(8, 11, 19))).show(root, |ui| {
+            if let Some(a) = self.system.central(ui) {
+                action = Some(a);
+            }
+        });
+        if let Some(system_view::Action::Edit(id)) = action {
+            if let Some(b) = self.system.sys.body(id) {
+                self.preset = b.preset.clone();
+                self.code_input = self.preset.exact_code();
+                self.dirty = true;
+                self.editing = Some(id);
+                self.mode = Mode::Planet;
+                self.view.camera.distance = framing_distance(&self.preset);
+                self.status = format!("Retouche de {} : « Appliquer au système » pour le remettre", b.name);
+            }
+        }
+    }
+
+}
+
 /// Whether a patch already shows the wanted region at least about as finely.
 fn covers(have: &PatchSpec, want: &PatchSpec) -> bool {
     let dot = have.center.iter().zip(want.center.iter()).map(|(a, b)| a * b).sum::<f32>().clamp(-1.0, 1.0);
@@ -992,7 +1187,7 @@ fn covers(have: &PatchSpec, want: &PatchSpec) -> bool {
     have.size == want.size && offset + w / 1.2 <= h && want.equivalent_resolution() < have.equivalent_resolution() * 1.6
 }
 
-fn fresh_seed(ui: &egui::Ui) -> u32 {
+pub(crate) fn fresh_seed(ui: &egui::Ui) -> u32 {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
     let x = t ^ (ui.ctx().input(|i| i.time).to_bits());
     (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32

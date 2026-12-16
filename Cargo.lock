@@ -1944,6 +1944,7 @@ dependencies = [
  "anyhow",
  "eframe",
  "egui",
+ "glam",
  "image",
  "planetgen-core",
  "planetgen-render",

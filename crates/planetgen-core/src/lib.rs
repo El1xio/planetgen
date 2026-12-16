@@ -10,6 +10,7 @@ mod preset;
 mod physics;
 mod random;
 mod rivers;
+pub mod system;
 pub mod tectonics;
 mod weather;
 mod map;
@@ -19,6 +20,7 @@ pub use map::{MapImage, MapMaker, MapMode, MapStats, Projection};
 pub use physics::{EARTH_MASS_KG, EARTH_RADIUS_KM, Facts, JUPITER_MASS_KG, JUPITER_RADIUS_KM, SUN_MASS_KG, SUN_RADIUS_KM, facts, kelvin};
 pub use physics::kind_of as physics_kind;
 pub use gpu::Gpu;
+pub use system::{AU_KM, BeltKind, Belt, Body, BodyInfo, LIGHT_YEAR_KM, Orbit, Role, StarInfo, StarSystem, SYSTEM_LIGHT, Zone, role_label};
 pub use preset::*;
 pub use random::{ARCHETYPES, Archetype, BodyClass, ColorPart, Style, body_class, parse_code, planet_code, styles};
 

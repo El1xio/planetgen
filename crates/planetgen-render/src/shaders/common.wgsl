@@ -31,7 +31,7 @@ struct Frame {
     axis: vec4f,         // cos and sin of the axial tilt, weather patch valid, volcanic activity
     wclock: vec4f,       // weather time (days), times of keyframes A and B, blend towards B
     lean: vec4f,         // cos and sin of the azimuth the axis leans towards, unused x2
-    view2: vec4f,        // display layer (0 normal, 1 wind, 2 temperature, 3 humidity, 4 pressure, 5 clouds, 6 rain), its opacity
+    view2: vec4f,        // display layer (0 normal, 1 wind, 2 temperature, 3 humidity, 4 pressure, 5 clouds, 6 rain), its opacity, transparent background
     clim: vec4f,         // climate: equator and pole temperatures, cooling with altitude, moisture frequency
     clim2: vec4f,        // freezing, boiling, water available (0..1), length of the day (hours)
     simu: vec4f,         // stateful atmosphere on (1), planet radius (km), unused x2

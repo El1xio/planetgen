@@ -1,0 +1,1483 @@
+//! Star systems: a star, its planets, their moons, its belts and its comet cloud, placed by
+//! the physics of the star and of its disc.
+//!
+//! A system is a code: `SYS-1A2B3C4D` (any star) or `SYS-STK-1A2B3C4D` (an orange dwarf).
+//! The seed draws everything: the star, where its habitable zone and frost line lie, how many
+//! worlds formed and where (spaced in mutual Hill radii, so the orbits are stable), what each
+//! world is (by the starlight it gets: lava worlds close in, temperate worlds in the
+//! habitable zone, giants past the frost line, icy dwarfs far out), their moons (between the
+//! Roche limit and the Hill sphere), tidal locking, axial tilts and days.
+//!
+//! Every change made afterwards is appended to the code, so the code alone still recreates
+//! the system: `SYS-1A2B3C4D~+0BADCAFE~r3+00000007~x5` adds a planet, draws body 3 again,
+//! removes body 5. Each body is an ordinary planet code (`TER-…`), rendered like any other.
+//!
+//! ```
+//! use planetgen_core::StarSystem;
+//! let sys = StarSystem::from_code("SYS-2C4D2C02").unwrap();
+//! for b in sys.planets() { println!("{} {:.2} UA {}", b.name, b.orbit.a, b.code); }
+//!
+//! // Or by hand, in a few lines:
+//! let mut s = StarSystem::empty(42, Some("STG"));
+//! let terre = s.insert_planet("TER-00000001", 1.0).unwrap();
+//! s.insert_moon(terre, "LUN-00000002", 384_400.0).unwrap();
+//! s.insert_planet("JOV-0000000A", 5.2).unwrap();
+//! assert_eq!(StarSystem::from_code(&s.code()).unwrap().code(), s.code());
+//! ```
+
+use serde::{Deserialize, Serialize};
+
+use crate::physics::{SUN_MASS_KG, SUN_RADIUS_KM, EARTH_MASS_KG, kelvin};
+use crate::preset::{Preset, Rgb, apparent_size, blackbody};
+use crate::random::{Archetype, Rng, parse_code, planet_code};
+
+pub const AU_KM: f64 = 149_597_870.7;
+pub const LIGHT_YEAR_KM: f64 = 9.460_730_472_580_8e12;
+const G: f64 = 6.674e-11;
+const DAY_S: f64 = 86_400.0;
+/// Direction of the starlight on every body of a system, in their pictures and in the
+/// editor: from the left and a little in front, as in an orrery's plates.
+pub const SYSTEM_LIGHT: [f32; 3] = [-0.78, 0.28, 0.56];
+
+/// What a body is in its system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Star,
+    Planet,
+    /// Dwarf planets and small bodies on their own orbit around the star.
+    Dwarf,
+    Moon,
+}
+
+/// Keplerian orbit. Planets orbit the star in the system's plane; moons orbit their planet,
+/// with an inclination counted from its equator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Orbit {
+    /// Semi-major axis, AU.
+    pub a: f64,
+    /// Eccentricity (0 circle, towards 1 a long ellipse).
+    pub e: f64,
+    /// Inclination, degrees (past 90: retrograde).
+    pub i: f64,
+    /// Longitude of the ascending node, degrees.
+    pub node: f64,
+    /// Argument of periapsis, degrees.
+    pub peri: f64,
+    /// Mean anomaly at day 0, degrees.
+    pub m0: f64,
+}
+
+impl Orbit {
+    pub fn periapsis(&self) -> f64 {
+        self.a * (1.0 - self.e)
+    }
+
+    pub fn apoapsis(&self) -> f64 {
+        self.a * (1.0 + self.e)
+    }
+
+    /// Position after `days`, for an orbit of `period_days`: x, y in the reference plane, z
+    /// up, same unit as `a`.
+    pub fn position(&self, period_days: f64, days: f64) -> [f64; 3] {
+        let n = std::f64::consts::TAU / period_days.max(1e-9);
+        let m = (self.m0.to_radians() + n * days).rem_euclid(std::f64::consts::TAU);
+        // Kepler's equation, by Newton's method.
+        let e = self.e.clamp(0.0, 0.99);
+        let mut ea = if e > 0.8 { std::f64::consts::PI } else { m };
+        for _ in 0..12 {
+            ea -= (ea - e * ea.sin() - m) / (1.0 - e * ea.cos());
+        }
+        let x = self.a * (ea.cos() - e);
+        let y = self.a * (1.0 - e * e).sqrt() * ea.sin();
+        self.rotate(x, y)
+    }
+
+    /// A point of the ellipse at true anomaly `nu` (radians), to draw the orbit.
+    pub fn point(&self, nu: f64) -> [f64; 3] {
+        let e = self.e.clamp(0.0, 0.99);
+        let r = self.a * (1.0 - e * e) / (1.0 + e * nu.cos());
+        self.rotate(r * nu.cos(), r * nu.sin())
+    }
+
+    fn rotate(&self, x: f64, y: f64) -> [f64; 3] {
+        let (sw, cw) = self.peri.to_radians().sin_cos();
+        let (si, ci) = self.i.to_radians().sin_cos();
+        let (sn, cn) = self.node.to_radians().sin_cos();
+        let (xp, yp) = (x * cw - y * sw, x * sw + y * cw);
+        let (x1, y1, z1) = (xp, yp * ci, yp * si);
+        [x1 * cn - y1 * sn, x1 * sn + y1 * cn, z1]
+    }
+}
+
+/// Where a body lies, by the starlight it gets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Zone {
+    /// Over 300 times the Earth's sunlight: rock melts.
+    Scorched,
+    /// 25 to 300 times.
+    Hot,
+    /// Between there and the habitable zone: Venus.
+    Warm,
+    /// Just inside the habitable zone: hot, dry or steamy.
+    InnerEdge,
+    #[default]
+    Habitable,
+    /// Past the habitable zone, before the ices: Mars.
+    Cold,
+    /// Past the frost line.
+    Icy,
+    /// The far reaches: Neptune, Pluto.
+    Deep,
+}
+
+impl Zone {
+    pub fn name(self) -> &'static str {
+        match self {
+            Zone::Scorched => "fournaise",
+            Zone::Hot => "zone brûlante",
+            Zone::Warm => "zone chaude",
+            Zone::InnerEdge => "bord intérieur de la zone habitable",
+            Zone::Habitable => "zone habitable",
+            Zone::Cold => "zone froide",
+            Zone::Icy => "au-delà de la ligne des glaces",
+            Zone::Deep => "confins du système",
+        }
+    }
+}
+
+/// Figures of a body worked out from its preset and its orbit.
+#[derive(Clone, Debug, Default)]
+pub struct BodyInfo {
+    pub radius_km: f64,
+    pub mass_kg: f64,
+    pub density: f64,
+    /// Orbital period, days (around the star, or the planet for a moon).
+    pub period_days: f64,
+    /// Starlight received, Earth = 1.
+    pub insolation: f64,
+    /// Equilibrium temperature (Bond albedo 0.3), kelvin.
+    pub t_eq: f64,
+    pub zone: Zone,
+    /// Turns one face to what it orbits: its star (planets) or its planet (moons).
+    pub locked: bool,
+    /// Radius of the Hill sphere, AU (how far its moons can be).
+    pub hill_au: f64,
+    /// Mean distance from the star, AU (the planet's, for a moon).
+    pub star_distance: f64,
+    /// Roche limit for an icy-rocky moon, AU (no moon closer: rings instead).
+    pub roche_au: f64,
+}
+
+/// One body: the star, a planet, a dwarf or a moon.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Body {
+    /// Stable number of the body in its system (the star is 0): codes name bodies by it.
+    pub id: u32,
+    pub name: String,
+    pub role: Role,
+    /// The planet a moon orbits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u32>,
+    /// Planet code: `ARC-SEED` as the system drew it, or an exact code once edited by hand.
+    pub code: String,
+    /// Edited by hand: the code is taken as it is, the system no longer adjusts it.
+    #[serde(default)]
+    pub edited: bool,
+    #[serde(default)]
+    pub orbit: Orbit,
+    /// The body as it is in this system (from its code, adjusted to its orbit).
+    #[serde(skip)]
+    pub preset: Preset,
+    #[serde(skip)]
+    pub info: BodyInfo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BeltKind {
+    /// Rock and metal, inside the frost line (the asteroid belt).
+    Rocky,
+    /// Ice and rock past the planets (the Kuiper belt).
+    Icy,
+    /// The far shell of comets (the Oort cloud).
+    Comets,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Belt {
+    pub name: String,
+    pub kind: BeltKind,
+    /// Inner and outer edges, AU.
+    pub inner: f64,
+    pub outer: f64,
+    /// Thickness, as the spread of inclinations, degrees.
+    pub spread: f64,
+}
+
+/// The star's figures.
+#[derive(Clone, Debug, Default)]
+pub struct StarInfo {
+    pub spectral: String,
+    pub temperature: f64,
+    pub mass_sun: f64,
+    pub radius_sun: f64,
+    pub luminosity: f64,
+    /// Habitable zone (Kopparapu et al. 2013): conservative edges (runaway and maximum
+    /// greenhouse), then optimistic ones (recent Venus, early Mars), AU.
+    pub hz_inner: f64,
+    pub hz_outer: f64,
+    pub hz_optimistic: (f64, f64),
+    /// Starlight at the edges of the conservative zone, Earth = 1.
+    pub s_inner: f64,
+    pub s_outer: f64,
+    /// Where water freezes in the disc, AU.
+    pub frost_line: f64,
+    /// Time on the main sequence, billions of years.
+    pub lifetime_gyr: f64,
+    /// Linear colour of its light (brightest channel 1).
+    pub color: [f32; 3],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StarSystem {
+    pub format: String,
+    pub name: String,
+    pub seed: u32,
+    /// Star class asked for (`STK`...), none for any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    /// Age, billions of years.
+    pub age_gyr: f64,
+    /// Metallicity [Fe/H] (0: the Sun's); metal-rich stars have more giants.
+    pub metallicity: f64,
+    /// The star first, then each planet followed by its moons, outwards.
+    pub bodies: Vec<Body>,
+    pub belts: Vec<Belt>,
+    /// Changes since the system was drawn, as they appear in its code.
+    #[serde(default)]
+    pub ops: Vec<String>,
+    #[serde(skip)]
+    pub star: StarInfo,
+}
+
+// ---------------------------------------------------------------- pools of worlds
+
+type Pool = &'static [(&'static str, f32)];
+
+const STAR_CLASSES: Pool = &[("STM", 0.28), ("STK", 0.27), ("STG", 0.25), ("STF", 0.13), ("STA", 0.05), ("STB", 0.015), ("STO", 0.005)];
+
+const SCORCHED: Pool = &[("CHT", 2.0), ("CAL", 3.0), ("FOU", 3.0), ("LAV", 2.0), ("VRE", 1.0), ("HGM", 1.0), ("FEM", 1.0), ("DCH", 1.0)];
+const HOT: Pool = &[
+    ("LAV", 3.0), ("VOL", 2.0), ("DCH", 1.0), ("FOU", 2.0), ("VEN", 2.0), ("SER", 1.0), ("ACI", 1.0), ("TOX", 1.0),
+    ("CAL", 2.0), ("IRR", 1.0), ("SAL", 1.0),
+];
+const WARM: Pool = &[
+    ("VEN", 4.0), ("SER", 2.0), ("TOX", 2.0), ("ACI", 1.0), ("CAR", 1.0), ("DIA", 0.6), ("DES", 2.0), ("SAL", 1.0),
+    ("IRR", 1.0), ("HYD", 0.6), ("VAP", 0.8),
+];
+const INNER_EDGE: Pool = &[
+    ("DES", 3.0), ("DUN", 2.0), ("MES", 1.0), ("BAD", 1.0), ("OUT", 1.0), ("POU", 1.0), ("MED", 1.0), ("SHS", 0.6),
+    ("VAP", 1.0), ("STE", 1.0), ("SEM", 1.0), ("JUN", 1.0), ("CAC", 1.0), ("FER", 1.0), ("OAS", 0.8), ("CTE", 0.8),
+    ("DBR", 0.6), ("SUC", 0.6), ("STR", 0.5), ("FNG", 0.4), ("SOD", 0.4),
+];
+const HZ_WARM: Pool = &[
+    ("JUN", 3.0), ("TAT", 1.0), ("ATO", 2.0), ("MAN", 1.0), ("TEP", 1.0), ("CEN", 1.0), ("ORA", 1.0), ("MOS", 1.0),
+    ("VEL", 1.0), ("PRA", 1.0), ("STE", 0.6), ("OCE", 1.0), ("GEO", 0.3), ("BIO", 0.3), ("FON", 0.5), ("AER", 0.3),
+    ("NEN", 0.5), ("OBS", 0.3), ("MED", 0.6), ("KAH", 0.3),
+];
+const HZ_MID: Pool = &[
+    ("TER", 4.0), ("OCE", 3.0), ("MAR", 1.0), ("FOR", 1.0), ("LAC", 1.0), ("TIE", 1.0), ("MOU", 1.0), ("MAI", 1.0),
+    ("CAS", 1.0), ("CRA", 1.0), ("VAR", 1.0), ("ARC", 0.4), ("REC", 0.4), ("SAK", 0.5), ("RET", 0.5), ("MYC", 0.5),
+    ("CRT", 0.5), ("MEG", 0.3), ("PET", 0.3), ("PRA", 1.0), ("GAH", 0.3), ("GAS", 0.2), ("SHH", 0.4), ("BRM", 0.5),
+    ("ALG", 0.5), ("COL", 0.5), ("FLA", 0.5), ("BAR", 0.5), ("EXO", 1.0), ("HYC", 0.8), ("SUP", 0.3), ("DOL", 0.3),
+    ("TRE", 0.5), ("HAR", 0.5), ("TUR", 0.3), ("CLC", 0.3), ("GRE", 0.5), ("MRC", 0.5), ("ASH", 0.3),
+];
+const HZ_COLD: Pool = &[
+    ("BOR", 2.0), ("TAI", 2.0), ("NEI", 1.0), ("HTE", 1.0), ("FJO", 1.0), ("FDU", 0.5), ("FLO", 0.5), ("CRN", 0.5),
+    ("RAV", 0.5), ("GVO", 0.3), ("LAN", 0.2), ("TOU", 1.0), ("MYE", 0.5), ("BOU", 0.5), ("BAS", 0.5), ("TUY", 0.5),
+    ("LIS", 0.5), ("TBE", 0.5), ("TRA", 0.5), ("CFL", 0.3), ("LIC", 0.3), ("GLA", 1.0), ("SHF", 0.4), ("GAF", 0.2),
+    ("KAF", 0.3), ("ROU", 1.0),
+];
+const COLD: Pool = &[
+    ("GLA", 3.0), ("FRI", 1.0), ("GLC", 1.0), ("ANT", 1.0), ("EOL", 1.0), ("PIC", 1.0), ("CRV", 1.0), ("DUG", 1.0),
+    ("FES", 0.5), ("LSG", 0.5), ("TEM", 0.5), ("ICE", 0.5), ("ROU", 3.0), ("TPP", 1.0), ("AMM", 1.0), ("CRY", 0.5),
+];
+const ICY: Pool = &[("BRU", 1.0), ("ETH", 1.0), ("AMM", 1.0), ("PLU", 2.0), ("MET", 1.0), ("GSE", 1.0), ("SGL", 1.0)];
+/// Locked worlds of the habitable zone (red dwarfs): one face in day, the other in night.
+const LOCKED_WARM: Pool = &[("VES", 2.0), ("VEH", 1.0), ("TID", 1.0)];
+const LOCKED_MID: Pool = &[("VEH", 2.0), ("TID", 2.0), ("VES", 1.0)];
+const LOCKED_COLD: Pool = &[("VEF", 3.0), ("TID", 1.0)];
+const GAS_COLD: Pool = &[("GAZ", 2.0), ("JOV", 2.0), ("GFR", 1.0)];
+const GAS_WARM: Pool = &[("GSN", 2.0), ("GAZ", 1.0)];
+const GAS_HOT: Pool = &[("CHA", 3.0), ("GCH", 2.0)];
+const ICE_GIANT: Pool = &[("NEP", 3.0), ("GFR", 1.0)];
+const DWARFS: Pool = &[("PLU", 3.0), ("MET", 1.0), ("GSE", 1.0)];
+const ICY_MOONS: Pool = &[("EUR", 3.0), ("LUN", 2.0), ("PLU", 1.0), ("AST", 0.8), ("BRU", 0.5), ("SGL", 0.4)];
+const WARM_MOONS: Pool = &[("LUN", 3.0), ("AST", 1.0), ("SOU", 0.8)];
+const HOT_MOONS: Pool = &[("LUN", 2.0), ("AST", 1.0), ("SOU", 1.0), ("LAV", 0.5)];
+
+fn pick(r: &mut Rng, pool: Pool) -> &'static str {
+    let known: Vec<(&'static str, f32)> = pool.iter().copied().filter(|(p, _)| Archetype::by_prefix(p).is_some()).collect();
+    let total: f32 = known.iter().map(|x| x.1).sum();
+    let mut t = r.unit() * total;
+    for &(p, w) in &known {
+        if t < w {
+            return p;
+        }
+        t -= w;
+    }
+    known.last().map_or("LUN", |x| x.0)
+}
+
+fn log_range(r: &mut Rng, lo: f64, hi: f64) -> f64 {
+    (lo.ln() + (hi.ln() - lo.ln()) * r.unit() as f64).exp()
+}
+
+fn range(r: &mut Rng, lo: f64, hi: f64) -> f64 {
+    lo + (hi - lo) * r.unit() as f64
+}
+
+/// Rayleigh-distributed draw, as eccentricities and inclinations of settled systems.
+fn rayleigh(r: &mut Rng, sigma: f64) -> f64 {
+    sigma * (-2.0 * (1.0 - r.unit() as f64).max(1e-9).ln()).sqrt()
+}
+
+// ---------------------------------------------------------------- names
+
+const SYLLABLES: [&str; 72] = [
+    "ka", "ra", "ve", "li", "sa", "no", "ti", "dor", "cas", "the", "cla", "in", "ar", "pa", "lam", "vo", "dal", "ag",
+    "ty", "pol", "bal", "dan", "pi", "gua", "jo", "len", "ta", "se", "ril", "mi", "os", "tu", "nae", "phi", "ly", "ri",
+    "ce", "zo", "lu", "mo", "re", "an", "el", "is", "ur", "or", "bri", "dra", "gal", "hes", "per", "um", "xe", "sil",
+    "ven", "thal", "cor", "dis", "fen", "gor", "hal", "kel", "mar", "nor", "pel", "ros", "sar", "tor", "val", "zen",
+    "io", "eu",
+];
+const ENDINGS: [&str; 16] = ["a", "is", "on", "us", "ia", "e", "ar", "or", "os", "el", "an", "ix", "ys", "ea", "um", "ine"];
+
+fn is_vowel(c: char) -> bool {
+    matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'y')
+}
+
+/// A pronounceable made-up name, never one already in `used`.
+fn make_name(r: &mut Rng, used: &[String]) -> String {
+    for _ in 0..200 {
+        let n = if r.chance(0.7) { 2 } else { 3 };
+        let mut s = String::new();
+        for _ in 0..n {
+            s.push_str(SYLLABLES[(r.next_u32() as usize) % SYLLABLES.len()]);
+        }
+        if r.chance(0.55) {
+            s.push_str(ENDINGS[(r.next_u32() as usize) % ENDINGS.len()]);
+        }
+        let chars: Vec<char> = s.chars().collect();
+        let bad = chars.windows(3).any(|w| w.iter().all(|&c| is_vowel(c)) || w.iter().all(|&c| !is_vowel(c)))
+            || chars.windows(2).any(|w| w[0] == w[1] && !is_vowel(w[0]));
+        if bad || !(4..=10).contains(&chars.len()) {
+            continue;
+        }
+        let mut name: String = chars[0].to_uppercase().collect();
+        name.extend(&chars[1..]);
+        if !used.iter().any(|u| u.eq_ignore_ascii_case(&name)) {
+            return name;
+        }
+    }
+    format!("Corps {}", used.len())
+}
+
+// ---------------------------------------------------------------- the star
+
+/// Kopparapu et al. (2013): effective flux at a habitable-zone edge for a star's temperature.
+fn kopparapu(teff: f64, c: [f64; 5]) -> f64 {
+    let t = teff.clamp(2600.0, 7200.0) - 5780.0;
+    c[0] + c[1] * t + c[2] * t * t + c[3] * t.powi(3) + c[4] * t.powi(4)
+}
+const RECENT_VENUS: [f64; 5] = [1.776, 2.136e-4, 2.533e-8, -1.332e-11, -3.097e-15];
+const RUNAWAY: [f64; 5] = [1.107, 1.332e-4, 1.580e-8, -8.308e-12, -1.931e-15];
+const MAX_GREENHOUSE: [f64; 5] = [0.356, 6.171e-5, 1.698e-9, -3.198e-12, -5.575e-16];
+const EARLY_MARS: [f64; 5] = [0.320, 5.547e-5, 1.526e-9, -2.874e-12, -5.011e-16];
+
+/// A main-sequence star whose mass, radius and luminosity agree with its temperature.
+fn dress_star(p: &mut Preset) -> StarInfo {
+    let t = p.stellar.temperature as f64;
+    let m = (t / 5772.0).powf(1.68).clamp(0.08, 90.0);
+    let radius = if m < 1.0 { m.powf(0.8) } else { m.powf(0.57) };
+    let lum = radius * radius * (t / 5772.0).powi(4);
+    let r_km = radius * SUN_RADIUS_KM;
+    let vol = 4.0 / 3.0 * std::f64::consts::PI * (r_km * 1000.0).powi(3);
+    p.physical.radius_km = r_km as f32;
+    p.physical.density = (m * SUN_MASS_KG / vol / 1000.0) as f32;
+    let spectral = crate::physics::facts(p).star.map(|s| s.spectral).unwrap_or_default();
+    let (s_in, s_out) = (kopparapu(t, RUNAWAY), kopparapu(t, MAX_GREENHOUSE));
+    StarInfo {
+        spectral,
+        temperature: t,
+        mass_sun: m,
+        radius_sun: radius,
+        luminosity: lum,
+        hz_inner: (lum / s_in).sqrt(),
+        hz_outer: (lum / s_out).sqrt(),
+        hz_optimistic: ((lum / kopparapu(t, RECENT_VENUS)).sqrt(), (lum / kopparapu(t, EARLY_MARS)).sqrt()),
+        s_inner: s_in,
+        s_outer: s_out,
+        frost_line: 2.7 * lum.sqrt(),
+        lifetime_gyr: 10.0 * m.powf(-2.5),
+        color: blackbody(t as f32),
+    }
+}
+
+/// sRGB of a linear colour, for the presets' star light.
+fn srgb(c: [f32; 3]) -> Rgb {
+    Rgb(c.map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        (s * 255.0).round() / 255.0
+    }))
+}
+
+// ---------------------------------------------------------------- physics helpers
+
+fn mass_of(p: &Preset) -> (f64, f64, f64) {
+    let (r, d) = if p.physical.radius_km > 0.0 && p.physical.density > 0.0 {
+        (p.physical.radius_km as f64, p.physical.density as f64)
+    } else {
+        let f = crate::physics::facts(p);
+        (f.radius_km, f.density)
+    };
+    let m = d * 1000.0 * 4.0 / 3.0 * std::f64::consts::PI * (r * 1000.0).powi(3);
+    (r, m, d)
+}
+
+fn period_days(a_au: f64, m_total_kg: f64) -> f64 {
+    let a = a_au * AU_KM * 1000.0;
+    std::f64::consts::TAU * (a.powi(3) / (G * m_total_kg.max(1.0))).sqrt() / DAY_S
+}
+
+/// Years for a body to be tidally locked by what it orbits (Gladman et al. 1996, rigidity
+/// 3×10¹⁰ Pa), with a dissipation ten times weaker than their Q = 100: the Earth stays free,
+/// Venus is slowed down, Mercury and the planets of red dwarfs' habitable zones lock.
+fn lock_years(a_au: f64, radius_km: f64, mass_kg: f64, primary_kg: f64) -> f64 {
+    let a = a_au * AU_KM * 1000.0;
+    6.0 * a.powi(6) * radius_km * 1000.0 * 3e10 / (mass_kg * primary_kg * primary_kg) * 1e11
+}
+
+fn zone_of(s: f64, star: &StarInfo) -> Zone {
+    if s > 300.0 {
+        Zone::Scorched
+    } else if s > 25.0 {
+        Zone::Hot
+    } else if s > star.s_inner * 1.7 {
+        Zone::Warm
+    } else if s > star.s_inner {
+        Zone::InnerEdge
+    } else if s > star.s_outer {
+        Zone::Habitable
+    } else if s > star.s_outer * 0.35 {
+        Zone::Cold
+    } else if s > 0.003 {
+        Zone::Icy
+    } else {
+        Zone::Deep
+    }
+}
+
+// ---------------------------------------------------------------- the system
+
+impl StarSystem {
+    /// The system of a seed. `class` asks for a kind of star (`STM`, `STK`, `STG`, `STF`,
+    /// `STA`, `STB`, `STO`); none: drawn, red and orange dwarfs and suns most often.
+    pub fn generate(seed: u32, class: Option<&str>) -> StarSystem {
+        let mut r = Rng::new(seed, 0x5157);
+        let class = class.and_then(Archetype::by_prefix).filter(|a| a.prefix.starts_with("ST"));
+        let star_arch = class.unwrap_or_else(|| Archetype::by_prefix(pick(&mut r, STAR_CLASSES)).expect("star archetype"));
+        let star_seed = r.next_u32();
+        let mut sys = StarSystem {
+            format: "system/0".into(),
+            name: String::new(),
+            seed,
+            class: class.map(|a| a.prefix.to_string()),
+            age_gyr: 0.0,
+            metallicity: 0.0,
+            bodies: Vec::new(),
+            belts: Vec::new(),
+            ops: Vec::new(),
+            star: StarInfo::default(),
+        };
+        let mut nr = Rng::new(seed, 0x4a3e);
+        let name = make_name(&mut nr, &[]);
+        sys.name = name.clone();
+        sys.bodies.push(Body {
+            id: 0,
+            name,
+            role: Role::Star,
+            parent: None,
+            code: planet_code(star_arch, star_seed),
+            edited: false,
+            orbit: Orbit::default(),
+            preset: Preset::default(),
+            info: BodyInfo::default(),
+        });
+        sys.update();
+        // A star lives on the main sequence for ~10 Gyr × M^-2.5: massive stars are young.
+        sys.age_gyr = range(&mut r, 0.4, sys.star.lifetime_gyr.min(12.0) * 0.9).max(0.02).min(sys.star.lifetime_gyr * 0.9);
+        sys.metallicity = (r.unit() + r.unit() + r.unit() - 1.5) as f64 * 0.35 - 0.05;
+        sys.form_planets(&mut r);
+        sys.update();
+        sys
+    }
+
+    /// A system with only its star, to fill by hand ([`Self::insert_planet`]).
+    pub fn empty(seed: u32, class: Option<&str>) -> StarSystem {
+        let mut s = StarSystem::generate(seed, class);
+        s.apply_op("x*").expect("clearing a system");
+        s
+    }
+
+    /// The code of a system: seed, star class if asked for, then every change.
+    pub fn code(&self) -> String {
+        let mut c = match &self.class {
+            Some(k) => format!("SYS-{k}-{:08X}", self.seed),
+            None => format!("SYS-{:08X}", self.seed),
+        };
+        for op in &self.ops {
+            c.push('~');
+            c.push_str(op);
+        }
+        c
+    }
+
+    /// The system of a code (`SYS-1A2B3C4D`, `SYS-STK-1A2B3C4D`, with its changes after `~`).
+    pub fn from_code(code: &str) -> anyhow::Result<StarSystem> {
+        let code = code.trim();
+        let mut parts = code.split('~');
+        let base = parts.next().unwrap_or_default();
+        let fields: Vec<&str> = base.split('-').collect();
+        anyhow::ensure!(fields.first().is_some_and(|f| f.eq_ignore_ascii_case("SYS")), "un code système commence par SYS-");
+        let (class, hex) = match fields.as_slice() {
+            [_, hex] => (None, *hex),
+            [_, class, hex] => {
+                let a = Archetype::by_prefix(class).filter(|a| a.prefix.starts_with("ST"));
+                (Some(a.ok_or_else(|| anyhow::anyhow!("classe d'étoile inconnue : {class}"))?.prefix), *hex)
+            }
+            _ => anyhow::bail!("code système illisible : {base}"),
+        };
+        let seed = u32::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("graine invalide : {hex}"))?;
+        let mut sys = StarSystem::generate(seed, class);
+        for op in parts.filter(|p| !p.is_empty()) {
+            sys.apply_op(op)?;
+        }
+        Ok(sys)
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("system serialises")
+    }
+
+    /// A saved system, as it was (its bodies are read, not drawn again).
+    pub fn from_json(s: &str) -> anyhow::Result<StarSystem> {
+        let mut sys: StarSystem = serde_json::from_str(s)?;
+        anyhow::ensure!(sys.bodies.first().is_some_and(|b| b.role == Role::Star), "système sans étoile");
+        sys.update();
+        Ok(sys)
+    }
+
+    pub fn star_body(&self) -> &Body {
+        &self.bodies[0]
+    }
+
+    pub fn body(&self, id: u32) -> Option<&Body> {
+        self.bodies.iter().find(|b| b.id == id)
+    }
+
+    /// Planets and dwarfs, outwards.
+    pub fn planets(&self) -> impl Iterator<Item = &Body> {
+        self.bodies.iter().filter(|b| matches!(b.role, Role::Planet | Role::Dwarf))
+    }
+
+    pub fn moons_of(&self, id: u32) -> impl Iterator<Item = &Body> {
+        self.bodies.iter().filter(move |b| b.role == Role::Moon && b.parent == Some(id))
+    }
+
+    /// Position of a body after `days`, AU, around the star (a moon: its planet's position
+    /// plus its own offset, at true scale).
+    pub fn position(&self, id: u32, days: f64) -> [f64; 3] {
+        let Some(b) = self.body(id) else { return [0.0; 3] };
+        match b.role {
+            Role::Star => [0.0; 3],
+            Role::Planet | Role::Dwarf => b.orbit.position(b.info.period_days, days),
+            Role::Moon => {
+                let host = b.parent.map_or([0.0; 3], |h| self.position(h, days));
+                let o = self.moon_offset(b, days, 1.0);
+                [host[0] + o[0], host[1] + o[1], host[2] + o[2]]
+            }
+        }
+    }
+
+    /// Offset of a moon from its planet after `days`, its orbit scaled by `scale`: in the
+    /// plane of the planet's equator, tilted with its axis.
+    pub fn moon_offset(&self, b: &Body, days: f64, scale: f64) -> [f64; 3] {
+        let mut o = b.orbit;
+        o.a *= scale;
+        let p = o.position(b.info.period_days, days);
+        let tilt = b.parent.and_then(|h| self.body(h)).map_or(0.0, |h| h.preset.rotation.tilt as f64).to_radians();
+        // The equator leans about the x axis by the planet's tilt.
+        let (s, c) = tilt.sin_cos();
+        [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c]
+    }
+
+    // ------------------------------------------------------------ changes
+
+    /// Applies one change written as in a code. Unknown changes are an error.
+    pub fn apply_op(&mut self, op: &str) -> anyhow::Result<()> {
+        let hex = |s: &str| u32::from_str_radix(s, 16).map_err(|_| anyhow::anyhow!("graine invalide : {s}"));
+        let id = |s: &str| s.parse::<u32>().map_err(|_| anyhow::anyhow!("numéro de corps invalide : {s}"));
+        let bad = || anyhow::anyhow!("changement illisible : {op}");
+        if op == "x*" {
+            self.bodies.truncate(1);
+            self.belts.clear();
+        } else if let Some(s) = op.strip_prefix('+') {
+            self.add_planet_inner(hex(s)?).ok_or_else(|| anyhow::anyhow!("plus de place stable pour une planète"))?;
+        } else if let Some(rest) = op.strip_prefix('m') {
+            let (h, s) = rest.split_once('+').ok_or_else(bad)?;
+            self.add_moon_inner(id(h)?, hex(s)?).ok_or_else(|| anyhow::anyhow!("plus de place stable pour une lune"))?;
+        } else if let Some(rest) = op.strip_prefix('r') {
+            let (b, s) = rest.split_once('+').ok_or_else(bad)?;
+            self.regenerate_inner(id(b)?, hex(s)?)?;
+        } else if let Some(rest) = op.strip_prefix('x') {
+            self.remove_inner(id(rest)?)?;
+        } else if let Some(rest) = op.strip_prefix('e') {
+            let (b, c) = rest.split_once('=').ok_or_else(bad)?;
+            self.set_code_inner(id(b)?, c)?;
+        } else if let Some(rest) = op.strip_prefix('p') {
+            let (a, c) = rest.split_once('=').ok_or_else(bad)?;
+            let a: f64 = a.parse().map_err(|_| bad())?;
+            self.insert_planet_inner(c, a)?;
+        } else if let Some(rest) = op.strip_prefix('q') {
+            let (h, rest) = rest.split_once('@').ok_or_else(bad)?;
+            let (a, c) = rest.split_once('=').ok_or_else(bad)?;
+            let a: f64 = a.parse().map_err(|_| bad())?;
+            self.insert_moon_inner(id(h)?, c, a)?;
+        } else {
+            return Err(bad());
+        }
+        self.ops.push(op.to_string());
+        self.update();
+        Ok(())
+    }
+
+    /// Adds a planet on a stable orbit left free, drawn from `seed`. Its id, or none when
+    /// there is no room left.
+    pub fn add_planet(&mut self, seed: u32) -> Option<u32> {
+        let before = self.next_id();
+        self.apply_op(&format!("+{seed:08X}")).ok()?;
+        Some(before)
+    }
+
+    /// Adds a moon to a planet, on a stable orbit left free.
+    pub fn add_moon(&mut self, host: u32, seed: u32) -> Option<u32> {
+        let before = self.next_id();
+        self.apply_op(&format!("m{host}+{seed:08X}")).ok()?;
+        Some(before)
+    }
+
+    /// Draws a body again from `seed`, on the same orbit: what forms there, from scratch.
+    /// The star keeps its class.
+    pub fn regenerate(&mut self, id: u32, seed: u32) -> anyhow::Result<()> {
+        self.apply_op(&format!("r{id}+{seed:08X}"))
+    }
+
+    /// Removes a body and its moons (not the star).
+    pub fn remove(&mut self, id: u32) -> anyhow::Result<()> {
+        self.apply_op(&format!("x{id}"))
+    }
+
+    /// Replaces a body by a planet code, as edited by hand (exact codes keep every setting).
+    pub fn set_code(&mut self, id: u32, code: &str) -> anyhow::Result<()> {
+        self.apply_op(&format!("e{id}={}", code.trim()))
+    }
+
+    /// Puts a given planet (code) on an orbit of `a_au` around the star.
+    pub fn insert_planet(&mut self, code: &str, a_au: f64) -> anyhow::Result<u32> {
+        let id = self.next_id();
+        self.apply_op(&format!("p{a_au}={}", code.trim()))?;
+        Ok(id)
+    }
+
+    /// Puts a given moon (code) on an orbit of `a_km` around a planet.
+    pub fn insert_moon(&mut self, host: u32, code: &str, a_km: f64) -> anyhow::Result<u32> {
+        let id = self.next_id();
+        self.apply_op(&format!("q{host}@{a_km}={}", code.trim()))?;
+        Ok(id)
+    }
+
+    fn next_id(&self) -> u32 {
+        self.bodies.iter().map(|b| b.id).max().unwrap_or(0) + 1
+    }
+
+    fn used_names(&self) -> Vec<String> {
+        self.bodies.iter().map(|b| b.name.clone()).chain(self.belts.iter().map(|b| b.name.clone())).collect()
+    }
+
+    fn new_body(&self, role: Role, parent: Option<u32>, code: String, orbit: Orbit, r: &mut Rng) -> Body {
+        Body {
+            id: self.next_id(),
+            name: make_name(r, &self.used_names()),
+            role,
+            parent,
+            code,
+            edited: false,
+            orbit,
+            preset: Preset::default(),
+            info: BodyInfo::default(),
+        }
+    }
+
+    fn add_planet_inner(&mut self, seed: u32) -> Option<u32> {
+        let mut r = Rng::new(seed, 0xadd1);
+        let a = self.free_slot(&mut r)?;
+        let id = self.place_planet(a, &mut r, &mut Formation::default(), Role::Planet);
+        self.update();
+        self.draw_moons(id, &mut r);
+        Some(id)
+    }
+
+    fn add_moon_inner(&mut self, host: u32, seed: u32) -> Option<u32> {
+        let mut r = Rng::new(seed, 0x300a);
+        let h = self.body(host)?;
+        if !matches!(h.role, Role::Planet | Role::Dwarf) {
+            return None;
+        }
+        let (lo, hi) = self.moon_limits(h);
+        let mut taken: Vec<f64> = self.moons_of(host).map(|m| m.orbit.a).collect();
+        taken.sort_by(f64::total_cmp);
+        // Free stretches, at a ratio of 1.5 from the moons already there.
+        let mut gaps = Vec::new();
+        let mut from = lo;
+        for &t in &taken {
+            if t / 1.5 > from * 1.05 {
+                gaps.push((from, t / 1.5));
+            }
+            from = from.max(t * 1.5);
+        }
+        if hi > from * 1.05 {
+            gaps.push((from, hi));
+        }
+        let (glo, ghi) = *gaps.get((r.next_u32() as usize) % gaps.len().max(1))?;
+        let a = log_range(&mut r, glo, ghi);
+        let rank = taken.iter().filter(|&&t| t < a).count();
+        let id = self.place_moon(host, a, rank, false, &mut r);
+        Some(id)
+    }
+
+    fn regenerate_inner(&mut self, id: u32, seed: u32) -> anyhow::Result<()> {
+        let idx = self.bodies.iter().position(|b| b.id == id).ok_or_else(|| anyhow::anyhow!("pas de corps n° {id}"))?;
+        let mut r = Rng::new(seed, 0x4e6e);
+        let b = self.bodies[idx].clone();
+        match b.role {
+            Role::Star => {
+                let (arch, _) = parse_code(&b.code)?;
+                self.bodies[idx].code = planet_code(arch, r.next_u32());
+            }
+            Role::Planet | Role::Dwarf => {
+                let mut f = Formation { giants: self.planets().filter(|p| p.preset.gas.enabled && p.id != id).count(), ..Default::default() };
+                let prefix = self.draw_kind(b.orbit.a, &mut r, &mut f, b.role);
+                let arch = Archetype::by_prefix(prefix).expect("pool prefix");
+                self.bodies[idx].code = planet_code(arch, r.next_u32());
+            }
+            Role::Moon => {
+                let host = b.parent.and_then(|h| self.body(h)).cloned().ok_or_else(|| anyhow::anyhow!("lune sans planète"))?;
+                let rank = self.moons_of(host.id).filter(|m| m.orbit.a < b.orbit.a).count();
+                let prefix = self.draw_moon_kind(&host, rank, false, &mut r);
+                let arch = Archetype::by_prefix(prefix).expect("pool prefix");
+                self.bodies[idx].code = planet_code(arch, r.next_u32());
+            }
+        }
+        self.bodies[idx].edited = false;
+        self.update();
+        // Moons that no longer fit (a smaller planet, a smaller Hill sphere) go.
+        if matches!(b.role, Role::Planet | Role::Dwarf) {
+            let host = self.body(id).cloned().expect("body");
+            let (lo, hi) = self.moon_limits(&host);
+            self.bodies.retain(|m| m.parent != Some(id) || (m.orbit.periapsis() >= lo * 0.8 && m.orbit.apoapsis() <= hi * 1.2));
+        }
+        Ok(())
+    }
+
+    fn remove_inner(&mut self, id: u32) -> anyhow::Result<()> {
+        anyhow::ensure!(id != 0, "l'étoile ne peut pas être retirée");
+        anyhow::ensure!(self.body(id).is_some(), "pas de corps n° {id}");
+        self.bodies.retain(|b| b.id != id && b.parent != Some(id));
+        Ok(())
+    }
+
+    fn set_code_inner(&mut self, id: u32, code: &str) -> anyhow::Result<()> {
+        Preset::from_code(code)?;
+        let b = self.bodies.iter_mut().find(|b| b.id == id).ok_or_else(|| anyhow::anyhow!("pas de corps n° {id}"))?;
+        b.code = code.to_string();
+        b.edited = true;
+        Ok(())
+    }
+
+    fn insert_planet_inner(&mut self, code: &str, a: f64) -> anyhow::Result<()> {
+        Preset::from_code(code)?;
+        anyhow::ensure!(a > 0.0, "distance invalide");
+        let mut r = Rng::new(self.seed ^ self.next_id().wrapping_mul(0x9e37_79b9), 0x1a5e);
+        let orbit = Orbit { a, ..self.draw_orbit(&mut r, false) };
+        let p = Preset::from_code(code)?;
+        let role = if mass_of(&p).1 < 0.01 * EARTH_MASS_KG { Role::Dwarf } else { Role::Planet };
+        let b = self.new_body(role, None, code.to_string(), orbit, &mut r);
+        self.bodies.push(b);
+        Ok(())
+    }
+
+    fn insert_moon_inner(&mut self, host: u32, code: &str, a_km: f64) -> anyhow::Result<()> {
+        Preset::from_code(code)?;
+        anyhow::ensure!(self.body(host).is_some_and(|h| h.role != Role::Moon && h.role != Role::Star), "pas de planète n° {host}");
+        let mut r = Rng::new(self.seed ^ self.next_id().wrapping_mul(0x9e37_79b9), 0x1a5f);
+        let orbit = Orbit {
+            a: a_km / AU_KM,
+            e: rayleigh(&mut r, 0.01).min(0.1),
+            i: rayleigh(&mut r, 0.5),
+            node: range(&mut r, 0.0, 360.0),
+            peri: range(&mut r, 0.0, 360.0),
+            m0: range(&mut r, 0.0, 360.0),
+        };
+        let b = self.new_body(Role::Moon, Some(host), code.to_string(), orbit, &mut r);
+        self.bodies.push(b);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ formation
+
+    fn draw_orbit(&self, r: &mut Rng, eccentric: bool) -> Orbit {
+        let e = if eccentric { range(r, 0.15, 0.45) } else { rayleigh(r, 0.035).min(0.25) };
+        Orbit {
+            a: 0.0,
+            e,
+            i: rayleigh(r, 1.4).min(12.0),
+            node: range(r, 0.0, 360.0),
+            peri: range(r, 0.0, 360.0),
+            m0: range(r, 0.0, 360.0),
+        }
+    }
+
+    /// Lays out the planets from the inner edge of the disc outwards, then belts, dwarfs and
+    /// the comet cloud.
+    fn form_planets(&mut self, r: &mut Rng) {
+        let st = self.star.clone();
+        let (l, m) = (st.luminosity, st.mass_sun);
+        // Innermost orbit: scales with the light (sublimation of dust), never inside the star.
+        let a_min = (st.radius_sun * SUN_RADIUS_KM / AU_KM * 4.0).max(0.008);
+        let a_max = log_range(r, 25.0, 70.0) * m.powf(0.6);
+        let count = [3, 4, 5, 5, 6, 6, 7, 7, 8, 9, 10, 12][(r.next_u32() % 12) as usize];
+        let mut a = (log_range(r, 0.15, 0.9) * l.sqrt()).max(a_min);
+        let mut f = Formation::default();
+        let mut placed = 0;
+        let mut prev_apo = 0.0;
+        while placed < count && a < a_max {
+            self.place_planet(a, r, &mut f, Role::Planet);
+            placed += 1;
+            // An eccentric orbit moves out until its periapsis clears the previous apoapsis.
+            let nb = self.bodies.last_mut().expect("placed");
+            if nb.orbit.periapsis() < prev_apo * 1.15 {
+                nb.orbit.a = prev_apo * 1.15 / (1.0 - nb.orbit.e);
+                a = nb.orbit.a;
+            }
+            prev_apo = nb.orbit.apoapsis();
+            // Next orbit: a stable spacing of K mutual Hill radii, sometimes a wider gap.
+            let b = nb.clone();
+            let (_, mass, _) = mass_of(&Preset::from_code(&b.code).unwrap_or_default());
+            let mu = (2.0 * mass / (3.0 * m * SUN_MASS_KG)).cbrt();
+            let k = range(r, 14.0, 28.0);
+            let c = (k * mu / 2.0).min(0.6);
+            let mut x = ((1.0 + c) / (1.0 - c)).max(1.25) * range(r, 1.0, 1.3);
+            if r.chance(0.18) {
+                x *= range(r, 1.3, 2.0);
+            }
+            // Clear of this orbit's apoapsis, with room for the next one's eccentricity.
+            x = x.max((1.0 + b.orbit.e) / 0.9 * 1.12);
+            a *= x;
+        }
+        self.update();
+        let mut order: Vec<Body> = self.planets().cloned().collect();
+        order.sort_by(|p, q| p.orbit.a.total_cmp(&q.orbit.a));
+
+        // The asteroid belt: rubble left where a giant kept a planet from forming.
+        let first_giant = order.iter().position(|p| p.preset.gas.enabled && p.orbit.a > st.frost_line * 0.5);
+        let mut belt: Option<(f64, f64)> = None;
+        if let Some(g) = first_giant.filter(|&g| g > 0) {
+            let (inner, outer) = (order[g - 1].orbit.apoapsis() * 1.35, order[g].orbit.periapsis() * 0.72);
+            if outer > inner * 1.25 && r.chance(0.85) {
+                belt = Some((inner, outer));
+            }
+        } else if order.len() >= 2 && r.chance(0.35) {
+            let best = (1..order.len()).max_by(|&i, &j| {
+                let gi = order[i].orbit.periapsis() / order[i - 1].orbit.apoapsis();
+                let gj = order[j].orbit.periapsis() / order[j - 1].orbit.apoapsis();
+                gi.total_cmp(&gj)
+            });
+            if let Some(i) = best {
+                let (inner, outer) = (order[i - 1].orbit.apoapsis() * 1.35, order[i].orbit.periapsis() * 0.72);
+                if outer > inner * 1.25 {
+                    belt = Some((inner, outer));
+                }
+            }
+        }
+        let mut nr = Rng::new(self.seed, 0x4a3f);
+        if let Some((inner, outer)) = belt {
+            let name = format!("Ceinture de {}", make_name(&mut nr, &self.used_names()));
+            self.belts.push(Belt { name, kind: BeltKind::Rocky, inner, outer, spread: range(r, 4.0, 14.0) });
+            // Its largest member, a dwarf planet (Ceres).
+            if r.chance(0.6) {
+                let a = log_range(r, inner * 1.1, outer * 0.9);
+                let code = planet_code(Archetype::by_prefix("AST").expect("AST"), r.next_u32());
+                let orbit = Orbit { a, e: range(r, 0.02, 0.12), ..self.draw_orbit(r, false) };
+                let b = self.new_body(Role::Dwarf, None, code, orbit, r);
+                self.bodies.push(b);
+            }
+        }
+
+        // The outer belt and its dwarf planets, then a lone wanderer on a long ellipse.
+        let edge = order.last().map_or(st.frost_line * 3.0, |p| p.orbit.apoapsis());
+        let mut far = edge;
+        if r.chance(0.8) {
+            let inner = edge * range(r, 1.3, 1.6);
+            let outer = inner * range(r, 1.6, 2.4);
+            far = outer;
+            let name = format!("Disque de {}", make_name(&mut nr, &self.used_names()));
+            self.belts.push(Belt { name, kind: BeltKind::Icy, inner, outer, spread: range(r, 8.0, 20.0) });
+            for _ in 0..(r.next_u32() % 4) {
+                let a = log_range(r, inner * 1.05, outer * 0.95);
+                let code = planet_code(Archetype::by_prefix(pick(r, DWARFS)).expect("dwarf"), r.next_u32());
+                let orbit = Orbit { a, e: range(r, 0.02, 0.3), i: range(r, 0.0, 22.0), ..self.draw_orbit(r, false) };
+                let b = self.new_body(Role::Dwarf, None, code, orbit, r);
+                self.bodies.push(b);
+            }
+        }
+        if r.chance(0.35) {
+            let a = far * range(r, 1.5, 6.0);
+            let code = planet_code(Archetype::by_prefix(pick(r, DWARFS)).expect("dwarf"), r.next_u32());
+            let orbit = Orbit { a, e: range(r, 0.55, 0.9), i: range(r, 5.0, 45.0), ..self.draw_orbit(r, false) };
+            let b = self.new_body(Role::Dwarf, None, code, orbit, r);
+            self.bodies.push(b);
+        }
+        // The comet cloud, a good part of the way to the next stars.
+        let s = m.sqrt();
+        let name = format!("Nuage de {}", make_name(&mut nr, &self.used_names()));
+        let (inner, outer) = (range(r, 1500.0, 5000.0) * s, (range(r, 40_000.0, 100_000.0) * s).min(95_000.0));
+        self.belts.push(Belt { name, kind: BeltKind::Comets, inner, outer: outer.max(inner * 4.0), spread: 90.0 });
+
+        // Moons, planet by planet.
+        self.update();
+        let ids: Vec<u32> = self.planets().map(|p| p.id).collect();
+        for id in ids {
+            self.draw_moons(id, r);
+        }
+    }
+
+    /// What forms at `a`: by the light it gets, the frost line and the giants already there.
+    fn draw_kind(&self, a: f64, r: &mut Rng, f: &mut Formation, role: Role) -> &'static str {
+        let st = &self.star;
+        let s = st.luminosity / (a * a);
+        let zone = zone_of(s, st);
+        let metal = 10f64.powf(1.3 * self.metallicity);
+        let gfac = (st.mass_sun.powf(0.7) * metal).clamp(0.2, 2.0);
+        if role == Role::Dwarf {
+            return if s > 0.05 { "AST" } else { pick(r, DWARFS) };
+        }
+        // Giants: past the frost line, where ice adds to the cores; rarely migrated inwards.
+        if a >= st.frost_line {
+            let k = f.beyond_frost;
+            f.beyond_frost += 1;
+            let base = [0.55, 0.5, 0.4, 0.3, 0.25][k.min(4)];
+            if r.chance((base * gfac) as f32) {
+                f.giants += 1;
+                let ice = a > st.frost_line * 3.5 || (k >= 2 && r.chance(0.55));
+                return if ice { pick(r, ICE_GIANT) } else if s < 0.01 { pick(r, &[("GFR", 1.0), ("JOV", 1.0), ("GAZ", 1.0)]) } else { pick(r, GAS_COLD) };
+            }
+        } else if f.giants == 0 && !f.migrated && r.chance((0.04 * gfac) as f32) {
+            f.migrated = true;
+            f.giants += 1;
+            return match zone {
+                Zone::Scorched | Zone::Hot => pick(r, GAS_HOT),
+                Zone::Warm | Zone::InnerEdge => pick(r, GAS_WARM),
+                _ => pick(r, GAS_COLD),
+            };
+        }
+        // Small airless worlds (Mercury, Mars without air) inside; icy dwarfs far out.
+        if a < st.frost_line && r.chance(0.15) {
+            return if matches!(zone, Zone::Habitable | Zone::Cold) && r.chance(0.5) { "ROU" } else { "LUN" };
+        }
+        // Worlds close to a dim star turn one face to it.
+        let locked = lock_years(a, 6371.0, EARTH_MASS_KG, st.mass_sun * SUN_MASS_KG) < self.age_gyr.max(0.5) * 1e9;
+        let hz = st.s_inner.ln() - st.s_outer.ln();
+        let x = ((st.s_inner.ln() - s.ln()) / hz).clamp(0.0, 1.0);
+        match zone {
+            Zone::Scorched => pick(r, SCORCHED),
+            Zone::Hot => pick(r, HOT),
+            Zone::Warm => pick(r, WARM),
+            Zone::InnerEdge if locked => pick(r, LOCKED_WARM),
+            Zone::InnerEdge => pick(r, INNER_EDGE),
+            Zone::Habitable if locked => pick(r, if x < 0.3 { LOCKED_WARM } else if x < 0.7 { LOCKED_MID } else { LOCKED_COLD }),
+            Zone::Habitable if x < 0.3 => pick(r, HZ_WARM),
+            Zone::Habitable if x < 0.7 => pick(r, HZ_MID),
+            Zone::Habitable => pick(r, HZ_COLD),
+            Zone::Cold => pick(r, COLD),
+            Zone::Icy | Zone::Deep => pick(r, ICY),
+        }
+    }
+
+    fn place_planet(&mut self, a: f64, r: &mut Rng, f: &mut Formation, role: Role) -> u32 {
+        let prefix = self.draw_kind(a, r, f, role);
+        let arch = Archetype::by_prefix(prefix).expect("pool prefix");
+        let code = planet_code(arch, r.next_u32());
+        // Now and then a giant on an eccentric orbit, stirred by a past encounter.
+        let eccentric = arch.kind != "CHA" && matches!(arch.kind, "GAZ" | "JOV" | "NEP") && r.chance(0.12);
+        let orbit = Orbit { a, ..self.draw_orbit(r, eccentric) };
+        let mut b = self.new_body(role, None, code, orbit, r);
+        // Too small to clear its orbit: a dwarf planet (Pluto, Ceres).
+        if mass_of(&Preset::from_code(&b.code).unwrap_or_default()).1 < 0.01 * EARTH_MASS_KG {
+            b.role = Role::Dwarf;
+        }
+        let id = b.id;
+        self.bodies.push(b);
+        id
+    }
+
+    /// An orbit free for a new planet: between two planets far enough apart, inside the
+    /// first or past the last.
+    fn free_slot(&self, r: &mut Rng) -> Option<f64> {
+        let mut order: Vec<&Body> = self.planets().filter(|p| p.orbit.e < 0.5).collect();
+        order.sort_by(|p, q| p.orbit.a.total_cmp(&q.orbit.a));
+        let a_min = (self.star.radius_sun * SUN_RADIUS_KM / AU_KM * 4.0).max(0.008) * 1.5;
+        let k = 1.35;
+        let mut gaps: Vec<(f64, f64)> = Vec::new();
+        let mut from = a_min.max(0.1 * self.star.luminosity.sqrt());
+        for p in &order {
+            if p.orbit.periapsis() / k > from * 1.02 {
+                gaps.push((from, p.orbit.periapsis() / k));
+            }
+            from = from.max(p.orbit.apoapsis() * k);
+        }
+        gaps.push((from, from * 3.0));
+        let weights: Vec<f64> = gaps.iter().map(|(lo, hi)| (hi / lo).ln()).collect();
+        let total: f64 = weights.iter().sum();
+        let mut t = r.unit() as f64 * total;
+        for (g, w) in gaps.iter().zip(weights) {
+            if t < w {
+                return Some(log_range(r, g.0, g.1));
+            }
+            t -= w;
+        }
+        gaps.last().map(|g| log_range(r, g.0, g.1))
+    }
+
+    /// Range of stable moon orbits around a body, AU: from outside its Roche limit (and
+    /// rings) to a third of its Hill sphere.
+    fn moon_limits(&self, host: &Body) -> (f64, f64) {
+        let rp = host.info.radius_km / AU_KM;
+        let rings = if host.preset.rings.enabled { host.preset.rings.outer as f64 * rp * 1.25 } else { 0.0 };
+        let lo = (host.info.roche_au * 1.3).max(rings).max(rp * 3.0);
+        (lo, host.info.hill_au * 0.33)
+    }
+
+    fn draw_moons(&mut self, host: u32, r: &mut Rng) {
+        let Some(h) = self.body(host).cloned() else { return };
+        let (lo, hi) = self.moon_limits(&h);
+        if hi < lo * 1.6 {
+            return;
+        }
+        let me = h.info.mass_kg / EARTH_MASS_KG;
+        let kind = parse_code(&h.code).map_or("TER", |(a, _)| a.kind);
+        let giant = h.preset.gas.enabled;
+        let n = if giant {
+            match kind {
+                "NEP" => 1 + r.next_u32() % 4,
+                "CHA" => r.next_u32() % 2,
+                _ => [1, 2, 3, 3, 4, 4, 5, 6][(r.next_u32() % 8) as usize],
+            }
+        } else if h.role == Role::Dwarf {
+            u32::from(r.chance(0.3))
+        } else {
+            let p1 = (0.12 + 0.3 * me.min(2.0) / 2.0) as f32;
+            u32::from(r.chance(p1)) + u32::from(r.chance(p1 * 0.25))
+        };
+        let mut a = if giant { lo * range(r, 1.1, 2.5) } else { log_range(r, lo * 2.0, (hi * 0.6).max(lo * 2.2)) };
+        let mut rank = 0;
+        for k in 0..n {
+            // The last moon of a giant may be a captured one, far out on a tilted ellipse.
+            let irregular = giant && k + 1 == n && n > 2 && r.chance(0.4);
+            let at = if irregular { hi * range(r, 0.5, 0.85) } else { a };
+            if at > hi {
+                break;
+            }
+            self.place_moon(host, at, rank, irregular, r);
+            rank += 1;
+            a *= range(r, 1.45, 2.3);
+        }
+    }
+
+    fn draw_moon_kind(&self, host: &Body, rank: usize, irregular: bool, r: &mut Rng) -> &'static str {
+        if irregular {
+            return "AST";
+        }
+        let giant = host.preset.gas.enabled;
+        let limit = self.moon_radius_limit(host, false);
+        if limit < 450.0 {
+            return "AST";
+        }
+        let t = host.info.t_eq;
+        if giant {
+            if rank == 0 && r.chance(0.4) {
+                return "SOU";
+            }
+            // A giant in the habitable zone may keep a living moon (captured, or born big).
+            if host.info.zone == Zone::Habitable && r.chance(0.3) {
+                return pick(r, HZ_MID);
+            }
+        }
+        if t < 170.0 {
+            pick(r, ICY_MOONS)
+        } else if t < 400.0 {
+            pick(r, WARM_MOONS)
+        } else {
+            pick(r, HOT_MOONS)
+        }
+    }
+
+    /// Largest radius for a moon of this body, km: a quarter of a rocky planet, half a dwarf,
+    /// a twentieth of a giant (Ganymede is 0.04 Jupiter).
+    fn moon_radius_limit(&self, host: &Body, living: bool) -> f64 {
+        let r = host.info.radius_km;
+        if host.preset.gas.enabled {
+            if living { (r * 0.09).max(3200.0) } else { (r * 0.045).max(800.0) }
+        } else if host.role == Role::Dwarf {
+            r * 0.5
+        } else {
+            r * 0.3
+        }
+    }
+
+    fn place_moon(&mut self, host: u32, a: f64, rank: usize, irregular: bool, r: &mut Rng) -> u32 {
+        let h = self.body(host).cloned().expect("host");
+        let prefix = self.draw_moon_kind(&h, rank, irregular, r);
+        let arch = Archetype::by_prefix(prefix).expect("pool prefix");
+        let code = planet_code(arch, r.next_u32());
+        let orbit = if irregular {
+            Orbit {
+                a,
+                e: range(r, 0.15, 0.45),
+                i: if r.chance(0.5) { range(r, 130.0, 175.0) } else { range(r, 20.0, 60.0) },
+                node: range(r, 0.0, 360.0),
+                peri: range(r, 0.0, 360.0),
+                m0: range(r, 0.0, 360.0),
+            }
+        } else {
+            Orbit {
+                a,
+                e: rayleigh(r, 0.01).min(0.08),
+                i: rayleigh(r, 0.5).min(5.0),
+                node: range(r, 0.0, 360.0),
+                peri: range(r, 0.0, 360.0),
+                m0: range(r, 0.0, 360.0),
+            }
+        };
+        let b = self.new_body(Role::Moon, Some(host), code, orbit, r);
+        let id = b.id;
+        self.bodies.push(b);
+        id
+    }
+
+    // ------------------------------------------------------------ figures and presets
+
+    /// Works out every body again from its code and orbit: the star's figures, presets
+    /// adjusted to the system, periods, temperatures, locking. Then sorts the bodies.
+    pub fn update(&mut self) {
+        let mut star = Preset::from_code(&self.bodies[0].code).unwrap_or_default();
+        self.star = dress_star(&mut star);
+        star.star.direction = SYSTEM_LIGHT;
+        self.bodies[0].preset = star;
+        let (rs, ms) = (self.star.radius_sun * SUN_RADIUS_KM, self.star.mass_sun * SUN_MASS_KG);
+        self.bodies[0].info = BodyInfo {
+            radius_km: rs,
+            mass_kg: ms,
+            density: self.bodies[0].preset.physical.density as f64,
+            ..Default::default()
+        };
+        // Planets first: moons need their planet.
+        for pass in 0..2 {
+            for i in 1..self.bodies.len() {
+                let is_moon = self.bodies[i].role == Role::Moon;
+                if is_moon != (pass == 1) {
+                    continue;
+                }
+                let host = self.bodies[i].parent.and_then(|h| self.body(h)).map(|h| (h.info.clone(), h.preset.gas.enabled, h.role));
+                let (p, info) = self.dress(&self.bodies[i], host);
+                self.bodies[i].preset = p;
+                self.bodies[i].info = info;
+            }
+        }
+        // Moons whose planet is gone go too.
+        let ids: Vec<u32> = self.bodies.iter().map(|b| b.id).collect();
+        self.bodies.retain(|b| b.parent.is_none_or(|h| ids.contains(&h)));
+        self.sort();
+        self.name = self.bodies[0].name.clone();
+    }
+
+    fn sort(&mut self) {
+        let dist = |b: &Body, all: &[Body]| -> (f64, f64) {
+            match b.role {
+                Role::Star => (-1.0, 0.0),
+                Role::Moon => {
+                    let h = b.parent.and_then(|h| all.iter().find(|x| x.id == h));
+                    (h.map_or(0.0, |h| h.orbit.a), b.orbit.a)
+                }
+                _ => (b.orbit.a, -1.0),
+            }
+        };
+        let all = self.bodies.clone();
+        self.bodies.sort_by(|p, q| {
+            let (a, b) = (dist(p, &all), dist(q, &all));
+            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(p.id.cmp(&q.id))
+        });
+    }
+
+    /// A body as it is in this system: lit by its star; sized, spun and warmed by its orbit.
+    fn dress(&self, b: &Body, host: Option<(BodyInfo, bool, Role)>) -> (Preset, BodyInfo) {
+        let mut p = Preset::from_code(&b.code).unwrap_or_default();
+        let st = &self.star;
+        // The star's colour, softened as an eye (or a camera) adapts to it: red dwarfs light
+        // their worlds orange, not blood red.
+        p.star.color = srgb(st.color.map(|v| 0.45 + 0.55 * v));
+        p.star.direction = SYSTEM_LIGHT;
+        let mut r = Rng::new(p.seed ^ b.id.wrapping_mul(0x2545_f491), 0xd2e5);
+        let star_kg = st.mass_sun * SUN_MASS_KG;
+        let star_distance = match &host {
+            Some((h, _, _)) => h.star_distance,
+            None => b.orbit.a,
+        };
+        let s = st.luminosity / (star_distance * star_distance).max(1e-12);
+        let t_eq = 278.6 * s.powf(0.25) * 0.7f64.powf(0.25);
+        let zone = zone_of(s, st);
+        let solid = !p.gas.enabled && !p.stellar.enabled;
+
+        if !b.edited {
+            if let Some((h, host_gas, _)) = &host {
+                // Moons: no larger than their planet allows, rings never.
+                let living = p.atmosphere.enabled && *host_gas;
+                let limit = if *host_gas {
+                    if living { (h.radius_km * 0.09).max(3200.0) } else { (h.radius_km * 0.045).max(800.0) }
+                } else {
+                    h.radius_km * 0.3
+                };
+                if p.physical.radius_km as f64 > limit {
+                    p.physical.radius_km = (limit * range(&mut r, 0.55, 1.0)) as f32;
+                }
+                p.rings.enabled = false;
+            } else if solid && p.rings.enabled && !r.chance(0.05) {
+                // Rings around rocky worlds are rare.
+                p.rings.enabled = false;
+            }
+            if p.gas.enabled && s > 25.0 {
+                // Too hot for ice rings.
+                p.rings.enabled = false;
+            }
+            // Rings settle in the equator's plane: the axial tilt is what opens them.
+            if p.rings.enabled {
+                p.rings.tilt = range(&mut r, -1.0, 1.0) as f32;
+            }
+            p.size = apparent_size(p.physical.radius_km);
+        }
+        let (radius_km, mass_kg, density) = mass_of(&p);
+
+        let (primary_kg, a) = match &host {
+            Some((h, _, _)) => (h.mass_kg, b.orbit.a),
+            None => (star_kg, b.orbit.a),
+        };
+        let period = period_days(a, primary_kg + mass_kg);
+        let lock = lock_years(a, radius_km, mass_kg, primary_kg);
+        let age_years = self.age_gyr * 1e9;
+        let locked = b.role != Role::Star && lock < age_years;
+
+        if !b.edited && b.role != Role::Star {
+            let hours = (period * 24.0) as f32;
+            if host.is_some() {
+                // Moons turn with their orbit: one face to their planet, the axis upright.
+                if locked {
+                    p.rotation.period = hours;
+                    p.rotation.tilt = (b.orbit.i.min(10.0) * 0.1) as f32;
+                }
+            } else if locked {
+                p.rotation.period = hours;
+                p.rotation.tilt = range(&mut r, 0.0, 1.5) as f32;
+                if solid {
+                    p.climate.tidal = true;
+                    p.rotation.tilt = 0.0;
+                }
+            } else if lock < age_years * 5.0 && solid {
+                // Slowed down by its star (Venus): a long day, often retrograde.
+                p.rotation.period = log_range(&mut r, 600.0, 6000.0) as f32;
+                if r.chance(0.35) {
+                    p.rotation.tilt = 180.0 - p.rotation.tilt.min(10.0);
+                }
+            }
+            // Warmed or cooled towards what its orbit gives, within its kind's identity.
+            if solid && p.atmosphere.enabled && !p.climate.tidal && matches!(zone, Zone::InnerEdge | Zone::Habitable | Zone::Cold) {
+                let c = &mut p.climate;
+                let mean = kelvin(c.equator_temperature) as f64 + (kelvin(c.pole_temperature) - kelvin(c.equator_temperature)) as f64 / 2.4;
+                let tau = 0.84 * (p.atmosphere.density.max(0.05) as f64).powf(0.6);
+                let want = t_eq * (1.0 + 0.75 * tau).powf(0.25);
+                let d = ((want - mean) / 38.0).clamp(-0.4, 0.4) as f32;
+                c.equator_temperature += d;
+                c.pole_temperature += d;
+            }
+        }
+
+        let hill_au = match &host {
+            Some(_) => 0.0,
+            None => b.orbit.periapsis() * (mass_kg / (3.0 * star_kg)).cbrt(),
+        };
+        // Roche limit of a fluid moon of density 2.5 (icy rock).
+        let roche_au = 2.44 * radius_km * (density / 2.5).max(0.01).cbrt() / AU_KM;
+        let info = BodyInfo {
+            radius_km,
+            mass_kg,
+            density,
+            period_days: period,
+            insolation: s,
+            t_eq,
+            zone,
+            locked,
+            hill_au,
+            star_distance,
+            roche_au,
+        };
+        (p, info)
+    }
+}
+
+#[derive(Default)]
+struct Formation {
+    beyond_frost: usize,
+    giants: usize,
+    migrated: bool,
+}
+
+/// Kind of a body for display: "monde", "lune de X", "planète naine", "errante"...
+pub fn role_label(sys: &StarSystem, b: &Body) -> String {
+    match b.role {
+        Role::Star => "étoile".into(),
+        Role::Planet => {
+            if b.preset.gas.enabled {
+                "géante".into()
+            } else {
+                "monde".into()
+            }
+        }
+        Role::Dwarf if b.orbit.e > 0.5 => "errante".into(),
+        Role::Dwarf => "planète naine".into(),
+        Role::Moon => {
+            let host = b.parent.and_then(|h| sys.body(h)).map_or("?", |h| h.name.as_str());
+            let de = if host.starts_with(['A', 'E', 'I', 'O', 'U', 'Y']) { "d'" } else { "de " };
+            format!("lune {de}{host}")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn same(a: &str, b: &str) {
+        for (k, (x, y)) in a.lines().zip(b.lines()).enumerate() {
+            assert_eq!(x, y, "ligne {k}");
+        }
+        assert_eq!(a.lines().count(), b.lines().count());
+    }
+
+    #[test]
+    fn same_code_same_system() {
+        for seed in [1u32, 42, 0xdead_beef, 7] {
+            let a = StarSystem::generate(seed, None).to_json();
+            let b = StarSystem::generate(seed, None).to_json();
+            assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn sun_like_star_has_the_sun_habitable_zone() {
+        let mut p = Preset::generate(Archetype::by_prefix("STG").unwrap(), 1);
+        p.stellar.temperature = 5772.0;
+        let s = dress_star(&mut p);
+        assert!((s.luminosity - 1.0).abs() < 0.01);
+        assert!((s.hz_inner - 0.95).abs() < 0.03, "{}", s.hz_inner);
+        assert!((s.hz_outer - 1.67).abs() < 0.05, "{}", s.hz_outer);
+    }
+
+    #[test]
+    fn orbits_are_stable_and_moons_fit() {
+        for seed in 0..60u32 {
+            let sys = StarSystem::generate(seed, None);
+            let mut pl: Vec<&Body> = sys.bodies.iter().filter(|b| b.role == Role::Planet).collect();
+            pl.sort_by(|a, b| a.orbit.a.total_cmp(&b.orbit.a));
+            for w in pl.windows(2) {
+                assert!(w[1].orbit.periapsis() > w[0].orbit.apoapsis(), "{} : orbites croisées {} / {}", sys.code(), w[0].name, w[1].name);
+            }
+            for m in sys.bodies.iter().filter(|b| b.role == Role::Moon) {
+                let h = sys.body(m.parent.unwrap()).unwrap();
+                assert!(m.orbit.a < h.info.hill_au * 0.5, "{} : {} hors de la sphère de Hill", sys.code(), m.name);
+                assert!(m.orbit.a > h.info.roche_au, "{} : {} sous la limite de Roche", sys.code(), m.name);
+                assert!(m.info.radius_km < h.info.radius_km, "{} : {} plus grande que sa planète", sys.code(), m.name);
+            }
+            assert!(sys.bodies[0].role == Role::Star);
+        }
+    }
+
+    #[test]
+    fn changes_round_trip_through_the_code() {
+        let mut s = StarSystem::generate(0x2c4d2c02, None);
+        let id = s.add_planet(0xcafe).expect("room for a planet");
+        let p = s.planets().next().unwrap().id;
+        s.add_moon(p, 0x77);
+        s.regenerate(id, 5).unwrap();
+        let last = s.planets().last().unwrap().id;
+        s.remove(last).unwrap();
+        let again = StarSystem::from_code(&s.code()).unwrap();
+        same(&again.to_json(), &s.to_json());
+        let back = StarSystem::from_json(&s.to_json()).unwrap();
+        same(&back.to_json(), &s.to_json());
+    }
+
+    #[test]
+    fn hand_made_systems_in_a_few_lines() {
+        let mut s = StarSystem::empty(42, Some("STG"));
+        let terre = s.insert_planet("TER-00000001", 1.0).unwrap();
+        s.insert_moon(terre, "LUN-00000002", 384_400.0).unwrap();
+        assert_eq!(s.planets().count(), 1);
+        assert_eq!(s.moons_of(terre).count(), 1);
+        assert_eq!(StarSystem::from_code(&s.code()).unwrap().to_json(), s.to_json());
+        let t = s.body(terre).unwrap();
+        assert!((t.info.period_days - 365.25).abs() < 40.0, "{}", t.info.period_days);
+    }
+
+    #[test]
+    fn worlds_follow_the_light() {
+        let mut hz = 0;
+        for seed in 0..80u32 {
+            let sys = StarSystem::generate(seed, Some("STG"));
+            for b in sys.planets() {
+                let kind = crate::physics::kind_of(&b.preset).0;
+                if matches!(b.info.zone, Zone::Scorched | Zone::Hot) {
+                    assert!(!matches!(kind, "TER" | "OCE" | "JUN" | "ATO" | "MAR" | "GLA"), "{} : {} {kind} trop près", sys.code(), b.name);
+                }
+                if matches!(b.info.zone, Zone::Icy | Zone::Deep) {
+                    assert!(!matches!(kind, "LAV" | "FOU" | "CAL" | "CHT" | "VEN" | "JUN"), "{} : {} {kind} trop loin", sys.code(), b.name);
+                }
+                if b.info.zone == Zone::Habitable && !b.preset.gas.enabled {
+                    hz += 1;
+                }
+            }
+        }
+        assert!(hz > 10, "trop peu de mondes dans la zone habitable : {hz}");
+    }
+}

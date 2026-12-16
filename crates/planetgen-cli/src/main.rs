@@ -107,10 +107,29 @@ struct Args {
     /// Climate layer over the globe: vent, temperature, humidite, pression, nuages, pluie.
     #[arg(long)]
     layer: Option<String>,
+    /// Décrit un système stellaire (code SYS-XXXXXXXX, ou fichier JSON) : étoile, zones, corps.
+    #[arg(long)]
+    system: Option<String>,
+    /// Avec --system : écrit le système en JSON au lieu du tableau.
+    #[arg(long)]
+    system_json: bool,
 }
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    if let Some(code) = &args.system {
+        let sys = if code.ends_with(".json") {
+            planetgen_core::StarSystem::from_json(&std::fs::read_to_string(code)?)?
+        } else {
+            planetgen_core::StarSystem::from_code(code)?
+        };
+        if args.system_json {
+            println!("{}", sys.to_json());
+        } else {
+            print_system(&sys);
+        }
+        return Ok(());
+    }
     if args.print_default {
         println!("{}", Preset::default().to_json());
         return Ok(());
@@ -155,6 +174,7 @@ fn main() -> anyhow::Result<()> {
             _ => Layer::Normal,
         },
         layer_opacity: 0.85,
+        transparent: false,
     };
 
     let mut items = args.presets.clone();
@@ -418,4 +438,25 @@ fn render_to_image(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &V
     drop(data);
     readback.unmap();
     Ok(img)
+}
+
+fn print_system(sys: &planetgen_core::StarSystem) {
+    use planetgen_core::{EARTH_MASS_KG, Role, role_label};
+    let st = &sys.star;
+    println!("{}  {}  étoile {} ({}), {:.0} K, {:.2} M☉, {:.2} R☉, {:.3} L☉, âge {:.1} Ga, [Fe/H] {:+.2}",
+        sys.code(), sys.name, sys.star_body().code, st.spectral, st.temperature, st.mass_sun, st.radius_sun, st.luminosity, sys.age_gyr, sys.metallicity);
+    println!("  zone habitable {:.3}–{:.3} UA (optimiste {:.3}–{:.3}), ligne des glaces {:.2} UA",
+        st.hz_inner, st.hz_outer, st.hz_optimistic.0, st.hz_optimistic.1, st.frost_line);
+    for b in sys.bodies.iter().skip(1) {
+        let i = &b.info;
+        let indent = if b.role == Role::Moon { "      " } else { "  " };
+        let dist = if b.role == Role::Moon { format!("{:>9.0} km", b.orbit.a * planetgen_core::AU_KM) } else { format!("{:>9.3} UA", b.orbit.a) };
+        println!("{indent}#{:<2} {:<10} {:<13} {:<14} {dist} e{:.2} i{:>5.1}°  R {:>6.0} km  M {:>8.3} M⊕  P {:>9.1} j  S {:>8.3}  Teq {:>4.0} K  {}{}  axe {:>5.1}° jour {:>7.1} h  {}",
+            b.id, b.name, role_label(sys, b), b.code.split('.').next().unwrap_or(""), b.orbit.e, b.orbit.i, i.radius_km, i.mass_kg / EARTH_MASS_KG,
+            i.period_days, i.insolation, i.t_eq, i.zone.name(), if i.locked { " [verrouillé]" } else { "" },
+            b.preset.rotation.tilt, b.preset.rotation.period, if b.preset.rings.enabled { "anneaux" } else { "" });
+    }
+    for belt in &sys.belts {
+        println!("  {} ({:?}) {:.2}–{:.2} UA", belt.name, belt.kind, belt.inner, belt.outer);
+    }
 }

@@ -2,6 +2,21 @@ planetgen pour Windows
 ======================
 
 planetgen-app.exe : l'application. Double-clic pour lancer.
+
+Elle s'ouvre sur un système stellaire (onglets en haut) :
+  - "Vue relative" : planche du système — tailles à l'échelle, distances à l'étoile
+    (échelle logarithmique, zone habitable, ceintures, nuage de comètes), mondes et lunes.
+  - "Système complet" : tout le système en mouvement, orbites réelles (Kepler).
+    Glisser pour tourner, molette pour zoomer, double-clic pour suivre un corps.
+  - Chaque système a un code (ex. SYS-STG-0000B99A) : coller un code puis "Charger"
+    le recrée exactement. "Nouveau système" en tire un autre (type d'étoile au choix).
+  - "+ Planète" ajoute une planète sur une orbite stable libre ; le dé d'un corps en tire
+    un autre sur la même orbite ; "+ lune", "Retirer". Chaque changement s'ajoute au code,
+    qui recrée donc toujours le système tel qu'il est.
+  - "Éditer" ouvre un corps dans l'éditeur de planète ; "Appliquer au système" l'y remet.
+  - "Enregistrer" écrit le système en JSON dans le dossier systemes\ à côté de l'exe.
+
+Éditeur de planète :
   - "Planète au hasard" crée une planète et affiche son code (ex. TER-2C4D2C02).
   - Coller un code puis "Charger" recrée exactement la même planète.
   - Le code suit chaque réglage : une fois des sliders bougés, il s'allonge
@@ -14,6 +29,8 @@ planetgen.exe : rendu en PNG sans fenêtre, depuis une invite de commandes.
   planetgen.exe TER-2C4D2C02 -o rendu.png --size 2048
   planetgen.exe presets\atoll.json -o atoll.png
   planetgen.exe --random 9 --grid -o planches.png --size 640
+  planetgen.exe --system SYS-STG-0000B99A          (décrit un système : étoile, zones, corps)
+  planetgen-app.exe --system SYS-STG-0000B99A --screenshot planche.png --size 1920x1080
 
 Il faut une carte graphique compatible DirectX 12 ou Vulkan (la plupart des PC depuis 2016).
 Windows peut afficher un avertissement SmartScreen la première fois : l'exe n'est pas signé.

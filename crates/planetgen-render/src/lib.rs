@@ -87,6 +87,9 @@ pub struct View {
     /// Map of the simulated climate laid over the globe, and how opaque it is.
     pub layer: Layer,
     pub layer_opacity: f32,
+    /// No starry background: space is left transparent (alpha 0, premultiplied), so the
+    /// body can be laid over a page; its glow and atmosphere still add light around it.
+    pub transparent: bool,
 }
 
 /// Display layers: the simulated climate drawn over the planet.
@@ -251,6 +254,7 @@ impl Default for View {
             sim_hours: 0.0,
             layer: Layer::Normal,
             layer_opacity: 0.85,
+            transparent: false,
         }
     }
 }
@@ -433,7 +437,7 @@ impl Frame {
             // Weather time in days.
             wclock: [view.sim_hours.max(0.0) / 24.0, 0.0, 0.0, 0.0],
             lean: [cl, sl, 0.0, 0.0],
-            view2: [view.layer as u32 as f32, view.layer_opacity.clamp(0.0, 1.0), 0.0, 0.0],
+            view2: [view.layer as u32 as f32, view.layer_opacity.clamp(0.0, 1.0), if view.transparent { 1.0 } else { 0.0 }, 0.0],
             clim: [p.climate.equator_temperature, p.climate.pole_temperature, p.climate.lapse_rate, p.climate.moisture_frequency],
             clim2: [
                 p.climate.freezing,
