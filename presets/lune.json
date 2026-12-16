@@ -1,0 +1,34 @@
+{
+  "name": "Lune",
+  "seed": 4,
+  "terrain": {
+    "frequency": 2.2,
+    "ridged": 0.15,
+    "continents": 0.5,
+    "craters": 1.0
+  },
+  "liquid": {
+    "level": -2.0
+  },
+  "palette": {
+    "beach": "#8c8a86",
+    "lowland_dry": "#9a9893",
+    "lowland_wet": "#85837f",
+    "highland": "#b5b2ac",
+    "rock": "#6e6c69",
+    "snow": "#c9c6c0"
+  },
+  "climate": {
+    "equator_temperature": 2.0,
+    "pole_temperature": 2.0,
+    "freezing": -5.0
+  },
+  "atmosphere": {
+    "enabled": false
+  },
+  "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+  },
+  "size": 0.55
+}

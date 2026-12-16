@@ -1,0 +1,1204 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+//! planetgen-app: interactive planet generator.
+//!
+//! Left panel: presets and the main parameters, regenerated live. Centre: the planet,
+//! drag to orbit, scroll to zoom.
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui;
+use eframe::egui_wgpu;
+use eframe::wgpu;
+use planetgen_core::{
+    ARCHETYPES, BodyClass, ColorPart, Generator, MapMaker, MapMode, MapStats, PatchSpec, PatchTextures, PlanetTextures, Preset, Projection, Rgb,
+    apparent_size, body_class, facts, parse_code, styles,
+};
+
+mod info;
+mod variants;
+use planetgen_render::{Layer, Legend, Renderer, View, axis_tilt, detail_patch, spin_angle};
+
+const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// Texels per cube face while a slider is being dragged.
+const PREVIEW_RESOLUTION: u32 = 512;
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        viewport: egui::ViewportBuilder::default()
+            .with_title("planetgen")
+            .with_inner_size([1400.0, 900.0]),
+        ..Default::default()
+    };
+    eframe::run_native("planetgen", options, Box::new(|cc| Ok(Box::new(App::new(cc)?))))
+}
+
+struct Viewport {
+    size: [u32; 2],
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    id: egui::TextureId,
+}
+
+struct App {
+    generator: Generator,
+    renderer: Renderer,
+    preset: Preset,
+    view: View,
+    resolution: u32,
+    /// Resolution the current fields were generated at: lower while a slider is dragged.
+    generated_res: u32,
+    dirty: bool,
+    presets_dir: PathBuf,
+    presets: Vec<PathBuf>,
+    viewport: Option<Viewport>,
+    status: String,
+    /// Text of the planet code field: the exact code of the planet as it is, unless the
+    /// user is typing one.
+    code_input: String,
+    /// Play: the simulation runs (the planet turns, clouds move and change, volcanoes erupt,
+    /// storms flash, stars flare).
+    playing: bool,
+    /// Simulation speed: simulated seconds per second of real time (×1: real time).
+    sim_speed: f32,
+    /// The generated fields, kept for the world map and the surface statistics.
+    planet: Option<PlanetTextures>,
+    maps: MapMaker,
+    stats: Option<MapStats>,
+    map: MapWindow,
+    /// Local high-resolution patch over the region in view (0: off), and when the camera
+    /// last moved: the patch is regenerated once it has been still for a moment.
+    detail_size: u32,
+    patch: Option<PatchTextures>,
+    last_move: f64,
+    last_camera: [f32; 5],
+    aspect: f32,
+    /// What the viewport image was last rendered from: when nothing has changed (the UI
+    /// repaints for a hover, a tooltip...), the image is kept instead of rendered again.
+    last_render: Option<RenderKey>,
+    /// Bumped whenever the renderer is given new planet fields or a new detail patch.
+    scene_serial: u64,
+}
+
+#[derive(PartialEq)]
+struct RenderKey {
+    preset: String,
+    view: [f32; 10],
+    interactive: bool,
+    size: [u32; 2],
+    scene: u64,
+}
+
+/// The world map window: options, preview and export.
+struct MapWindow {
+    open: bool,
+    projection: Projection,
+    mode: MapMode,
+    graticule: bool,
+    export_width: u32,
+    texture: Option<egui::TextureHandle>,
+    dirty: bool,
+    status: String,
+}
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
+        let rs = cc.wgpu_render_state.as_ref().ok_or_else(|| anyhow::anyhow!("wgpu renderer required"))?;
+        let presets_dir = find_presets_dir();
+        let presets = list_presets(&presets_dir);
+        let preset = Preset::generate(&ARCHETYPES[0], 0x2c4d2c02);
+        let code_input = preset.exact_code();
+        Ok(App {
+            generator: Generator::new(&rs.device),
+            renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
+            preset,
+            view: View::default(),
+            resolution: 2048,
+            generated_res: 0,
+            dirty: true,
+            presets_dir,
+            presets,
+            viewport: None,
+            status: String::new(),
+            code_input,
+            playing: false,
+            sim_speed: 1.0,
+            planet: None,
+            detail_size: 4096,
+            patch: None,
+            last_move: 0.0,
+            last_camera: [0.0; 5],
+            aspect: 1.5,
+            last_render: None,
+            scene_serial: 0,
+            maps: MapMaker::new(&rs.device),
+            stats: None,
+            map: MapWindow {
+                open: false,
+                projection: Projection::Mercator,
+                mode: MapMode::Satellite,
+                graticule: false,
+                export_width: 8192,
+                texture: None,
+                dirty: true,
+                status: String::new(),
+            },
+        })
+    }
+
+    /// The view panel (bottom of the right sidebar): playing the simulation, its speed and
+    /// clock, and the climate layers with their legend.
+    fn view_controls(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(4.0);
+        ui.heading("Vue");
+        // Narrower rails: the sidebar is narrower than the controls on the left.
+        ui.spacing_mut().slider_width = 120.0;
+        ui.horizontal(|ui| {
+            // (Plain words: the app's fonts have no play or pause symbols.)
+            let label = if self.playing { "Pause" } else { "Lecture" };
+            if ui
+                .add(egui::Button::new(label).min_size(egui::vec2(64.0, 0.0)))
+                .on_hover_text("Lance ou arrête la simulation : rotation, nuages et orages, éruptions, éruptions stellaires (Espace)")
+                .clicked()
+            {
+                self.playing = !self.playing;
+            }
+            ui.add(
+                egui::Slider::new(&mut self.sim_speed, 0.25..=10000.0)
+                    .logarithmic(true)
+                    .custom_formatter(|v, _| {
+                        if v < 1.0 {
+                            format!("×{v:.2}")
+                        } else if v < 20.0 {
+                            format!("×{v:.1}")
+                        } else {
+                            // Thousands grouped: ×10 000.
+                            let n = v.round() as u64;
+                            if n >= 1000 { format!("×{} {:03}", n / 1000, n % 1000) } else { format!("×{n}") }
+                        }
+                    })
+                    .custom_parser(|t| t.trim().trim_start_matches(['×', 'x']).replace([' ', '\u{a0}'], "").replace(',', ".").parse().ok()),
+            )
+            .on_hover_text(
+                "Vitesse de la simulation. ×1 : temps réel. ×3 600 : une heure par seconde (une Terre tourne en 24 s). ×10 000 : près de 3 h par seconde",
+            );
+        });
+        // Display layers: the simulated climate drawn over the globe.
+        let solid = !self.preset.gas.enabled && !self.preset.stellar.enabled;
+        if !solid {
+            self.view.layer = Layer::Normal;
+        }
+        ui.add_enabled_ui(solid, |ui| {
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("Affichage")
+                    .selected_text(self.view.layer.name())
+                    .show_ui(ui, |ui| {
+                        for l in Layer::ALL {
+                            ui.selectable_value(&mut self.view.layer, l, l.name());
+                        }
+                    })
+                    .response
+                    .on_hover_text("Cartes du climat simulé sur le globe, en direct pendant la lecture");
+                if self.view.layer != Layer::Normal {
+                    ui.add(egui::Slider::new(&mut self.view.layer_opacity, 0.2..=1.0).show_value(false))
+                        .on_hover_text("Opacité de la carte");
+                }
+            });
+        });
+        if let Some(lg) = self.view.layer.legend() {
+            legend(ui, &lg);
+        }
+        let secs = (self.view.sim_hours.max(0.0) as f64 * 3600.0) as u64;
+        ui.horizontal(|ui| {
+            ui.small(format!(
+                "Jour {}, {:02} h {:02} min {:02} s",
+                secs / 86400 + 1,
+                secs / 3600 % 24,
+                secs / 60 % 60,
+                secs % 60
+            ))
+            .on_hover_text("Temps simulé depuis le début");
+            if ui.small_button("Remettre à 0").on_hover_text("Revenir au temps 0 de la simulation").clicked() {
+                self.view.sim_hours = 0.0;
+                self.view.time = 0.0;
+            }
+        });
+        ui.add_space(4.0);
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui) {
+        let before = self.preset.to_json();
+        let gen_before = generation_key(&self.preset);
+        let res_before = self.resolution;
+        // Longer rails: finer steps per pixel, easier to aim.
+        ui.spacing_mut().slider_width = 170.0;
+
+        ui.heading("Planète");
+        ui.horizontal(|ui| {
+            let label = if self.map.open { "🗺 Fermer la carte" } else { "🗺 Carte du monde" };
+            let enabled = !self.preset.gas.enabled && !self.preset.stellar.enabled;
+            let b = ui.add_enabled(enabled, egui::Button::new(label));
+            if b.on_hover_text("Planisphère de la planète (Mercator ou équirectangulaire), exportable en PNG")
+                .on_disabled_hover_text("Pas de carte pour une géante ou une étoile : pas de surface")
+                .clicked()
+            {
+                self.map.open = !self.map.open;
+                self.map.dirty = true;
+            }
+        });
+        // Real size, for every kind of body: kept for drawing planets to scale.
+        {
+            let p = &mut self.preset;
+            let f = facts(p);
+            let mut radius = f.radius_km as f32;
+            let resp = ui.add(
+                egui::Slider::new(&mut radius, 1.0..=2.0e8)
+                    .logarithmic(true)
+                    .text("Rayon (km)")
+                    .custom_formatter(|v, _| info::thousands(v)),
+            );
+            if resp.changed() {
+                p.physical.radius_km = radius;
+                if p.physical.density <= 0.0 {
+                    p.physical.density = f.density as f32;
+                }
+                if !p.stellar.enabled {
+                    p.size = apparent_size(radius);
+                }
+            }
+            resp.on_hover_text("Taille réelle du corps. La masse suit, à densité égale. Sert aux comparaisons à l'échelle.");
+            let mut density = f.density as f32;
+            if ui
+                .add(egui::Slider::new(&mut density, 0.05..=1.0e15).logarithmic(true).text("Densité (g/cm³)"))
+                .changed()
+            {
+                p.physical.density = density;
+                if p.physical.radius_km <= 0.0 {
+                    p.physical.radius_km = f.radius_km as f32;
+                }
+            }
+        }
+        ui.label("Code (recrée exactement la planète, réglages compris) :");
+        // Buttons first, from the right; the field then takes exactly the room left. (A field
+        // sized from the panel width made the panel grow a little every frame.)
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Copier").clicked() {
+                ui.ctx().copy_text(self.preset.exact_code());
+            }
+            let load = ui.button("Charger").clicked();
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.code_input)
+                    .desired_width(ui.available_width())
+                    .font(egui::TextStyle::Monospace),
+            );
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if load || enter {
+                match Preset::from_code(&self.code_input) {
+                    Ok(p) => self.set_from_code(p),
+                    Err(e) => self.status = format!("Code invalide : {e}"),
+                }
+            }
+        });
+        if self.preset.code.is_empty() {
+            ui.small("Preset fait main, sans code de type : enregistre-le pour le retrouver.");
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Planète au hasard").clicked() {
+                let p = Preset::random(fresh_seed(ui));
+                self.set_from_code(p);
+            }
+            // Same kind of planet, new seed: the type is read from the current planet's code.
+            let current = parse_code(&self.preset.code).ok().map(|(a, _)| a);
+            let label = match current {
+                Some(a) => format!("🔄 Régénérer : {}", a.name),
+                None => "🔄 Régénérer ce type".to_string(),
+            };
+            let button = ui.add_enabled(current.is_some(), egui::Button::new(label));
+            let button = if current.is_some() {
+                button.on_hover_text("Nouvelle planète du même type, avec une autre graine")
+            } else {
+                button.on_disabled_hover_text("Ce preset n'a pas de code de type : choisis un type dans « Nouvelle variante de… »")
+            };
+            if button.clicked() {
+                if let Some(a) = current {
+                    let p = Preset::generate(a, fresh_seed(ui));
+                    self.set_from_code(p);
+                }
+            }
+            // Types grouped by family, in catalogue order.
+            let mut pick = None;
+            ui.menu_button("Nouvelle variante de…", |ui| {
+                let mut families: Vec<&str> = Vec::new();
+                for a in ARCHETYPES.iter() {
+                    if !families.contains(&a.family) {
+                        families.push(a.family);
+                    }
+                }
+                for fam in families {
+                    ui.menu_button(fam, |ui| {
+                        egui::ScrollArea::vertical().max_height(500.0).show(ui, |ui| {
+                            for a in ARCHETYPES.iter().filter(|a| a.family == fam) {
+                                if ui.button(a.name).clicked() {
+                                    pick = Some(a);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+                }
+            });
+            if let Some(a) = pick {
+                let p = Preset::generate(a, fresh_seed(ui));
+                self.set_from_code(p);
+            }
+        });
+
+        let mut load_path = None;
+        if !self.presets.is_empty() {
+            egui::ComboBox::from_id_salt("preset")
+                .selected_text("Ouvrir un preset enregistré…")
+                .show_ui(ui, |ui| {
+                    for p in &self.presets {
+                        let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                        if ui.selectable_label(false, name).clicked() {
+                            load_path = Some(p.clone());
+                        }
+                    }
+                });
+        }
+        if let Some(p) = load_path {
+            match load(&p) {
+                Ok(preset) => {
+                    self.code_input = preset.exact_code();
+                    self.preset = preset;
+                }
+                Err(e) => self.status = format!("Erreur : {e}"),
+            }
+        }
+        if ui
+            .button("🎲 Relancer toutes les couleurs")
+            .on_hover_text("Nouvelle palette harmonieuse pour toute la planète, relief et réglages inchangés")
+            .clicked()
+        {
+            self.preset.reroll_colors(ColorPart::All, fresh_seed(ui));
+        }
+        if ui.button("Enregistrer le preset").clicked() {
+            self.status = save(&self.presets_dir, &self.preset);
+            self.presets = list_presets(&self.presets_dir);
+        }
+        if !self.status.is_empty() {
+            ui.small(&self.status);
+        }
+        ui.separator();
+
+        let p = &mut self.preset;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut p.stellar.enabled, "Étoile");
+                if !p.stellar.enabled {
+                    ui.checkbox(&mut p.gas.enabled, "Géante gazeuse");
+                }
+            });
+            let class = body_class(p);
+            ui.small(format!("Catégorie : {}", class_name(class)));
+            section(ui, "Rotation", |ui| {
+                let solid = !p.gas.enabled && !p.stellar.enabled;
+                if solid {
+                    ui.checkbox(&mut p.climate.tidal, "Verrouillée par effet de marée")
+                        .on_hover_text("Une face toujours tournée vers l'étoile : la planète ne tourne pas, son climat suit la distance au point sous l'étoile");
+                }
+                if solid && p.climate.tidal {
+                    ui.small("Verrouillée : pas de rotation ni d'inclinaison par rapport à son étoile.");
+                } else {
+                    ui.add(egui::Slider::new(&mut p.rotation.tilt, 0.0..=180.0).text("Inclinaison de l'axe (°)"))
+                        .on_hover_text("Obliquité : au-delà de 90°, l'axe pointe vers le sud et la rotation est rétrograde (Vénus, Uranus)");
+                    ui.add(egui::Slider::new(&mut p.rotation.period, 1.0..=5000.0).logarithmic(true).text("Durée du jour (h)"))
+                        .on_hover_text("Période de rotation sur l'axe (Terre : 24 h, Jupiter : 10 h, Soleil : environ 600 h)");
+                    ui.add(egui::Slider::new(&mut p.rotation.phase, 0.0..=360.0).text("Orientation (°)"))
+                        .on_hover_text("Longitude tournée vers l'étoile au temps 0");
+                    ui.add(egui::Slider::new(&mut p.rotation.season, 0.0..=360.0).text("Saison (°)"))
+                        .on_hover_text("Position sur l'orbite : 0 = été de l'hémisphère nord (l'axe penche vers l'étoile), 90 et 270 = équinoxes, 180 = hiver nord");
+                }
+            });
+            // Colour styles of this kind of body: each click draws new shades of that style.
+            section(ui, "Styles de couleur", |ui| {
+                for (group, list) in styles(p) {
+                    ui.label(egui::RichText::new(group).strong());
+                    ui.horizontal_wrapped(|ui| {
+                        for st in list {
+                            if ui.small_button(st.label).on_hover_text("Applique ce style (recliquer : autres nuances)").clicked() {
+                                p.apply_style(st.id, fresh_seed(ui));
+                            }
+                        }
+                    });
+                }
+            });
+            if p.stellar.enabled {
+                section(ui, "Étoile", |ui| {
+                    ui.add(egui::Slider::new(&mut p.stellar.temperature, 2000.0..=40000.0).logarithmic(true).text("Température (K)"));
+                    let cls = match p.stellar.temperature as u32 {
+                        0..=3699 => "M",
+                        3700..=5199 => "K",
+                        5200..=5999 => "G",
+                        6000..=7499 => "F",
+                        7500..=9999 => "A",
+                        10000..=29999 => "B",
+                        _ => "O",
+                    };
+                    ui.small(format!("Classe spectrale : {cls}"));
+                    slider(ui, &mut p.stellar.granulation, 0.0..=120.0, "Granulation");
+                    slider(ui, &mut p.stellar.spots, 0.0..=1.0, "Taches");
+                    slider(ui, &mut p.stellar.corona, 0.0..=3.0, "Couronne");
+                    slider(ui, &mut p.stellar.brightness, 0.2..=3.0, "Luminosité");
+                    slider(ui, &mut p.size, 0.1..=4.0, "Taille apparente");
+                });
+            } else if p.gas.enabled {
+                section(ui, "Bandes", |ui| {
+                    slider(ui, &mut p.gas.bands, 1.0..=48.0, "Nombre");
+                    slider(ui, &mut p.gas.turbulence, 0.0..=2.0, "Turbulence");
+                    slider(ui, &mut p.gas.band_variance, 0.0..=0.95, "Variance des bandes");
+                    slider(ui, &mut p.gas.contrast, 0.0..=1.5, "Contraste");
+                    slider(ui, &mut p.gas.oblateness, 0.0..=0.2, "Aplatissement");
+                    reroll(ui, p, ColorPart::Gas);
+                    for (k, c) in p.gas.colors.iter_mut().enumerate() {
+                        color(ui, c, ["Zones claires", "Ceintures sombres", "Zones (2e teinte)", "Ceintures (2e teinte)"][k]);
+                    }
+                    color(ui, &mut p.gas.accent, "Accent chaud");
+                    color(ui, &mut p.gas.accent2, "Accent froid");
+                });
+                section(ui, "Tempêtes et jets", |ui| {
+                    slider(ui, &mut p.gas.storms, 0.0..=1.0, "Tempêtes");
+                    slider(ui, &mut p.gas.storm_intensity, 0.0..=2.0, "Intensité des tempêtes");
+                    slider(ui, &mut p.gas.streaks, 0.0..=1.0, "Cirrus");
+                    slider(ui, &mut p.gas.hexagon, 0.0..=1.0, "Hexagone polaire");
+                });
+                section(ui, "Couches nuageuses", |ui| {
+                    ui.checkbox(&mut p.gas.volumetric, "Nuages volumétriques");
+                    if p.gas.volumetric {
+                        slider(ui, &mut p.gas.thickness, 0.003..=0.05, "Épaisseur des nuages");
+                        slider(ui, &mut p.gas.density, 0.1..=3.0, "Densité des nuages");
+                    } else {
+                        slider(ui, &mut p.gas.layers, 0.0..=1.0, "Couche de nuages hauts");
+                    }
+                    slider(ui, &mut p.gas.haze_layer, 0.0..=1.0, "Brume haute");
+                    color(ui, &mut p.gas.deck_color, "Nuages hauts 1");
+                    color(ui, &mut p.gas.deck_color2, "Nuages hauts 2");
+                    color(ui, &mut p.gas.haze_color, "Brume haute");
+                });
+                section(ui, "Chaleur interne", |ui| {
+                    slider(ui, &mut p.gas.glow, 0.0..=2.0, "Lueur thermique");
+                    if p.gas.glow > 0.0 {
+                        ui.add(egui::Slider::new(&mut p.gas.glow_temperature, 500.0..=3000.0).text("Température de la lueur (K)"));
+                    }
+                });
+            } else {
+                section(ui, "Relief", |ui| {
+                    slider(ui, &mut p.terrain.frequency, 0.3..=6.0, "Fréquence");
+                    ui.add(egui::Slider::new(&mut p.terrain.octaves, 1..=14).text("Octaves"));
+                    slider(ui, &mut p.terrain.warp, 0.0..=1.5, "Torsion");
+                    slider(ui, &mut p.terrain.ridged, 0.0..=1.0, "Crêtes");
+                    slider(ui, &mut p.terrain.continents, 0.0..=1.0, "Continents");
+                    slider(ui, &mut p.terrain.displacement, 0.0..=0.4, "Déplacement");
+                    slider(ui, &mut p.terrain.bump, 0.0..=20.0, "Relief ombré");
+                    slider(ui, &mut p.terrain.craters, 0.0..=1.0, "Cratères");
+                    slider(ui, &mut p.terrain.canyons, 0.0..=1.0, "Canyons");
+                    slider(ui, &mut p.terrain.erosion, 0.0..=1.0, "Érosion");
+                    match class {
+                        BodyClass::Temperate | BodyClass::Arid | BodyClass::Glacial | BodyClass::Shrouded => {
+                            slider(ui, &mut p.terrain.volcanoes, 0.0..=1.0, "Volcans");
+                            slider(ui, &mut p.terrain.tectonics, 0.0..=1.0, "Tectonique des plaques");
+                            if p.terrain.tectonics > 0.0 {
+                                slider(ui, &mut p.terrain.plates, 4.0..=24.0, "Nombre de plaques");
+                                p.terrain.plates = p.terrain.plates.round();
+                            }
+                            if class == BodyClass::Glacial {
+                                slider(ui, &mut p.terrain.fractures, 0.0..=1.0, "Crevasses");
+                            }
+                        }
+                        BodyClass::IcyBody => {
+                            slider(ui, &mut p.terrain.fractures, 0.0..=1.0, "Fractures (linéaments)");
+                            slider(ui, &mut p.terrain.chaos, 0.0..=1.0, "Terrains chaotiques");
+                            slider(ui, &mut p.terrain.volcanoes, 0.0..=1.0, "Cryovolcans");
+                            slider(ui, &mut p.terrain.shape, 0.0..=1.5, "Forme irrégulière");
+                        }
+                        BodyClass::Airless => {
+                            slider(ui, &mut p.terrain.volcanoes, 0.0..=1.0, "Volcans éteints");
+                            slider(ui, &mut p.terrain.fractures, 0.0..=1.0, "Failles");
+                            slider(ui, &mut p.terrain.shape, 0.0..=1.5, "Forme irrégulière");
+                        }
+                        BodyClass::SulfurMoon => {
+                            slider(ui, &mut p.terrain.volcanoes, 0.0..=1.0, "Volcans actifs");
+                            slider(ui, &mut p.terrain.fractures, 0.0..=1.0, "Failles");
+                        }
+                        BodyClass::Molten => {
+                            slider(ui, &mut p.terrain.volcanoes, 0.0..=1.0, "Volcans en éruption");
+                            slider(ui, &mut p.terrain.fractures, 0.0..=1.0, "Fissures de rift");
+                        }
+                        _ => {}
+                    }
+                });
+                match class {
+                    BodyClass::Molten => section(ui, "Lave", |ui| {
+                        slider(ui, &mut p.liquid.level, -0.8..=0.6, "Niveau des mers de lave");
+                        ui.add(egui::Slider::new(&mut p.liquid.lava_temperature, 800.0..=2500.0).text("Température de la lave (K)"))
+                            .on_hover_text("Rouge sombre vers 1000 K, orange vers 1450 K, jaune-blanc au-delà de 1800 K");
+                        slider(ui, &mut p.liquid.open_lava, 0.0..=1.0, "Lave à nu");
+                        slider(ui, &mut p.liquid.emission, 0.0..=6.0, "Incandescence");
+                        slider(ui, &mut p.liquid.roughness, 0.02..=1.0, "Rugosité");
+                        color(ui, &mut p.liquid.shallow, "Lave à nu (de jour)");
+                    }),
+                    BodyClass::IcyBody | BodyClass::Airless | BodyClass::SulfurMoon => {}
+                    _ => section(ui, "Océans et mers", |ui| {
+                        slider(ui, &mut p.liquid.level, -0.8..=0.6, "Niveau de la mer");
+                        color(ui, &mut p.liquid.shallow, "Hauts-fonds");
+                        color(ui, &mut p.liquid.deep, "Eaux profondes");
+                        slider(ui, &mut p.liquid.depth_fade, 0.005..=0.3, "Dégradé");
+                        slider(ui, &mut p.liquid.roughness, 0.02..=1.0, "Rugosité");
+                        reroll(ui, p, ColorPart::Liquid);
+                    }),
+                }
+                let title = match class {
+                    BodyClass::Temperate | BodyClass::Arid | BodyClass::Glacial => "Climat et biomes",
+                    BodyClass::Shrouded => "Climat et sols",
+                    _ => "Surface et températures",
+                };
+                section(ui, title, |ui| {
+                    slider(ui, &mut p.climate.equator_temperature, -1.0..=3.0, "Temp. équateur");
+                    slider(ui, &mut p.climate.pole_temperature, -2.0..=3.0, "Temp. pôles");
+                    let life = matches!(class, BodyClass::Temperate | BodyClass::Arid | BodyClass::Glacial | BodyClass::Shrouded);
+                    if life {
+                        slider(ui, &mut p.climate.lapse_rate, 0.0..=6.0, "Refroid. altitude");
+                        slider(ui, &mut p.climate.freezing, -2.0..=1.0, "Gel");
+                        slider(ui, &mut p.climate.moisture_frequency, 0.5..=8.0, "Fréq. humidité");
+                        slider(ui, &mut p.climate.boiling, 0.5..=9.0, "Ébullition");
+                    } else if class == BodyClass::IcyBody {
+                        slider(ui, &mut p.climate.freezing, -2.0..=1.0, "Seuil du givre");
+                    }
+                    reroll(ui, p, ColorPart::Surface);
+                    let labels = palette_labels(class);
+                    color(ui, &mut p.palette.beach, labels[0]);
+                    color(ui, &mut p.palette.lowland_dry, labels[1]);
+                    color(ui, &mut p.palette.lowland_wet, labels[2]);
+                    color(ui, &mut p.palette.highland, labels[3]);
+                    color(ui, &mut p.palette.rock, labels[4]);
+                    color(ui, &mut p.palette.snow, labels[5]);
+                    if class != BodyClass::Molten {
+                        color(ui, &mut p.palette.fracture, labels[6]);
+                    }
+                    if life {
+                        slider(ui, &mut p.palette.biomes, 0.0..=1.0, "Biomes climatiques");
+                        color(ui, &mut p.palette.tropical, "Forêt tropicale");
+                        color(ui, &mut p.palette.desert, "Désert chaud");
+                        color(ui, &mut p.palette.tundra, "Toundra");
+                        slider(ui, &mut p.palette.biome_detail, 0.0..=1.0, "Structure des biomes");
+                    }
+                    slider(ui, &mut p.palette.regional, 0.0..=1.0, "Variété régionale");
+                    if life {
+                        slider(ui, &mut p.palette.biolum, 0.0..=2.0, "Bioluminescence");
+                        if p.palette.biolum > 0.0 {
+                            color(ui, &mut p.palette.biolum_land, "Lueur sur les terres");
+                            color(ui, &mut p.palette.biolum_sea, "Lueur dans les mers");
+                        }
+                    }
+                });
+            }
+            // A gas giant is cloud all the way down: no separate cloud layer for it.
+            if !p.gas.enabled && !p.stellar.enabled && p.atmosphere.enabled {
+                section(ui, "Nuages", |ui| {
+                    slider_pct(ui, &mut p.clouds.coverage, "Couverture (surface)");
+                    slider(ui, &mut p.clouds.opacity, 0.0..=1.0, "Opacité");
+                    slider(ui, &mut p.clouds.frequency, 0.5..=8.0, "Fréquence");
+                    slider(ui, &mut p.clouds.cyclones, 0.0..=1.0, "Cyclones");
+                    if class == BodyClass::Shrouded || p.clouds.coverage >= 0.95 {
+                        slider(ui, &mut p.clouds.patterns, 0.0..=2.0, "Motifs du couvert")
+                    }
+                    ui.checkbox(&mut p.clouds.volumetric, "Nuages volumétriques");
+                    if p.clouds.volumetric {
+                        slider(ui, &mut p.clouds.thickness, 0.002..=0.03, "Épaisseur");
+                        slider(ui, &mut p.clouds.density, 0.1..=3.0, "Densité");
+                    }
+                    color(ui, &mut p.clouds.color, "Couleur");
+                });
+            }
+            section(ui, "Atmosphère", |ui| {
+                ui.checkbox(&mut p.atmosphere.enabled, "Active");
+                slider(ui, &mut p.atmosphere.density, 0.0..=4.0, "Densité");
+                slider(ui, &mut p.atmosphere.height, 0.01..=0.2, "Épaisseur");
+                slider(ui, &mut p.atmosphere.haze, 0.0..=4.0, "Brume");
+                for (k, name) in ["Diffusion R", "Diffusion V", "Diffusion B"].iter().enumerate() {
+                    slider(ui, &mut p.atmosphere.scattering[k], 0.0..=1.5, name);
+                }
+                reroll(ui, p, ColorPart::Atmosphere);
+            });
+            section(ui, "Anneaux", |ui| {
+                ui.checkbox(&mut p.rings.enabled, "Actifs");
+                slider(ui, &mut p.rings.inner, 1.05..=3.0, "Rayon intérieur");
+                slider(ui, &mut p.rings.outer, 1.1..=4.0, "Rayon extérieur");
+                slider(ui, &mut p.rings.opacity, 0.0..=1.0, "Opacité");
+                slider(ui, &mut p.rings.tilt, -90.0..=90.0, "Inclinaison");
+                color(ui, &mut p.rings.color, "Couleur");
+                reroll(ui, p, ColorPart::Rings);
+            });
+            section(ui, "Étoile et vue", |ui| {
+                slider(ui, &mut p.star.intensity, 1.0..=40.0, "Intensité");
+                color(ui, &mut p.star.color, "Couleur");
+                reroll(ui, p, ColorPart::Star);
+                for (k, name) in ["Direction X", "Direction Y", "Direction Z"].iter().enumerate() {
+                    slider(ui, &mut p.star.direction[k], -1.0..=1.0, name);
+                }
+                slider(ui, &mut self.view.exposure, 0.1..=4.0, "Exposition");
+                egui::ComboBox::from_label("Résolution par face")
+                    .selected_text(self.resolution.to_string())
+                    .show_ui(ui, |ui| {
+                        for r in [256, 512, 1024, 2048, 4096] {
+                            ui.selectable_value(&mut self.resolution, r, r.to_string());
+                        }
+                    });
+                let label = |v: u32| if v == 0 { "désactivé".to_string() } else { format!("{v} px") };
+                egui::ComboBox::from_label("Détail au zoom")
+                    .selected_text(label(self.detail_size))
+                    .show_ui(ui, |ui| {
+                        for v in [0, 2048, 4096, 8192] {
+                            ui.selectable_value(&mut self.detail_size, v, label(v));
+                        }
+                    })
+                    .response
+                    .on_hover_text("Quand on s'approche, la région visible est régénérée à part en haute résolution (jusqu'à 10-20× plus fin)");
+            });
+        });
+
+        // Only regenerate when something the generator reads changed: atmosphere, rings,
+        // clouds and the like are drawn by the renderer straight from the preset.
+        if generation_key(&self.preset) != gen_before || self.resolution != res_before {
+            self.dirty = true;
+        }
+        // The code follows every change, so it always recreates the planet as shown.
+        if self.preset.to_json() != before {
+            self.code_input = self.preset.exact_code();
+        }
+    }
+
+    /// Keeps the detail patch in step with the camera: once the view has been still for a
+    /// moment, regenerates it if the region in view is no longer covered finely enough.
+    fn update_patch(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState, dragging: bool) {
+        let now = ctx.input(|i| i.time);
+        // The planet's spin and tilt move it under the camera just as the camera does.
+        let c = &self.view.camera;
+        let cam = [c.yaw, c.pitch, c.distance, spin_angle(&self.preset, &self.view), axis_tilt(&self.preset)];
+        if cam != self.last_camera || dragging {
+            self.last_camera = cam;
+            self.last_move = now;
+        }
+        let surface = !self.preset.gas.enabled && !self.preset.stellar.enabled;
+        let full = self.generated_res == self.resolution && !self.dirty;
+        let want = if surface && self.detail_size > 0 {
+            detail_patch(&self.preset, &self.view, self.aspect, self.detail_size, self.resolution)
+        } else {
+            None
+        };
+        let Some(want) = want else {
+            if self.patch.is_some() {
+                self.patch = None;
+                self.renderer.set_patch(&rs.device, None);
+                self.scene_serial += 1;
+            }
+            return;
+        };
+        let still = now - self.last_move > 0.25 && !dragging && !self.playing;
+        if !still || !full {
+            if !still {
+                // Check again once the camera has settled.
+                ctx.request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            return;
+        }
+        if self.patch.as_ref().is_some_and(|p| covers(&p.spec, &want)) {
+            return;
+        }
+        let pt = self.generator.generate_patch(&rs.device, &rs.queue, &self.preset, want);
+        self.renderer.set_patch(&rs.device, Some(&pt));
+        self.patch = Some(pt);
+        self.scene_serial += 1;
+    }
+
+    fn map_window(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) {
+        if self.preset.gas.enabled || self.preset.stellar.enabled {
+            self.map.open = false;
+        }
+        if !self.map.open {
+            return;
+        }
+        let Some(planet) = self.planet.as_ref() else { return };
+        let has_plates = self.preset.terrain.tectonics > 0.0;
+        if !has_plates && self.map.mode == MapMode::Plates {
+            self.map.mode = MapMode::Satellite;
+        }
+        if self.map.dirty || self.map.texture.is_none() {
+            match self.maps.render(&rs.device, &rs.queue, planet, &self.preset, 2048, self.map.projection, self.map.mode, self.map.graticule) {
+                Ok(img) => {
+                    let image = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
+                    self.map.texture = Some(ctx.load_texture("world-map", image, egui::TextureOptions::LINEAR));
+                }
+                Err(e) => self.map.status = format!("Erreur : {e}"),
+            }
+            self.map.dirty = false;
+        }
+        let mut open = self.map.open;
+        let mut changed = false;
+        let mut export = false;
+        egui::Window::new("Carte du monde").open(&mut open).default_size([960.0, 640.0]).resizable(true).show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let before = (self.map.projection, self.map.mode, self.map.graticule);
+                egui::ComboBox::from_id_salt("map-proj")
+                    .selected_text(match self.map.projection {
+                        Projection::Mercator => "Mercator",
+                        Projection::Equirectangular => "Équirectangulaire",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.map.projection, Projection::Mercator, "Mercator")
+                            .on_hover_text("Carte du monde classique : formes justes, pôles agrandis (coupée à 82°)");
+                        ui.selectable_value(&mut self.map.projection, Projection::Equirectangular, "Équirectangulaire")
+                            .on_hover_text("2:1, pôles compris : le format des textures de planètes");
+                    });
+                egui::ComboBox::from_id_salt("map-mode")
+                    .selected_text(match self.map.mode {
+                        MapMode::Satellite => "Satellite",
+                        MapMode::Relief => "Relief",
+                        MapMode::Plates => "Plaques",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.map.mode, MapMode::Satellite, "Satellite");
+                        ui.selectable_value(&mut self.map.mode, MapMode::Relief, "Relief")
+                            .on_hover_text("Altitudes et profondeurs en teintes hypsométriques");
+                        if has_plates {
+                            ui.selectable_value(&mut self.map.mode, MapMode::Plates, "Plaques")
+                                .on_hover_text("Plaques tectoniques. Frontières : rouge convergente, bleu divergente, jaune transformante");
+                        }
+                    });
+                ui.checkbox(&mut self.map.graticule, "Grille 15°");
+                changed = before != (self.map.projection, self.map.mode, self.map.graticule);
+                ui.separator();
+                egui::ComboBox::from_id_salt("map-width")
+                    .selected_text(format!("{} px", self.map.export_width))
+                    .show_ui(ui, |ui| {
+                        for w in [2048, 4096, 8192, 16384] {
+                            ui.selectable_value(&mut self.map.export_width, w, format!("{w} px"));
+                        }
+                    });
+                export = ui.button("💾 Exporter en PNG").on_hover_text("Enregistre la carte dans le dossier « cartes »").clicked();
+            });
+            let km = info::km_per_pixel(&self.preset, self.map.export_width);
+            ui.small(format!(
+                "Export {} px : environ {} km par pixel à l'équateur. Détail utile jusqu'à {} px avec la résolution actuelle ({} par face).",
+                self.map.export_width,
+                info::num(km, 1),
+                (self.generated_res * 4).min(16384),
+                self.generated_res
+            ));
+            if !self.map.status.is_empty() {
+                ui.small(&self.map.status);
+            }
+            if let Some(tex) = &self.map.texture {
+                let size = tex.resolution_vec2();
+                let w = ui.available_width();
+                ui.add(egui::Image::new((tex.id(), egui::vec2(w, w * size.y / size.x))));
+            }
+        });
+        self.map.open = open;
+        if changed {
+            self.map.dirty = true;
+        }
+        if export {
+            self.map.status = self.export_map(rs);
+        }
+    }
+
+    fn export_map(&self, rs: &egui_wgpu::RenderState) -> String {
+        let Some(planet) = self.planet.as_ref() else { return "Pas encore de planète".into() };
+        let start = std::time::Instant::now();
+        let img = match self.maps.render(&rs.device, &rs.queue, planet, &self.preset, self.map.export_width, self.map.projection, self.map.mode, self.map.graticule) {
+            Ok(i) => i,
+            Err(e) => return format!("Erreur : {e}"),
+        };
+        let dir = self.presets_dir.parent().map(|d| d.join("cartes")).unwrap_or_else(|| PathBuf::from("cartes"));
+        let base = if self.preset.code.is_empty() { self.preset.name.clone() } else { self.preset.code.clone() };
+        let stem: String = base.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        let proj = match self.map.projection {
+            Projection::Mercator => "mercator",
+            Projection::Equirectangular => "equirect",
+        };
+        let mode = match self.map.mode {
+            MapMode::Satellite => "satellite",
+            MapMode::Relief => "relief",
+            MapMode::Plates => "plaques",
+        };
+        let path = dir.join(format!("{stem}-{proj}-{mode}-{}.png", img.width));
+        let Some(buf) = image::RgbaImage::from_raw(img.width, img.height, img.rgba) else { return "Erreur : taille de carte".into() };
+        match std::fs::create_dir_all(&dir).map_err(anyhow::Error::from).and_then(|_| buf.save(&path).map_err(anyhow::Error::from)) {
+            Ok(()) => format!("Carte enregistrée ({:.1} s) : {}", start.elapsed().as_secs_f32(), path.display()),
+            Err(e) => format!("Erreur : {e}"),
+        }
+    }
+
+    fn set_from_code(&mut self, p: Preset) {
+        self.view.camera.distance = framing_distance(&p);
+        self.code_input = p.exact_code();
+        self.status.clear();
+        self.preset = p;
+    }
+
+    fn ensure_viewport(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2]) {
+        if self.viewport.as_ref().is_some_and(|v| v.size == size) {
+            return;
+        }
+        let texture = rs.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("viewport"),
+            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: OUTPUT_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let mut egui_renderer = rs.renderer.write();
+        let id = match self.viewport.take() {
+            Some(old) => {
+                egui_renderer.update_egui_texture_from_wgpu_texture(&rs.device, &view, wgpu::FilterMode::Linear, old.id);
+                old.id
+            }
+            None => egui_renderer.register_native_texture(&rs.device, &view, wgpu::FilterMode::Linear),
+        };
+        self.viewport = Some(Viewport { size, _texture: texture, view, id });
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let Some(rs) = frame.wgpu_render_state().cloned() else { return };
+        let ctx = root.ctx().clone();
+
+        // Space plays and pauses, unless text is being typed. Taken before the widgets, so a
+        // focused button does not also react to it.
+        if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+            self.playing = !self.playing;
+        }
+
+        egui::Panel::left("controls").resizable(true).default_size(320.0).show(root, |ui| self.controls(ui));
+        egui::Panel::right("infos").resizable(true).default_size(300.0).show(root, |ui| {
+            // The view panel at the bottom, the planet's data sheet above it.
+            egui::Panel::bottom("vue").resizable(false).show(ui, |ui| self.view_controls(ui));
+            egui::ScrollArea::vertical().show(ui, |ui| info::panel(ui, &self.preset, self.stats.as_ref()));
+        });
+
+        // While something is dragged, regenerate at a preview resolution: a full one costs
+        // ~80 ms and a gigabyte of textures at 2048, which made sliders lag and jump.
+        // Full resolution comes back as soon as the drag ends.
+        let dragging = ctx.dragged_id().is_some();
+        let target = if dragging { self.resolution.min(PREVIEW_RESOLUTION) } else { self.resolution };
+        if self.dirty || (!dragging && self.generated_res != self.resolution) {
+            let planet = self.generator.generate(&rs.device, &rs.queue, &self.preset, target);
+            self.renderer.set_planet(&rs.device, &planet);
+            self.scene_serial += 1;
+            self.generated_res = target;
+            self.dirty = false;
+            // Surface figures and the map follow the full-resolution fields only.
+            let surface = !self.preset.gas.enabled && !self.preset.stellar.enabled;
+            if !dragging {
+                self.stats = if surface { self.maps.stats(&rs.device, &rs.queue, &planet, &self.preset).ok() } else { None };
+                self.map.dirty = true;
+            }
+            self.planet = Some(planet);
+            self.patch = None;
+        }
+        self.update_patch(&ctx, &rs, dragging);
+        self.map_window(&ctx, &rs);
+
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(root, |ui| {
+            let avail = ui.available_size();
+            let ppp = ctx.pixels_per_point();
+            let size = [((avail.x * ppp) as u32).max(16), ((avail.y * ppp) as u32).max(16)];
+            self.ensure_viewport(&rs, size);
+            let vp = self.viewport.as_ref().expect("viewport");
+            self.aspect = size[0] as f32 / size[1].max(1) as f32;
+
+            if self.playing {
+                // Simulated hours run at the chosen speed; the animation clock (waves,
+                // pulses, lightning flicker) in real time. Both stop on pause.
+                let dt = ctx.input(|i| i.stable_dt).min(0.1);
+                self.view.sim_hours += dt * self.sim_speed / 3600.0;
+                self.view.time += dt;
+                ctx.request_repaint();
+            }
+            // While the view moves, lighter ray marches keep the frame rate up; the full
+            // quality frame follows as soon as it has been still for a moment.
+            let now = ctx.input(|i| i.time);
+            let moving = self.playing || dragging || now - self.last_move < 0.15;
+            self.view.interactive = moving;
+            if moving && !self.playing {
+                ctx.request_repaint_after(std::time::Duration::from_millis(160));
+            }
+            let c = &self.view.camera;
+            let key = RenderKey {
+                preset: self.preset.to_json(),
+                view: [
+                    c.yaw,
+                    c.pitch,
+                    c.distance,
+                    c.fov_y,
+                    self.view.rotation,
+                    self.view.exposure,
+                    self.view.sim_hours,
+                    self.view.time,
+                    self.view.layer as u32 as f32,
+                    self.view.layer_opacity,
+                ],
+                interactive: moving,
+                size,
+                scene: self.scene_serial,
+            };
+            if self.last_render.as_ref() != Some(&key) {
+                let mut encoder = rs.device.create_command_encoder(&Default::default());
+                self.renderer.render(&rs.device, &rs.queue, &mut encoder, &vp.view, size[0], size[1], &self.preset, &self.view);
+                rs.queue.submit([encoder.finish()]);
+                self.last_render = Some(key);
+            }
+
+            let response = ui.add(egui::Image::new((vp.id, avail)).sense(egui::Sense::drag()));
+            let cam = &mut self.view.camera;
+            if response.dragged() {
+                let d = response.drag_delta();
+                cam.yaw -= d.x * 0.006;
+                cam.pitch = (cam.pitch + d.y * 0.006).clamp(-1.5, 1.5);
+            }
+            if response.hovered() {
+                let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+                if scroll != 0.0 {
+                    cam.distance = (cam.distance * (1.0 - scroll * 0.002)).clamp(1.15, 20.0);
+                }
+            }
+        });
+    }
+}
+
+/// Whether a patch already shows the wanted region at least about as finely.
+fn covers(have: &PatchSpec, want: &PatchSpec) -> bool {
+    let dot = have.center.iter().zip(want.center.iter()).map(|(a, b)| a * b).sum::<f32>().clamp(-1.0, 1.0);
+    let offset = dot.acos();
+    let (h, w) = (have.half_tan.atan(), want.half_tan.atan());
+    have.size == want.size && offset + w / 1.2 <= h && want.equivalent_resolution() < have.equivalent_resolution() * 1.6
+}
+
+fn fresh_seed(ui: &egui::Ui) -> u32 {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let x = t ^ (ui.ctx().input(|i| i.time).to_bits());
+    (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
+}
+
+/// Camera distance that shows a body at its apparent size (giants fill the view, moons less).
+fn framing_distance(p: &Preset) -> f32 {
+    let fill = (0.9 * (p.size.max(0.1) / 2.0).powf(0.55)).clamp(0.25, 0.92);
+    // Half the frame at distance D spans D * tan(16°): put the limb at `fill` of it.
+    let mut d = 1.0 / (0.2867 * fill);
+    if p.rings.enabled {
+        d = d.max(p.rings.outer * 3.8);
+    }
+    d.clamp(1.3, 20.0)
+}
+
+fn class_name(c: BodyClass) -> &'static str {
+    match c {
+        BodyClass::Temperate => "monde tempéré (terres, mers, vie)",
+        BodyClass::Arid => "monde aride",
+        BodyClass::Glacial => "monde glaciaire",
+        BodyClass::IcyBody => "corps glacé (lune ou naine)",
+        BodyClass::Airless => "corps rocheux sans air",
+        BodyClass::SulfurMoon => "lune volcanique soufrée",
+        BodyClass::Molten => "monde en fusion",
+        BodyClass::Shrouded => "monde voilé (couvert ou brume)",
+        BodyClass::Giant => "géante ou naine brune",
+        BodyClass::Star => "étoile",
+    }
+}
+
+/// Names of the seven ground colours, as they read on this kind of body.
+fn palette_labels(c: BodyClass) -> [&'static str; 7] {
+    match c {
+        BodyClass::IcyBody => ["Glace claire", "Plaines glacées", "Taches de tholins", "Hauts plateaux", "Roche", "Givre", "Coulées des fractures"],
+        BodyClass::Airless => ["Éjectas clairs", "Plaines", "Mers basaltiques", "Hautes terres", "Roche nue", "Poussière claire", "Failles"],
+        BodyClass::SulfurMoon => ["Givre de SO₂", "Soufre", "Soufre sombre", "Plateaux", "Calderas", "Givre", "Coulées rouges"],
+        BodyClass::Molten => ["Rivages", "Croûte claire", "Croûte sombre", "Hauteurs rouillées", "Basalte frais", "Cendres", "Dépôts"],
+        _ => ["Plage", "Plaine sèche", "Plaine humide", "Hautes terres", "Roche", "Neige / glace", "Fractures / dépôts"],
+    }
+}
+
+/// A button that draws new colours for one part of the planet.
+fn reroll(ui: &mut egui::Ui, p: &mut Preset, part: ColorPart) {
+    if ui.button("🎲 Nouvelles couleurs").on_hover_text("Tire une nouvelle palette harmonieuse pour cette partie").clicked() {
+        p.reroll_colors(part, fresh_seed(ui));
+    }
+}
+
+/// The colour scale of a display layer: a gradient bar with its range and unit.
+fn legend(ui: &mut egui::Ui, lg: &Legend) {
+    ui.small(egui::RichText::new(lg.title).strong());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(260.0), 12.0), egui::Sense::hover());
+    let col = |c: u32| egui::Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let mut mesh = egui::Mesh::default();
+    let n = lg.stops.len();
+    for (i, &c) in lg.stops.iter().enumerate() {
+        let x = rect.left() + rect.width() * i as f32 / (n - 1) as f32;
+        mesh.colored_vertex(egui::pos2(x, rect.top()), col(c));
+        mesh.colored_vertex(egui::pos2(x, rect.bottom()), col(c));
+        if i > 0 {
+            let k = (2 * i) as u32;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k + 1, k);
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+    ui.horizontal(|ui| {
+        let v = |x: f32| if x.fract() == 0.0 { format!("{x:.0}") } else { format!("{x:.1}") };
+        ui.small(format!("{} {}", v(lg.min), lg.unit));
+        ui.add_space(8.0);
+        ui.small(format!("{} {}", v((lg.min + lg.max) * 0.5), lg.unit));
+        ui.add_space(8.0);
+        ui.small(format!("{} {}", v(lg.max), lg.unit));
+    });
+    if !lg.note.is_empty() {
+        ui.small(lg.note);
+    }
+}
+
+fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(title).default_open(true).show(ui, body);
+}
+
+/// A slider that keeps the grab offset: egui puts the value right under the pointer, so
+/// grabbing the handle a little off its centre made the value jump. Grabbed on or near the
+/// handle, the value now moves by as much as the pointer does; clicked elsewhere on the rail,
+/// it still jumps there. The offset is applied as the slider writes the value, so what it
+/// shows, and the value left on release, are both the corrected ones.
+fn slider(ui: &mut egui::Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, label: &str) {
+    slider_with(ui, v, range, label, false);
+}
+
+/// A 0..1 share shown as a percentage.
+fn slider_pct(ui: &mut egui::Ui, v: &mut f32, label: &str) {
+    slider_with(ui, v, 0.0..=1.0, label, true);
+}
+
+fn slider_with(ui: &mut egui::Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, label: &str, pct: bool) {
+    let (lo, hi) = (*range.start(), *range.end());
+    let (min, max) = (lo.min(hi), hi.max(lo));
+    let key = egui::Id::unique(("planetgen_grab_offset", label));
+    let ctx = ui.ctx().clone();
+    let (down, released) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.primary_released()));
+    if !down && !released {
+        ctx.data_mut(|d| d.remove::<f32>(key));
+    }
+    let start = *v;
+    let percent = |x: f64, _: std::ops::RangeInclusive<usize>| format!("{:.0} %", x * 100.0);
+    let parse = |t: &str| t.trim().trim_end_matches('%').trim().replace(',', ".").parse::<f64>().ok().map(|x| x / 100.0);
+    let mut s = egui::Slider::from_get_set(lo as f64..=hi as f64, |set: Option<f64>| {
+            // egui also writes the current value back every frame (clamping): not a move.
+            if let Some(x) = set.filter(|x| (*x as f32) != *v) {
+                let x = x as f32;
+                let value = if down || released {
+                    // First value written during this press: measure how far it jumped.
+                    let offset = match ctx.data(|d| d.get_temp::<f32>(key)) {
+                        Some(o) => o,
+                        None => {
+                            // Within about a handle's width: a grab, not a click on the rail.
+                            let jump = x - start;
+                            let o = if jump.abs() <= (max - min) * 0.06 { jump } else { 0.0 };
+                            ctx.data_mut(|d| d.insert_temp(key, o));
+                            o
+                        }
+                    };
+                    x - offset
+                } else {
+                    x
+                };
+                *v = value.clamp(min, max);
+            }
+            *v as f64
+        })
+        .text(label);
+    if pct {
+        s = s.custom_formatter(percent).custom_parser(parse);
+    }
+    ui.add(s);
+}
+
+/// The part of a preset the generator reads; the rest only changes how it is drawn.
+fn generation_key(p: &Preset) -> String {
+    let mut v = serde_json::to_value(p).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        for k in ["name", "code", "atmosphere", "rings", "clouds", "size", "physical", "rotation"] {
+            o.remove(k);
+        }
+        if let Some(l) = o.get_mut("liquid").and_then(|l| l.as_object_mut()) {
+            l.remove("lava_temperature");
+        }
+        if let Some(s) = o.get_mut("star").and_then(|s| s.as_object_mut()) {
+            s.remove("color");
+            s.remove("intensity");
+        }
+        if let Some(g) = o.get_mut("gas").and_then(|g| g.as_object_mut()) {
+            for k in ["oblateness", "layers", "haze_layer", "deck_color", "deck_color2", "haze_color", "volumetric", "thickness", "density", "glow_temperature"] {
+                g.remove(k);
+            }
+        }
+    }
+    v.to_string()
+}
+
+fn color(ui: &mut egui::Ui, c: &mut Rgb, label: &str) {
+    ui.horizontal(|ui| {
+        ui.color_edit_button_rgb(&mut c.0);
+        ui.label(label);
+    });
+}
+
+fn find_presets_dir() -> PathBuf {
+    // Next to the executable when shipped as an .exe, else the repository's presets folder.
+    let beside_exe = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("presets")));
+    let candidates = [
+        beside_exe.clone(),
+        Some(PathBuf::from("presets")),
+        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../presets")),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_dir())
+        .or(beside_exe)
+        .unwrap_or_else(|| PathBuf::from("presets"))
+}
+
+fn list_presets(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|it| it.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn load(path: &Path) -> anyhow::Result<Preset> {
+    Preset::from_json(&std::fs::read_to_string(path)?)
+}
+
+fn save(dir: &Path, preset: &Preset) -> String {
+    let base = if preset.code.is_empty() { preset.name.clone() } else { preset.code.clone() };
+    let stem: String = base.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let path = dir.join(format!("{stem}-{stamp}.json"));
+    match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, preset.to_json())) {
+        Ok(()) => format!("Enregistré : {}", path.display()),
+        Err(e) => format!("Erreur : {e}"),
+    }
+}

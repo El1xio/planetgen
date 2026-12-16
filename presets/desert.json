@@ -1,0 +1,41 @@
+{
+  "name": "Désert",
+  "seed": 5,
+  "terrain": {
+    "frequency": 2.0,
+    "continents": 0.5,
+    "ridged": 0.6,
+    "warp": 0.3,
+    "craters": 0.2
+  },
+  "liquid": {
+    "level": -0.45
+  },
+  "palette": {
+    "beach": "#d9b77e",
+    "lowland_dry": "#d0a66a",
+    "lowland_wet": "#c08d55",
+    "highland": "#a3714a",
+    "rock": "#7d5236",
+    "snow": "#efe6da"
+  },
+  "climate": {
+    "pole_temperature": 0.3,
+    "freezing": -0.6,
+    "lapse_rate": 0.6
+  },
+  "atmosphere": {
+    "scattering": [
+      0.6,
+      0.45,
+      0.3
+    ],
+    "density": 0.7,
+    "haze": 0.9
+  },
+  "clouds": {
+    "coverage": 0.08,
+    "opacity": 0.5,
+    "color": "#f0e2cc"
+  }
+}

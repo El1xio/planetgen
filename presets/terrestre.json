@@ -1,0 +1,7 @@
+{
+  "name": "Terrestre",
+  "seed": 3,
+  "terrain": { "frequency": 1.4, "continents": 0.75, "ridged": 0.4 },
+  "liquid": { "level": -0.02, "depth_fade": 0.05 },
+  "clouds": { "coverage": 0.4 }
+}

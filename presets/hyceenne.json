@@ -1,0 +1,11 @@
+{
+  "name": "Hycéenne",
+  "seed": 116,
+  "size": 1.3,
+  "terrain": { "frequency": 2.2, "continents": 0.4, "warp": 0.6, "ridged": 0.3, "volcanoes": 0.3 },
+  "liquid": { "level": 0.45, "shallow": "#4a72e0", "deep": "#0b0f48", "depth_fade": 0.15, "roughness": 0.14 },
+  "palette": { "beach": "#cbbfa0", "lowland_dry": "#7a8a6a", "lowland_wet": "#3a5a4a", "highland": "#5a5a58", "rock": "#3a3a3c" },
+  "climate": { "equator_temperature": 1.4, "pole_temperature": 0.2 },
+  "atmosphere": { "scattering": [0.4, 0.35, 1.0], "density": 1.8, "height": 0.1, "haze": 0.6 },
+  "clouds": { "coverage": 0.52, "color": "#e6ebff", "cyclones": 0.8 }
+}

@@ -1,0 +1,381 @@
+//! planetgen: render planets from JSON presets to PNG, without a window.
+//!
+//!     planetgen presets/terrestre.json -o out/terrestre.png
+//!     planetgen presets/*.json --grid -o out/planches.png
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use anyhow::Context;
+use clap::Parser;
+use planetgen_core::{Generator, Gpu, MapMaker, MapMode, Preset, Projection};
+use planetgen_render::{Camera, Layer, Renderer, View};
+
+#[derive(Parser)]
+#[command(name = "planetgen", about = "Rend des planètes procédurales en PNG depuis des presets JSON")]
+struct Args {
+    /// Preset files (.json), planet codes (TER-1A2B3C4D) or `default`.
+    presets: Vec<String>,
+    /// Also render N random planets (their codes are printed).
+    #[arg(long, default_value_t = 0)]
+    random: u32,
+    /// Output PNG. With several presets and no --grid, one file per preset in this folder.
+    #[arg(short, long, default_value = "out/planet.png")]
+    out: PathBuf,
+    /// Image size in pixels (square).
+    #[arg(long, default_value_t = 1024)]
+    size: u32,
+    /// Texels per cube face for the generated fields.
+    #[arg(long, default_value_t = 2048)]
+    resolution: u32,
+    /// Supersampling factor (renders larger, then downscales): smoother edges and detail.
+    #[arg(long, default_value_t = 2)]
+    ssaa: u32,
+    /// Camera yaw and pitch in degrees, distance in planet radii.
+    #[arg(long, default_value_t = -20.0, allow_negative_numbers = true)]
+    yaw: f32,
+    #[arg(long, default_value_t = 12.0, allow_negative_numbers = true)]
+    pitch: f32,
+    #[arg(long, default_value_t = 4.2)]
+    distance: f32,
+    /// Spin of the planet about its axis, degrees.
+    #[arg(long, default_value_t = 0.0)]
+    rotation: f32,
+    #[arg(long, default_value_t = 1.0)]
+    exposure: f32,
+    /// Override the preset's seed.
+    #[arg(long)]
+    seed: Option<u32>,
+    /// Put all presets side by side in one image.
+    #[arg(long)]
+    grid: bool,
+    /// Print the built-in default preset as JSON and exit.
+    #[arg(long)]
+    print_default: bool,
+    /// Also write a world map of each planet into this folder (CODE-carte.png).
+    #[arg(long)]
+    map: Option<PathBuf>,
+    /// Map width in pixels.
+    #[arg(long, default_value_t = 4096)]
+    map_width: u32,
+    /// Map projection: mercator or equirect.
+    #[arg(long, default_value = "mercator")]
+    projection: String,
+    /// Map view: satellite, relief or plates.
+    #[arg(long, default_value = "satellite")]
+    map_mode: String,
+    /// Draw a 15-degree graticule on maps.
+    #[arg(long)]
+    graticule: bool,
+    /// Print the planet's physical data.
+    #[arg(long)]
+    facts: bool,
+    /// Local detail patch over the region in view, this many texels a side (0: none).
+    #[arg(long, default_value_t = 4096)]
+    detail: u32,
+    /// Measure the view's frame time: render this many frames at --size (camera turning
+    /// slowly, as in the app) and print the average, instead of writing images.
+    #[arg(long, default_value_t = 0)]
+    bench: u32,
+    /// Render at the app's interactive quality (lighter ray marches, as while the view moves).
+    #[arg(long)]
+    interactive: bool,
+    /// Override the preset's axial tilt, degrees (0..180).
+    #[arg(long)]
+    tilt: Option<f32>,
+    /// Simulated time, hours: the planet has turned, its weather and volcanoes have moved on.
+    #[arg(long, default_value_t = 0.0)]
+    hours: f32,
+    /// Animation clock, seconds (lightning flashes need it above 0).
+    #[arg(long, default_value_t = 0.0)]
+    anim: f32,
+    /// With --bench: the simulation runs during the frames (as in the app's play mode).
+    #[arg(long)]
+    play: bool,
+    /// Print statistics of the stateful atmosphere after rendering (diagnostics).
+    #[arg(long)]
+    sim_stats: bool,
+    /// Hours the atmosphere runs before the image (diagnostics; default 72, at most 1000).
+    #[arg(long)]
+    sim_spinup: Option<f64>,
+    /// Climate layer over the globe: vent, temperature, humidite, pression, nuages, pluie.
+    #[arg(long)]
+    layer: Option<String>,
+}
+
+fn main() -> anyhow::Result<()> {
+    let args = Args::parse();
+    if args.print_default {
+        println!("{}", Preset::default().to_json());
+        return Ok(());
+    }
+
+    if let Some(h) = args.sim_spinup {
+        planetgen_render::set_atmosphere_spinup(h.clamp(1.0, 1000.0));
+    }
+    let gpu = Gpu::headless()?;
+    eprintln!("GPU: {}", gpu.adapter_name());
+    let generator = Generator::new(&gpu.device);
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = Renderer::new(&gpu.device, format);
+    let maps = MapMaker::new(&gpu.device);
+    let projection = if args.projection.starts_with("eq") { Projection::Equirectangular } else { Projection::Mercator };
+    let map_mode = match args.map_mode.as_str() {
+        "relief" => MapMode::Relief,
+        "plates" | "plaques" => MapMode::Plates,
+        _ => MapMode::Satellite,
+    };
+
+    let view = View {
+        camera: Camera {
+            yaw: args.yaw.to_radians(),
+            pitch: args.pitch.to_radians(),
+            distance: args.distance,
+            ..Default::default()
+        },
+        exposure: args.exposure,
+        time: args.anim,
+        rotation: args.rotation.to_radians(),
+        interactive: args.interactive,
+        sim_hours: args.hours.max(0.0),
+        layer: match args.layer.as_deref() {
+            Some("vent" | "wind") => Layer::Wind,
+            Some("jet" | "vent-altitude") => Layer::WindHigh,
+            Some("temperature" | "temp") => Layer::Temperature,
+            Some("humidite" | "humidity") => Layer::Humidity,
+            Some("pression" | "pressure") => Layer::Pressure,
+            Some("nuages" | "clouds") => Layer::Clouds,
+            Some("pluie" | "rain") => Layer::Rain,
+            _ => Layer::Normal,
+        },
+        layer_opacity: 0.85,
+    };
+
+    let mut items = args.presets.clone();
+    let t0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+    for k in 0..args.random {
+        let seed = (t0.wrapping_mul(6364136223846793005).wrapping_add(k as u64 * 1442695040888963407) >> 32) as u32;
+        items.push(Preset::random(seed).code);
+    }
+    anyhow::ensure!(!items.is_empty(), "donne au moins un preset, un code planète ou --random N");
+
+    let mut images = Vec::new();
+    for path in &items {
+        let mut preset = if path == "default" {
+            Preset::default()
+        } else if path.ends_with(".json") {
+            let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+            Preset::from_json(&text).with_context(|| format!("parsing {path}"))?
+        } else {
+            Preset::from_code(path)?
+        };
+        if let Some(seed) = args.seed {
+            preset.seed = seed;
+        }
+        if let Some(t) = args.tilt {
+            preset.rotation.tilt = t.clamp(0.0, 180.0);
+        }
+
+        // Pull the camera back so rings fit in the frame.
+        let mut view = view;
+        if args.grid {
+            // Planches show bodies at their apparent size: giants big, moons small.
+            let fill = (0.9 * (preset.size.max(0.1) / 2.0).powf(0.55)).clamp(0.25, 0.92);
+            view.camera.distance = 1.0 / (0.2867 * fill);
+        }
+        if preset.rings.enabled {
+            view.camera.distance = view.camera.distance.max(preset.rings.outer * 3.8);
+        }
+
+        let start = Instant::now();
+        let planet = generator.generate(&gpu.device, &gpu.queue, &preset, args.resolution);
+        renderer.set_planet(&gpu.device, &planet);
+        let surface = !preset.gas.enabled && !preset.stellar.enabled;
+        let _patch = match planetgen_render::detail_patch(&preset, &view, 1.0, args.detail, args.resolution) {
+            Some(spec) if surface && args.detail > 0 => {
+                let pt = generator.generate_patch(&gpu.device, &gpu.queue, &preset, spec);
+                renderer.set_patch(&gpu.device, Some(&pt));
+                Some(pt)
+            }
+            _ => None,
+        };
+        if args.facts {
+            let f = planetgen_core::facts(&preset);
+            eprintln!("  {} : R {:.0} km, {:.3} M⊕, {:.2} g/cm³, {:.2} g, T {:.0}/{:.0}/{:.0} K, P {:?}, plaques {:?}",
+                f.category, f.radius_km, f.mass_earth(), f.density, f.gravity_g, f.temp_equator, f.temp_mean, f.temp_poles, f.pressure_bar, f.plates);
+            if !preset.gas.enabled && !preset.stellar.enabled {
+                let st = maps.stats(&gpu.device, &gpu.queue, &planet, &preset)?;
+                eprintln!("  liquide {:.0} %, glace {:.0} %, terres {:.0} %, de {:.1} à {:.1} km",
+                    st.liquid * 100.0, st.ice * 100.0, st.land * 100.0, st.lowest * f.km_per_height, st.highest * f.km_per_height);
+            }
+        }
+        if let Some(dir) = &args.map {
+            let t = Instant::now();
+            let m = maps.render(&gpu.device, &gpu.queue, &planet, &preset, args.map_width, projection, map_mode, args.graticule)?;
+            std::fs::create_dir_all(dir)?;
+            let stem = if preset.code.is_empty() { "carte".to_string() } else { preset.code.clone() };
+            let out = dir.join(format!("{stem}-carte.png"));
+            image::RgbaImage::from_raw(m.width, m.height, m.rgba).context("map size")?.save(&out)?;
+            eprintln!("  carte {}x{} en {} ms -> {}", m.width, m.height, t.elapsed().as_millis(), out.display());
+        }
+        if args.bench > 0 {
+            bench(&gpu, &mut renderer, &preset, &view, args.size, args.bench, args.play)?;
+            continue;
+        }
+        let ss = args.ssaa.clamp(1, 4);
+        let mut img = render_to_image(&gpu, &mut renderer, &preset, &view, args.size * ss)?;
+        if ss > 1 {
+            img = image::imageops::resize(&img, args.size, args.size, image::imageops::FilterType::Triangle);
+        }
+        eprintln!("{:<24} {:<14} {:>6} ms", preset.name, preset.code, start.elapsed().as_millis());
+        if args.sim_stats {
+            let cells = renderer.atmosphere_cells(&gpu.device, &gpu.queue)?;
+            let names = ["T", "q", "c", "p", "vent", "jet"];
+            for (k, name) in names.iter().enumerate() {
+                let v: Vec<f32> = cells
+                    .iter()
+                    .map(|c| match k {
+                        4 => (c[4] * c[4] + c[5] * c[5] + c[6] * c[6]).sqrt(),
+                        5 => (c[8] * c[8] + c[9] * c[9] + c[10] * c[10]).sqrt(),
+                        _ => c[k],
+                    })
+                    .collect();
+                let mut s = v.clone();
+                s.sort_by(|a, b| a.total_cmp(b));
+                let mean = v.iter().sum::<f32>() / v.len() as f32;
+                let nan = v.iter().filter(|x| !x.is_finite()).count();
+                eprintln!(
+                    "  {name:>4}: min {:.4}  p10 {:.4}  moy {:.4}  p90 {:.4}  p99 {:.4}  max {:.4}  NaN {nan}",
+                    s[0], s[s.len() / 10], mean, s[s.len() * 9 / 10], s[s.len() * 99 / 100], s[s.len() - 1]
+                );
+            }
+        }
+        let stem = if preset.code.is_empty() { path.clone() } else { preset.code.clone() };
+        images.push((stem, img));
+    }
+
+    if args.bench > 0 {
+        return Ok(());
+    }
+    if let Some(dir) = args.out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if args.grid || images.len() == 1 {
+        let sheet = if images.len() == 1 { images.remove(0).1 } else { grid(&images, args.size) };
+        sheet.save(&args.out)?;
+        eprintln!("-> {}", args.out.display());
+    } else {
+        let dir = args.out.parent().map(PathBuf::from).unwrap_or_default();
+        for (path, img) in images {
+            let stem = PathBuf::from(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(path);
+            let out = dir.join(format!("{stem}.png"));
+            img.save(&out)?;
+            eprintln!("-> {}", out.display());
+        }
+    }
+    Ok(())
+}
+
+fn grid(images: &[(String, image::RgbaImage)], size: u32) -> image::RgbaImage {
+    let cols = (images.len() as f32).sqrt().ceil() as u32;
+    let rows = (images.len() as u32).div_ceil(cols);
+    let mut sheet = image::RgbaImage::from_pixel(cols * size, rows * size, image::Rgba([0, 0, 0, 255]));
+    for (k, (_, img)) in images.iter().enumerate() {
+        let (c, r) = (k as u32 % cols, k as u32 / cols);
+        image::imageops::overlay(&mut sheet, img, (c * size) as i64, (r * size) as i64);
+    }
+    sheet
+}
+
+/// Average GPU time of the view's frames: each frame is waited for, as a presented one is.
+fn bench(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &View, size: u32, frames: u32, play: bool) -> anyhow::Result<()> {
+    let device = &gpu.device;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("bench"),
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target_view = target.create_view(&Default::default());
+    let mut frame = |k: u32| -> anyhow::Result<()> {
+        let mut v = *view;
+        v.camera.yaw += k as f32 * 0.002;
+        v.rotation += k as f32 * 0.001;
+        if play {
+            // Fast simulation (a day every 300 frames), to cross several weather keyframes.
+            v.sim_hours += k as f32 * 24.0 / 300.0;
+            v.time += k as f32 / 60.0;
+        }
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.render(device, &gpu.queue, &mut encoder, &target_view, size, size, preset, &v);
+        gpu.queue.submit([encoder.finish()]);
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        Ok(())
+    };
+    // Warm-up: pipelines, cloud calibration and baked fields.
+    for k in 0..3 {
+        frame(k)?;
+    }
+    let t = Instant::now();
+    let mut worst = 0.0f64;
+    for k in 0..frames {
+        let f = Instant::now();
+        frame(k + 3)?;
+        worst = worst.max(f.elapsed().as_secs_f64() * 1000.0);
+    }
+    let ms = t.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    eprintln!("  bench {size}x{size} : {ms:.2} ms/frame ({:.0} fps), pire {worst:.1} ms", 1000.0 / ms);
+    Ok(())
+}
+
+fn render_to_image(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &View, size: u32) -> anyhow::Result<image::RgbaImage> {
+    let device = &gpu.device;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("output"),
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target_view = target.create_view(&Default::default());
+
+    let row = (size * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: (row * size) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut encoder = device.create_command_encoder(&Default::default());
+    renderer.render(device, &gpu.queue, &mut encoder, &target_view, size, size, preset, view);
+    encoder.copy_texture_to_buffer(
+        target.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(size) },
+        },
+        wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+    );
+    gpu.queue.submit([encoder.finish()]);
+
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |r| r.expect("map readback"));
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let data = slice.get_mapped_range()?;
+    let mut img = image::RgbaImage::new(size, size);
+    for y in 0..size {
+        let src = &data[(y * row) as usize..(y * row + size * 4) as usize];
+        img.as_mut()[(y * size * 4) as usize..((y + 1) * size * 4) as usize].copy_from_slice(src);
+    }
+    drop(data);
+    readback.unmap();
+    Ok(img)
+}

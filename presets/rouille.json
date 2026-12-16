@@ -1,0 +1,10 @@
+{
+  "name": "Rouille",
+  "seed": 74,
+  "terrain": { "frequency": 1.8, "continents": 0.6, "warp": 0.4, "ridged": 0.5, "craters": 0.45, "volcanoes": 0.6, "canyons": 0.8 },
+  "liquid": { "level": -1.5 },
+  "palette": { "beach": "#c98a5a", "lowland_dry": "#b5653a", "lowland_wet": "#9a5232", "highland": "#7e4a30", "rock": "#5a3626", "snow": "#f0e6e0" },
+  "climate": { "equator_temperature": 0.4, "pole_temperature": -0.9, "freezing": -0.3, "lapse_rate": 1.0 },
+  "atmosphere": { "scattering": [0.9, 0.55, 0.4], "density": 0.35, "height": 0.04, "haze": 0.8 },
+  "clouds": { "coverage": 0.05, "opacity": 0.4, "color": "#f2e2d6", "cyclones": 0.0 }
+}

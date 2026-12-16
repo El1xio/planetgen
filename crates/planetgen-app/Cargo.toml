@@ -1,0 +1,19 @@
+[package]
+name = "planetgen-app"
+description = "Interactive planet generator: live tuning, orbit camera, preset load/save."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "planetgen-app"
+path = "src/main.rs"
+
+[dependencies]
+planetgen-core.workspace = true
+planetgen-render.workspace = true
+eframe.workspace = true
+egui.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+image.workspace = true

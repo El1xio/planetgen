@@ -1,0 +1,45 @@
+{
+  "name": "Naine glacée",
+  "seed": 96,
+  "terrain": {
+    "frequency": 1.7,
+    "continents": 0.55,
+    "ridged": 0.5,
+    "craters": 0.5,
+    "canyons": 0.3,
+    "fractures": 0.25
+  },
+  "liquid": {
+    "level": -2.0
+  },
+  "palette": {
+    "beach": "#d8c4a8",
+    "lowland_dry": "#c9a27a",
+    "lowland_wet": "#a8724e",
+    "highland": "#e6d8c6",
+    "rock": "#6a4a38",
+    "snow": "#f2ece4",
+    "fracture": "#7a4a36"
+  },
+  "climate": {
+    "equator_temperature": 0.2,
+    "pole_temperature": -0.6,
+    "freezing": 0.0,
+    "lapse_rate": 1.5
+  },
+  "atmosphere": {
+    "scattering": [
+      0.2,
+      0.45,
+      1.0
+    ],
+    "density": 0.15,
+    "height": 0.03,
+    "haze": 0.3
+  },
+  "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+  },
+  "size": 0.5
+}

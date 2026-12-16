@@ -1,0 +1,24 @@
+// The atmosphere's state as the render layers read it (rgba16float, filterable cubes):
+// temperature, relative humidity, cloud water, pressure anomaly; lower wind xyz, rain (cloud
+// water raining out per hour); upper wind xyz. See sim.wgsl.
+
+@group(1) @binding(0) var in_a: texture_2d_array<f32>;
+@group(1) @binding(1) var in_b: texture_2d_array<f32>;
+@group(1) @binding(2) var view_a: texture_storage_2d_array<rgba16float, write>;
+@group(1) @binding(3) var view_b: texture_storage_2d_array<rgba16float, write>;
+@group(1) @binding(4) var in_c: texture_2d_array<f32>;
+@group(1) @binding(5) var view_c: texture_storage_2d_array<rgba16float, write>;
+
+@compute @workgroup_size(8, 8, 1)
+fn view_main(@builtin(global_invocation_id) id: vec3u) {
+    let n_cells = textureDimensions(in_a).x;
+    if (id.x >= n_cells || id.y >= n_cells) { return; }
+    let a = textureLoad(in_a, vec2i(id.xy), i32(id.z), 0);
+    let b = textureLoad(in_b, vec2i(id.xy), i32(id.z), 0);
+    // Shown near the ground: the column's temperature with the day and night on top.
+    let n = face_dir(id.z, (vec2f(id.xy) + 0.5) / f32(n_cells));
+    let ground = a.x + diurnal_swing(n, sun_planet(u.wclock.x));
+    textureStore(view_a, vec2i(id.xy), i32(id.z), vec4f(ground, clamp(a.y / qsat(a.x), 0.0, 1.5), a.z, a.w));
+    textureStore(view_b, vec2i(id.xy), i32(id.z), vec4f(b.xyz, a.z / 6.0));
+    textureStore(view_c, vec2i(id.xy), i32(id.z), textureLoad(in_c, vec2i(id.xy), i32(id.z), 0));
+}

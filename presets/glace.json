@@ -1,0 +1,10 @@
+{
+  "name": "Glace",
+  "seed": 8,
+  "terrain": { "frequency": 1.6, "ridged": 0.7 },
+  "liquid": { "level": 0.0, "shallow": "#5f9cc0", "deep": "#16365e" },
+  "palette": { "beach": "#cfd8de", "lowland_dry": "#b9c4cc", "lowland_wet": "#a9b8c2", "highland": "#e3e9ee", "rock": "#7d8791", "snow": "#f4f8fb" },
+  "climate": { "equator_temperature": 0.15, "pole_temperature": -0.8, "freezing": 0.0 },
+  "atmosphere": { "density": 0.6 },
+  "clouds": { "coverage": 0.25, "opacity": 0.7 }
+}

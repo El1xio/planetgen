@@ -1,0 +1,811 @@
+// Shared by the render layers. Prepended with planetgen-core's noise.wgsl.
+
+const PI: f32 = 3.14159265;
+
+struct Frame {
+    view_proj: mat4x4f,
+    inv_view_proj: mat4x4f,
+    cam: vec4f,          // camera position xyz, time
+    sun: vec4f,          // direction to the star xyz, intensity
+    sun_color: vec4f,    // linear rgb, exposure
+    planet: vec4f,       // radius (1), displacement, liquid emission, liquid roughness
+    atm: vec4f,          // rayleigh beta rgb (per radius unit), thickness
+    atm2: vec4f,         // mie beta, enabled, mie g, polar flattening
+    cloud: vec4f,        // coverage, opacity, frequency, altitude
+    cloud_color: vec4f,  // linear rgb (giants: upper deck colour), cyclones
+    seed: vec4f,         // cloud seed offset xyz, giant upper deck
+    screen: vec4f,       // width, height, angle covered by one pixel, giant top haze
+    ring: vec4f,         // inner radius, outer radius, opacity, enabled
+    ring_color: vec4f,   // linear rgb, planet spin
+    ring_normal: vec4f,  // ring plane normal xyz, giant band count
+    detail: vec4f,       // micro-detail frequency, strength, enabled, wave strength
+    deck2: vec4f,        // giants: second upper-deck tint (linear rgb), volumetric shell depth
+    haze: vec4f,         // giants: top haze colour (linear rgb), volumetric density
+    extra: vec4f,        // tidal locking, star body, corona, star brightness
+    thermal: vec4f,      // emission temperature (K), giant glow strength, unused x2
+    patch_c: vec4f,      // detail patch: centre direction xyz, half-size (tangent units)
+    patch_t1: vec4f,     // patch axis 1, enabled
+    patch_t2: vec4f,     // patch axis 2
+    bio: vec4f,          // bioluminescence on land: linear rgb, strength
+    bio2: vec4f,         // bioluminescence in the seas: linear rgb; march quality (steps scale)
+    axis: vec4f,         // cos and sin of the axial tilt, weather patch valid, volcanic activity
+    wclock: vec4f,       // weather time (days), times of keyframes A and B, blend towards B
+    lean: vec4f,         // cos and sin of the azimuth the axis leans towards, unused x2
+    view2: vec4f,        // display layer (0 normal, 1 wind, 2 temperature, 3 humidity, 4 pressure, 5 clouds, 6 rain), its opacity
+    clim: vec4f,         // climate: equator and pole temperatures, cooling with altitude, moisture frequency
+    clim2: vec4f,        // freezing, boiling, water available (0..1), length of the day (hours)
+    simu: vec4f,         // stateful atmosphere on (1), planet radius (km), unused x2
+}
+
+// Linear RGB of a black body, brightest channel 1, slightly saturated (same fit as
+// planetgen_core::blackbody).
+fn blackbody(t_k: f32) -> vec3f {
+    let t = clamp(t_k, 500.0, 40000.0) / 100.0;
+    var r = 255.0;
+    var g = 0.0;
+    var b = 255.0;
+    if (t <= 66.0) {
+        g = 99.4708 * log(t) - 161.11957;
+    } else {
+        r = 329.69873 * pow(t - 60.0, -0.13320476);
+        g = 288.12216 * pow(t - 60.0, -0.07551485);
+    }
+    if (t < 66.0) {
+        b = select(138.51773 * log(max(t - 10.0, 1e-3)) - 305.0448, 0.0, t <= 19.0);
+    }
+    let c = clamp(vec3f(r, g, b) / 255.0, vec3f(0.0), vec3f(1.0));
+    let lin = select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+    let sat = pow(lin, vec3f(1.5));
+    return sat / max(max(sat.r, sat.g), max(sat.b, 1e-6));
+}
+
+@group(0) @binding(0) var<uniform> u: Frame;
+// The planet's generated fields, read by both layers (weather needs land and sea).
+@group(0) @binding(1) var lin: sampler;
+@group(0) @binding(2) var surface_tex: texture_cube<f32>;
+@group(0) @binding(3) var albedo_tex: texture_cube<f32>;
+@group(0) @binding(4) var material_tex: texture_cube<f32>;
+// Local high-resolution patch over the region in view (see planetgen_core::PatchSpec).
+@group(0) @binding(5) var patch_surface: texture_2d_array<f32>;
+@group(0) @binding(6) var patch_albedo: texture_2d_array<f32>;
+@group(0) @binding(7) var patch_material: texture_2d_array<f32>;
+// The weather field (cover, cloud-top altitude) baked once per planet and cloud settings by
+// bake_weather.wgsl: far too costly to evaluate several times per pixel and frame.
+@group(0) @binding(8) var weather_tex: texture_cube<f32>;
+// The same over the detail patch, finer, for close views (in the patch layout).
+@group(0) @binding(9) var weather_patch: texture_2d<f32>;
+// Live weather: the field is baked at keyframes (WEATHER_KEY_DAYS apart, lib.rs) and the
+// frame blends the two around its time. binding 8 holds keyframe A, this one keyframe B.
+@group(0) @binding(10) var weather_next: texture_cube<f32>;
+// The stateful atmosphere (sim.wgsl), as the render layers read it: temperature, relative
+// humidity, cloud water, pressure anomaly (sim_a); wind (radians per hour) and rain (sim_b).
+@group(0) @binding(11) var sim_a: texture_cube<f32>;
+@group(0) @binding(12) var sim_b: texture_cube<f32>;
+// Wind of the upper layer (radians per hour).
+@group(0) @binding(13) var sim_c: texture_cube<f32>;
+
+// Days between two baked weather keyframes (same as lib.rs).
+const WEATHER_KEY_DAYS: f32 = 0.125;
+// The weather turns as a whole relative to the ground (radians a day, ~11 degrees), carried
+// by the winds, so clouds slide over the continents...
+const WEATHER_WIND: f32 = 0.19;
+// ...while the noise behind every system drifts through its domain, so they form, change
+// shape and break up (noise units a day).
+fn weather_drift(t: f32) -> vec3f {
+    return vec3f(0.31, 0.12, -0.36) * t;
+}
+
+// Simulated time, hours (the weather clock is in days).
+fn sim_hours() -> f32 { return u.wclock.x * 24.0; }
+
+// ---------------------------------------------------------------- events
+//
+// Things that happen and pass as the simulation runs: `count` sites at a time, each busy for
+// a spell of `len_lo`..`len_hi` hours then replaced by another, somewhere else on the
+// sphere, drawn anew each spell. Only a `rate` share of the spells is active. Returns, at
+// the planet-fixed direction d, the event's core (x, 0..1, its size growing through its
+// life as flows spread) and a broad halo around it (y). `size`: radius in radians at the
+// height of the event; `salt` separates the kinds of event.
+fn events(d: vec3f, hours: f32, count: i32, len_lo: f32, len_hi: f32, rate: f32, size: f32, salt: f32) -> vec2f {
+    var core = 0.0;
+    var halo = 0.0;
+    let s = u.seed.xyz * 0.37 + vec3f(salt);
+    for (var i = 0; i < count; i++) {
+        let fi = f32(i);
+        let k = cyc_hash(s + vec3f(fi * 7.31, 2.9, fi * 1.7));
+        let len = mix(len_lo, len_hi, k.x);
+        let ph = hours / len + k.y * 13.0;
+        let spell = floor(ph);
+        let x = ph - spell;
+        let h = cyc_hash(s + vec3f(fi * 3.1 + 0.37, spell * 0.713, fi + spell * 1.93));
+        if (h.z > rate) { continue; }
+        // A site anywhere on the sphere, evenly spread.
+        let z = h.x * 2.0 - 1.0;
+        let lon = h.y * 6.2831853;
+        let r = sqrt(max(1.0 - z * z, 0.0));
+        let c = vec3f(r * cos(lon), z, r * sin(lon));
+        let dist = length(d - c);
+        if (dist > size * 6.0) { continue; }
+        // Bursts quickly, then dies away slowly.
+        let env = smoothstep(0.0, 0.06, x) * pow(1.0 - x, 1.6);
+        let rad = size * mix(0.35, 1.0, sqrt(x)) * mix(0.7, 1.3, fract(h.z * 17.0));
+        core = max(core, env * (1.0 - smoothstep(rad * 0.25, rad, dist)));
+        halo = max(halo, env * exp(-dist * dist / (rad * rad * 6.0)));
+    }
+    return vec2f(core, halo);
+}
+
+// Axial tilt: the spin axis leans by the tilt angle towards the azimuth in u.lean (towards
+// the star in northern summer), from the planet's axis frame to the world and back.
+fn yrot_cs(p: vec3f, c: f32, s: f32) -> vec3f {
+    return vec3f(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+}
+fn tilt_fwd(p: vec3f) -> vec3f {
+    let c = u.axis.x;
+    let s = u.axis.y;
+    let q = yrot_cs(p, u.lean.x, -u.lean.y);
+    return yrot_cs(vec3f(q.x, c * q.y - s * q.z, s * q.y + c * q.z), u.lean.x, u.lean.y);
+}
+fn tilt_inv(p: vec3f) -> vec3f {
+    let c = u.axis.x;
+    let s = u.axis.y;
+    let q = yrot_cs(p, u.lean.x, -u.lean.y);
+    return yrot_cs(vec3f(q.x, c * q.y + s * q.z, -s * q.y + c * q.z), u.lean.x, u.lean.y);
+}
+// Planet-fixed <-> world directions: spin about the axis, then the axis' tilt.
+fn to_world(p: vec3f) -> vec3f { return tilt_fwd(spin(p, u.ring_color.w)); }
+fn to_planet(p: vec3f) -> vec3f { return spin(tilt_inv(p), -u.ring_color.w); }
+
+// Steps of a ray march at the frame's quality: fewer while the view moves (lib.rs).
+fn march_steps(full: i32) -> i32 {
+    return max(i32(f32(full) * clamp(u.bio2.w, 0.25, 1.0) + 0.5), 4);
+}
+
+// Mip level of the weather cube for a footprint of `angle` radians on the sphere.
+fn weather_lod(angle: f32) -> f32 {
+    let texel = 1.5708 / f32(textureDimensions(weather_tex).x);
+    return clamp(log2(max(angle, 1e-9) / texel), 0.0, 8.0);
+}
+
+// Baked weather at a planet-fixed direction: (optical density 0..1, cloud-top altitude 0..1).
+// Each keyframe is carried on by the wind from its own time to the frame's, then the two
+// are blended: the clouds move smoothly and change shape between keyframes.
+fn weather(n: vec3f, lod: f32) -> vec2f {
+    let t = u.wclock.x;
+    var w = textureSampleLevel(weather_tex, lin, spin(n, -WEATHER_WIND * (t - u.wclock.y)), lod).xy;
+    if (u.wclock.w > 0.0) {
+        let b = textureSampleLevel(weather_next, lin, spin(n, -WEATHER_WIND * (t - u.wclock.z)), lod).xy;
+        w = mix(w, b, u.wclock.w);
+    }
+    if (u.patch_t1.w > 0.5 && u.axis.z > 0.5) {
+        // (The patch, then the atmosphere's clouds over both, below.)
+        let pu = patch_uv(n);
+        if (pu.z > 0.0) {
+            w = mix(w, textureSampleLevel(weather_patch, lin, pu.xy, 0.0).xy, pu.z);
+        }
+    }
+    if (u.simu.x > 0.5) {
+        w = sim_clouds(n, w, lod);
+    }
+    return w;
+}
+
+// The stateful atmosphere's clouds, applied as the field is read, so they follow every step
+// of the simulation (minutes) rather than the baked keyframes (hours): humid air thickens the
+// cover and dry air or a high thins it; wherever the simulation has condensed water, cloud
+// forms, given its texture by the same cloud field read at another place of the sphere.
+fn sim_clouds(n: vec3f, w: vec2f, lod: f32) -> vec2f {
+    let sa = textureSampleLevel(sim_a, lin, n, 0.0);
+    let rh = clamp(sa.y, 0.0, 1.0);
+    let cw = sa.z;
+    var dens = w.x * mix(0.3, 1.2, smoothstep(0.3, 0.95, rh));
+    dens *= 1.0 - 0.5 * clamp((sa.w - 5.0) / 15.0, 0.0, 1.0);
+    let detail = textureSampleLevel(weather_tex, lin, vec3f(n.z, n.x, n.y), lod).x;
+    dens = max(dens, smoothstep(0.01, 0.25, cw) * mix(0.35, 1.0, detail));
+    // Heavy condensation in warm air: towering convection.
+    let warm = smoothstep(u.clim2.x - 0.2, u.clim2.x + 0.6, sa.x);
+    let top = mix(w.y, 0.95, smoothstep(0.1, 0.5, cw) * warm);
+    return vec2f(clamp(dens, 0.0, 1.0), top);
+}
+
+// Patch coordinates of a planet-fixed direction (xy) and how much of the patch to use
+// there (z: 1 inside, fading to 0 at its edges).
+fn patch_uv(d: vec3f) -> vec3f {
+    let c = dot(d, u.patch_c.xyz);
+    let l = d / max(c, 1e-4);
+    let uv = vec2f(dot(l, u.patch_t1.xyz), dot(l, u.patch_t2.xyz)) / u.patch_c.w * 0.5 + 0.5;
+    let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    let w = smoothstep(0.0, 0.08, edge) * step(0.0, c);
+    return vec3f(clamp(uv, vec2f(0.0), vec2f(1.0)), w);
+}
+
+// Planet spin about its axis: world <-> planet-fixed directions.
+fn spin(p: vec3f, a: f32) -> vec3f {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3f(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+}
+
+// Upper cloud deck of a giant, 0..1, in planet-fixed directions: ammonia-ice cirrus drawn
+// out along the jets, gathered on some latitudes and absent from others. It floats above
+// the painted bands and shades them, which is what gives a giant its depth.
+fn gas_deck(n: vec3f) -> f32 {
+    let cov = u.seed.w;
+    if (cov <= 0.0) { return 0.0; }
+    let bands = max(u.ring_normal.w, 1.0);
+    let lat = asin(clamp(n.y, -1.0, 1.0));
+    let s = u.seed.xyz + weather_drift(u.wclock.x) * 0.5;
+    // Sheared by its own jets, offset from the bands below: the layers do not line up.
+    let jet = cos(lat * bands * 1.1 + s.x);
+    let q = spin(n, jet * 0.5);
+    let w = fbm(vec3f(q.x * 3.0, q.y * 9.0, q.z * 3.0) + s, 4, 2.0, 0.5);
+    let streak = fbm(vec3f(q.x * 7.0, q.y * 40.0, q.z * 7.0) + s.zxy + vec3f(w * 0.8), 5, 2.1, 0.5);
+    let puffs = fbm(q * 22.0 + s.yzx + vec3f(w), 3, 2.2, 0.5);
+    // Some latitudes are cloudy, others clear.
+    let zonal = sin(lat * bands * 0.7 + w * 2.5 + s.y) * 0.5 + 0.5;
+    let v = zonal * 0.55 + streak * 0.9 + puffs * 0.25 + w * 0.3;
+    // Even a dense deck leaves gaps through which the bands show.
+    let th = 1.25 - cov * 0.55;
+    return smoothstep(th, th + 0.22, v + 0.35);
+}
+
+// Returns (near, far) distances, or (-1, -1) when the ray misses.
+fn ray_sphere(ro: vec3f, rd: vec3f, r: f32) -> vec2f {
+    let b = dot(ro, rd);
+    let c = dot(ro, ro) - r * r;
+    let h = b * b - c;
+    if (h < 0.0) { return vec2f(-1.0, -1.0); }
+    let s = sqrt(h);
+    return vec2f(-b - s, -b + s);
+}
+
+// ---------------------------------------------------------------- weather
+//
+// Cloud cover organised the way a real atmosphere organises it, rather than noise spread
+// evenly: a narrow equatorial band of storm clusters, clear subtropical belts (clearest over
+// land, the deserts), trade-wind cumulus fields and stratocumulus decks over the oceans,
+// frontal bands curling round the mid-latitude lows, cirrus drawn out by the jet stream,
+// flat polar stratus. Returns (cover 0..1, cloud-top altitude 0..1) for the volume.
+
+
+// Voronoi distances (F1, F2) to jittered cell centres.
+// Centres stay in the middle half of their cell, so the 8 cells around p are enough.
+fn vor(p: vec3f) -> vec2f {
+    let cell = floor(p - 0.5);
+    var f1 = 9.0;
+    var f2 = 9.0;
+    for (var k = 0; k < 8; k++) {
+        let o = vec3f(f32(k & 1), f32((k >> 1) & 1), f32((k >> 2) & 1));
+        let c = cell + o;
+        let d = length(p - (c + 0.25 + 0.5 * cyc_hash(c)));
+        if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) { f2 = d; }
+    }
+    return vec2f(f1, f2);
+}
+
+// Separate round puffs of varied size (cumulus fields), 0..1.
+fn puffs(p: vec3f) -> f32 {
+    // Warped lookup and lumpy outline: real cumulus are clumps, not discs.
+    let wp = p + vec3f(snoise(p * 0.7), snoise(p * 0.7 + vec3f(4.1)), snoise(p * 0.7 + vec3f(8.3))) * 0.35;
+    let v = vor(wp);
+    let size = 0.2 + 0.3 * cyc_hash(floor(wp - 0.5) + vec3f(13.0)).x;
+    let lump = snoise(p * 3.1) * 0.12 + snoise(p * 6.7) * 0.06;
+    return 1.0 - smoothstep(size * 0.3, size, v.x + lump);
+}
+
+// Closed cells: filled cells with thin clear seams between them (stratocumulus), 0..1.
+fn closed_cells(p: vec3f) -> f32 {
+    let v = vor(p);
+    return smoothstep(0.02, 0.16, v.y - v.x);
+}
+
+// Cloud cover as a share of the surface. The renderer measures the raw weather field over
+// the whole sphere and passes the value above which exactly `coverage` of the surface lies
+// (thermal.z), and how far above it the densest part of the cloud lies (thermal.w; 0 while
+// not measured). Clouds are not cut out at that value: their optical thickness grows
+// continuously from a faint frayed fringe at the edge through translucent veils to opaque
+// cores, the way real cloud masses thin out at their margins.
+// Returns (optical density 0..1, cloud-top altitude 0..1).
+fn weather_eval(n0: vec3f, t: f32) -> vec2f {
+    let raw = weather_raw(n0, t);
+    if (u.thermal.w <= 0.0) { return vec2f(clamp(raw.x, 0.0, 1.0), raw.y); }
+    let q = u.thermal.z;
+    let x = (raw.x - q) / u.thermal.w;
+    // Faint wisps just outside the measured share, thin veil at its edge, opaque within.
+    var dens = 0.08 * smoothstep(-0.6, 0.0, x) + 0.92 * smoothstep(-0.1, 2.2, x);
+    // Mottling: thicker and thinner patches inside the masses (embedded convection, gaps,
+    // overlapping layers), so a cloud body is never a uniform white sheet.
+    let k = u.cloud.z / 2.2;
+    let mq = spin(n0, -WEATHER_WIND * t) * k * 22.0 + u.seed.zyx + weather_drift(t) + vec3f(3.1);
+    let mott = fbm(vec3f(mq.x, mq.y * 1.6, mq.z), 4, 2.1, 0.55);
+    // (Not on overcast worlds: their deck is continuous, patterned by overcast_tint.)
+    let over = smoothstep(0.95, 1.0, u.cloud.x);
+    dens *= 1.0 - 0.5 * (1.0 - over) * smoothstep(-0.15, 0.55, mott) * smoothstep(0.05, 0.5, dens) * (1.0 - 0.4 * smoothstep(0.8, 1.0, dens));
+    // Thin high cirrus over the rest: translucent fibres along the jets and anvil outflow.
+    let c = clamp(u.cloud.x, 0.0, 1.0);
+    let veil = raw.z * mix(0.12, 0.26, c);
+    var top = raw.y;
+    if (veil > dens) { top = mix(top, 0.95, smoothstep(0.0, 0.08, veil - dens)); }
+    dens = max(dens, veil);
+    return vec2f(dens, top);
+}
+
+// The weather field before calibration (only its ordering matters for the cover), plus the
+// cloud-top altitude (y) and a thin cirrus veil (z, 0..1, outside the calibrated cover).
+// `t`: weather time, days. The systems are carried round by the wind and evolve; land and sea
+// (and the star, on locked worlds) stay where they are below them.
+fn weather_raw(n0: vec3f, t: f32) -> vec3f {
+    if (u.cloud.y <= 0.0) { return vec3f(0.0); }
+    // Cyclones wind the whole field into spirals first.
+    // Locked worlds: the permanent storm under the star winds the field first.
+    let ts = tidal_storm(n0, t);
+    let cy = cyclones(spin(ts.xyz, -WEATHER_WIND * t), t);
+    let n = cy.xyz;
+    let s0 = u.seed.xyz;
+    let s = s0 + weather_drift(t);
+    let k = u.cloud.z / 2.2;
+    // Coverage organises the weather: more cover means larger, better organised systems.
+    let c = clamp(u.cloud.x, 0.0, 1.0);
+    // Each planet has its own weather style, so no two skies look alike: the scale of its
+    // systems (x), how strongly its winds comb them into zonal streaks (y), and whether its
+    // cloud is mostly stratiform sheets or cumuliform fields (z).
+    let st = cyc_hash(s0 * 0.173 + vec3f(5.3, 1.1, 9.7));
+    let grow = mix(1.2, 0.75, c) * mix(0.75, 1.35, st.x);
+
+    // Rossby waves: the latitude itself meanders.
+    let w = vec3f(snoise(n * 1.4 + s), snoise(n * 1.4 + s + vec3f(5.1)), snoise(n * 1.4 + s + vec3f(9.7)));
+    let lat = asin(clamp(n.y, -1.0, 1.0)) + w.y * 0.1;
+    let a = abs(lat);
+
+    // Land or sea below (smoothed), for rocky worlds.
+    let sea = textureSampleLevel(material_tex, lin, n0, 4.0).r;
+    let land = 1.0 - sea;
+
+    // Wind: easterly trades, westerlies, polar easterlies. Features are drawn out along it,
+    // more where the wind is strong (the jets at mid-latitudes).
+    let jet = smoothstep(0.5, 0.8, a) * (1.0 - smoothstep(1.0, 1.3, a));
+    let stretch = 1.0 + (2.5 * jet + 0.8 * (1.0 - smoothstep(0.1, 0.5, a))) * mix(0.35, 1.8, st.y);
+    // Two levels of eddies advect the lookup: systems curl and shed filaments instead of
+    // keeping the round outlines of plain noise.
+    let qw0 = n * k + w * 0.15;
+    let e1 = vec3f(snoise(qw0 * 3.3 + s.yzx), snoise(qw0 * 3.3 + s.yzx + vec3f(3.7)), snoise(qw0 * 3.3 + s.yzx + vec3f(7.9)));
+    let qw1 = qw0 + e1 * 0.05;
+    let e2 = vec3f(snoise(qw1 * 9.0 + s.zxy), snoise(qw1 * 9.0 + s.zxy + vec3f(2.3)), snoise(qw1 * 9.0 + s.zxy + vec3f(6.1)));
+    let qw = qw1 + e2 * 0.012;
+
+    // --- Climatology (where each regime lives).
+    let itcz_lat = 0.06 * snoise(vec3f(n.x * 2.0, 0.0, n.z * 2.0) + s);
+    let itcz = exp(-pow2c((lat - itcz_lat) / 0.17));
+    let subtropics = smoothstep(0.2, 0.38, a) * (1.0 - smoothstep(0.5, 0.68, a));
+    let trades = smoothstep(0.05, 0.2, a) * (1.0 - smoothstep(0.4, 0.55, a));
+    let storm_track = smoothstep(0.55, 0.78, a) * (1.0 - smoothstep(1.15, 1.35, a));
+    let polar = smoothstep(1.15, 1.4, a);
+
+    // Moisture: a broad, continuous field that every regime rides on, so cloud masses have
+    // dense hearts and thinning margins instead of a uniform fill.
+    let moist = fbm(vec3f(qw.x * 2.6, qw.y * 2.6 * (1.0 + jet), qw.z * 2.6) * grow + s + vec3f(4.4), 5, 2.0, 0.5) * 0.5 + 0.5;
+
+    // --- Regimes.
+    // Equatorial storm clusters: clumps of towering cumulonimbus, dense at the core.
+    let clump_n = fbm(qw * 7.0 * grow + s.zxy, 4, 2.1, 0.5);
+    let towers = itcz * smoothstep(-0.1 - 0.2 * c, 0.6 - 0.15 * c, clump_n) * mix(0.85, 1.0, land);
+
+    // Trade cumulus: fields of small separate puffs, over the sea mostly. They read from
+    // orbit as a fine grain, so they stay thin.
+    var trade_cu = 0.0;
+    if (trades > 0.01) {
+        let popfield = smoothstep(-0.5, 0.4, snoise(qw * 4.0 + s.yzx));
+        if (popfield > 0.0) {
+            let pq = qw * grow;
+            let pop = max(puffs(vec3f(pq.x * 70.0, pq.y * 70.0 * stretch, pq.z * 70.0) + s), puffs(pq * 30.0 + s.zxy) * 0.75);
+            trade_cu = trades * pop * popfield * mix(0.6, 0.25, land) * mix(1.4, 0.6, st.z);
+        }
+    }
+
+    // Stratocumulus decks: wide sheets of closed cells over cool subtropical oceans.
+    let deck_area = smoothstep(0.0, 0.55, snoise(qw * 2.2 + s + vec3f(2.0)) + 0.15);
+    let strato_w = smoothstep(0.3, 0.55, a) * (1.0 - smoothstep(0.85, 1.0, a)) * sea * deck_area * mix(0.4, 1.5, st.z);
+    var strato = 0.0;
+    if (strato_w > 0.01) {
+        // Closed cells are small (tens of km): from orbit they read as a fine, soft texture.
+        strato = strato_w * mix(0.45, 0.75, closed_cells(qw * 130.0 + s.zyx));
+    }
+
+    // Fronts: long bands along the ridges of a warped field, curling into commas round the
+    // lows. Kept continuous: a sharp crest of dense cloud fading out on both flanks.
+    let fq = vec3f(qw.x * 2.4, qw.y * 6.0, qw.z * 2.4) * grow + w * 0.9 + s.zxy;
+    let ridge = 1.0 - abs(snoise(fq) + 0.1 * snoise(fq * 5.0));
+    let band = pow(clamp(ridge, 0.0, 1.0), mix(3.0, 1.8, c));
+    let along = smoothstep(-0.6, 0.5, snoise(fq * 0.45 + vec3f(7.7)));
+    // Broad cloud shields ahead of the fronts: big masses that grow with the coverage.
+    let shield = smoothstep(0.1 - 0.3 * c, 0.75 - 0.25 * c, fbm(qw * 3.0 * grow + s.yzx + w * 0.5, 5, 2.0, 0.5));
+    let fronts = storm_track * max(band * mix(0.4, 1.0, along), shield * mix(0.6, 0.95, st.z));
+    // Cold-air cumulus behind the fronts: open cells.
+    let cold_w = storm_track * smoothstep(0.0, 0.5, snoise(fq * 0.7 + vec3f(4.0)));
+    var cold_cu = 0.0;
+    if (cold_w > 0.01) {
+        cold_cu = cold_w * puffs(qw * 45.0 + s.yxz) * 0.45;
+    }
+
+    // Polar stratus: flat, pale, extensive.
+    let pol = polar * smoothstep(-0.4, 0.5, fbm(qw * 3.0 + s, 3, 2.0, 0.5)) * 0.65;
+
+    // Subtropical highs suppress clouds, deserts most of all.
+    let suppress = 1.0 - subtropics * mix(0.55, 0.95, land);
+
+    var cov = max(max(towers, fronts), max(max(trade_cu, strato), max(cold_cu, pol)));
+    cov *= suppress * mix(0.5, 1.3, moist);
+    // Clear regions: large areas of sinking air between the systems, fewer at high coverage
+    // but never gone, so the planet does not vanish under a uniform white coat.
+    let sink = smoothstep(0.0, 0.5, fbm(qw * 1.7 + s.yxz + vec3f(3.3), 4, 2.0, 0.5));
+    cov *= 1.0 - sink * mix(0.9, 0.4, c);
+
+    // Tidally locked worlds: convection piles clouds under the star, the night side clears.
+    let sub_star = dot(n0, normalize(u.sun.xyz));
+    cov += u.extra.x * (0.45 * smoothstep(0.3, 1.0, sub_star) * (clump_n * 0.5 + 0.5) - 0.8 * smoothstep(-0.1, -0.6, sub_star) * cov);
+    // The storm under the star: its towering core and the spiral arms of its two gyres.
+    cov += ts.w * (0.75 + 0.35 * moist);
+    // Cyclones: dense spiral arms, clear eye.
+    cov += max(cy.w, 0.0) * (0.5 + 0.35 * moist);
+    cov *= 1.0 - max(-cy.w, 0.0);
+
+    // Where no regime makes cloud, a broad smooth field orders the clear sky: at high
+    // coverage the threshold falls into it and new cloud spreads as coherent masses.
+    let bg = fbm(qw * 2.2 * grow + s.zyx + vec3f(1.7), 5, 2.0, 0.5);
+    cov += (1.0 - smoothstep(0.0, 0.45, cov)) * (0.14 * bg + 0.06 * moist - 0.16);
+
+    // Ragged margins: fine structure drawn out along the wind, strongest where the cover is
+    // thin, so edges fray into streets, filaments and wisps; cores keep their mass.
+    let fr = fbm(vec3f(qw.x * 40.0, qw.y * 40.0 * stretch, qw.z * 40.0) + s.yzx, 4, 2.2, 0.5);
+    let fr2 = snoise(vec3f(qw.x * 130.0, qw.y * 130.0 * stretch * 1.5, qw.z * 130.0) + s.zxy);
+    let margin = 1.0 - smoothstep(0.15, 0.7, cov);
+    cov += (fr * 0.1 + fr2 * 0.015) * mix(0.35, 1.0, margin);
+
+    // The climate below steers the clouds: humid air and the rising air of the lows make
+    // them, dry sinking air in the highs clears them; by day warm moist land boils up into
+    // fair-weather cumulus that dies away in the evening (the clouds follow the sun round).
+    // Without the stateful atmosphere (sim.wgsl), the analytic climate steers the clouds:
+    // humid air and the rising air of the lows make them, dry sinking air in the highs clears
+    // them; by day warm moist land boils up into fair-weather cumulus. (With it, its clouds are
+    // applied as the field is read: sim_clouds.)
+    let sp = sun_planet(t);
+    if (u.simu.x <= 0.5) {
+        let temp_air = temp_at(n0, t, sp).x;
+        let pr = pressure_at(n0, t, sp);
+        let rh = humid_at(n0, t, temp_air, pr);
+        cov *= mix(0.4, 1.3, smoothstep(0.3, 0.95, rh));
+        cov += clamp((1008.0 - pr) / 25.0, 0.0, 1.0) * 0.25 - clamp((pr - 1020.0) / 20.0, 0.0, 1.0) * 0.2;
+        let warm_air = smoothstep(u.clim2.x - 0.2, u.clim2.x + 0.6, temp_air);
+        let afternoon = smoothstep(0.15, 0.7, dot(n0, sp)) * land * rh * warm_air * (1.0 - u.extra.x);
+        if (afternoon > 0.02) {
+            cov += afternoon * puffs(qw * 60.0 * grow + s.zyx + vec3f(1.3)) * 0.4;
+        }
+    }
+
+    // Cirrus veil: fibres combed by the jets, anvils spreading from the storm clusters.
+    let cq = vec3f(qw.x * 6.0, qw.y * 6.0 * (1.0 + 5.0 * jet), qw.z * 6.0) + w * 0.6;
+    let fib = fbm(vec3f(cq.x * 4.0, cq.y * 9.0, cq.z * 4.0) + s.zyx, 3, 2.3, 0.6) * 0.5 + 0.5;
+    let cir_area = smoothstep(0.45, 0.8, fbm(cq + s, 4, 2.2, 0.55) * 0.5 + 0.5);
+    let anvil = itcz * smoothstep(-0.2, 0.5, clump_n);
+    let veil = clamp(max(jet * cir_area, anvil * 0.8) * smoothstep(0.35, 0.85, fib) * 1.6, 0.0, 1.0);
+
+    // Cloud-top altitude by regime: towers and fronts high, cumulus and decks low.
+    var top = 0.35;
+    top = mix(top, 1.0, smoothstep(0.1, 0.6, towers));
+    top = mix(top, 0.8, smoothstep(0.1, 0.6, fronts));
+    top = mix(top, 0.28, smoothstep(0.1, 0.5, strato + pol) * (1.0 - smoothstep(0.2, 0.6, fronts)));
+    top = mix(top, 0.25, smoothstep(0.05, 0.3, trade_cu + cold_cu) * (1.0 - smoothstep(0.2, 0.6, fronts + towers)));
+    top = mix(top, 0.9, max(cy.w, 0.0));
+    // Deep convection under the star: the highest cloud tops of the planet.
+    top = mix(top, 1.0, clamp(ts.w, 0.0, 1.0) * u.extra.x);
+    return vec3f(cov, top, veil);
+}
+
+fn cloud_density(n: vec3f, lod: f32) -> f32 {
+    return weather(n, lod).x;
+}
+
+fn cyc_hash(p: vec3f) -> vec3f {
+    var q = fract(p * vec3f(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+// Spiral storms. Returns the wound direction (xyz) and a density bias (w): positive in the
+// spiral arms near the centre, negative in the eye.
+// Tidally locked worlds never stop heating the same spot: under the star, convection piles a
+// vast towering storm, fed by two giant gyres either side of the equator, a little west of
+// it, turning in opposite senses (the Matsuno-Gill pattern of climate models of locked
+// planets); their spiral bands wind into the core and slowly turn. The star is fixed above
+// a locked world, so its direction is planet-fixed. Returns the wound direction (xyz) and
+// a cover bias (w).
+fn tidal_storm(n: vec3f, t: f32) -> vec4f {
+    let amount = u.extra.x;
+    if (amount <= 0.0) { return vec4f(n, 0.0); }
+    let sun = normalize(u.sun.xyz);
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (abs(sun.y) > 0.95) { up = vec3f(1.0, 0.0, 0.0); }
+    let east = normalize(cross(up, sun));
+    let north = cross(sun, east);
+    var p = n;
+    var bias = 0.0;
+    for (var i = 0; i < 2; i++) {
+        let side = select(-1.0, 1.0, i == 0);
+        let lat = 0.5 * side;
+        let lon = -0.55;
+        let c = normalize(sun * cos(lat) * cos(lon) + east * cos(lat) * sin(lon) + north * sin(lat));
+        let size = 0.42;
+        let x = acos(clamp(dot(n, c), -1.0, 1.0)) / size;
+        if (x > 2.6) { continue; }
+        var cu = vec3f(0.0, 1.0, 0.0);
+        if (abs(c.y) > 0.95) { cu = vec3f(1.0, 0.0, 0.0); }
+        let e = normalize(cross(cu, c));
+        let nn = cross(c, e);
+        let lx = dot(p - c, e);
+        let ly = dot(p - c, nn);
+        // Winds faster towards the centre; no turn at the rim, so nothing jumps there.
+        let turn = side * 4.0 * exp(-x * 0.8) * (1.0 - smoothstep(1.8, 2.6, x));
+        let ct = cos(turn);
+        let st = sin(turn);
+        p = normalize(c + e * (ct * lx - st * ly) + nn * (st * lx + ct * ly) + c * dot(p - c, c));
+        // Spiral bands, slowly turning as the simulation runs.
+        let theta = atan2(ly, lx);
+        let arm = sin(2.0 * theta + side * 4.5 * log(x + 0.1) - side * t * 1.2);
+        let arms = (smoothstep(-0.1, 0.8, arm) - 0.5) * exp(-x * 0.7) * (1.0 - smoothstep(1.6, 2.5, x));
+        bias += 0.3 * exp(-pow2c((x - 0.8) / 0.6)) + 0.55 * arms;
+    }
+    // The core: one mass of towering cumulonimbus right under the star.
+    let ss = acos(clamp(dot(n, sun), -1.0, 1.0));
+    bias += 0.95 * (1.0 - smoothstep(0.12, 0.5, ss));
+    return vec4f(p, clamp(bias, -0.6, 1.2) * amount);
+}
+
+// ---------------------------------------------------------------- climate
+//
+// A simple general circulation driven by the climate settings and the star. Temperature:
+// latitude (or the star, on locked worlds), the season (tilt of the axis, place on the
+// orbit), the time of day, altitude, moving air masses. Pressure: the circulation cells
+// (Hadley, Ferrel, polar; more of them on fast spinners, a single one on slow ones), heat
+// lows and cold highs over the continents, travelling highs and lows, storms. Wind: from
+// the pressure field, geostrophic away from the equator, down the slope near it. Humidity:
+// the seas, rising and sinking air, heat. The clouds follow it (weather_raw).
+
+// Spin of the planet (radians) at weather time t (days): the frame's, carried on by the day.
+fn spin_at(t: f32) -> f32 {
+    if (u.extra.x > 0.5) { return u.ring_color.w; }
+    return u.ring_color.w + 6.2831853 * (t - u.wclock.x) * 24.0 / max(u.clim2.w, 0.05);
+}
+
+// Direction of the star, planet-fixed, at weather time t.
+fn sun_planet(t: f32) -> vec3f {
+    return spin(tilt_inv(normalize(u.sun.xyz)), -spin_at(t));
+}
+
+// Insolation averaged over a day, at sin(latitude) sl and sin(declination of the star) sd,
+// in units of the full flux (1/pi at the equator on an equinox).
+fn day_insolation(sl: f32, sd: f32) -> f32 {
+    let cl = sqrt(max(1.0 - sl * sl, 0.0));
+    let cd = sqrt(max(1.0 - sd * sd, 0.0));
+    let h0 = acos(clamp(-sl * sd / max(cl * cd, 1e-4), -1.0, 1.0));
+    return (h0 * sl * sd + cl * cd * sin(h0)) / PI;
+}
+
+// Saturation vapour, in units of its value at 0 °C (Clausius-Clapeyron, ~7 % per degree).
+fn qsat(t: f32) -> f32 {
+    return clamp(exp(0.065 * (slider_kelvin(t) - 273.15)), 0.004, 80.0);
+}
+
+// Kelvin from the scale of the climate settings (planetgen_core::kelvin).
+fn slider_kelvin(t: f32) -> f32 {
+    if (t < 0.0) { return 273.15 + 45.0 * t; }
+    if (t < 1.0) { return 273.15 + 30.0 * t; }
+    if (t < 2.0) { return 303.15 + 35.0 * (t - 1.0); }
+    return 338.15 + 150.0 * (t - 2.0);
+}
+
+// Near-surface air temperature (x, in the settings' scale) and its seasonal departure (y).
+fn temp_at(n: vec3f, t: f32, sp: vec3f) -> vec2f {
+    let locked = u.extra.x;
+    let t_lat = mix(u.clim.x, u.clim.y, pow(abs(n.y), 1.4));
+    let t_tidal = mix(u.clim.y, u.clim.x, pow(clamp(dot(n, sp) * 0.5 + 0.5, 0.0, 1.0), 1.6));
+    var temp = mix(t_lat, t_tidal, locked);
+    let range = max(u.clim.x - u.clim.y, 0.2);
+    let land = 1.0 - textureSampleLevel(material_tex, lin, n, 4.0).r;
+    let qd = day_insolation(n.y, sp.y);
+    // Seasons: continents swing far more than the seas.
+    let season = (qd - day_insolation(n.y, 0.0)) / 0.318 * range * mix(0.3, 0.8, land) * (1.0 - locked);
+    // Day and night, the land again far more than the sea.
+    let diurnal = (max(dot(n, sp), 0.0) - qd) * range * mix(0.05, 0.3, land) * (1.0 - locked);
+    let elev = max(textureSampleLevel(surface_tex, lin, n, 3.0).w, 0.0);
+    let nn = spin(n, -WEATHER_WIND * t);
+    let air = fbm(nn * 3.0 + u.seed.yzx + weather_drift(t) + vec3f(5.0), 3, 2.0, 0.5) * 0.12;
+    temp += season + diurnal - u.clim.z * elev + air;
+    return vec2f(temp, season);
+}
+
+// Day and night near the ground (settings' scale): warmer than the column by day, colder at
+// night, the land far more than the sea.
+fn diurnal_swing(n: vec3f, sp: vec3f) -> f32 {
+    let range = max(u.clim.x - u.clim.y, 0.2);
+    let land = 1.0 - textureSampleLevel(material_tex, lin, n, 4.0).r;
+    return (max(dot(n, sp), 0.0) - day_insolation(n.y, sp.y)) * range * mix(0.05, 0.3, land) * (1.0 - u.extra.x);
+}
+
+// How much a storm centred at c (noise frame) can feed: warm sea under it.
+fn cyclone_fuel(c: vec3f, t: f32) -> f32 {
+    let g = spin(c, WEATHER_WIND * t);
+    let sea = textureSampleLevel(material_tex, lin, g, 5.0).r;
+    let tl = mix(u.clim.x, u.clim.y, pow(abs(g.y), 1.4));
+    let warm = smoothstep(u.clim2.x + 0.2, u.clim2.x + 0.9, tl);
+    return mix(0.3, 1.0, sea * warm * u.clim2.z);
+}
+
+// Depth of the storms' lows at n (noise frame), 0..1-ish (centres as in cyclones()).
+fn cyclone_low(n: vec3f, t: f32) -> f32 {
+    let amount = u.cloud_color.w;
+    if (amount <= 0.0) { return 0.0; }
+    let cov = clamp(u.cloud.x, 0.0, 1.0);
+    let count = i32(ceil(amount * 5.0 + cov * 3.0));
+    var low = 0.0;
+    for (var i = 0; i < count; i++) {
+        let h = cyc_hash(u.seed.xyz * 0.61 + vec3f(f32(i) * 4.7, 1.3, f32(i) * 2.9));
+        let lat = mix(0.25, 0.75, h.x) * select(-1.0, 1.0, h.z > 0.5);
+        let lon = h.y * 6.2831853;
+        let c = vec3f(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+        var size = mix(0.07, 0.16, fract(h.x * 7.3 + h.y * 3.1)) * (0.8 + 0.9 * cov);
+        if (i == 0) { size *= 1.0 + 0.8 * smoothstep(0.65, 1.0, cov); }
+        let x = acos(clamp(dot(n, c), -1.0, 1.0)) / size;
+        if (x > 3.0) { continue; }
+        let life = 0.55 + 0.45 * cos(t * mix(0.5, 1.2, fract(h.x * 23.0)));
+        low += min(amount * 1.5, 1.0) * life * cyclone_fuel(c, t) * exp(-x * x * 0.6);
+    }
+    return low;
+}
+
+// Sea-level pressure, hPa.
+fn pressure_at(n: vec3f, t: f32, sp: vec3f) -> f32 {
+    let lat = asin(clamp(n.y, -1.0, 1.0));
+    let dec = asin(clamp(sp.y, -1.0, 1.0));
+    let locked = u.extra.x;
+    // Circulation cells: lows at the equator (the ITCZ, following the sun's latitude) and
+    // the polar fronts, highs in the subtropics and at the poles.
+    let cells = clamp(3.0 * sqrt(24.0 / max(u.clim2.w, 0.05)), 1.0, 5.0);
+    var p = -cos(2.0 * cells * (lat - dec * 0.45)) * 8.0;
+    // Locked worlds: a low under the star, a high on the night side.
+    p = mix(p, -dot(n, sp) * 14.0, locked);
+    // Summer continents heat into lows, winter ones chill into highs.
+    // (Read from a coarse level: these systems span whole continents, without sharp edges.)
+    let land = 1.0 - textureSampleLevel(material_tex, lin, n, 7.0).r;
+    let qs = day_insolation(n.y, sp.y) - day_insolation(n.y, 0.0);
+    p -= land * qs / 0.318 * 8.0 * (1.0 - locked);
+    // Travelling highs and lows, strongest along the mid-latitude storm tracks.
+    let nn = spin(n, -WEATHER_WIND * t);
+    let k = max(u.cloud.z / 2.2, 0.3);
+    let track = smoothstep(0.35, 0.8, abs(lat)) * (1.0 - smoothstep(1.2, 1.45, abs(lat)));
+    p += fbm(nn * 2.0 * k + u.seed.zyx + weather_drift(t) + vec3f(11.0), 3, 2.0, 0.5) * mix(5.0, 16.0, track);
+    p -= cyclone_low(nn, t) * 38.0;
+    // The permanent storm under the star of a locked world.
+    p -= locked * 18.0 * (1.0 - smoothstep(0.1, 0.6, acos(clamp(dot(n, sp), -1.0, 1.0))));
+    return 1013.0 + p;
+}
+
+// Relative humidity near the ground, 0..1.
+fn humid_at(n: vec3f, t: f32, temp: f32, press: f32) -> f32 {
+    let sea_near = textureSampleLevel(material_tex, lin, n, 6.0).r;
+    let sea = textureSampleLevel(material_tex, lin, n, 2.0).r;
+    let nn = spin(n, -WEATHER_WIND * t);
+    let m = fbm(nn * max(u.clim.w, 0.3) + u.seed.xzy + weather_drift(t) * 0.7 + vec3f(2.0), 4, 2.0, 0.5);
+    var rh = 0.32 + 0.38 * sea_near + 0.12 * sea + 0.3 * m;
+    // Rising air in the lows, sinking dry air in the highs.
+    rh += clamp((1013.0 - press) / 20.0, -1.0, 1.0) * 0.22;
+    // Heat dries the land out towards the boiling point.
+    rh *= 1.0 - (1.0 - sea) * smoothstep(u.clim2.y - 0.8, u.clim2.y, temp);
+    return clamp(rh * u.clim2.z, 0.0, 1.0);
+}
+
+// Wind near the ground, m/s, as a vector tangent to the sphere at n.
+fn wind_at(n: vec3f, t: f32, sp: vec3f) -> vec3f {
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (abs(n.y) > 0.995) { up = vec3f(1.0, 0.0, 0.0); }
+    // East is the way the planet turns.
+    let east = normalize(cross(n, up));
+    let north = cross(east, n);
+    let e = 0.015;
+    let p0 = pressure_at(n, t, sp);
+    let pe = pressure_at(normalize(n + east * e), t, sp);
+    let pn = pressure_at(normalize(n + north * e), t, sp);
+    let grad = (east * (pe - p0) + north * (pn - p0)) / e;
+    // Coriolis: stronger on fast spinners, none at the equator.
+    let omega = clamp(24.0 / max(u.clim2.w, 0.05), 0.02, 4.0);
+    let sl = n.y;
+    let f = select(-1.0, 1.0, sl >= 0.0) * max(abs(sl), 0.15) * omega;
+    let geo = cross(n, grad) / f * 0.09 * smoothstep(0.03, 0.25, abs(sl) * min(omega, 1.0) + 0.02);
+    var w = geo - grad * 0.05;
+    // Locked worlds: a superrotating jet along the equator.
+    w += u.extra.x * east * 18.0 * exp(-pow2c(asin(clamp(sl, -1.0, 1.0)) / 0.35));
+    return w;
+}
+
+fn cyclones(n: vec3f, t: f32) -> vec4f {
+    let amount = u.cloud_color.w;
+    var p = n;
+    var bias = 0.0;
+    if (amount <= 0.0) { return vec4f(p, 0.0); }
+    let cov = clamp(u.cloud.x, 0.0, 1.0);
+    // More cover feeds more and bigger storms; past 0.65 the first one becomes a giant.
+    let count = i32(ceil(amount * 5.0 + cov * 3.0));
+    for (var i = 0; i < count; i++) {
+        let h = cyc_hash(u.seed.xyz * 0.61 + vec3f(f32(i) * 4.7, 1.3, f32(i) * 2.9));
+        // Mid latitudes, both hemispheres, away from the equator (no Coriolis there).
+        let lat = mix(0.25, 0.75, h.x) * select(-1.0, 1.0, h.z > 0.5);
+        let lon = h.y * 6.2831853;
+        let c = vec3f(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+        var size = mix(0.07, 0.16, fract(h.x * 7.3 + h.y * 3.1)) * (0.8 + 0.9 * cov);
+        if (i == 0) { size *= 1.0 + 0.8 * smoothstep(0.65, 1.0, cov); }
+        let ang = acos(clamp(dot(n, c), -1.0, 1.0));
+        let x = ang / size;
+        if (x > 2.5) { continue; }
+        let east = normalize(cross(vec3f(0.0, 1.0, 0.0), c));
+        let north = cross(c, east);
+        let lx = dot(p - c, east);
+        let ly = dot(p - c, north);
+        // Storms feed on warm seas: over land or cold water they stay weak.
+        let fuel = cyclone_fuel(c, t);
+        // Counter-clockwise in the north, clockwise in the south; winds faster near the eye.
+        // Fades to no turn at all before the cut-off radius, or the clouds jump along a circle.
+        let turn = sign(lat) * 5.0 * exp(-x * 0.9) * min(amount * 1.5, 1.0) * (1.0 - smoothstep(1.6, 2.4, x)) * fuel;
+        let ct = cos(turn);
+        let st = sin(turn);
+        p = normalize(c + east * (ct * lx - st * ly) + north * (st * lx + ct * ly) + c * dot(p - c, c));
+        // Storms live and die: each one fills up and deepens again over a few days, at its
+        // own pace (all at full strength at time 0, as in still images).
+        let life = 0.55 + 0.45 * cos(t * mix(0.5, 1.2, fract(h.x * 23.0)));
+        let strength = min(amount * 1.5, 1.0) * life * fuel;
+        // Spiral rain bands: logarithmic arms winding into the eye wall, clear lanes between.
+        let theta = atan2(ly, lx);
+        let arm = sin(2.0 * theta + sign(lat) * 5.0 * log(x + 0.08));
+        let arms = (smoothstep(-0.1, 0.8, arm) - 0.55) * exp(-x * 0.9) * (1.0 - smoothstep(1.4, 2.3, x));
+        bias += strength * (0.45 * exp(-pow2c((x - 0.6) / 0.5)) + 0.6 * arms - 1.2 * (1.0 - smoothstep(0.05, 0.13, x)));
+    }
+    return vec4f(p, clamp(bias, -1.0, 1.0));
+}
+
+fn pow2c(x: f32) -> f32 { return x * x; }
+
+// Billowy noise: |simplex| summed over octaves, about 0..0.7 with puffy rounded cells.
+fn billow(p: vec3f, octaves: i32) -> f32 {
+    var amp = 0.5;
+    var freq = 1.0;
+    var sum = 0.0;
+    var norm = 0.0;
+    for (var i = 0; i < octaves; i++) {
+        sum += amp * abs(snoise(p * freq + octave_shift(i)));
+        norm += amp;
+        amp *= 0.5;
+        freq *= 2.1;
+    }
+    return sum / norm;
+}
+
+// Distance along the ray to the ring plane and the radius there; t < 0 when there is no hit.
+fn ring_hit(ro: vec3f, rd: vec3f) -> vec2f {
+    if (u.ring.w < 0.5) { return vec2f(-1.0, 0.0); }
+    let n = u.ring_normal.xyz;
+    let denom = dot(rd, n);
+    if (abs(denom) < 1e-5) { return vec2f(-1.0, 0.0); }
+    let t = -dot(ro, n) / denom;
+    let r = length(ro + rd * t);
+    if (t <= 0.0 || r < u.ring.x || r > u.ring.y) { return vec2f(-1.0, 0.0); }
+    return vec2f(t, r);
+}
+
+// Ring opacity at a radius: many thin ringlets, a few gaps, soft edges.
+fn ring_density(r: f32) -> f32 {
+    let x = (r - u.ring.x) / (u.ring.y - u.ring.x);
+    let fine = snoise(vec3f(x * 90.0, u.seed.x, 0.5)) * 0.5 + 0.5;
+    let broad = snoise(vec3f(x * 9.0, u.seed.y, 2.5)) * 0.5 + 0.5;
+    var d = mix(0.35, 1.0, broad) * mix(0.6, 1.0, fine);
+    d *= 1.0 - 0.9 * (1.0 - smoothstep(0.0, 0.025, abs(x - 0.64)));
+    d *= smoothstep(0.0, 0.06, x) * smoothstep(1.0, 0.9, x);
+    return clamp(d, 0.0, 1.0) * u.ring.z;
+}

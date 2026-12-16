@@ -1,0 +1,37 @@
+{
+  "name": "Exotique",
+  "seed": 27,
+  "terrain": {
+    "frequency": 1.8,
+    "continents": 0.6,
+    "warp": 0.6,
+    "ridged": 0.5
+  },
+  "liquid": {
+    "level": -0.06,
+    "shallow": "#2e5a80",
+    "deep": "#0f2440",
+    "depth_fade": 0.05
+  },
+  "palette": {
+    "beach": "#c89a88",
+    "lowland_dry": "#7a2a3a",
+    "lowland_wet": "#6a1236",
+    "highland": "#8a4a34",
+    "rock": "#6a4a42",
+    "snow": "#f1edf0"
+  },
+  "climate": {
+    "pole_temperature": -0.25
+  },
+  "atmosphere": {
+    "scattering": [
+      0.2,
+      0.42,
+      1.0
+    ]
+  },
+  "clouds": {
+    "coverage": 0.33
+  }
+}

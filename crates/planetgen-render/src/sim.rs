@@ -1,0 +1,332 @@
+//! The stateful atmosphere (shaders/sim.wgsl): a coarse grid on the cube faces, stepped on the
+//! GPU, that remembers its own state, so weather can organise itself rather than follow a
+//! script. The render layers read it as two filterable cubes (shaders/sim_view.wgsl).
+
+/// Cells per cube face side.
+pub const SIM_CELLS: u32 = 128;
+/// Longest step, hours (gravity waves must not cross a cell in one step).
+const DT_MAX: f64 = 0.15;
+/// Shortest worthwhile step, hours: at real-time speeds the air is stepped every ~minute.
+const DT_MIN: f64 = 0.02;
+/// A fresh atmosphere is run this long before it is shown, so it has settled (hours).
+const SPINUP: f64 = 72.0;
+/// Spin-up override, for diagnostics (0: SPINUP).
+static SPINUP_OVERRIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Runs fresh atmospheres this many hours before they are shown (diagnostics; 0: default).
+pub fn set_spinup(hours: f64) {
+    SPINUP_OVERRIDE.store(hours.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn spinup() -> f64 {
+    let v = f64::from_bits(SPINUP_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed));
+    if v > 0.0 { v } else { SPINUP }
+}
+/// At most this many steps a frame once running; faster simulation speeds lag behind.
+const MAX_STEPS: usize = 24;
+/// Jumps in time longer than this restart the atmosphere (with a spin-up) instead.
+const MAX_JUMP: f64 = 48.0;
+const PARAM_STRIDE: u64 = 256;
+const MAX_PARAMS: u64 = 8192;
+
+const STATE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+const VIEW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+struct Field {
+    _tex: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+fn field(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat) -> (Field, wgpu::Texture) {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: SIM_CELLS, height: SIM_CELLS, depth_or_array_layers: 6 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    (Field { _tex: tex.clone(), view }, tex)
+}
+
+pub struct Atmosphere {
+    init: wgpu::ComputePipeline,
+    wind: wgpu::ComputePipeline,
+    scalar: wgpu::ComputePipeline,
+    view: wgpu::ComputePipeline,
+    params: wgpu::Buffer,
+    params_bg: wgpu::BindGroup,
+    /// Bind groups by parity of the current state: init (writes state 0), wind and scalar
+    /// steps from state `cur`, and the view from state `cur`.
+    init_bg: wgpu::BindGroup,
+    wind_bg: [wgpu::BindGroup; 2],
+    scalar_bg: [wgpu::BindGroup; 2],
+    view_bg: [wgpu::BindGroup; 2],
+    /// The state as the render layers read it.
+    pub view_a: wgpu::TextureView,
+    pub view_b: wgpu::TextureView,
+    /// Wind of the upper layer.
+    pub view_c: wgpu::TextureView,
+    /// The states (a, b, c) of each parity, for reading back.
+    state_tex: [[wgpu::Texture; 3]; 2],
+    cur: usize,
+    /// Simulated time of the state, hours, and what it was started for.
+    t: f64,
+    key: String,
+    /// Bumped at each restart: what was baked from the old atmosphere is stale.
+    pub epoch: u64,
+}
+
+impl Atmosphere {
+    pub fn new(device: &wgpu::Device, layout0: &wgpu::BindGroupLayout, sim_src: String, view_src: String) -> Self {
+        let sampled = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let storage = |binding, format| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format,
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+            },
+            count: None,
+        };
+        // Inputs a, b, c at 0, 1, 4; outputs at 2, 3, 5.
+        let step_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("atmosphere state"),
+            entries: &[sampled(0), sampled(1), storage(2, STATE_FORMAT), storage(3, STATE_FORMAT), sampled(4), storage(5, STATE_FORMAT)],
+        });
+        let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("atmosphere view"),
+            entries: &[sampled(0), sampled(1), storage(2, VIEW_FORMAT), storage(3, VIEW_FORMAT), sampled(4), storage(5, VIEW_FORMAT)],
+        });
+        let params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("atmosphere step"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(16),
+                },
+                count: None,
+            }],
+        });
+        let sim_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("atmosphere"),
+            source: wgpu::ShaderSource::Wgsl(sim_src.into()),
+        });
+        let view_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("atmosphere view"),
+            source: wgpu::ShaderSource::Wgsl(view_src.into()),
+        });
+        let step_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("atmosphere"),
+            bind_group_layouts: &[Some(layout0), Some(&step_layout), Some(&params_layout)],
+            ..Default::default()
+        });
+        let view_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("atmosphere view"),
+            bind_group_layouts: &[Some(layout0), Some(&view_layout)],
+            ..Default::default()
+        });
+        let pipeline = |layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(layout),
+                module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let init = pipeline(&step_pl, &sim_module, "init_main");
+        let wind = pipeline(&step_pl, &sim_module, "wind_main");
+        let scalar = pipeline(&step_pl, &sim_module, "scalar_main");
+        let view = pipeline(&view_pl, &view_module, "view_main");
+
+        let (a0, a0t) = field(device, "atmosphere a0", STATE_FORMAT);
+        let (a1, a1t) = field(device, "atmosphere a1", STATE_FORMAT);
+        let (b0, b0t) = field(device, "atmosphere b0", STATE_FORMAT);
+        let (b1, b1t) = field(device, "atmosphere b1", STATE_FORMAT);
+        let (c0, c0t) = field(device, "atmosphere c0", STATE_FORMAT);
+        let (c1, c1t) = field(device, "atmosphere c1", STATE_FORMAT);
+        // Written by the passes that have no use for some of their outputs.
+        let (scratch, _) = field(device, "atmosphere scratch", STATE_FORMAT);
+        let (scratch2, _) = field(device, "atmosphere scratch 2", STATE_FORMAT);
+        let (va, va_tex) = field(device, "atmosphere view a", VIEW_FORMAT);
+        let (vb, vb_tex) = field(device, "atmosphere view b", VIEW_FORMAT);
+        let (vc, vc_tex) = field(device, "atmosphere view c", VIEW_FORMAT);
+        let cube = |t: &wgpu::Texture| {
+            t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::Cube), ..Default::default() })
+        };
+        // [in a, in b, out a, out b, in c, out c]
+        let group = |layout: &wgpu::BindGroupLayout, label, v: [&wgpu::TextureView; 6]| {
+            let entries: Vec<wgpu::BindGroupEntry> =
+                (0..6).map(|i| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v[i]) }).collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
+        };
+        let (a, b, c) = ([&a0.view, &a1.view], [&b0.view, &b1.view], [&c0.view, &c1.view]);
+        let (s, s2) = (&scratch.view, &scratch2.view);
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("atmosphere steps"),
+            size: PARAM_STRIDE * MAX_PARAMS,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let params_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("atmosphere steps"),
+            layout: &params_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &params, offset: 0, size: wgpu::BufferSize::new(16) }),
+            }],
+        });
+        Atmosphere {
+            init,
+            wind,
+            scalar,
+            view,
+            init_bg: group(&step_layout, "atmosphere init", [a[1], b[1], a[0], b[0], c[1], c[0]]),
+            // Winds: read state cur, write the winds of the other state.
+            wind_bg: [
+                group(&step_layout, "atmosphere wind", [a[0], b[0], s, b[1], c[0], c[1]]),
+                group(&step_layout, "atmosphere wind", [a[1], b[1], s, b[0], c[1], c[0]]),
+            ],
+            // Scalars: read state cur and the new winds, write the other state.
+            scalar_bg: [
+                group(&step_layout, "atmosphere heat", [a[0], b[1], a[1], s, c[1], s2]),
+                group(&step_layout, "atmosphere heat", [a[1], b[0], a[0], s, c[0], s2]),
+            ],
+            view_bg: [
+                group(&view_layout, "atmosphere view", [a[0], b[0], &va.view, &vb.view, c[0], &vc.view]),
+                group(&view_layout, "atmosphere view", [a[1], b[1], &va.view, &vb.view, c[1], &vc.view]),
+            ],
+            params,
+            params_bg,
+            view_a: cube(&va_tex),
+            view_b: cube(&vb_tex),
+            view_c: cube(&vc_tex),
+            state_tex: [[a0t, b0t, c0t], [a1t, b1t, c1t]],
+            cur: 0,
+            t: 0.0,
+            key: String::new(),
+            epoch: 0,
+        }
+    }
+
+    /// The current state, read back: for each cell, state a (temperature, vapour, cloud water,
+    /// pressure anomaly), b (lower wind xyz, unused) and c (upper wind). For diagnostics.
+    pub fn read(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 12]>> {
+        let n = SIM_CELLS;
+        let row = n * 16;
+        let bytes = (row * n * 6) as u64;
+        let mut out = Vec::new();
+        let mut halves = Vec::new();
+        for tex in &self.state_tex[self.cur] {
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("atmosphere readback"),
+                size: bytes,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&Default::default());
+            enc.copy_texture_to_buffer(
+                tex.as_image_copy(),
+                wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(n) } },
+                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 6 },
+            );
+            queue.submit([enc.finish()]);
+            let slice = buf.slice(..);
+            slice.map_async(wgpu::MapMode::Read, |r| r.expect("atmosphere readback"));
+            device.poll(wgpu::PollType::wait_indefinitely())?;
+            let v: Vec<f32> = bytemuck::cast_slice(&slice.get_mapped_range()?).to_vec();
+            halves.push(v);
+        }
+        for i in 0..(n * n * 6) as usize {
+            let (a, b, c) = (&halves[0][i * 4..i * 4 + 4], &halves[1][i * 4..i * 4 + 4], &halves[2][i * 4..i * 4 + 4]);
+            out.push([a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3]]);
+        }
+        Ok(out)
+    }
+
+    /// Brings the atmosphere to `hours` of simulated time, recording the steps into `encoder`
+    /// (`bg0`: the render layers' data, without these views bound). A new `key` (another
+    /// planet, climate or spin), going back in time or a long jump restarts it, with a
+    /// spin-up. Returns whether its state changed.
+    pub fn advance(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, bg0: &wgpu::BindGroup, key: &str, hours: f64) -> bool {
+        let restart = key != self.key || hours < self.t - 1e-6 || hours - self.t > MAX_JUMP;
+        let mut params: Vec<[f32; 4]> = Vec::new();
+        if restart {
+            self.t = hours - spinup();
+            self.key = key.to_string();
+            self.epoch += 1;
+            params.push([self.t as f32, 0.0, 0.0, 0.0]);
+        }
+        let remaining = hours - self.t;
+        let mut steps = 0usize;
+        let mut dt = 0.0;
+        if remaining >= DT_MIN || (restart && remaining > 0.0) {
+            let need = (remaining / DT_MAX).ceil().max(1.0) as usize;
+            steps = if restart { need } else { need.min(MAX_STEPS) };
+            dt = if steps == need { remaining / steps as f64 } else { DT_MAX };
+        }
+        for i in 0..steps {
+            params.push([(self.t + dt * (i as f64 + 1.0)) as f32, dt as f32, 0.0, 0.0]);
+        }
+        if params.is_empty() {
+            return false;
+        }
+        let mut bytes = vec![0u8; params.len() * PARAM_STRIDE as usize];
+        for (i, p) in params.iter().enumerate() {
+            bytes[i * PARAM_STRIDE as usize..i * PARAM_STRIDE as usize + 16].copy_from_slice(bytemuck::bytes_of(p));
+        }
+        queue.write_buffer(&self.params, 0, &bytes);
+        let groups = SIM_CELLS.div_ceil(8);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("atmosphere"), timestamp_writes: None });
+            pass.set_bind_group(0, bg0, &[]);
+            let mut k = 0u32;
+            if restart {
+                pass.set_pipeline(&self.init);
+                pass.set_bind_group(1, &self.init_bg, &[]);
+                pass.set_bind_group(2, &self.params_bg, &[0]);
+                pass.dispatch_workgroups(groups, groups, 6);
+                self.cur = 0;
+                k = 1;
+            }
+            for _ in 0..steps {
+                let off = (k as u64 * PARAM_STRIDE) as u32;
+                pass.set_pipeline(&self.wind);
+                pass.set_bind_group(1, &self.wind_bg[self.cur], &[]);
+                pass.set_bind_group(2, &self.params_bg, &[off]);
+                pass.dispatch_workgroups(groups, groups, 6);
+                pass.set_pipeline(&self.scalar);
+                pass.set_bind_group(1, &self.scalar_bg[self.cur], &[]);
+                pass.dispatch_workgroups(groups, groups, 6);
+                self.cur = 1 - self.cur;
+                k += 1;
+            }
+            pass.set_pipeline(&self.view);
+            pass.set_bind_group(1, &self.view_bg[self.cur], &[]);
+            pass.dispatch_workgroups(groups, groups, 6);
+        }
+        self.t += dt * steps as f64;
+        true
+    }
+}

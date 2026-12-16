@@ -1,0 +1,34 @@
+{
+  "name": "Géante de glace",
+  "seed": 85,
+  "gas": {
+    "enabled": true,
+    "bands": 18.0,
+    "turbulence": 0.45,
+    "colors": [
+      "#9fd4e6",
+      "#3f7fb8",
+      "#c4e8ef",
+      "#2b5c96"
+    ],
+    "oblateness": 0.0,
+    "contrast": 0.7,
+    "storms": 0.25,
+    "streaks": 0.8
+  },
+  "atmosphere": {
+    "scattering": [
+      0.25,
+      0.55,
+      1.0
+    ],
+    "density": 0.9,
+    "height": 0.05,
+    "haze": 0.5
+  },
+  "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+  },
+  "size": 1.4
+}

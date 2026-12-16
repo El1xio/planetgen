@@ -1,0 +1,10 @@
+{
+  "name": "Lave",
+  "seed": 19,
+  "terrain": { "frequency": 2.4, "ridged": 0.85, "warp": 0.5, "continents": 0.4 },
+  "liquid": { "level": -0.05, "shallow": "#ffb030", "deep": "#c81e00", "depth_fade": 0.08, "roughness": 0.7, "emission": 2.5 },
+  "palette": { "beach": "#2c2522", "lowland_dry": "#3a3330", "lowland_wet": "#2a2422", "highland": "#46403c", "rock": "#1c1918", "snow": "#55504c" },
+  "climate": { "equator_temperature": 3.0, "pole_temperature": 2.0, "freezing": -5.0 },
+  "atmosphere": { "scattering": [1.0, 0.45, 0.2], "density": 0.5, "haze": 2.0 },
+  "clouds": { "coverage": 0.0, "opacity": 0.0 }
+}

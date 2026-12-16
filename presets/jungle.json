@@ -1,0 +1,10 @@
+{
+  "name": "Jungle",
+  "seed": 52,
+  "terrain": { "frequency": 1.9, "continents": 0.7, "warp": 0.55, "ridged": 0.45, "canyons": 0.3 },
+  "liquid": { "level": -0.08, "shallow": "#3a8f8a", "deep": "#0c3046", "depth_fade": 0.06, "roughness": 0.2 },
+  "palette": { "beach": "#c9b98a", "lowland_dry": "#4f7d2a", "lowland_wet": "#1f4f1c", "highland": "#3c5a2a", "rock": "#5a5246" },
+  "climate": { "equator_temperature": 1.6, "pole_temperature": 0.5, "moisture_frequency": 3.0 },
+  "atmosphere": { "haze": 1.0 },
+  "clouds": { "coverage": 0.48, "frequency": 2.8, "cyclones": 0.6 }
+}

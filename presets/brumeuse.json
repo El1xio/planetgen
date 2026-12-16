@@ -1,0 +1,45 @@
+{
+  "name": "Brumeuse",
+  "seed": 94,
+  "terrain": {
+    "frequency": 1.8,
+    "continents": 0.6,
+    "ridged": 0.3
+  },
+  "liquid": {
+    "level": -0.12,
+    "shallow": "#5a4428",
+    "deep": "#241a10",
+    "depth_fade": 0.06,
+    "roughness": 0.08
+  },
+  "palette": {
+    "beach": "#a88a5c",
+    "lowland_dry": "#8a6a40",
+    "lowland_wet": "#6a5030",
+    "highland": "#9a7a50",
+    "rock": "#4a3a28",
+    "snow": "#d8c8a8"
+  },
+  "climate": {
+    "equator_temperature": 2.0,
+    "pole_temperature": 2.0,
+    "freezing": -5.0
+  },
+  "atmosphere": {
+    "scattering": [
+      1.0,
+      0.55,
+      0.18
+    ],
+    "density": 2.6,
+    "height": 0.09,
+    "haze": 3.5
+  },
+  "clouds": {
+    "coverage": 0.22,
+    "opacity": 0.5,
+    "color": "#ecd2a0",
+    "cyclones": 0.0
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "Astéroïde",
+  "seed": 91,
+  "terrain": {
+    "frequency": 2.6,
+    "continents": 0.4,
+    "ridged": 0.3,
+    "warp": 0.3,
+    "displacement": 0.22,
+    "bump": 1.2,
+    "craters": 0.9,
+    "shape": 1.0
+  },
+  "liquid": {
+    "level": -2.0
+  },
+  "palette": {
+    "beach": "#8a8178",
+    "lowland_dry": "#9a9087",
+    "lowland_wet": "#7d746c",
+    "highland": "#a89e94",
+    "rock": "#5e5650",
+    "snow": "#b8afa6",
+    "fracture": "#4a423c"
+  },
+  "climate": {
+    "equator_temperature": 2.0,
+    "pole_temperature": 2.0,
+    "freezing": -5.0
+  },
+  "atmosphere": {
+    "enabled": false
+  },
+  "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+  },
+  "size": 0.35
+}

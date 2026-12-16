@@ -1,0 +1,9 @@
+{
+  "name": "Océan",
+  "seed": 41,
+  "terrain": { "frequency": 2.4, "continents": 0.5, "warp": 0.6, "ridged": 0.3, "volcanoes": 0.35 },
+  "liquid": { "level": 0.3, "shallow": "#2fa6c4", "deep": "#08244f", "depth_fade": 0.12, "roughness": 0.12 },
+  "palette": { "beach": "#e9dcb4", "lowland_dry": "#9aa25c", "lowland_wet": "#2e7a36", "highland": "#4f5b3a", "rock": "#4c4640" },
+  "climate": { "pole_temperature": -0.1 },
+  "clouds": { "coverage": 0.42, "cyclones": 0.9 }
+}

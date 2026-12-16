@@ -1,0 +1,36 @@
+{
+  "name": "Lune glacée",
+  "seed": 92,
+  "terrain": {
+    "frequency": 2.0,
+    "continents": 0.3,
+    "ridged": 0.2,
+    "craters": 0.12,
+    "fractures": 0.8
+  },
+  "liquid": {
+    "level": -2.0
+  },
+  "palette": {
+    "beach": "#e4e6e2",
+    "lowland_dry": "#eceae2",
+    "lowland_wet": "#cdb79c",
+    "highland": "#f2f1ec",
+    "rock": "#b9a896",
+    "snow": "#f6f6f2",
+    "fracture": "#8a5038"
+  },
+  "climate": {
+    "equator_temperature": 2.0,
+    "pole_temperature": 2.0,
+    "freezing": -5.0
+  },
+  "atmosphere": {
+    "enabled": false
+  },
+  "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+  },
+  "size": 0.55
+}

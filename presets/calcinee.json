@@ -1,0 +1,11 @@
+{
+  "name": "Calcinée",
+  "seed": 112,
+  "terrain": { "frequency": 2.2, "continents": 0.5, "warp": 0.7, "ridged": 0.7, "volcanoes": 0.5, "fractures": 0.7 },
+  "liquid": { "level": 0.0, "shallow": "#ffc048", "deep": "#d02804", "depth_fade": 0.07, "roughness": 0.6, "emission": 3.0 },
+  "palette": { "beach": "#3a302a", "lowland_dry": "#4a3e36", "lowland_wet": "#3a322c", "highland": "#5a4c42", "rock": "#1e1a18", "snow": "#2e2824", "fracture": "#ff8a2a" },
+  "climate": { "equator_temperature": 3.2, "pole_temperature": -0.6, "freezing": 1.1, "tidal": true, "lapse_rate": 0.5 },
+  "atmosphere": { "scattering": [1.0, 0.5, 0.25], "density": 0.3, "haze": 1.5 },
+  "clouds": { "coverage": 0.0, "opacity": 0.0 },
+  "star": { "color": "#fff3e8", "intensity": 14.0 }
+}

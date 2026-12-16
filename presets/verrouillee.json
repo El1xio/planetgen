@@ -1,0 +1,9 @@
+{
+  "name": "Verrouillée",
+  "seed": 111,
+  "terrain": { "frequency": 1.9, "continents": 0.6, "warp": 0.5, "ridged": 0.45 },
+  "liquid": { "level": 0.04, "shallow": "#2f8fb8", "deep": "#0b2a5a", "depth_fade": 0.1 },
+  "palette": { "beach": "#d8c49a", "lowland_dry": "#b89464", "lowland_wet": "#3d6b2e", "highland": "#7a6450", "rock": "#5b4c40", "snow": "#eef2f6" },
+  "climate": { "equator_temperature": 2.6, "pole_temperature": -1.6, "freezing": 0.0, "boiling": 1.5, "tidal": true, "lapse_rate": 1.5 },
+  "clouds": { "coverage": 0.35, "cyclones": 0.0 }
+}

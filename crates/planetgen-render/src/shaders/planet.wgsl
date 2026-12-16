@@ -1,0 +1,264 @@
+// Surface layer: cube-sphere mesh displaced by the height field, PBR-ish shading,
+// procedural micro-detail, liquid with sun glint, emission (lava), cloud and ring shadows.
+
+
+struct VOut {
+    @builtin(position) pos: vec4f,
+    @location(0) dir: vec3f,
+    @location(1) world: vec3f,
+}
+
+@vertex
+fn vs_main(@location(0) dir_in: vec3f) -> VOut {
+    let d = normalize(dir_in);
+    let s = textureSampleLevel(surface_tex, lin, d, 0.0);
+    var world = d * (u.planet.x + u.planet.y * s.w);
+    // Fast-spinning giants are flattened at the poles.
+    world.y *= 1.0 - u.atm2.w;
+    // The planet turns under a fixed star; textures stay addressed by the fixed direction.
+    world = to_world(world);
+    var out: VOut;
+    out.pos = u.view_proj * vec4f(world, 1.0);
+    out.dir = d;
+    out.world = world;
+    return out;
+}
+
+fn ggx_specular(n: vec3f, v: vec3f, l: vec3f, roughness: f32, f0: f32) -> f32 {
+    let h = normalize(v + l);
+    let a = max(roughness * roughness, 0.002);
+    let a2 = a * a;
+    let ndh = max(dot(n, h), 0.0);
+    let ndv = max(dot(n, v), 1e-3);
+    let ndl = max(dot(n, l), 1e-3);
+    let dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    let d = a2 / (PI * dd * dd);
+    let k = a * 0.5;
+    let g = (ndv / (ndv * (1.0 - k) + k)) * (ndl / (ndl * (1.0 - k) + k));
+    let f = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    return d * g * f / (4.0 * ndv * ndl);
+}
+
+// Micro relief evaluated per pixel: resolution independent, sharper the closer you get.
+// `oct` comes from the pixel footprint, so detail appears smoothly as the camera gets closer.
+fn micro_height(p: vec3f, oct: f32) -> f32 {
+    let q = p * u.detail.x + u.seed.zxy;
+    return ridged_f(q, oct, 2.1, 0.5) * 0.25 + fbm_f(q * 0.5, oct, 2.0, 0.5) * 0.75;
+}
+
+fn wave_height(p: vec3f, oct: f32) -> f32 {
+    let q = p * u.detail.x * 2.5 + u.seed.yzx + vec3f(u.cam.w * 0.02, 0.0, 0.0);
+    return fbm_f(q, oct, 2.2, 0.5);
+}
+
+@fragment
+fn fs_main(in: VOut) -> @location(0) vec4f {
+    let d = normalize(in.dir);
+    var s = textureSample(surface_tex, lin, d);
+    var a = textureSample(albedo_tex, lin, d);
+    var m = textureSample(material_tex, lin, d);
+    // Where the detail patch covers the planet, its finer fields replace the cube's.
+    if (u.patch_t1.w > 0.5) {
+        let pu = patch_uv(d);
+        let ps = textureSample(patch_surface, lin, pu.xy, 0);
+        let pa = textureSample(patch_albedo, lin, pu.xy, 0);
+        let pm = textureSample(patch_material, lin, pu.xy, 0);
+        s = mix(s, ps, pu.z);
+        a = mix(a, pa, pu.z);
+        m = mix(m, pm, pu.z);
+    }
+    let liquid = m.r;
+    var albedo = a.rgb;
+
+    // A star shines by itself: black-body colour times the photosphere pattern, darker and
+    // redder towards the limb (it is seen through cooler upper layers there).
+    if (u.extra.y > 0.5) {
+        let dw = to_world(d);
+        let vv = normalize(u.cam.xyz - in.world);
+        let mu = max(dot(dw, vv), 0.0);
+        let t0 = u.thermal.x;
+        // Local temperature: granule centres hotter, lanes and spots cooler; towards the limb
+        // we see higher, cooler layers. Colour and brightness both follow it, the brightness
+        // as T^4 (Stefan-Boltzmann): spots come out dark and red, granules white-hot.
+        var tl = t0 * mix(0.6, 1.06, smoothstep(0.2, 1.05, a.r));
+        // The granulation boils: cells brighten and fade as the simulation runs.
+        let hrs = sim_hours();
+        tl *= 1.0 + 0.035 * snoise(d * 140.0 + vec3f(hrs * 0.9, -hrs * 0.6, hrs * 0.7));
+        // Flares: bright patches that flash up over active regions and fade within hours.
+        let fl = events(d, hrs, 6, 1.0, 5.0, 0.55, 0.05, 11.0);
+        tl *= 1.0 + 0.32 * fl.x * (0.6 + 0.4 * snoise(d * 60.0 + vec3f(hrs))) + 0.08 * fl.y;
+        tl *= mix(0.72, 1.0, pow(mu, 0.35));
+        let rel = tl / t0;
+        let flux = rel * rel * rel * rel;
+        // Inner glow: the disc brightens towards its centre, where we see deepest and hottest.
+        let core = 1.0 + 0.35 * pow(mu, 2.0);
+        return vec4f(blackbody(tl) * u.extra.w * flux * core, 1.0);
+    }
+
+    // Highest frequency this pixel can show; micro-detail octaves stop there (no shimmering).
+    // Computed from distance and viewing angle rather than screen derivatives, which jump
+    // along the mesh's cube edges.
+    let dist = length(u.cam.xyz - in.world);
+    let rot = u.ring_color.w;
+    // World-space direction of this point, once the planet has turned.
+    let dw = to_world(d);
+    let incidence = max(abs(dot(dw, normalize(u.cam.xyz - in.world))), 0.2);
+    let footprint = dist * u.screen.z / incidence;
+    let pixel_freq = 0.35 / max(footprint, 1e-7);
+    let land_oct = octaves_for(u.detail.x, pixel_freq, 2.1, 6.0);
+    let wave_oct = octaves_for(u.detail.x * 2.5, pixel_freq, 2.2, 4.0);
+    let detail_on = u.detail.z;
+
+    let l = normalize(u.sun.xyz);
+    let e = u.sun.w * u.sun_color.rgb;
+    let v = normalize(u.cam.xyz - in.world);
+    var n = normalize(mix(normalize(s.xyz), d, liquid));
+
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (abs(d.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
+    let t1 = normalize(cross(up, d));
+    let t2 = cross(d, t1);
+
+    if (detail_on > 0.001) {
+        let eps = 0.5 / pixel_freq;
+        if (liquid < 0.5 && land_oct > 0.0) {
+            let h0 = micro_height(d, land_oct);
+            let hx = micro_height(normalize(d + t1 * eps), land_oct);
+            let hy = micro_height(normalize(d + t2 * eps), land_oct);
+            let grad = vec2f(hx - h0, hy - h0) / eps * u.detail.y * detail_on;
+            n = normalize(n - t1 * grad.x - t2 * grad.y);
+            albedo *= 1.0 + 0.15 * h0 * detail_on;
+        } else if (liquid >= 0.5 && wave_oct > 0.0) {
+            let h0 = wave_height(d, wave_oct);
+            let hx = wave_height(normalize(d + t1 * eps), wave_oct);
+            let hy = wave_height(normalize(d + t2 * eps), wave_oct);
+            let grad = vec2f(hx - h0, hy - h0) / eps * u.detail.w * detail_on;
+            n = normalize(n - t1 * grad.x - t2 * grad.y);
+        }
+    }
+
+    // Normals of the flattened ellipsoid: (x, y / b, z) for a point (x, b y, z).
+    if (u.atm2.w > 0.0) {
+        n = normalize(vec3f(n.x, n.y / (1.0 - u.atm2.w), n.z));
+    }
+    n = to_world(n);
+
+    // Geometric terminator keeps bumps from lighting the night side.
+    let day = smoothstep(-0.08, 0.12, dot(dw, l));
+    var shadow = 1.0;
+    if (u.cloud.y > 0.0) {
+        let p = dw * (1.0 + u.cloud.w) + l * u.cloud.w * 1.5;
+        shadow = 1.0 - 0.7 * u.cloud.y * cloud_density(to_planet(normalize(p)), weather_lod(footprint));
+    }
+    // Giants: the upper deck shades the bands below it, offset towards the star.
+    if (u.seed.w > 0.0 && u.detail.z < 0.5) {
+        let p = dw * 1.006 + l * 0.014;
+        shadow *= 1.0 - 0.55 * gas_deck(to_planet(normalize(p)));
+    }
+    // Shadow cast by the rings.
+    let rh = ring_hit(in.world, l);
+    if (rh.x > 0.0) {
+        shadow *= 1.0 - ring_density(rh.y);
+    }
+    let ndl = max(dot(n, l), 0.0);
+
+    var col = albedo / PI * e * ndl * day * shadow;
+    // Faint fill light so the night side is not pure black.
+    col += albedo * 0.0015 * u.sun.w;
+
+    // Giants are flagged liquid (smooth shading) but have no sea to glint.
+    if (liquid > 0.0 && u.detail.z > 0.5) {
+        let spec = ggx_specular(n, v, l, u.planet.w, 0.02);
+        col += liquid * spec * e * ndl * day * shadow;
+    }
+    // Giants: limb darkening. Light leaving near the edge crosses more of the upper haze,
+    // which is what makes a giant read as a deep ball of gas rather than a painted sphere.
+    if (u.detail.z < 0.5) {
+        let mu = max(dot(n, v), 0.0);
+        col *= mix(0.45, 1.0, pow(mu, 0.4));
+    }
+    // Emission. Hot giants and brown dwarfs: heat rising from the interior, brightest where
+    // the clouds open onto deep, hot layers (belts, gaps), coloured by the temperature there
+    // and tinted by the bands. Lava seas and cracks: their own colour.
+    if (u.detail.z < 0.5 && u.thermal.y > 0.0) {
+        let open = clamp((1.0 - m.a) * 0.7 + (1.0 - m.b) * 0.6, 0.0, 1.0);
+        let tl = u.thermal.x * mix(0.82, 1.15, open);
+        let rel = tl / u.thermal.x;
+        // Tinted by the bands (the magenta of brown dwarfs), dim where the clouds are thick.
+        let tint = mix(vec3f(1.0), albedo / max(max(albedo.r, albedo.g), max(albedo.b, 1e-3)), 0.6);
+        col += blackbody(tl) * tint * u.thermal.y * rel * rel * rel * rel * (0.08 + 0.7 * open * open);
+    } else if (u.planet.z > 0.0) {
+        // Molten worlds: the material holds a heat (0..1); it shines as a black body, dull red
+        // through warm crust, orange to yellow-white in fresh lava. Light-years from a flat
+        // painted orange: the colour follows the temperature everywhere.
+        // Live lava: the crust churns and cracks open, and eruptions pour fresh flows out of new
+        // vents, white-hot at first and darkening as they cool.
+        let hrs = sim_hours();
+        let churn = snoise(d * 45.0 + vec3f(hrs * 0.05, hrs * 0.03, -hrs * 0.04));
+        let er = events(d, hrs, 8, 6.0, 30.0, 0.7, 0.014, 3.0);
+        var flow = 0.0;
+        if (er.y > 0.001) {
+            // Fresh lava runs in fingers and braided channels, not a round pool.
+            let q = d * 160.0 + u.seed.xyz;
+            let fingers = snoise(q) * 0.6 + snoise(q * 2.3 + vec3f(4.1)) * 0.3 + snoise(q * 5.1) * 0.1;
+            flow = er.x * smoothstep(-0.25, 0.35, fingers + er.x * 0.6 - 0.3);
+        }
+        let heat = clamp(m.g * (1.0 + 0.25 * churn) + flow, 0.0, 1.0);
+        let tk = mix(0.5, 1.0, heat) * u.thermal.x;
+        col += blackbody(tk) * u.planet.z * pow(heat, 2.4) * 1.8;
+        col += blackbody(u.thermal.x * 0.75) * u.planet.z * er.y * 0.25;
+        // Light of the lava scattered by fumes and thrown on the ground around it: a broad,
+        // soft red glow over active regions.
+        // Its reach is a few pixels on screen: from afar it spans whole regions, up close it
+        // hugs each vein instead of drowning the detail in a red fog.
+        let texel_rad = 1.5708 / f32(textureDimensions(material_tex).x);
+        let glow_mip = clamp(log2(footprint / texel_rad) + 3.5, 1.0, 5.0);
+        var wide = textureSampleLevel(material_tex, lin, d, glow_mip).g;
+        // Up close the cube is far coarser than the pixels: inside the detail patch the halo
+        // is read from the patch's own fields, at the matching scale.
+        if (u.patch_t1.w > 0.5) {
+            let pu = patch_uv(d);
+            let ptex = 2.0 * u.patch_c.w / f32(textureDimensions(patch_material).x);
+            let pmip = clamp(log2(footprint / ptex) + 3.5, 0.0, 6.0);
+            let pw = textureSampleLevel(patch_material, lin, pu.xy, 0, pmip).g;
+            wide = mix(wide, pw, pu.z);
+        }
+        col += blackbody(u.thermal.x * 0.72) * u.planet.z * wide * wide * 0.3;
+    } else if (u.bio.w > 0.0) {
+        // Bioluminescence: cold light of life (fungal mats, mycelium, plankton). It is
+        // drowned out by daylight, and the organisms light up mostly at night anyway; it
+        // breathes slowly, in waves running across the colonies.
+        let night = 1.0 - 0.85 * smoothstep(-0.12, 0.2, dot(dw, l));
+        let pulse = 0.75 + 0.25 * sin(u.cam.w * 0.9 + snoise(d * 4.0) * 6.0 + snoise(d * 31.0) * 1.5);
+        let tint = mix(u.bio.rgb, u.bio2.rgb, liquid);
+        let lum = u.bio.w * night * u.sun.w;
+        col += tint * m.g * lum * pulse * 0.09;
+        // Its light scattered in the haze and the canopy around: a soft halo a few pixels
+        // wide, so the glowing regions shine instead of looking painted on.
+        let texel_rad = 1.5708 / f32(textureDimensions(material_tex).x);
+        let glow_mip = clamp(log2(footprint / texel_rad) + 3.0, 1.0, 6.0);
+        var wide = textureSampleLevel(material_tex, lin, d, glow_mip);
+        if (u.patch_t1.w > 0.5) {
+            let pu = patch_uv(d);
+            let ptex = 2.0 * u.patch_c.w / f32(textureDimensions(patch_material).x);
+            let pmip = clamp(log2(footprint / ptex) + 3.0, 0.0, 6.0);
+            wide = mix(wide, textureSampleLevel(patch_material, lin, pu.xy, 0, pmip), pu.z);
+        }
+        col += mix(u.bio.rgb, u.bio2.rgb, wide.r) * wide.g * lum * pulse * 0.05;
+    } else {
+        col += albedo * m.g;
+    }
+    // Volcanic worlds without seas of lava: now and then a volcano erupts on the land, a
+    // glowing vent and flows that shine through the night, under a lit plume of ash.
+    if (u.axis.w > 0.0 && u.planet.z <= 0.0 && liquid < 0.5) {
+        let er = events(d, sim_hours(), 6, 8.0, 40.0, u.axis.w, 0.008, 5.0);
+        if (er.y > 0.001) {
+            let lobes = 0.6 + 0.4 * snoise(d * 400.0 + u.seed.zxy);
+            let hot = blackbody(1250.0) * (er.x * lobes * 2.5 + er.y * 0.12);
+            col += hot * u.sun.w * 0.012;
+            // The ash plume dims the ground around the vent by day.
+            col *= 1.0 - 0.35 * er.y;
+        }
+    }
+    return vec4f(col, 1.0);
+}

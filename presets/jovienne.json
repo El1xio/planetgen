@@ -1,0 +1,33 @@
+{
+  "name": "Jovienne",
+  "seed": 101,
+  "size": 2.1,
+  "gas": {
+    "enabled": true,
+    "bands": 28.0,
+    "turbulence": 0.95,
+    "oblateness": 0.0,
+    "contrast": 1.1,
+    "storms": 0.95,
+    "colors": [
+      "#ece0c8",
+      "#a8603a",
+      "#d8b48a",
+      "#6e3e2c"
+    ]
+  },
+  "atmosphere": {
+    "scattering": [
+      0.45,
+      0.42,
+      0.35
+    ],
+    "density": 0.5,
+    "height": 0.04,
+    "haze": 1.0
+  },
+  "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+  }
+}

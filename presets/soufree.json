@@ -1,0 +1,35 @@
+{
+  "name": "Lune soufrée",
+  "seed": 93,
+  "terrain": {
+    "frequency": 2.0,
+    "continents": 0.4,
+    "ridged": 0.35,
+    "volcanoes": 1.0
+  },
+  "liquid": {
+    "level": -2.0
+  },
+  "palette": {
+    "beach": "#f0e2a0",
+    "lowland_dry": "#e2c450",
+    "lowland_wet": "#cfa23a",
+    "highland": "#b88a3c",
+    "rock": "#4a3420",
+    "snow": "#f4efd6",
+    "fracture": "#c4552c"
+  },
+  "climate": {
+    "equator_temperature": 2.0,
+    "pole_temperature": 2.0,
+    "freezing": -5.0
+  },
+  "atmosphere": {
+    "enabled": false
+  },
+  "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+  },
+  "size": 0.55
+}

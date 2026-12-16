@@ -1,0 +1,10 @@
+{
+  "name": "Étoile G (jaune)",
+  "seed": 201,
+  "size": 2.0,
+  "stellar": { "enabled": true, "temperature": 5800.0, "granulation": 70.0, "spots": 0.3, "corona": 1.0, "brightness": 1.1 },
+  "terrain": { "displacement": 0.0, "bump": 0.0 },
+  "liquid": { "level": -2.0 },
+  "atmosphere": { "enabled": false },
+  "clouds": { "coverage": 0.0, "opacity": 0.0 }
+}

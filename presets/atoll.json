@@ -1,0 +1,9 @@
+{
+  "name": "Atoll",
+  "seed": 11,
+  "terrain": { "frequency": 3.2, "continents": 0.35, "warp": 0.7, "ridged": 0.1, "displacement": 0.01 },
+  "liquid": { "level": 0.16, "shallow": "#3fe0d0", "deep": "#0a4f8c", "depth_fade": 0.09, "roughness": 0.1 },
+  "palette": { "beach": "#f1e6c4", "lowland_dry": "#c9c08a", "lowland_wet": "#3f9a3a", "highland": "#2f6b2a", "rock": "#6d6a55" },
+  "climate": { "pole_temperature": 0.2 },
+  "clouds": { "coverage": 0.32, "frequency": 3.0 }
+}

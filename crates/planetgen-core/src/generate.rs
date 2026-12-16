@@ -1,0 +1,621 @@
+//! GPU generation of the planet's data fields on a cube-sphere.
+
+use std::sync::Mutex;
+
+use crate::preset::{Preset, seed_offset};
+use crate::rivers;
+use crate::tectonics::{MAX_PLATES, pack, plates};
+use crate::weather::{MAX_BANDS, MAX_STORMS, Weather, band_count};
+
+const SHADER: &str = concat!(
+    include_str!("shaders/noise.wgsl"),
+    "\n",
+    include_str!("shaders/generate.wgsl")
+);
+
+/// The data fields of a generated planet: 6-layer textures, one layer per cube face,
+/// in the WebGPU cube map layout.
+pub struct PlanetTextures {
+    pub resolution: u32,
+    /// Raw height (r32float).
+    pub height: wgpu::Texture,
+    /// Shading normal xyz + elevation above the liquid (rgba16float).
+    pub surface: wgpu::Texture,
+    /// Linear albedo rgb + liquid mask (rgba16float).
+    pub albedo: wgpu::Texture,
+    /// Liquid mask, emission (rgba16float).
+    pub material: wgpu::Texture,
+    pub surface_cube: wgpu::TextureView,
+    pub albedo_cube: wgpu::TextureView,
+    pub material_cube: wgpu::TextureView,
+}
+
+/// Where a local detail patch sits: a square on the tangent plane at `center`, `half_tan`
+/// tangent units from its centre to its edges (tan of the half-angle), `size` texels a side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PatchSpec {
+    pub center: [f32; 3],
+    pub half_tan: f32,
+    pub size: u32,
+}
+
+impl PatchSpec {
+    /// The patch's axes on the tangent plane (same choice as the shaders).
+    pub fn axes(&self) -> ([f32; 3], [f32; 3]) {
+        let c = self.center;
+        let up = if c[1].abs() > 0.99 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let cr = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let t1 = cr(up, c);
+        let l = (t1[0] * t1[0] + t1[1] * t1[1] + t1[2] * t1[2]).sqrt().max(1e-9);
+        let t1 = [t1[0] / l, t1[1] / l, t1[2] / l];
+        (t1, cr(c, t1))
+    }
+
+    /// Cube resolution with the same texel size as the patch.
+    pub fn equivalent_resolution(&self) -> f32 {
+        self.size as f32 / self.half_tan.max(1e-4)
+    }
+}
+
+/// High-resolution fields for one region of the planet, in the patch layout of [`PatchSpec`].
+pub struct PatchTextures {
+    pub spec: PatchSpec,
+    pub surface: wgpu::Texture,
+    pub albedo: wgpu::Texture,
+    pub material: wgpu::Texture,
+    /// 2D array views (one layer, every mip), for sampling.
+    pub surface_view: wgpu::TextureView,
+    pub albedo_view: wgpu::TextureView,
+    pub material_view: wgpu::TextureView,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GenUniforms {
+    v: [[f32; 4]; 36],
+    /// Gas giants: band boundaries and storms (see weather.rs).
+    bands: [[f32; 4]; MAX_BANDS / 4 + 1],
+    storms: [[f32; 4]; MAX_STORMS * 2],
+    /// Rocky worlds: tectonic plates (see tectonics.rs).
+    plates: [[f32; 4]; MAX_PLATES * 3],
+}
+
+impl GenUniforms {
+    fn new(p: &Preset, resolution: u32, patch: Option<&PatchSpec>) -> Self {
+        let mut u = Self::cube(p, resolution);
+        if let Some(sp) = patch {
+            let (t1, t2) = sp.axes();
+            let c = sp.center;
+            let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-9);
+            u.v[0][3] = sp.equivalent_resolution();
+            u.v[31][0] = 1.0;
+            u.v[31][1] = sp.size as f32;
+            u.v[32] = [c[0] / l, c[1] / l, c[2] / l, sp.half_tan];
+            u.v[33] = [t1[0], t1[1], t1[2], 0.0];
+            u.v[34] = [t2[0], t2[1], t2[2], u.v[34][3]];
+        }
+        u
+    }
+
+    fn cube(p: &Preset, resolution: u32) -> Self {
+        let t = &p.terrain;
+        let l = &p.liquid;
+        let c = &p.climate;
+        let pal = &p.palette;
+        let s0 = seed_offset(p.seed, 0);
+        let s1 = seed_offset(p.seed, 1);
+        let rgb = |c: crate::Rgb| {
+            let [r, g, b] = c.linear();
+            [r, g, b, 1.0]
+        };
+        let weather = Weather::new(p);
+        let plates = plates(p);
+        GenUniforms {
+            bands: weather.bounds,
+            storms: weather.storms,
+            plates: pack(&plates),
+            v: [
+                [s0[0], s0[1], s0[2], resolution as f32],
+                [t.frequency, t.octaves.clamp(1, 16) as f32, t.lacunarity, t.gain],
+                [t.warp, t.ridged, t.continents, t.displacement],
+                [l.level, l.depth_fade.max(1e-4), c.moisture_frequency, t.bump],
+                [c.equator_temperature, c.pole_temperature, c.lapse_rate, c.freezing],
+                [s1[0], s1[1], s1[2], t.craters],
+                rgb(l.shallow),
+                rgb(l.deep),
+                rgb(pal.beach),
+                rgb(pal.lowland_dry),
+                rgb(pal.lowland_wet),
+                rgb(pal.highland),
+                rgb(pal.rock),
+                rgb(pal.snow),
+                [p.gas.bands, p.gas.turbulence, if p.gas.enabled { 1.0 } else { 0.0 }, t.volcanoes],
+                rgb(p.gas.colors[0]),
+                rgb(p.gas.colors[1]),
+                rgb(p.gas.colors[2]),
+                rgb(p.gas.colors[3]),
+                [l.emission, p.gas.glow, t.canyons, t.shape],
+                {
+                    let [r, g, b] = pal.fracture.linear();
+                    [r, g, b, t.fractures]
+                },
+                [p.gas.contrast, p.gas.storms, p.gas.hexagon, p.gas.streaks],
+                rgb(p.gas.accent),
+                {
+                    let [r, g, b] = p.gas.accent2.linear();
+                    [r, g, b, p.gas.band_variance]
+                },
+                {
+                    let sd = p.star.direction;
+                    let len = (sd[0] * sd[0] + sd[1] * sd[1] + sd[2] * sd[2]).sqrt().max(1e-6);
+                    [sd[0] / len, sd[1] / len, sd[2] / len, if c.tidal { 1.0 } else { 0.0 }]
+                },
+                [c.boiling, if p.stellar.enabled { 1.0 } else { 0.0 }, p.stellar.granulation, p.stellar.spots],
+                // w: a river network is bound (set at generation time).
+                [p.gas.storm_intensity.max(0.0), weather.count as f32, band_count(p) as f32, 0.0],
+                [
+                    if plates.is_empty() { 0.0 } else { t.tectonics.clamp(0.0, 1.0) },
+                    plates.len() as f32,
+                    pal.biomes.clamp(0.0, 1.0),
+                    pal.regional.clamp(0.0, 1.0),
+                ],
+                rgb(pal.tropical),
+                // w: structure inside the biomes.
+                {
+                    let [r, g, b] = pal.tundra.linear();
+                    [r, g, b, pal.biome_detail.clamp(0.0, 1.0)]
+                },
+                rgb(pal.desert),
+                [0.0, 0.0, l.open_lava.clamp(0.0, 1.0), t.chaos.clamp(0.0, 1.0)],
+                [0.0; 4],
+                [0.0; 4],
+                // xyz: patch axis (patch mode); w: erosion.
+                [0.0, 0.0, 0.0, t.erosion.clamp(0.0, 1.0)],
+                // Bioluminescence: unused xyz, strength (molten worlds glow with heat instead).
+                [0.0, 0.0, 0.0, if l.emission > 0.0 { 0.0 } else { pal.biolum.clamp(0.0, 4.0) }],
+            ],
+        }
+    }
+}
+
+/// Compiled generation pipelines. Create once, call [`Generator::generate`] as often as needed.
+pub struct Generator {
+    relief: wgpu::ComputePipeline,
+    relief_bgl: wgpu::BindGroupLayout,
+    linear: wgpu::Sampler,
+    /// Stand-in river texture for planets without rivers and the coarse pre-pass.
+    no_rivers: wgpu::TextureView,
+    /// River network of the last planet: its key and textures (rivers, lakes; None: none).
+    rivers: Mutex<Option<(String, Option<(wgpu::TextureView, wgpu::TextureView)>)>>,
+    materials: wgpu::ComputePipeline,
+    downsample: wgpu::ComputePipeline,
+    uniforms: wgpu::Buffer,
+    nearest: wgpu::Sampler,
+}
+
+impl Generator {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("planetgen generate"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        // The materials pass reads r32float heights, which are not filterable: auto layout
+        // would assume they are, so that layout is spelled out.
+        let storage = |binding, format| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format,
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+            },
+            count: None,
+        };
+        let materials_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("materials"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+                storage(4, wgpu::TextureFormat::Rgba16Float),
+                storage(5, wgpu::TextureFormat::Rgba16Float),
+                storage(6, wgpu::TextureFormat::Rgba16Float),
+            ],
+        });
+        // The relief pass reads the river network: a filterable cube texture and its sampler.
+        let relief_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("relief"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                storage(1, wgpu::TextureFormat::R32Float),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::Cube,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::Cube,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let relief_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("relief"),
+            bind_group_layouts: &[Some(&relief_bgl)],
+            ..Default::default()
+        });
+        let materials_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("materials"),
+            bind_group_layouts: &[Some(&materials_bgl)],
+            ..Default::default()
+        });
+        let pipeline = |entry: &str, layout: Option<&wgpu::PipelineLayout>| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout,
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("planetgen gen uniforms"),
+            size: std::mem::size_of::<GenUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("planetgen nearest"),
+            ..Default::default()
+        });
+        let down_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("planetgen downsample"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/downsample.wgsl").into()),
+        });
+        let downsample = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("downsample"),
+            layout: None,
+            module: &down_module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let linear = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("planetgen rivers"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let no_rivers = river_texture(device, 1).create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        Generator {
+            downsample,
+            relief: pipeline("relief_main", Some(&relief_layout)),
+            relief_bgl,
+            linear,
+            no_rivers,
+            rivers: Mutex::new(None),
+            materials: pipeline("materials_main", Some(&materials_layout)),
+            uniforms,
+            nearest,
+        }
+    }
+
+    /// Generates all fields at `resolution` texels per cube face and submits the work.
+    pub fn generate(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        preset: &Preset,
+        resolution: u32,
+    ) -> PlanetTextures {
+        let resolution = resolution.clamp(16, 8192);
+        let (rv, on) = self.river_network(device, queue, preset);
+        let mut u = GenUniforms::new(preset, resolution, None);
+        u.v[26][3] = if on { 1.0 } else { 0.0 };
+        let f = self.build(device, queue, u, resolution, 6, (&rv.0, &rv.1));
+        let cube = |t: &wgpu::Texture| {
+            t.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::Cube),
+                ..Default::default()
+            })
+        };
+        PlanetTextures {
+            resolution,
+            surface_cube: cube(&f.surface),
+            albedo_cube: cube(&f.albedo),
+            material_cube: cube(&f.material),
+            height: f.height,
+            surface: f.surface,
+            albedo: f.albedo,
+            material: f.material,
+        }
+    }
+
+    /// Generates the fields of one region at high resolution: the same planet (same
+    /// heights and colours where both exist), with every detail the finer texels can hold.
+    pub fn generate_patch(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, spec: PatchSpec) -> PatchTextures {
+        let spec = PatchSpec { size: spec.size.clamp(64, 8192), half_tan: spec.half_tan.clamp(1e-4, 4.0), ..spec };
+        let (rv, on) = self.river_network(device, queue, preset);
+        let mut u = GenUniforms::new(preset, spec.size, Some(&spec));
+        u.v[26][3] = if on { 1.0 } else { 0.0 };
+        let f = self.build(device, queue, u, spec.size, 1, (&rv.0, &rv.1));
+        let arr = |t: &wgpu::Texture| {
+            t.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        PatchTextures {
+            spec,
+            surface_view: arr(&f.surface),
+            albedo_view: arr(&f.albedo),
+            material_view: arr(&f.material),
+            surface: f.surface,
+            albedo: f.albedo,
+            material: f.material,
+        }
+    }
+
+    /// The river network of `preset` (cached: patches of the same planet reuse it): river and
+    /// lake textures, and whether there is one.
+    fn river_network(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> ((wgpu::TextureView, wgpu::TextureView), bool) {
+        let none = (self.no_rivers.clone(), self.no_rivers.clone());
+        if !rivers::has_rivers(preset) {
+            return (none, false);
+        }
+        let key = rivers::key(preset);
+        let mut cache = self.rivers.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, v)) = cache.as_ref() {
+            if *k == key {
+                return match v {
+                    Some(v) => (v.clone(), true),
+                    None => (none, false),
+                };
+            }
+        }
+        let upload = |data: &[u16], size: u32| {
+            let tex = river_texture(device, size);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                bytemuck::cast_slice(data),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size * 8), rows_per_image: Some(size) },
+                wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 6 },
+            );
+            tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::Cube), ..Default::default() })
+        };
+        let views = self
+            .coarse_heights(device, queue, preset)
+            .and_then(|h| rivers::river_field(preset, &h))
+            .map(|m| (upload(&m.rivers, rivers::FINE), upload(&m.lakes, rivers::LAKE_RES)));
+        *cache = Some((key, views.clone()));
+        match views {
+            Some(v) => (v, true),
+            None => (none, false),
+        }
+    }
+
+    /// The relief without rivers on the coarse drainage grid, read back to the CPU.
+    fn coarse_heights(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> Option<Vec<f32>> {
+        let n = rivers::COARSE;
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&GenUniforms::new(preset, n, None)));
+        let height = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("coarse height"),
+            size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 6 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = height.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("coarse relief"),
+            layout: &self.relief_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.no_rivers) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.linear) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.no_rivers) },
+            ],
+        });
+        let bytes = (n * n * 4 * 6) as u64;
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("coarse height readback"),
+            size: bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("coarse relief") });
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("coarse relief"), timestamp_writes: None });
+            pass.set_pipeline(&self.relief);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(n.div_ceil(8), n.div_ceil(8), 6);
+        }
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &height, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) } },
+            wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 6 },
+        );
+        queue.submit([enc.finish()]);
+        let slice = buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().ok()?.ok()?;
+        let out = bytemuck::cast_slice::<u8, f32>(&slice.get_mapped_range().ok()?[..]).to_vec();
+        buf.unmap();
+        Some(out)
+    }
+
+    /// Runs the relief, materials and mip passes over `layers` square layers of `size` texels.
+    fn build(&self, device: &wgpu::Device, queue: &wgpu::Queue, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView)) -> Fields {
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        let mips = size.ilog2() + 1;
+        let field = |label: &str, format: wgpu::TextureFormat, mip_level_count: u32| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
+                mip_level_count,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+        };
+        let height = field("planet height", wgpu::TextureFormat::R32Float, 1);
+        let surface = field("planet surface", wgpu::TextureFormat::Rgba16Float, mips);
+        let albedo = field("planet albedo", wgpu::TextureFormat::Rgba16Float, mips);
+        let material = field("planet material", wgpu::TextureFormat::Rgba16Float, mips);
+
+        // Array views of one mip level, for the compute passes.
+        let level = |t: &wgpu::Texture, mip: u32| {
+            t.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                base_mip_level: mip,
+                mip_level_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let relief_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("relief"),
+            layout: &self.relief_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&level(&height, 0)) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(rivers.0) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.linear) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(rivers.1) },
+            ],
+        });
+        let materials_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("materials"),
+            layout: &self.materials.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&level(&height, 0)) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.nearest) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&level(&surface, 0)) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&level(&albedo, 0)) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&level(&material, 0)) },
+            ],
+        });
+
+        let groups = size.div_ceil(8);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("generate") });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("relief"), timestamp_writes: None });
+            pass.set_pipeline(&self.relief);
+            pass.set_bind_group(0, &relief_bg, &[]);
+            pass.dispatch_workgroups(groups, groups, layers);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("materials"), timestamp_writes: None });
+            pass.set_pipeline(&self.materials);
+            pass.set_bind_group(0, &materials_bg, &[]);
+            pass.dispatch_workgroups(groups, groups, layers);
+        }
+        // Mip chains, so that distant views are filtered instead of sparkling.
+        for tex in [&surface, &albedo, &material] {
+            for mip in 1..mips {
+                let sz = (size >> mip).max(1);
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("downsample"),
+                    layout: &self.downsample.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&level(tex, mip - 1)) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&level(tex, mip)) },
+                    ],
+                });
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("downsample"), timestamp_writes: None });
+                pass.set_pipeline(&self.downsample);
+                pass.set_bind_group(0, &bg, &[]);
+                let gs = sz.div_ceil(8);
+                pass.dispatch_workgroups(gs, gs, layers);
+            }
+        }
+        queue.submit([encoder.finish()]);
+        Fields { height, surface, albedo, material }
+    }
+}
+
+struct Fields {
+    height: wgpu::Texture,
+    surface: wgpu::Texture,
+    albedo: wgpu::Texture,
+    material: wgpu::Texture,
+}
+
+/// A 6-layer rgba16float texture for the river network.
+fn river_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("planet rivers"),
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 6 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}

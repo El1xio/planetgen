@@ -1,0 +1,10 @@
+{
+  "name": "Marécage",
+  "seed": 31,
+  "terrain": { "frequency": 2.6, "continents": 0.45, "warp": 0.8, "ridged": 0.15, "displacement": 0.012 },
+  "liquid": { "level": 0.0, "shallow": "#4f7a55", "deep": "#1d3b33", "depth_fade": 0.07, "roughness": 0.25 },
+  "palette": { "beach": "#6f7550", "lowland_dry": "#6d7a3c", "lowland_wet": "#2f5a2a", "highland": "#56603a", "rock": "#4a4a3a" },
+  "climate": { "pole_temperature": 0.3 },
+  "atmosphere": { "scattering": [0.3, 0.5, 0.8], "haze": 1.6 },
+  "clouds": { "coverage": 0.48, "opacity": 0.75, "color": "#e8eee0" }
+}

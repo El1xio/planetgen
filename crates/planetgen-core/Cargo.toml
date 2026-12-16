@@ -1,0 +1,14 @@
+[package]
+name = "planetgen-core"
+description = "Procedural planet generation on the GPU (headless): presets, noise, relief, materials."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wgpu.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

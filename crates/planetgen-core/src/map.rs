@@ -1,0 +1,337 @@
+//! World maps: the planet's fields unrolled onto a Mercator or equirectangular grid.
+//!
+//! Large maps are rendered by tiles (the GPU limits a texture to 8192 texels a side) and
+//! assembled on the CPU. The detail a map can show is the detail of the generated fields:
+//! about four texels of the cube face per map pixel around the equator, so a map 4 × the face
+//! resolution wide shows everything there is.
+
+use crate::generate::PlanetTextures;
+use crate::preset::Preset;
+
+const SHADER: &str = include_str!("shaders/map.wgsl");
+const TILE: u32 = 2048;
+/// Mercator maps stop at this latitude (the projection runs to infinity at the poles).
+pub const MERCATOR_MAX_LAT: f32 = 82.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projection {
+    Mercator,
+    Equirectangular,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapMode {
+    /// The planet's own colours, with hillshading.
+    Satellite,
+    /// Altitudes and depths in hypsometric tints.
+    Relief,
+    /// Tectonic plates and their boundaries (red converging, blue parting, yellow sliding).
+    Plates,
+}
+
+pub struct MapImage {
+    pub width: u32,
+    pub height: u32,
+    /// sRGB, 8 bits per channel, rows top to bottom.
+    pub rgba: Vec<u8>,
+}
+
+/// Surface statistics, measured on the generated fields.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MapStats {
+    /// Shares of the surface: liquid, ice and snow, bare or covered land.
+    pub liquid: f32,
+    pub ice: f32,
+    pub land: f32,
+    /// Lowest and highest raw heights, relative to the sea level.
+    pub lowest: f32,
+    pub highest: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct MapUniforms {
+    v: [[f32; 4]; 4],
+}
+
+pub struct MapMaker {
+    image: wgpu::ComputePipeline,
+    stats: wgpu::ComputePipeline,
+    image_bgl: wgpu::BindGroupLayout,
+    stats_bgl: wgpu::BindGroupLayout,
+    lin: wgpu::Sampler,
+    near: wgpu::Sampler,
+}
+
+impl Projection {
+    /// Height of a map of this width.
+    pub fn height_for(self, width: u32) -> u32 {
+        let h = match self {
+            Projection::Equirectangular => width as f32 / 2.0,
+            Projection::Mercator => width as f32 * mercator_extent() / std::f32::consts::PI,
+        };
+        (h.round() as u32).max(2) & !1
+    }
+}
+
+fn mercator_extent() -> f32 {
+    (std::f32::consts::FRAC_PI_4 + MERCATOR_MAX_LAT.to_radians() / 2.0).tan().ln()
+}
+
+impl MapMaker {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let tex = |binding, filterable| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                view_dimension: wgpu::TextureViewDimension::Cube,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let layout = |format| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("map"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    tex(1, true),
+                    tex(2, true),
+                    tex(3, false),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                ],
+            })
+        };
+        let pipeline = |fmt_name: &str, bgl: &wgpu::BindGroupLayout, entry: &str| {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("planetgen map"),
+                source: wgpu::ShaderSource::Wgsl(SHADER.replace("OUT_FORMAT", fmt_name).into()),
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("map"),
+                bind_group_layouts: &[Some(bgl)],
+                ..Default::default()
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pl),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let image_bgl = layout(wgpu::TextureFormat::Rgba8Unorm);
+        let stats_bgl = layout(wgpu::TextureFormat::Rgba32Float);
+        let image = pipeline("rgba8unorm", &image_bgl, "map_main");
+        let stats = pipeline("rgba32float", &stats_bgl, "stats_main");
+        let lin = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("map linear"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let near = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("map nearest"), ..Default::default() });
+        MapMaker { image, stats, image_bgl, stats_bgl, lin, near }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        planet: &PlanetTextures,
+        uniforms: MapUniforms,
+        stats: bool,
+        tw: u32,
+        th: u32,
+    ) -> anyhow::Result<Vec<u8>> {
+        let format = if stats { wgpu::TextureFormat::Rgba32Float } else { wgpu::TextureFormat::Rgba8Unorm };
+        let bpp = if stats { 16 } else { 4 };
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("map tile"),
+            size: wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("map uniforms"),
+            size: std::mem::size_of::<MapUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&ubuf, 0, bytemuck::bytes_of(&uniforms));
+        let height_cube = planet.height.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        let tv = target.create_view(&Default::default());
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("map"),
+            layout: if stats { &self.stats_bgl } else { &self.image_bgl },
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&planet.albedo_cube) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&planet.material_cube) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&height_cube) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.lin) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.near) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&tv) },
+            ],
+        });
+        let row = (tw * bpp).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("map readback"),
+            size: (row * th) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("map") });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("map"), timestamp_writes: None });
+            pass.set_pipeline(if stats { &self.stats } else { &self.image });
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(tw.div_ceil(8), th.div_ceil(8), 1);
+        }
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(th) },
+            },
+            wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 },
+        );
+        queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |r| r.expect("map readback"));
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        let data = slice.get_mapped_range()?;
+        let mut out = vec![0u8; (tw * th * bpp) as usize];
+        for y in 0..th {
+            let src = &data[(y * row) as usize..(y * row + tw * bpp) as usize];
+            out[(y * tw * bpp) as usize..((y + 1) * tw * bpp) as usize].copy_from_slice(src);
+        }
+        drop(data);
+        readback.unmap();
+        Ok(out)
+    }
+
+    fn uniforms(preset: &Preset, planet: &PlanetTextures, tile: [u32; 4], full: [u32; 2], proj: Projection, mode: MapMode, grid: bool) -> MapUniforms {
+        let t = &preset.terrain;
+        MapUniforms {
+            v: [
+                tile.map(|x| x as f32),
+                [
+                    full[0] as f32,
+                    full[1] as f32,
+                    if proj == Projection::Mercator { 0.0 } else { 1.0 },
+                    match mode {
+                        MapMode::Satellite => 0.0,
+                        MapMode::Relief => 1.0,
+                        MapMode::Plates => 2.0,
+                    },
+                ],
+                [preset.liquid.level, if grid { 1.0 } else { 0.0 }, mercator_extent(), planet.resolution as f32],
+                [
+                    (t.displacement * t.bump).clamp(0.01, 0.3),
+                    if preset.liquid.level > -0.4 { 1.0 } else { 0.0 },
+                    if preset.gas.enabled { 0.0 } else { preset.liquid.emission },
+                    0.0,
+                ],
+            ],
+        }
+    }
+
+    /// Renders a world map `width` pixels wide (height from the projection).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        planet: &PlanetTextures,
+        preset: &Preset,
+        width: u32,
+        proj: Projection,
+        mode: MapMode,
+        grid: bool,
+    ) -> anyhow::Result<MapImage> {
+        let width = width.clamp(64, 32768);
+        let height = proj.height_for(width);
+        let mut rgba = vec![0u8; width as usize * height as usize * 4];
+        for y0 in (0..height).step_by(TILE as usize) {
+            for x0 in (0..width).step_by(TILE as usize) {
+                let (tw, th) = (TILE.min(width - x0), TILE.min(height - y0));
+                let u = Self::uniforms(preset, planet, [tw, th, x0, y0], [width, height], proj, mode, grid);
+                let tile = self.run(device, queue, planet, u, false, tw, th)?;
+                for y in 0..th {
+                    let dst = ((y0 + y) as usize * width as usize + x0 as usize) * 4;
+                    let src = (y * tw) as usize * 4;
+                    rgba[dst..dst + tw as usize * 4].copy_from_slice(&tile[src..src + tw as usize * 4]);
+                }
+            }
+        }
+        Ok(MapImage { width, height, rgba })
+    }
+
+    /// Measures liquid, ice and the height range on the generated fields.
+    pub fn stats(&self, device: &wgpu::Device, queue: &wgpu::Queue, planet: &PlanetTextures, preset: &Preset) -> anyhow::Result<MapStats> {
+        let (w, h) = (1024u32, 512u32);
+        let u = Self::uniforms(preset, planet, [w, h, 0, 0], [w, h], Projection::Equirectangular, MapMode::Satellite, false);
+        let raw = self.run(device, queue, planet, u, true, w, h)?;
+        let px: &[f32] = bytemuck::cast_slice(&raw);
+        // Worlds without a sea are lifted by 0.5 when generated: heights from that datum.
+        let level = preset.liquid.level + if preset.liquid.level < -0.4 { 0.5 } else { 0.0 };
+        let (mut total, mut liquid, mut ice) = (0f64, 0f64, 0f64);
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for y in 0..h {
+            let lat = (0.5 - (y as f32 + 0.5) / h as f32) * std::f32::consts::PI;
+            let wgt = lat.cos() as f64;
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                total += wgt;
+                liquid += px[i] as f64 * wgt;
+                ice += px[i + 1] as f64 * wgt;
+                let e = px[i + 2] - level;
+                lo = lo.min(e);
+                hi = hi.max(e);
+            }
+        }
+        let liquid = (liquid / total) as f32;
+        let ice = (ice / total) as f32;
+        Ok(MapStats { liquid, ice, land: (1.0 - liquid - ice).max(0.0), lowest: lo, highest: hi })
+    }
+}

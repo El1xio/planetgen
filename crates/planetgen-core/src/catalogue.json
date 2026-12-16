@@ -1,0 +1,2991 @@
+[
+ {
+  "prefix": "RET",
+  "name": "Rétinienne",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#d8b8a0",
+    "lowland_dry": "#b0607a",
+    "lowland_wet": "#6e1f4c",
+    "highland": "#8a5068",
+    "rock": "#5a4048"
+   },
+   "clouds": {
+    "coverage": 0.36
+   }
+  }
+ },
+ {
+  "prefix": "FOR",
+  "name": "Forestière",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#c8b88a",
+    "lowland_dry": "#4e6e2a",
+    "lowland_wet": "#173d18",
+    "highland": "#3a5428",
+    "rock": "#4e4a3e"
+   },
+   "climate": {
+    "moisture_frequency": 3.0,
+    "pole_temperature": -0.2
+   },
+   "clouds": {
+    "coverage": 0.4
+   }
+  }
+ },
+ {
+  "prefix": "LAC",
+  "name": "Lacustre",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "terrain": {
+    "continents": 0.35,
+    "warp": 0.95,
+    "frequency": 2.2
+   },
+   "liquid": {
+    "level": -0.06
+   },
+   "palette": {
+    "beach": "#c8b890",
+    "lowland_dry": "#7a8a4a",
+    "lowland_wet": "#2f6030",
+    "highland": "#5a6044",
+    "rock": "#4e4a40"
+   }
+  }
+ },
+ {
+  "prefix": "TIE",
+  "name": "Tiède",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#d0c090",
+    "lowland_dry": "#8a8a48",
+    "lowland_wet": "#4a6a2c",
+    "highland": "#6e6448",
+    "rock": "#5a5244"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.1
+   },
+   "atmosphere": {
+    "haze": 1.0
+   }
+  }
+ },
+ {
+  "prefix": "MYC",
+  "name": "Champignonnière",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#c4b0a0",
+    "lowland_dry": "#9a7a8e",
+    "lowland_wet": "#5e3e5e",
+    "highland": "#8a6a7a",
+    "rock": "#4a3e44"
+   },
+   "clouds": {
+    "coverage": 0.4
+   },
+   "atmosphere": {
+    "haze": 1.1
+   }
+  }
+ },
+ {
+  "prefix": "SAK",
+  "name": "Sakura",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#ecd8c8",
+    "lowland_dry": "#e8a8c0",
+    "lowland_wet": "#c8608e",
+    "highland": "#a07080",
+    "rock": "#6a5a5e"
+   },
+   "climate": {
+    "pole_temperature": -0.15
+   }
+  }
+ },
+ {
+  "prefix": "MOU",
+  "name": "Moussue",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "terrain": {
+    "ridged": 0.15,
+    "warp": 0.6
+   },
+   "palette": {
+    "beach": "#c8c090",
+    "lowland_dry": "#a8b848",
+    "lowland_wet": "#6a8a24",
+    "highland": "#7a8a44",
+    "rock": "#5a5a44"
+   },
+   "clouds": {
+    "coverage": 0.4
+   }
+  }
+ },
+ {
+  "prefix": "MAI",
+  "name": "Marais",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "liquid": {
+    "level": 0.0,
+    "shallow": "#5a7a4a",
+    "deep": "#203a2a",
+    "depth_fade": 0.05
+   },
+   "terrain": {
+    "ridged": 0.1,
+    "continents": 0.4,
+    "warp": 0.8
+   },
+   "palette": {
+    "beach": "#7a7650",
+    "lowland_dry": "#6a7a3a",
+    "lowland_wet": "#2f4e26",
+    "highland": "#58603a",
+    "rock": "#4a4a38"
+   },
+   "atmosphere": {
+    "haze": 1.6
+   }
+  }
+ },
+ {
+  "prefix": "CRT",
+  "name": "Carotène",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#e0c8a0",
+    "lowland_dry": "#e08a3a",
+    "lowland_wet": "#b0501c",
+    "highland": "#9a6440",
+    "rock": "#5a4434"
+   }
+  }
+ },
+ {
+  "prefix": "MEG",
+  "name": "Mégaflore (rare)",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#b8a878",
+    "lowland_dry": "#2e6a2a",
+    "lowland_wet": "#0e3412",
+    "highland": "#244a20",
+    "rock": "#3e3a30"
+   },
+   "climate": {
+    "moisture_frequency": 2.0,
+    "pole_temperature": 0.1
+   },
+   "clouds": {
+    "coverage": 0.48,
+    "thickness": 0.012
+   }
+  }
+ },
+ {
+  "prefix": "PET",
+  "name": "Bois pétrifiés (rare)",
+  "family": "Humides — continentaux",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#b8aa96",
+    "lowland_dry": "#8e8478",
+    "lowland_wet": "#6a6058",
+    "highland": "#9a9086",
+    "rock": "#4e4844"
+   },
+   "clouds": {
+    "coverage": 0.24
+   }
+  }
+ },
+ {
+  "prefix": "CAS",
+  "name": "Cascadienne",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "palette": {
+    "beach": "#a8a088",
+    "lowland_dry": "#3e6a3a",
+    "lowland_wet": "#173a20",
+    "highland": "#3a4a36",
+    "rock": "#3e403c"
+   },
+   "clouds": {
+    "coverage": 0.51,
+    "cyclones": 0.8
+   },
+   "climate": {
+    "pole_temperature": -0.5
+   }
+  }
+ },
+ {
+  "prefix": "CRA",
+  "name": "Escarpée",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "terrain": {
+    "ridged": 0.85,
+    "frequency": 2.8
+   },
+   "palette": {
+    "beach": "#9a948a",
+    "lowland_dry": "#6a6a5a",
+    "lowland_wet": "#4a5a40",
+    "highland": "#7a7a74",
+    "rock": "#4a4846"
+   }
+  }
+ },
+ {
+  "prefix": "MRC",
+  "name": "Marécageuse",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "liquid": {
+    "shallow": "#4f7a55",
+    "deep": "#1d3b33",
+    "depth_fade": 0.06
+   },
+   "palette": {
+    "beach": "#6e7050",
+    "lowland_dry": "#5a6a3a",
+    "lowland_wet": "#2a4a26",
+    "highland": "#4a5034",
+    "rock": "#3e4036"
+   },
+   "atmosphere": {
+    "haze": 1.5
+   }
+  }
+ },
+ {
+  "prefix": "BRM",
+  "name": "Brumes",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "atmosphere": {
+    "haze": 3.0,
+    "density": 1.6
+   },
+   "clouds": {
+    "coverage": 0.6,
+    "thickness": 0.005
+   }
+  }
+ },
+ {
+  "prefix": "VAR",
+  "name": "Varech",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "liquid": {
+    "shallow": "#3a7a5a",
+    "deep": "#0e3030"
+   },
+   "palette": {
+    "beach": "#a89a70",
+    "lowland_dry": "#5a6a34",
+    "lowland_wet": "#2e4a22",
+    "highland": "#4e5034",
+    "rock": "#3e3e34"
+   }
+  }
+ },
+ {
+  "prefix": "ALG",
+  "name": "Algues roses",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "liquid": {
+    "shallow": "#e07aa8",
+    "deep": "#4a1238",
+    "depth_fade": 0.16
+   },
+   "palette": {
+    "beach": "#e8c8c0",
+    "lowland_dry": "#b8789a",
+    "lowland_wet": "#7a3a5e",
+    "highland": "#8a6070",
+    "rock": "#4e3a44"
+   }
+  }
+ },
+ {
+  "prefix": "COL",
+  "name": "Colonnaire",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "terrain": {
+    "ridged": 0.9,
+    "frequency": 3.2,
+    "craters": 0.0
+   },
+   "palette": {
+    "beach": "#4a4848",
+    "lowland_dry": "#3a3a3c",
+    "lowland_wet": "#2c3a2c",
+    "highland": "#4a4a4e",
+    "rock": "#1e1e22"
+   }
+  }
+ },
+ {
+  "prefix": "FLA",
+  "name": "Flaques de marée",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "liquid": {
+    "level": 0.12,
+    "depth_fade": 0.24,
+    "shallow": "#3ac0d0"
+   },
+   "terrain": {
+    "continents": 0.3,
+    "frequency": 3.0
+   }
+  }
+ },
+ {
+  "prefix": "BAR",
+  "name": "Bernacles",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "palette": {
+    "beach": "#e8e0d0",
+    "lowland_dry": "#b8a890",
+    "lowland_wet": "#7a7060",
+    "highland": "#c8c0b0",
+    "rock": "#6a6258"
+   },
+   "terrain": {
+    "ridged": 0.6,
+    "frequency": 3.4
+   }
+  }
+ },
+ {
+  "prefix": "REC",
+  "name": "Récifs (rare)",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "liquid": {
+    "level": 0.2,
+    "shallow": "#30e0d0",
+    "deep": "#08305a",
+    "depth_fade": 0.2
+   },
+   "terrain": {
+    "frequency": 3.4,
+    "continents": 0.3
+   }
+  }
+ },
+ {
+  "prefix": "ARC",
+  "name": "Archipel (rare)",
+  "family": "Humides — océaniques",
+  "base": "OCE",
+  "patch": {
+   "terrain": {
+    "frequency": 4.0,
+    "continents": 0.25,
+    "warp": 0.9
+   },
+   "liquid": {
+    "level": 0.12
+   }
+  }
+ },
+ {
+  "prefix": "TAT",
+  "name": "Atoll tropical",
+  "family": "Humides — tropicaux",
+  "base": "ATO",
+  "patch": {
+   "clouds": {
+    "coverage": 0.36,
+    "cyclones": 0.7
+   }
+  }
+ },
+ {
+  "prefix": "MAN",
+  "name": "Mangrove",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "liquid": {
+    "level": 0.02,
+    "shallow": "#5a8060",
+    "deep": "#183a3a",
+    "depth_fade": 0.04
+   },
+   "terrain": {
+    "ridged": 0.1,
+    "warp": 0.9
+   },
+   "palette": {
+    "beach": "#6e6a48",
+    "lowland_dry": "#3e6a2a",
+    "lowland_wet": "#183e1a",
+    "highland": "#3a5028",
+    "rock": "#3a3a30"
+   }
+  }
+ },
+ {
+  "prefix": "TEP",
+  "name": "Tepuys",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "terrain": {
+    "ridged": 0.95,
+    "canyons": 0.8,
+    "frequency": 2.6
+   },
+   "palette": {
+    "beach": "#c8a880",
+    "lowland_dry": "#4a7a2a",
+    "lowland_wet": "#1e4a1a",
+    "highland": "#a06a48",
+    "rock": "#6a4434"
+   }
+  }
+ },
+ {
+  "prefix": "CEN",
+  "name": "Cénotes",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "terrain": {
+    "canyons": 0.5,
+    "craters": 0.15
+   },
+   "liquid": {
+    "level": -0.12
+   }
+  }
+ },
+ {
+  "prefix": "FON",
+  "name": "Fongique tropicale",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "palette": {
+    "beach": "#d0b090",
+    "lowland_dry": "#d07a3a",
+    "lowland_wet": "#8a3a5a",
+    "highland": "#a05a4a",
+    "rock": "#4a3a3a",
+    "biolum": 1.0,
+    "biolum_land": "#b8ff4a",
+    "biolum_sea": "#40e0ff"
+   }
+  }
+ },
+ {
+  "prefix": "AER",
+  "name": "Aérienne",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "atmosphere": {
+    "haze": 1.6,
+    "density": 1.4,
+    "height": 0.09
+   },
+   "clouds": {
+    "coverage": 0.55,
+    "thickness": 0.02,
+    "cyclones": 0.6
+   }
+  }
+ },
+ {
+  "prefix": "NEN",
+  "name": "Nénuphars",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "liquid": {
+    "level": 0.1,
+    "shallow": "#5a9a3a",
+    "deep": "#1e4a28",
+    "depth_fade": 0.05
+   }
+  }
+ },
+ {
+  "prefix": "OBS",
+  "name": "Obsidienne",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "terrain": {
+    "volcanoes": 0.7,
+    "ridged": 0.7
+   },
+   "palette": {
+    "beach": "#3a3638",
+    "lowland_dry": "#2a5a2a",
+    "lowland_wet": "#123418",
+    "highland": "#1e1c22",
+    "rock": "#0e0c10"
+   }
+  }
+ },
+ {
+  "prefix": "ORA",
+  "name": "Orageuse",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "clouds": {
+    "coverage": 0.65,
+    "cyclones": 1.0,
+    "thickness": 0.018,
+    "density": 1.4
+   }
+  }
+ },
+ {
+  "prefix": "GEO",
+  "name": "Géothermique (rare)",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "terrain": {
+    "volcanoes": 0.8,
+    "fractures": 0.3
+   },
+   "liquid": {
+    "shallow": "#40d0b0",
+    "deep": "#10405a"
+   },
+   "palette": {
+    "beach": "#e0d090",
+    "lowland_dry": "#c0a040",
+    "lowland_wet": "#3a7a3a",
+    "highland": "#9a7a4a",
+    "rock": "#5a4a3a",
+    "fracture": "#e0c040"
+   },
+   "atmosphere": {
+    "haze": 1.8
+   }
+  }
+ },
+ {
+  "prefix": "BIO",
+  "name": "Bioluminescente (rare)",
+  "family": "Humides — tropicaux",
+  "base": "JUN",
+  "patch": {
+   "liquid": {
+    "shallow": "#20e0c0",
+    "deep": "#06283a"
+   },
+   "palette": {
+    "beach": "#b0c0a0",
+    "lowland_dry": "#2a6a5a",
+    "lowland_wet": "#0e3a3a",
+    "highland": "#2a4a4a",
+    "rock": "#1e2a2e",
+    "biolum": 1.3,
+    "biolum_land": "#5cffb0",
+    "biolum_sea": "#28c8ff"
+   }
+  }
+ },
+ {
+  "prefix": "DUN",
+  "name": "Dunes",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "terrain": {
+    "ridged": 0.3
+   }
+  }
+ },
+ {
+  "prefix": "OAS",
+  "name": "Oasis",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "liquid": {
+    "level": -0.3,
+    "shallow": "#3aa0a0",
+    "deep": "#0e3a5a"
+   },
+   "palette": {
+    "beach": "#e0c088",
+    "lowland_dry": "#d0a868",
+    "lowland_wet": "#5a8a3a",
+    "highland": "#a87850",
+    "rock": "#7a5238"
+   }
+  }
+ },
+ {
+  "prefix": "OUT",
+  "name": "Outback",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "palette": {
+    "beach": "#d88a50",
+    "lowland_dry": "#c0602e",
+    "lowland_wet": "#9a4a24",
+    "highland": "#8a4428",
+    "rock": "#5a2e1e"
+   }
+  }
+ },
+ {
+  "prefix": "CTE",
+  "name": "Côtière",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "liquid": {
+    "level": -0.05,
+    "shallow": "#40b0c0",
+    "deep": "#0e3a6a"
+   },
+   "palette": {
+    "beach": "#e8d0a0",
+    "lowland_dry": "#d8b078",
+    "lowland_wet": "#b89058",
+    "highland": "#a87850",
+    "rock": "#7a5238"
+   }
+  }
+ },
+ {
+  "prefix": "FNG",
+  "name": "Fongique",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "palette": {
+    "beach": "#c8b8b0",
+    "lowland_dry": "#9a8090",
+    "lowland_wet": "#7a5a70",
+    "highland": "#8a7078",
+    "rock": "#4e4048",
+    "biolum": 1.1,
+    "biolum_land": "#7cf0ff",
+    "biolum_sea": "#40e0ff"
+   }
+  }
+ },
+ {
+  "prefix": "FER",
+  "name": "Sables ferreux",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "palette": {
+    "beach": "#4a4a50",
+    "lowland_dry": "#3a3a40",
+    "lowland_wet": "#2e2e34",
+    "highland": "#5a565a",
+    "rock": "#1e1e22"
+   }
+  }
+ },
+ {
+  "prefix": "CAC",
+  "name": "Cactus",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "palette": {
+    "beach": "#e0c890",
+    "lowland_dry": "#c8a870",
+    "lowland_wet": "#6a8a4a",
+    "highland": "#a88058",
+    "rock": "#6e5038"
+   }
+  }
+ },
+ {
+  "prefix": "POU",
+  "name": "Poussière",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "palette": {
+    "beach": "#d8d0c0",
+    "lowland_dry": "#c8bca8",
+    "lowland_wet": "#b0a490",
+    "highland": "#a89c88",
+    "rock": "#7a7266"
+   },
+   "atmosphere": {
+    "haze": 2.0
+   }
+  }
+ },
+ {
+  "prefix": "SOD",
+  "name": "Sodalite",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "palette": {
+    "beach": "#a8b0d8",
+    "lowland_dry": "#4a5aa0",
+    "lowland_wet": "#2e3a7a",
+    "highland": "#6a7ab8",
+    "rock": "#1e2448"
+   }
+  }
+ },
+ {
+  "prefix": "SEL",
+  "name": "Salines (rare)",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "liquid": {
+    "level": 0.0
+   },
+   "climate": {
+    "boiling": 0.4,
+    "equator_temperature": 1.6
+   },
+   "palette": {
+    "beach": "#f0ece0",
+    "lowland_dry": "#e0d8c4",
+    "lowland_wet": "#cfc4ac",
+    "highland": "#c8bca4",
+    "rock": "#8a8070"
+   }
+  }
+ },
+ {
+  "prefix": "AQU",
+  "name": "Aquifère (rare)",
+  "family": "Secs — déserts",
+  "base": "DES",
+  "patch": {
+   "liquid": {
+    "level": -0.22,
+    "shallow": "#3a9ab0",
+    "deep": "#0e3a5a"
+   },
+   "palette": {
+    "beach": "#e0c890",
+    "lowland_dry": "#c8a870",
+    "lowland_wet": "#4a7a3a",
+    "highland": "#a87850",
+    "rock": "#6e5038"
+   },
+   "climate": {
+    "moisture_frequency": 4.0
+   }
+  }
+ },
+ {
+  "prefix": "MES",
+  "name": "Mésa",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "terrain": {
+    "canyons": 0.85,
+    "ridged": 0.8
+   },
+   "palette": {
+    "beach": "#e0a070",
+    "lowland_dry": "#c86a3a",
+    "lowland_wet": "#a85a34",
+    "highland": "#9a4a2a",
+    "rock": "#6a3220"
+   },
+   "liquid": {
+    "level": -0.2,
+    "shallow": "#3a9ab0",
+    "deep": "#0e3a5a"
+   }
+  }
+ },
+ {
+  "prefix": "DBR",
+  "name": "Désert de brouillard",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "atmosphere": {
+    "haze": 2.4,
+    "density": 1.3
+   },
+   "liquid": {
+    "level": -0.08,
+    "shallow": "#5aa0b0",
+    "deep": "#1a4060"
+   },
+   "clouds": {
+    "coverage": 0.32,
+    "thickness": 0.004
+   }
+  }
+ },
+ {
+  "prefix": "MED",
+  "name": "Méditerranéenne",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "liquid": {
+    "level": -0.04,
+    "shallow": "#30a0c8",
+    "deep": "#0a2e60"
+   },
+   "palette": {
+    "beach": "#e8d8b0",
+    "lowland_dry": "#b0a060",
+    "lowland_wet": "#6a7a3a",
+    "highland": "#a08a60",
+    "rock": "#7a6a50"
+   },
+   "clouds": {
+    "coverage": 0.19
+   }
+  }
+ },
+ {
+  "prefix": "BAD",
+  "name": "Badlands",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "terrain": {
+    "canyons": 0.9,
+    "ridged": 0.7
+   },
+   "palette": {
+    "beach": "#d8b8a0",
+    "lowland_dry": "#a87a6a",
+    "lowland_wet": "#8a5a4e",
+    "highland": "#b8988a",
+    "rock": "#5a3e36"
+   },
+   "liquid": {
+    "level": -0.2,
+    "shallow": "#3a9ab0",
+    "deep": "#0e3a5a"
+   }
+  }
+ },
+ {
+  "prefix": "SUC",
+  "name": "Succulentes",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "palette": {
+    "beach": "#d8c8a0",
+    "lowland_dry": "#88a878",
+    "lowland_wet": "#4a7a5a",
+    "highland": "#a09070",
+    "rock": "#6a5a48"
+   },
+   "liquid": {
+    "level": -0.2,
+    "shallow": "#3a9ab0",
+    "deep": "#0e3a5a"
+   }
+  }
+ },
+ {
+  "prefix": "STR",
+  "name": "Striée",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "terrain": {
+    "canyons": 0.7
+   },
+   "palette": {
+    "beach": "#e8d0b0",
+    "lowland_dry": "#d08a6a",
+    "lowland_wet": "#a85a4a",
+    "highland": "#e0c0a0",
+    "rock": "#7a4a3a"
+   },
+   "liquid": {
+    "level": -0.2,
+    "shallow": "#3a9ab0",
+    "deep": "#0e3a5a"
+   }
+  }
+ },
+ {
+  "prefix": "AME",
+  "name": "Améthyste",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "palette": {
+    "beach": "#d8c0e0",
+    "lowland_dry": "#9a70b8",
+    "lowland_wet": "#6a4a90",
+    "highland": "#b090d0",
+    "rock": "#3a2a50"
+   },
+   "liquid": {
+    "level": -0.2,
+    "shallow": "#3a9ab0",
+    "deep": "#0e3a5a"
+   }
+  }
+ },
+ {
+  "prefix": "PRI",
+  "name": "Primordiale (rare)",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "terrain": {
+    "volcanoes": 0.8,
+    "ridged": 0.7
+   },
+   "liquid": {
+    "level": -0.1,
+    "shallow": "#4a9a8a",
+    "deep": "#103a3a"
+   },
+   "palette": {
+    "beach": "#a89070",
+    "lowland_dry": "#6a7a3a",
+    "lowland_wet": "#2e5a2a",
+    "highland": "#5a4a3a",
+    "rock": "#2e2622"
+   },
+   "atmosphere": {
+    "haze": 1.6
+   }
+  }
+ },
+ {
+  "prefix": "COR",
+  "name": "Corallienne (rare)",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "liquid": {
+    "level": -0.06,
+    "shallow": "#40e0d0",
+    "deep": "#0a3a6a",
+    "depth_fade": 0.2
+   },
+   "palette": {
+    "beach": "#f0c8b8",
+    "lowland_dry": "#e89a8a",
+    "lowland_wet": "#c86a6a",
+    "highland": "#d8a090",
+    "rock": "#8a5a50"
+   }
+  }
+ },
+ {
+  "prefix": "STE",
+  "name": "Steppe",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#d0c098",
+    "lowland_dry": "#a8a070",
+    "lowland_wet": "#7a7a4a",
+    "highland": "#8a7a5a",
+    "rock": "#5a5244"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "PRA",
+  "name": "Prairie",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#e0c890",
+    "lowland_dry": "#c8b058",
+    "lowland_wet": "#8a9a3a",
+    "highland": "#9a8a5a",
+    "rock": "#5e5444"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "VEL",
+  "name": "Veld",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#d8c088",
+    "lowland_dry": "#b8a050",
+    "lowland_wet": "#6a8a34",
+    "highland": "#8a7a50",
+    "rock": "#5a5040"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "SEM",
+  "name": "Semi-aride",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#e0c8a0",
+    "lowland_dry": "#c8a878",
+    "lowland_wet": "#8a8a50",
+    "highland": "#a88a60",
+    "rock": "#6a5644"
+   },
+   "liquid": {
+    "level": -0.12
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "TRE",
+  "name": "Trembles",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#e0d0a0",
+    "lowland_dry": "#e0c050",
+    "lowland_wet": "#c8b040",
+    "highland": "#a89a6a",
+    "rock": "#6a6050"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "GRE",
+  "name": "Grès",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#e8b890",
+    "lowland_dry": "#c87a50",
+    "lowland_wet": "#9a8a4a",
+    "highland": "#b0603a",
+    "rock": "#6a3a26"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "TUR",
+  "name": "Turquoise",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#c8d8c8",
+    "lowland_dry": "#5ab0a0",
+    "lowland_wet": "#2a8a7a",
+    "highland": "#5a8a7a",
+    "rock": "#3a4a48"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "CLC",
+  "name": "Calcite",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#f0ece0",
+    "lowland_dry": "#e0d8c0",
+    "lowland_wet": "#b8b890",
+    "highland": "#d8d0c0",
+    "rock": "#9a9488"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "MOS",
+  "name": "Mousson",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#d0c090",
+    "lowland_dry": "#8aa04a",
+    "lowland_wet": "#3a7a2a",
+    "highland": "#7a7a4a",
+    "rock": "#5a5244"
+   },
+   "clouds": {
+    "coverage": 0.55,
+    "cyclones": 0.8
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "HAR",
+  "name": "Herbes d'argent",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#d8d8d0",
+    "lowland_dry": "#c0c4bc",
+    "lowland_wet": "#8a9a8a",
+    "highland": "#a8aca4",
+    "rock": "#5e605c"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "DOL",
+  "name": "Dolines (rare)",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "terrain": {
+    "canyons": 0.6,
+    "craters": 0.2
+   },
+   "liquid": {
+    "level": -0.1
+   },
+   "palette": {
+    "beach": "#d8c898",
+    "lowland_dry": "#b0a060",
+    "lowland_wet": "#6a8a3a",
+    "highland": "#8a7a5a",
+    "rock": "#5a5244"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "SUP",
+  "name": "Supercontinent (rare)",
+  "family": "Secs — savanes",
+  "base": "TER",
+  "patch": {
+   "terrain": {
+    "continents": 1.0,
+    "frequency": 1.1
+   },
+   "liquid": {
+    "level": -0.25
+   },
+   "palette": {
+    "beach": "#e0c898",
+    "lowland_dry": "#b89a60",
+    "lowland_wet": "#6a8a3a",
+    "highland": "#8a7454",
+    "rock": "#5a4e40"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "FRI",
+  "name": "Frigide",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "climate": {
+    "equator_temperature": -0.2,
+    "pole_temperature": -1.2
+   }
+  }
+ },
+ {
+  "prefix": "GLC",
+  "name": "Glaciaire",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "terrain": {
+    "ridged": 0.8
+   },
+   "palette": {
+    "beach": "#d8e4ec",
+    "lowland_dry": "#c8d8e4",
+    "lowland_wet": "#b0c8d8",
+    "highland": "#e8f0f4",
+    "rock": "#8a98a8"
+   }
+  }
+ },
+ {
+  "prefix": "ANT",
+  "name": "Antarctique",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "climate": {
+    "equator_temperature": 0.0,
+    "pole_temperature": -1.0
+   },
+   "liquid": {
+    "level": -0.1
+   }
+  }
+ },
+ {
+  "prefix": "EOL",
+  "name": "Éolienne",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "liquid": {
+    "level": -2.0
+   },
+   "terrain": {
+    "ridged": 0.2
+   },
+   "palette": {
+    "beach": "#e8ecf0",
+    "lowland_dry": "#dce4ec",
+    "lowland_wet": "#cfd8e2",
+    "highland": "#f0f4f8",
+    "rock": "#9aa4b0"
+   },
+   "clouds": {
+    "coverage": 0.16
+   }
+  }
+ },
+ {
+  "prefix": "PIC",
+  "name": "Pics de glace",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "terrain": {
+    "ridged": 1.0,
+    "frequency": 2.8,
+    "bump": 9.0
+   }
+  }
+ },
+ {
+  "prefix": "CRV",
+  "name": "Crevasses",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "terrain": {
+    "fractures": 0.7
+   },
+   "palette": {
+    "beach": "#d8e4ec",
+    "lowland_dry": "#c8d8e4",
+    "lowland_wet": "#b0c8d8",
+    "highland": "#e8f0f4",
+    "rock": "#7a8a9a",
+    "fracture": "#3a5a7a"
+   }
+  }
+ },
+ {
+  "prefix": "DUG",
+  "name": "Dunes de glace",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "liquid": {
+    "level": -2.0
+   },
+   "terrain": {
+    "ridged": 0.1,
+    "craters": 0.0
+   },
+   "palette": {
+    "beach": "#eef2f6",
+    "lowland_dry": "#e4eaf0",
+    "lowland_wet": "#d6dee8",
+    "highland": "#f4f6f8",
+    "rock": "#a8b0ba"
+   }
+  }
+ },
+ {
+  "prefix": "FES",
+  "name": "Sources ferreuses",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "terrain": {
+    "fractures": 0.6,
+    "volcanoes": 0.3
+   },
+   "palette": {
+    "beach": "#e0dcd8",
+    "lowland_dry": "#d8d0cc",
+    "lowland_wet": "#c8bcb4",
+    "highland": "#ece8e4",
+    "rock": "#7a5a48",
+    "fracture": "#a04a28"
+   }
+  }
+ },
+ {
+  "prefix": "LSG",
+  "name": "Lacs supraglaciaires",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "climate": {
+    "equator_temperature": 0.35,
+    "pole_temperature": -0.4
+   },
+   "liquid": {
+    "level": 0.0,
+    "shallow": "#40b8e8",
+    "deep": "#103a7a"
+   }
+  }
+ },
+ {
+  "prefix": "TEM",
+  "name": "Tempêtes (rare)",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "clouds": {
+    "coverage": 0.63,
+    "cyclones": 1.0,
+    "thickness": 0.016
+   }
+  }
+ },
+ {
+  "prefix": "ICE",
+  "name": "Icebergs (rare)",
+  "family": "Froids — arctiques",
+  "base": "GLA",
+  "patch": {
+   "liquid": {
+    "level": 0.25
+   },
+   "climate": {
+    "equator_temperature": 0.3,
+    "pole_temperature": -0.6
+   }
+  }
+ },
+ {
+  "prefix": "TOU",
+  "name": "Tourbière",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "palette": {
+    "beach": "#8a7a5a",
+    "lowland_dry": "#6a5a3a",
+    "lowland_wet": "#4a4026",
+    "highland": "#7a6a50",
+    "rock": "#3e3628"
+   },
+   "liquid": {
+    "level": 0.0,
+    "shallow": "#5a6a4a",
+    "deep": "#1e2a22"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "MYE",
+  "name": "Mycélium",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "palette": {
+    "beach": "#e0dcd0",
+    "lowland_dry": "#cfc8b8",
+    "lowland_wet": "#b8ae9c",
+    "highland": "#d8d2c4",
+    "rock": "#7a7266"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "BOU",
+  "name": "Boue",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "palette": {
+    "beach": "#7a6a50",
+    "lowland_dry": "#6a5a40",
+    "lowland_wet": "#4e4230",
+    "highland": "#7a6a54",
+    "rock": "#3a3226"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "BAS",
+  "name": "Basalte",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "palette": {
+    "beach": "#4a4a4c",
+    "lowland_dry": "#3a3a3e",
+    "lowland_wet": "#2e3430",
+    "highland": "#505054",
+    "rock": "#1e1e22"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "TUY",
+  "name": "Tuya",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "terrain": {
+    "volcanoes": 0.6
+   },
+   "palette": {
+    "beach": "#8a8478",
+    "lowland_dry": "#6e7a5a",
+    "lowland_wet": "#4a5a40",
+    "highland": "#8a8a80",
+    "rock": "#3e3c38"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "CRY",
+  "name": "Cryovolcanique",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "terrain": {
+    "volcanoes": 0.8,
+    "fractures": 0.3
+   },
+   "palette": {
+    "beach": "#c8d8e0",
+    "lowland_dry": "#b0c4d0",
+    "lowland_wet": "#9ab0c0",
+    "highland": "#d8e4ec",
+    "rock": "#5a6a7a",
+    "fracture": "#7ab8e0"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "LIS",
+  "name": "Lisière",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "palette": {
+    "beach": "#a09878",
+    "lowland_dry": "#5a6a3a",
+    "lowland_wet": "#1e3e24",
+    "highland": "#6a6a50",
+    "rock": "#4a4a40"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "TBE",
+  "name": "Tourbes",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "palette": {
+    "beach": "#6a5a40",
+    "lowland_dry": "#5a4a30",
+    "lowland_wet": "#3a2e1e",
+    "highland": "#6a5a44",
+    "rock": "#2e281e"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "TRA",
+  "name": "Travertin",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "palette": {
+    "beach": "#f0e8d4",
+    "lowland_dry": "#e4d8bc",
+    "lowland_wet": "#c8b89a",
+    "highland": "#ece2cc",
+    "rock": "#9a8a70"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "CFL",
+  "name": "Cryoflore (rare)",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "palette": {
+    "beach": "#c8e0e8",
+    "lowland_dry": "#7ab8d0",
+    "lowland_wet": "#3a7ab0",
+    "highland": "#9ac8e0",
+    "rock": "#3a4a5a"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "LIC",
+  "name": "Lichens (rare)",
+  "family": "Froids — toundras",
+  "base": "GLA",
+  "patch": {
+   "palette": {
+    "beach": "#c8b890",
+    "lowland_dry": "#d0902a",
+    "lowland_wet": "#6a8a3a",
+    "highland": "#a87a4a",
+    "rock": "#4a4436"
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7,
+    "freezing": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "BOR",
+  "name": "Boréale",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#b0a890",
+    "lowland_dry": "#3a5a34",
+    "lowland_wet": "#173a22",
+    "highland": "#4a5040",
+    "rock": "#4a4840"
+   },
+   "terrain": {
+    "ridged": 0.85,
+    "frequency": 2.0
+   },
+   "climate": {
+    "equator_temperature": 0.7,
+    "pole_temperature": -0.7,
+    "lapse_rate": 3.2
+   }
+  }
+ },
+ {
+  "prefix": "NEI",
+  "name": "Neigeuse",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "climate": {
+    "equator_temperature": 0.3,
+    "pole_temperature": -1.0,
+    "lapse_rate": 3.2
+   },
+   "terrain": {
+    "ridged": 0.85
+   }
+  }
+ },
+ {
+  "prefix": "HTE",
+  "name": "Hautes terres",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#b8a888",
+    "lowland_dry": "#7a7a50",
+    "lowland_wet": "#4a6a34",
+    "highland": "#8a7a64",
+    "rock": "#5a5248"
+   },
+   "terrain": {
+    "ridged": 0.85,
+    "frequency": 2.0
+   },
+   "climate": {
+    "equator_temperature": 0.7,
+    "pole_temperature": -0.7,
+    "lapse_rate": 3.2
+   }
+  }
+ },
+ {
+  "prefix": "FDU",
+  "name": "Forêt des dunes",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "terrain": {
+    "ridged": 0.3
+   },
+   "palette": {
+    "beach": "#e0c890",
+    "lowland_dry": "#c8a870",
+    "lowland_wet": "#2e5a2a",
+    "highland": "#a08a60",
+    "rock": "#5a4e40"
+   },
+   "climate": {
+    "equator_temperature": 0.8,
+    "pole_temperature": -0.5,
+    "lapse_rate": 3.0
+   }
+  }
+ },
+ {
+  "prefix": "FJO",
+  "name": "Fjords",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "terrain": {
+    "ridged": 0.9,
+    "canyons": 0.8,
+    "frequency": 2.4
+   },
+   "liquid": {
+    "level": 0.02
+   },
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.8,
+    "lapse_rate": 3.2
+   }
+  }
+ },
+ {
+  "prefix": "FLO",
+  "name": "Floraison",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#e8d8d0",
+    "lowland_dry": "#e0a8c0",
+    "lowland_wet": "#8a5a8a",
+    "highland": "#b08898",
+    "rock": "#5a4e54"
+   },
+   "terrain": {
+    "ridged": 0.85,
+    "frequency": 2.0
+   },
+   "climate": {
+    "equator_temperature": 0.7,
+    "pole_temperature": -0.7,
+    "lapse_rate": 3.2
+   }
+  }
+ },
+ {
+  "prefix": "TAI",
+  "name": "Taïga",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#a8a088",
+    "lowland_dry": "#2e4a2e",
+    "lowland_wet": "#12301e",
+    "highland": "#3e463a",
+    "rock": "#3e3c38"
+   },
+   "terrain": {
+    "ridged": 0.85,
+    "frequency": 2.0
+   },
+   "climate": {
+    "equator_temperature": 0.7,
+    "pole_temperature": -0.7,
+    "lapse_rate": 3.2
+   }
+  }
+ },
+ {
+  "prefix": "CRN",
+  "name": "Craton",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "terrain": {
+    "ridged": 0.2,
+    "frequency": 1.4,
+    "craters": 0.15
+   },
+   "palette": {
+    "beach": "#d8c0b0",
+    "lowland_dry": "#b89a8a",
+    "lowland_wet": "#8a7a6a",
+    "highland": "#c0a898",
+    "rock": "#6a5850"
+   },
+   "climate": {
+    "equator_temperature": 0.7,
+    "pole_temperature": -0.7
+   }
+  }
+ },
+ {
+  "prefix": "RAV",
+  "name": "Ravins",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "terrain": {
+    "canyons": 0.9,
+    "ridged": 0.8
+   },
+   "climate": {
+    "equator_temperature": 0.7,
+    "pole_temperature": -0.7,
+    "lapse_rate": 3.2
+   }
+  }
+ },
+ {
+  "prefix": "GVO",
+  "name": "Glaciovolcanique (rare)",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "terrain": {
+    "volcanoes": 0.8,
+    "ridged": 0.85
+   },
+   "climate": {
+    "equator_temperature": 0.2,
+    "pole_temperature": -1.0,
+    "lapse_rate": 3.5
+   },
+   "palette": {
+    "beach": "#5a5654",
+    "lowland_dry": "#4a4a44",
+    "lowland_wet": "#3a3e34",
+    "highland": "#5e5a56",
+    "rock": "#1e1e20"
+   }
+  }
+ },
+ {
+  "prefix": "LAN",
+  "name": "Lanthanides (rare)",
+  "family": "Froids — alpins",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#b8c8b0",
+    "lowland_dry": "#6a9a8a",
+    "lowland_wet": "#3a6a6a",
+    "highland": "#8a7aa8",
+    "rock": "#3a3448"
+   },
+   "terrain": {
+    "ridged": 0.85,
+    "frequency": 2.0
+   },
+   "climate": {
+    "equator_temperature": 0.7,
+    "pole_temperature": -0.7,
+    "lapse_rate": 3.2
+   }
+  }
+ },
+ {
+  "prefix": "ASH",
+  "name": "Cendres",
+  "family": "Volcaniques",
+  "base": "TER",
+  "patch": {
+   "liquid": {
+    "level": -2.0,
+    "emission": 1.5
+   },
+   "climate": {
+    "equator_temperature": 2.3,
+    "pole_temperature": 1.7,
+    "freezing": -5.0
+   },
+   "terrain": {
+    "volcanoes": 0.9,
+    "ridged": 0.6,
+    "fractures": 0.3
+   },
+   "palette": {
+    "beach": "#6a6662",
+    "lowland_dry": "#5a5652",
+    "lowland_wet": "#4a4644",
+    "highland": "#6e6a66",
+    "rock": "#2e2c2a",
+    "fracture": "#c05020"
+   },
+   "atmosphere": {
+    "scattering": [
+     0.6,
+     0.55,
+     0.5
+    ],
+    "haze": 2.2,
+    "density": 1.2
+   },
+   "clouds": {
+    "coverage": 0.36,
+    "color": "#8a8682",
+    "thickness": 0.012
+   }
+  }
+ },
+ {
+  "prefix": "SHH",
+  "name": "Superhabitable humide",
+  "family": "Peu communs",
+  "base": "TER",
+  "patch": {
+   "size": 1.35,
+   "palette": {
+    "beach": "#c8b888",
+    "lowland_dry": "#4e8a2e",
+    "lowland_wet": "#1a5a22",
+    "highland": "#3e6a2e",
+    "rock": "#4e4a3e"
+   },
+   "climate": {
+    "equator_temperature": 1.2,
+    "pole_temperature": 0.0,
+    "moisture_frequency": 2.0
+   },
+   "liquid": {
+    "level": 0.02
+   },
+   "clouds": {
+    "coverage": 0.4
+   }
+  }
+ },
+ {
+  "prefix": "SHS",
+  "name": "Superhabitable sec",
+  "family": "Peu communs",
+  "base": "DES",
+  "patch": {
+   "size": 1.35,
+   "liquid": {
+    "level": -0.18,
+    "shallow": "#3aa0b0",
+    "deep": "#0e3a5a"
+   },
+   "palette": {
+    "beach": "#e0c890",
+    "lowland_dry": "#b8a060",
+    "lowland_wet": "#6a8a3a",
+    "highland": "#a08058",
+    "rock": "#6e5038"
+   }
+  }
+ },
+ {
+  "prefix": "SHF",
+  "name": "Superhabitable froid",
+  "family": "Peu communs",
+  "base": "TER",
+  "patch": {
+   "size": 1.35,
+   "climate": {
+    "equator_temperature": 0.6,
+    "pole_temperature": -0.8
+   },
+   "palette": {
+    "beach": "#b0a890",
+    "lowland_dry": "#3a6a3a",
+    "lowland_wet": "#1a4a2a",
+    "highland": "#4a5a44",
+    "rock": "#4a4a44"
+   }
+  }
+ },
+ {
+  "prefix": "KAH",
+  "name": "Karstique humide",
+  "family": "Peu communs",
+  "base": "JUN",
+  "patch": {
+   "terrain": {
+    "canyons": 0.8,
+    "ridged": 0.95,
+    "frequency": 3.2,
+    "craters": 0.2
+   },
+   "liquid": {
+    "level": -0.05
+   }
+  }
+ },
+ {
+  "prefix": "KAS",
+  "name": "Karstique sec",
+  "family": "Peu communs",
+  "base": "DES",
+  "patch": {
+   "terrain": {
+    "canyons": 0.85,
+    "ridged": 0.95,
+    "frequency": 3.0,
+    "craters": 0.2
+   },
+   "palette": {
+    "beach": "#e8dcc8",
+    "lowland_dry": "#d8c8a8",
+    "lowland_wet": "#c0b090",
+    "highland": "#e0d4c0",
+    "rock": "#8a7a66"
+   }
+  }
+ },
+ {
+  "prefix": "KAF",
+  "name": "Karstique froid",
+  "family": "Peu communs",
+  "base": "GLA",
+  "patch": {
+   "terrain": {
+    "canyons": 0.8,
+    "ridged": 0.95,
+    "frequency": 3.0
+   }
+  }
+ },
+ {
+  "prefix": "VEH",
+  "name": "Verrouillée humide",
+  "family": "Peu communs",
+  "base": "TID",
+  "patch": {}
+ },
+ {
+  "prefix": "VES",
+  "name": "Verrouillée sèche",
+  "family": "Peu communs",
+  "base": "TID",
+  "patch": {
+   "liquid": {
+    "level": -0.25
+   },
+   "climate": {
+    "boiling": 1.2
+   },
+   "palette": {
+    "beach": "#e0c890",
+    "lowland_dry": "#c8a070",
+    "lowland_wet": "#8a7a40",
+    "highland": "#a07850",
+    "rock": "#6a4a30"
+   }
+  }
+ },
+ {
+  "prefix": "VEF",
+  "name": "Verrouillée froide",
+  "family": "Peu communs",
+  "base": "TID",
+  "patch": {
+   "climate": {
+    "equator_temperature": 1.4,
+    "pole_temperature": -2.0,
+    "boiling": 2.2
+   }
+  }
+ },
+ {
+  "prefix": "GAH",
+  "name": "Gaïa humide",
+  "family": "Gaïa",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#e8d8a8",
+    "lowland_dry": "#5aa03a",
+    "lowland_wet": "#1e6e2a",
+    "highland": "#3e7a34",
+    "rock": "#5a5a48"
+   },
+   "climate": {
+    "equator_temperature": 1.1,
+    "pole_temperature": 0.05,
+    "moisture_frequency": 2.2
+   },
+   "liquid": {
+    "level": 0.04,
+    "shallow": "#2ab0c8",
+    "deep": "#08306a"
+   },
+   "size": 1.15,
+   "terrain": {
+    "canyons": 0.0,
+    "craters": 0.0
+   },
+   "clouds": {
+    "coverage": 0.4,
+    "cyclones": 0.5
+   },
+   "atmosphere": {
+    "haze": 0.7
+   }
+  }
+ },
+ {
+  "prefix": "GAS",
+  "name": "Gaïa aride",
+  "family": "Gaïa",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#f0d8a0",
+    "lowland_dry": "#c8b060",
+    "lowland_wet": "#5a9a3a",
+    "highland": "#a08a5a",
+    "rock": "#6a5a44"
+   },
+   "climate": {
+    "equator_temperature": 1.3,
+    "pole_temperature": 0.2
+   },
+   "liquid": {
+    "level": -0.08,
+    "shallow": "#30c0c8",
+    "deep": "#0a3a6a"
+   },
+   "size": 1.15,
+   "terrain": {
+    "canyons": 0.0,
+    "craters": 0.0
+   },
+   "clouds": {
+    "coverage": 0.4,
+    "cyclones": 0.5
+   },
+   "atmosphere": {
+    "haze": 0.7
+   }
+  }
+ },
+ {
+  "prefix": "GAF",
+  "name": "Gaïa froide",
+  "family": "Gaïa",
+  "base": "TER",
+  "patch": {
+   "palette": {
+    "beach": "#d0c8a8",
+    "lowland_dry": "#4a8a4a",
+    "lowland_wet": "#1a5a32",
+    "highland": "#4a6a4a",
+    "rock": "#5a5a52"
+   },
+   "climate": {
+    "equator_temperature": 0.7,
+    "pole_temperature": -0.45
+   },
+   "liquid": {
+    "level": 0.02,
+    "shallow": "#3aa8d0",
+    "deep": "#0a2e60"
+   },
+   "size": 1.15,
+   "terrain": {
+    "canyons": 0.0,
+    "craters": 0.0
+   },
+   "clouds": {
+    "coverage": 0.4,
+    "cyclones": 0.5
+   },
+   "atmosphere": {
+    "haze": 0.7
+   }
+  }
+ },
+ {
+  "prefix": "SER",
+  "name": "Monde de serre",
+  "family": "Inhabitables",
+  "base": "VEN",
+  "patch": {
+   "clouds": {
+    "coverage": 1.0,
+    "color": "#e8d8b8"
+   }
+  }
+ },
+ {
+  "prefix": "DIA",
+  "name": "Monde de diamant",
+  "family": "Inhabitables",
+  "base": "CAR",
+  "patch": {
+   "liquid": {
+    "level": -2.0
+   },
+   "atmosphere": {
+    "enabled": false
+   },
+   "terrain": {
+    "fractures": 0.5,
+    "ridged": 0.9
+   },
+   "palette": {
+    "beach": "#c8dce8",
+    "lowland_dry": "#b0c8d8",
+    "lowland_wet": "#9ab4c8",
+    "highland": "#e0eef6",
+    "rock": "#5a6a7a",
+    "snow": "#f4fbff",
+    "fracture": "#ffffff"
+   },
+   "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "SGL",
+  "name": "Subglaciaire",
+  "family": "Inhabitables",
+  "base": "EUR",
+  "patch": {
+   "terrain": {
+    "fractures": 0.9
+   },
+   "palette": {
+    "beach": "#d8e4ec",
+    "lowland_dry": "#cddce6",
+    "lowland_wet": "#b8cad8",
+    "highland": "#e6eef4",
+    "rock": "#8aa0b4",
+    "snow": "#f2f6f8",
+    "fracture": "#3a7ab0"
+   }
+  }
+ },
+ {
+  "prefix": "VOL",
+  "name": "Volcanique",
+  "family": "Inhabitables",
+  "base": "LAV",
+  "patch": {}
+ },
+ {
+  "prefix": "ETH",
+  "name": "Océan d'éthane",
+  "family": "Inhabitables",
+  "base": "BRU",
+  "patch": {
+   "liquid": {
+    "level": 0.05,
+    "shallow": "#3a2a18",
+    "deep": "#100a04",
+    "roughness": 0.05
+   }
+  }
+ },
+ {
+  "prefix": "HYD",
+  "name": "Hydrocarbures",
+  "family": "Inhabitables",
+  "base": "CAR",
+  "patch": {
+   "liquid": {
+    "level": 0.08,
+    "shallow": "#4a3a20",
+    "deep": "#120c04"
+   },
+   "atmosphere": {
+    "haze": 2.2,
+    "scattering": [
+     0.8,
+     0.6,
+     0.3
+    ]
+   }
+  }
+ },
+ {
+  "prefix": "FEM",
+  "name": "Monde de fer",
+  "family": "Inhabitables",
+  "base": "CHT",
+  "patch": {
+   "liquid": {
+    "level": -2.0,
+    "emission": 0.0
+   },
+   "terrain": {
+    "fractures": 0.0,
+    "craters": 0.7
+   },
+   "palette": {
+    "beach": "#5e5650",
+    "lowland_dry": "#5a3a2e",
+    "lowland_wet": "#46302a",
+    "highland": "#6e7278",
+    "rock": "#2a2a2e",
+    "snow": "#9a9ea4"
+   }
+  }
+ },
+ {
+  "prefix": "ACI",
+  "name": "Monde d'acide",
+  "family": "Inhabitables",
+  "base": "TOX",
+  "patch": {
+   "liquid": {
+    "level": 0.05,
+    "shallow": "#d8e060",
+    "deep": "#6a7a10"
+   },
+   "palette": {
+    "beach": "#e8e0b0",
+    "lowland_dry": "#c8b070",
+    "lowland_wet": "#9a8a50",
+    "highland": "#b09060",
+    "rock": "#6a5a40",
+    "snow": "#f0ecd0"
+   },
+   "atmosphere": {
+    "scattering": [
+     0.9,
+     0.95,
+     0.35
+    ],
+    "haze": 3.0,
+    "density": 1.6
+   },
+   "clouds": {
+    "coverage": 0.48,
+    "color": "#e0dc90"
+   }
+  }
+ },
+ {
+  "prefix": "VRE",
+  "name": "Monde de verre",
+  "family": "Inhabitables",
+  "base": "CAL",
+  "patch": {
+   "liquid": {
+    "emission": 2.0,
+    "lava_temperature": 1700.0
+   },
+   "palette": {
+    "beach": "#2a3040",
+    "lowland_dry": "#1e2636",
+    "lowland_wet": "#141a28",
+    "highland": "#3a4458",
+    "rock": "#0a0e16",
+    "snow": "#5a6a88"
+   },
+   "atmosphere": {
+    "scattering": [
+     0.4,
+     0.6,
+     1.0
+    ],
+    "haze": 2.0,
+    "density": 0.6
+   }
+  }
+ },
+ {
+  "prefix": "SAL",
+  "name": "Monde de sel",
+  "family": "Inhabitables",
+  "base": "DES",
+  "patch": {
+   "liquid": {
+    "level": 0.0,
+    "shallow": "#e8f0f0",
+    "deep": "#a8c0c8"
+   },
+   "climate": {
+    "boiling": 1.2,
+    "equator_temperature": 2.0,
+    "pole_temperature": 1.2
+   },
+   "palette": {
+    "beach": "#f4f2ec",
+    "lowland_dry": "#e8e4d8",
+    "lowland_wet": "#d8d0c0",
+    "highland": "#ece8e0",
+    "rock": "#9a9488",
+    "snow": "#ffffff"
+   }
+  }
+ },
+ {
+  "prefix": "SLF",
+  "name": "Mers de soufre",
+  "family": "Inhabitables",
+  "base": "SOU",
+  "patch": {
+   "liquid": {
+    "level": -0.05,
+    "shallow": "#e8a020",
+    "deep": "#8a3a08",
+    "roughness": 0.3
+   }
+  }
+ },
+ {
+  "prefix": "VAP",
+  "name": "Monde à vapeur",
+  "family": "Inhabitables",
+  "base": "OCE",
+  "patch": {
+   "liquid": {
+    "shallow": "#5a9ab0",
+    "deep": "#1a4a6a"
+   },
+   "climate": {
+    "equator_temperature": 2.4,
+    "pole_temperature": 1.6
+   },
+   "atmosphere": {
+    "scattering": [
+     0.9,
+     0.92,
+     1.0
+    ],
+    "haze": 3.0,
+    "density": 2.6
+   },
+   "clouds": {
+    "coverage": 0.75,
+    "thickness": 0.016
+   }
+  }
+ },
+ {
+  "prefix": "GSE",
+  "name": "Glace sèche",
+  "family": "Inhabitables",
+  "base": "PLU",
+  "patch": {
+   "palette": {
+    "beach": "#e8e8ea",
+    "lowland_dry": "#d0d0d4",
+    "lowland_wet": "#a8a8b0",
+    "highland": "#f0f0f2",
+    "rock": "#5a5a62",
+    "snow": "#ffffff"
+   }
+  }
+ },
+ {
+  "prefix": "ERR",
+  "name": "Planète errante",
+  "family": "Inhabitables",
+  "base": "GLA",
+  "patch": {
+   "liquid": {
+    "level": -2.0
+   },
+   "atmosphere": {
+    "enabled": false
+   },
+   "climate": {
+    "equator_temperature": -1.5,
+    "pole_temperature": -2.0
+   },
+   "star": {
+    "intensity": 1.2,
+    "color": "#8a90b0"
+   },
+   "palette": {
+    "beach": "#5a6070",
+    "lowland_dry": "#4a5060",
+    "lowland_wet": "#3a4050",
+    "highland": "#6a7080",
+    "rock": "#20242c",
+    "snow": "#8a90a0"
+   },
+   "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "IRR",
+  "name": "Monde irradié",
+  "family": "Inhabitables",
+  "base": "DES",
+  "patch": {
+   "atmosphere": {
+    "enabled": false
+   },
+   "terrain": {
+    "craters": 0.4
+   },
+   "star": {
+    "intensity": 22.0,
+    "color": "#ff9070"
+   },
+   "palette": {
+    "beach": "#5a3a30",
+    "lowland_dry": "#4a2a22",
+    "lowland_wet": "#3a201a",
+    "highland": "#6a4232",
+    "rock": "#1e1210",
+    "snow": "#7a5a4a"
+   },
+   "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+   }
+  }
+ },
+ {
+  "prefix": "HGM",
+  "name": "Mers de mercure",
+  "family": "Inhabitables",
+  "base": "CHT",
+  "patch": {
+   "liquid": {
+    "level": -0.05,
+    "emission": 0.0,
+    "shallow": "#8a9096",
+    "deep": "#4a5058",
+    "roughness": 0.04
+   },
+   "atmosphere": {
+    "enabled": true,
+    "scattering": [
+     0.6,
+     0.6,
+     0.65
+    ],
+    "density": 0.3,
+    "haze": 0.5
+   },
+   "palette": {
+    "beach": "#4a4440",
+    "lowland_dry": "#3e3834",
+    "lowland_wet": "#2e2a28",
+    "highland": "#5a544e",
+    "rock": "#1a1816",
+    "snow": "#6a6460",
+    "fracture": "#5a5048"
+   }
+  }
+ },
+ {
+  "prefix": "TPP",
+  "name": "Tempêtes de poussière",
+  "family": "Inhabitables",
+  "base": "ROU",
+  "patch": {
+   "atmosphere": {
+    "scattering": [
+     1.0,
+     0.6,
+     0.3
+    ],
+    "haze": 3.2,
+    "density": 1.4
+   },
+   "clouds": {
+    "coverage": 0.5,
+    "opacity": 0.7,
+    "color": "#c89060",
+    "thickness": 0.012
+   }
+  }
+ },
+ {
+  "prefix": "AMM",
+  "name": "Océan d'ammoniac",
+  "family": "Inhabitables",
+  "base": "GLA",
+  "patch": {
+   "liquid": {
+    "level": 0.1,
+    "shallow": "#9aa4b0",
+    "deep": "#4a5262"
+   },
+   "climate": {
+    "equator_temperature": -0.4,
+    "pole_temperature": -1.2,
+    "freezing": -2.0
+   },
+   "atmosphere": {
+    "scattering": [
+     0.7,
+     0.5,
+     1.0
+    ],
+    "haze": 1.5
+   },
+   "palette": {
+    "beach": "#d8d4dc",
+    "lowland_dry": "#b8b0c0",
+    "lowland_wet": "#9a90a8",
+    "highland": "#c8c0d0",
+    "rock": "#5a5464",
+    "snow": "#f0eef4"
+   }
+  }
+ },
+ {
+  "prefix": "SAN",
+  "name": "Mers de rouille",
+  "family": "Inhabitables",
+  "base": "OCE",
+  "patch": {
+   "liquid": {
+    "shallow": "#c05a30",
+    "deep": "#5a1408"
+   },
+   "palette": {
+    "beach": "#b87a50",
+    "lowland_dry": "#8a4a2a",
+    "lowland_wet": "#6a2e1a",
+    "highland": "#9a5a3a",
+    "rock": "#3a2218"
+   },
+   "atmosphere": {
+    "scattering": [
+     1.0,
+     0.7,
+     0.5
+    ],
+    "haze": 1.2
+   },
+   "clouds": {
+    "color": "#f0d8c8"
+   }
+  }
+ },
+ {
+  "prefix": "DCH",
+  "name": "Monde déchiré",
+  "family": "Inhabitables",
+  "base": "LAV",
+  "patch": {
+   "liquid": {
+    "level": -0.3,
+    "emission": 2.5
+   },
+   "terrain": {
+    "fractures": 1.0,
+    "volcanoes": 0.9
+   }
+  }
+ },
+ {
+  "prefix": "MET",
+  "name": "Glaces de méthane",
+  "family": "Inhabitables",
+  "base": "PLU",
+  "patch": {
+   "palette": {
+    "beach": "#8a4a3a",
+    "lowland_dry": "#6a2e20",
+    "lowland_wet": "#4a1e18",
+    "highland": "#9a6a5a",
+    "rock": "#2a1410",
+    "snow": "#e8d8d0"
+   }
+  }
+ },
+ {
+  "prefix": "GFR",
+  "name": "Géante froide",
+  "family": "Géantes et naines brunes",
+  "base": "GAZ",
+  "patch": {}
+ },
+ {
+  "prefix": "GCH",
+  "name": "Géante chaude",
+  "family": "Géantes et naines brunes",
+  "base": "CHA",
+  "patch": {}
+ },
+ {
+  "prefix": "GSN",
+  "name": "Géante sans nuages",
+  "family": "Géantes et naines brunes",
+  "base": "GAZ",
+  "patch": {
+   "gas": {
+    "volumetric": false,
+    "layers": 0.0,
+    "haze_layer": 0.0,
+    "contrast": 1.3,
+    "storms": 0.6
+   },
+   "rings": {
+    "enabled": false
+   }
+  }
+ },
+ {
+  "prefix": "NBR",
+  "name": "Naine brune",
+  "family": "Géantes et naines brunes",
+  "base": "CHA",
+  "patch": {
+   "size": 1.6,
+   "gas": {
+    "glow": 0.6,
+    "glow_temperature": 1000.0,
+    "bands": 14.0,
+    "turbulence": 0.8,
+    "contrast": 1.0,
+    "colors": [
+     "#6a1838",
+     "#24061a",
+     "#8a2a48",
+     "#140410"
+    ],
+    "deck_color": "#3a1020",
+    "deck_color2": "#24081a",
+    "haze_color": "#2a0a18",
+    "accent": "#e06a40",
+    "accent2": "#6a1a5a"
+   },
+   "atmosphere": {
+    "scattering": [
+     0.35,
+     0.18,
+     0.32
+    ],
+    "density": 0.6,
+    "haze": 0.8
+   }
+  }
+ },
+ {
+  "prefix": "STO",
+  "name": "Étoile O (bleue)",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 3.0,
+   "stellar": {
+    "temperature": 38000.0,
+    "granulation": 40.0,
+    "spots": 0.0,
+    "corona": 1.6,
+    "brightness": 1.3
+   }
+  }
+ },
+ {
+  "prefix": "STB",
+  "name": "Étoile B (bleu-blanc)",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 2.7,
+   "stellar": {
+    "temperature": 18000.0,
+    "granulation": 45.0,
+    "spots": 0.05,
+    "corona": 1.4,
+    "brightness": 1.25
+   }
+  }
+ },
+ {
+  "prefix": "STA",
+  "name": "Étoile A (blanche)",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 2.4,
+   "stellar": {
+    "temperature": 9000.0,
+    "granulation": 55.0,
+    "spots": 0.1,
+    "corona": 1.2,
+    "brightness": 1.2
+   }
+  }
+ },
+ {
+  "prefix": "STF",
+  "name": "Étoile F (blanc-jaune)",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 2.2,
+   "stellar": {
+    "temperature": 6800.0,
+    "granulation": 65.0,
+    "spots": 0.2,
+    "corona": 1.1,
+    "brightness": 1.1
+   }
+  }
+ },
+ {
+  "prefix": "STK",
+  "name": "Étoile K (orange)",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 1.8,
+   "stellar": {
+    "temperature": 4600.0,
+    "granulation": 75.0,
+    "spots": 0.45,
+    "corona": 0.9,
+    "brightness": 1.1
+   }
+  }
+ },
+ {
+  "prefix": "STM",
+  "name": "Naine rouge M",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 1.3,
+   "stellar": {
+    "temperature": 3200.0,
+    "granulation": 85.0,
+    "spots": 0.7,
+    "corona": 0.8,
+    "brightness": 1.0
+   }
+  }
+ },
+ {
+  "prefix": "GRG",
+  "name": "Géante rouge",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 3.2,
+   "stellar": {
+    "temperature": 3400.0,
+    "granulation": 9.0,
+    "spots": 0.4,
+    "corona": 0.7,
+    "brightness": 1.0
+   }
+  }
+ },
+ {
+  "prefix": "SGB",
+  "name": "Supergéante bleue",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 3.2,
+   "stellar": {
+    "temperature": 22000.0,
+    "granulation": 30.0,
+    "spots": 0.0,
+    "corona": 1.8,
+    "brightness": 1.35
+   }
+  }
+ },
+ {
+  "prefix": "NBL",
+  "name": "Naine blanche",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 0.35,
+   "stellar": {
+    "temperature": 16000.0,
+    "granulation": 0.0,
+    "spots": 0.0,
+    "corona": 0.7,
+    "brightness": 1.3
+   }
+  }
+ },
+ {
+  "prefix": "NEU",
+  "name": "Étoile à neutrons",
+  "family": "Étoiles",
+  "base": "STG",
+  "patch": {
+   "size": 0.18,
+   "stellar": {
+    "temperature": 600000.0,
+    "granulation": 0.0,
+    "spots": 0.0,
+    "corona": 2.2,
+    "brightness": 1.5
+   }
+  }
+ }
+]

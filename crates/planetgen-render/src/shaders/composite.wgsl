@@ -1,0 +1,862 @@
+// Full-screen layer: starfield, cloud layer, single-scattering atmosphere, tonemapping.
+
+@group(1) @binding(0) var hdr_tex: texture_2d<f32>;
+
+
+// ---------------------------------------------------------------- volumetric giants
+//
+// The clouds of a giant as a participating medium in a shell above the painted bands
+// (which become the deep layer seen through the gaps). Density comes from the weather
+// map the generator wrote (cloud-top altitude, coverage), shaped by a vertical profile and
+// eroded by noise drawn out along the jets; light is marched towards the star for
+// self-shadowing, with a soft multiple-scattering term.
+
+struct VolSample {
+    dens: f32,
+    alb: vec3f,
+    // Thermal glow of hot giants, from deep in the shell.
+    glow: f32,
+}
+
+fn vol_sample(p: vec3f, fine: bool) -> VolSample {
+    var out: VolSample;
+    out.dens = 0.0;
+    out.alb = vec3f(0.0);
+    out.glow = 0.0;
+    let H = u.deck2.w;
+    let r = length(p);
+    let h = (r - 1.0) / H;
+    if (h < 0.0 || h > 1.0) { return out; }
+    let n = p / r;
+    let nl = spin(n, -u.ring_color.w);
+    // A blurred read of the weather map: clouds thin out gradually at band edges.
+    let w = mix(textureSampleLevel(material_tex, lin, nl, 4.0), textureSampleLevel(material_tex, lin, nl, 1.0), 0.35);
+    let top = w.b;
+    let cov = w.a;
+    // Rounded base, cloud tops at the local altitude.
+    let prof = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(top - 0.3, top, h));
+    let base = cov * prof;
+    if (base <= 0.002) { return out; }
+
+    // Erosion by noise stretched along the flow and sheared by the jets: fibrous decks,
+    // billowy tops. Coordinates include the altitude so the structure changes with height.
+    let bands = max(u.ring_normal.w, 1.0);
+    let lat = asin(clamp(nl.y, -1.0, 1.0));
+    let q0 = spin(nl, cos(lat * bands * 1.5708) * 0.25);
+    // Three scales: broad billows, puffy cells, fine fibres along the flow.
+    let f = 14.0;
+    // The noise drifts with the weather time: the decks churn while the planet turns.
+    let q = vec3f(q0.x * f, q0.y * f * 2.2, q0.z * f) + u.seed.xyz + weather_drift(u.wclock.x) * 0.5 + vec3f(h * 0.8, h * 0.4, -h * 0.6);
+    var e = snoise(q) * 0.5;
+    e += (1.0 - abs(snoise(q * 2.7 + vec3f(7.1)))) * 0.35 - 0.2;
+    if (fine) {
+        let qf = vec3f(q0.x * 55.0, q0.y * 170.0, q0.z * 55.0) + u.seed.zxy;
+        e += (1.0 - abs(snoise(q * 7.5 + vec3f(3.3)))) * 0.16 - 0.09;
+        e += snoise(qf) * 0.05;
+    }
+    let ero = (e * 0.5 + 0.5) * 0.7;
+    out.dens = clamp((base - ero) / max(1.0 - ero, 1e-3), 0.0, 1.0);
+    // Cloud colour from the bands below, brighter and paler towards the tops.
+    let alb = mix(textureSampleLevel(albedo_tex, lin, nl, 2.0).rgb, textureSampleLevel(albedo_tex, lin, nl, 0.0).rgb, 0.55);
+    out.alb = mix(alb * 0.85, mix(alb, vec3f(luma3(alb)), 0.25) * 1.15, smoothstep(0.2, 1.0, h));
+    // Thermal glow reaches the lower cloud layers from the hot interior.
+    out.glow = select(0.0, 1.0 - smoothstep(0.0, 0.8, h), u.thermal.y > 0.0);
+    return out;
+}
+
+fn luma3(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+
+fn hg(mu: f32, g: f32) -> f32 {
+    let g2 = g * g;
+    return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * mu, 1.5));
+}
+
+// ---------------------------------------------------------------- volumetric clouds, rocky worlds
+//
+// A cloud layer of real depth: flat-bottomed, cauliflower-topped cumulus whose height grows
+// with the local cover. The cover itself is the existing weather field (systems, cells,
+// cyclones), baked into a cube texture and read at every step; the steps add the vertical
+// profile and the 3D erosion.
+
+fn cloud_shell() -> vec2f {
+    let H = u.deck2.w;
+    let r0 = 1.0 + max(u.cloud.w - H * 0.5, 0.002);
+    return vec2f(r0, r0 + H);
+}
+
+// Density at p, given the optical density of the cover there (0..1). `fine` adds the
+// small billows. The texture modulates the density rather than cutting it at a threshold:
+// thin cover breaks into wisps and soft cells, thick cover keeps its mass and only its tops
+// rise and fall in billows, so no cut-out outline appears at any scale.
+fn cloud_tex(p: vec3f, fine: bool) -> f32 {
+    // Carried by the wind with the cover (weather()), and boiling faster than it.
+    let pl = spin(p, -u.ring_color.w - WEATHER_WIND * u.wclock.x);
+    // Drawn out a little along the zonal wind.
+    let q = vec3f(pl.x * 38.0, pl.y * 60.0, pl.z * 38.0) + u.seed.zxy + weather_drift(u.wclock.x) * 3.0;
+    var t = snoise(q) * 0.5 + snoise(q * 2.3 + vec3f(5.3)) * 0.27;
+    if (fine) {
+        t += snoise(q * 5.4 + vec3f(1.9)) * 0.14 + snoise(q * 12.5 + vec3f(8.1)) * 0.07;
+    }
+    return clamp(t * 0.85 + 0.5, 0.0, 1.0);
+}
+
+fn cumulus(p: vec3f, cov: f32, top_in: f32, fine: bool) -> f32 {
+    let sh = cloud_shell();
+    let H = sh.y - sh.x;
+    let h = (length(p) - sh.x) / H;
+    if (h < 0.0 || h > 1.0 || cov <= 0.004) { return 0.0; }
+    // Cloud tops by regime, taller where the cover is dense, billowing with the texture.
+    // Above the highest top the texture could raise, there is no cloud: skip the noise.
+    let top_base = top_in * mix(0.7, 1.05, cov);
+    if (h >= clamp(top_base * 1.15, 0.08, 1.0)) { return 0.0; }
+    let tex = cloud_tex(p, fine);
+    let top = clamp(top_base * (0.7 + 0.45 * tex), 0.08, 1.0);
+    let prof = smoothstep(0.0, 0.07, h) * (1.0 - smoothstep(top * 0.4, top, h));
+    // Thin cover is broken up by the texture, dense cover barely.
+    let breakup = mix(0.9, 0.45, smoothstep(0.1, 0.85, cov))
+        * (1.0 - 0.85 * smoothstep(0.95, 1.0, u.cloud.x));
+    let t = smoothstep(0.15, 0.85, tex);
+    return cov * prof * mix(1.0, t * 1.4, breakup);
+}
+
+// Overcast worlds (Venus-like decks): from orbit their clouds are not a blank white but
+// patterned by the super-rotating winds: zonal streaks, dark and bright chevrons bending
+// towards the equator (Venus' Y feature), a darker polar collar around a bright vortex.
+// Returns a tint for the cloud colour (1 on partly cloudy worlds).
+fn overcast_tint(n_ground: vec3f) -> vec3f {
+    let over = smoothstep(0.95, 1.0, u.cloud.x);
+    if (over <= 0.0) { return vec3f(1.0); }
+    // The deck super-rotates over the ground and its pattern slowly changes.
+    let n = spin(n_ground, -WEATHER_WIND * u.wclock.x);
+    let s = u.seed.xyz + weather_drift(u.wclock.x) * 0.5;
+    let lat = asin(clamp(n.y, -1.0, 1.0));
+    let alat = abs(lat);
+    let lon = atan2(n.z, n.x);
+    let streaks = fbm(vec3f(n.x * 2.5, n.y * 16.0, n.z * 2.5) + s, 5, 2.0, 0.55);
+    let warp = fbm(n * 3.0 + s.zxy, 4, 2.0, 0.5);
+    let chevron = sin(lon * 2.0 + 2.6 * alat + warp * 2.2) * (1.0 - smoothstep(0.9, 1.2, alat));
+    let cells = fbm(n * 14.0 + s.yzx, 3, 2.0, 0.5) * (1.0 - smoothstep(0.3, 0.7, alat));
+    let collar = exp(-pow((alat - 1.12) / 0.09, 2.0));
+    let vortex = 1.0 - smoothstep(1.3, 1.45, alat);
+    var v = 0.55 + 0.3 * streaks + 0.24 * chevron + 0.14 * cells - 0.3 * collar + 0.2 * (1.0 - vortex);
+    v = clamp(v, 0.0, 1.0);
+    let tint = mix(vec3f(0.5, 0.4, 0.27), vec3f(1.05, 1.03, 1.0), v);
+    return max(mix(vec3f(1.0), tint, over * u.thermal.y), vec3f(0.05));
+}
+
+// Lightning in the storm clouds (dense, towering cover): brief flashes lighting the cloud
+// from inside, seen above all on the night side. Timed by the animation clock (real
+// seconds), so a flash stays a flash at any simulation speed; none in a still image.
+// `n`: planet-fixed direction, `w`: the weather there.
+fn lightning(n: vec3f, w: vec2f) -> f32 {
+    if (u.cam.w <= 0.0) { return 0.0; }
+    // Only the deepest, towering storm cores.
+    let storm = smoothstep(0.65, 0.92, w.x) * smoothstep(0.7, 0.95, w.y);
+    if (storm <= 0.0) { return 0.0; }
+    // Strike points in cells of a 3D grid; the 8 cells around the point are looked at, so
+    // a flash spreads as a round glow across the cell borders.
+    let g = n * 40.0;
+    let base = floor(g - 0.5);
+    var light = 0.0;
+    for (var k = 0; k < 8; k++) {
+        let cell = base + vec3f(f32(k & 1), f32((k >> 1) & 1), f32((k >> 2) & 1));
+        let h = cyc_hash(cell + u.seed.xyz);
+        // A flash is brief (a twentieth of a second, fading fast) and rare: in the most
+        // active cell, about one every fifteen seconds of real time.
+        let ph = u.cam.w * 20.0 + h.x * 97.0;
+        let slot = floor(ph);
+        let f = cyc_hash(vec3f(slot * 0.137, cell.x + cell.z * 1.3, cell.y + h.y * 7.0));
+        if (f.x > 0.0033 * storm) { continue; }
+        let c = cell + 0.5 + (h - 0.5) * 0.5;
+        let r = length(g - c);
+        light += exp(-r * r * 6.0) * exp(-(ph - slot) * 3.0) * (0.4 + 0.6 * f.y);
+    }
+    return storm * light;
+}
+
+fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits_ground: bool) -> vec4f {
+    let sh = cloud_shell();
+    let H = sh.y - sh.x;
+    let ts = ray_sphere(ro, rd, sh.y);
+    if (ts.y <= 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    let t_in = max(ts.x, 0.0);
+    var t_out = ts.y;
+    // Seen from above, the layer ends where the ray reaches the cloud base.
+    let tb = ray_sphere(ro, rd, sh.x);
+    if (hits_ground) {
+        t_out = min(t_out, t_ground);
+        if (tb.x > 0.0) { t_out = min(t_out, tb.x); }
+    }
+    if (t_out <= t_in) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+
+    // Cover from the baked weather field, read at every step (it used to be evaluated at
+    // three points along the ray and interpolated, the field being too costly to compute).
+    let rot = u.ring_color.w;
+    let lod = weather_lod(max(t_in, 1e-3) * u.screen.z);
+    let ctint = u.cloud_color.rgb * overcast_tint(spin(normalize(ro + rd * t_in), -rot));
+    let steps = march_steps(40);
+    let dt = (t_out - t_in) / f32(steps);
+    let sigma = 10.0 / H * u.haze.w;
+    let e = u.sun.w * u.sun_color.rgb;
+    let mu = dot(rd, l);
+    let phase = 0.7 * hg(mu, 0.6) + 0.3 * hg(mu, -0.2);
+    // Sky light from above, tinted by the atmosphere.
+    let sky = normalize(u.atm.xyz + vec3f(1e-3)) * 0.06;
+
+    var trans = 1.0;
+    var acc = vec3f(0.0);
+    var t = t_in + dt * jitter;
+    for (var i = 0; i < steps; i++) {
+        let p = ro + rd * t;
+        let wk = weather(spin(normalize(p), -rot), lod);
+        let c = wk.x * u.cloud.y;
+        let tp = wk.y;
+        let d = cumulus(p, c, tp, true);
+        if (d > 0.003) {
+            // Optical thickness close to proportional to the cover (with the density and the
+            // cloud-top height it multiplies, a steeper law turns every margin into a cliff).
+            let thick = 0.3 + 0.7 * c;
+            let sig = d * sigma * thick;
+            var od = 0.0;
+            let lstep = H * 0.3;
+            for (var j = 1; j <= 3; j++) {
+                od += cumulus(p + l * lstep * f32(j), c, tp, false) * lstep * thick;
+            }
+            let ndl = dot(normalize(p), l);
+            let day = smoothstep(-0.08, 0.1, ndl);
+            let tl = exp(-od * sigma);
+            let tms = exp(-od * sigma * 0.2) * 0.3;
+            let powder = 1.0 - exp(-sig * dt * 4.0);
+            let hh = (length(p) - sh.x) / H;
+            let light = e * ctint * (day * (tl * phase * 4.0 * PI * mix(0.55, 1.0, powder) + tms) / PI)
+                + e * ctint * sky * mix(0.5, 1.0, hh) * day;
+            let a = 1.0 - exp(-sig * dt);
+            acc += trans * a * light;
+            trans *= 1.0 - a;
+            if (trans < 0.01) { break; }
+        }
+        t += dt;
+    }
+    return vec4f(acc, trans);
+}
+
+// Returns rgb in-scattered light and, in w, the transmittance through the volume.
+fn march_giant(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32) -> vec4f {
+    let H = u.deck2.w;
+    let ts = ray_sphere(ro, rd, 1.0 + H);
+    if (ts.y <= 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    let t_in = max(ts.x, 0.0);
+    var t_out = ts.y;
+    let tb = ray_sphere(ro, rd, 1.0);
+    if (tb.x > 0.0) { t_out = min(t_out, tb.x); }
+    if (t_out <= t_in) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+
+    let steps = march_steps(48);
+    let dt = (t_out - t_in) / f32(steps);
+    // Extinction per unit length at density 1: about 8 optical depths across the shell.
+    let sigma = 8.0 / H * u.haze.w;
+    let e = u.sun.w * u.sun_color.rgb;
+    let mu = dot(rd, l);
+    let phase = 0.65 * hg(mu, 0.55) + 0.35 * hg(mu, -0.25);
+    let ambient = 0.03;
+
+    var trans = 1.0;
+    var acc = vec3f(0.0);
+    var t = t_in + dt * jitter;
+    for (var i = 0; i < steps; i++) {
+        let p = ro + rd * t;
+        let s = vol_sample(p, true);
+        if (s.dens > 0.002) {
+            let sig = s.dens * sigma;
+            // Light towards the star: optical depth through the shell above this point.
+            var od = 0.0;
+            let lstep = H * 0.3;
+            for (var j = 1; j <= 4; j++) {
+                let pj = p + l * lstep * f32(j);
+                od += vol_sample(pj, false).dens * lstep;
+            }
+            // Upwelling heat: light from below, dimmed by the cloud underneath this point,
+            // colouring the cloud bases and leaving the tops dark against it.
+            var glow_light = vec3f(0.0);
+            if (s.glow > 0.0) {
+                var od_down = 0.0;
+                let dn = -normalize(p);
+                for (var j = 1; j <= 2; j++) {
+                    od_down += vol_sample(p + dn * H * 0.25 * f32(j), false).dens * H * 0.25;
+                }
+                let hh = (length(p) - 1.0) / H;
+                glow_light = blackbody(u.thermal.x * mix(1.0, 0.85, hh)) * u.thermal.y * s.glow
+                    * exp(-od_down * sigma * 0.9) * mix(vec3f(1.0), s.alb / max(max(s.alb.r, s.alb.g), max(s.alb.b, 1e-3)), 0.6) * 0.25;
+            }
+            let ndl = dot(normalize(p), l);
+            // The planet's own shadow beyond the terminator.
+            let day = smoothstep(-0.1, 0.12, ndl);
+            let tl = exp(-od * sigma);
+            // Multiple scattering lets light leak deeper than single scattering does.
+            let tms = exp(-od * sigma * 0.2) * 0.35;
+            // Powder: the sunlit edges of dense clouds are darker than their cores.
+            let powder = 1.0 - exp(-sig * dt * 4.0);
+            let light = e * s.alb * day * (tl * phase * 4.0 * PI * mix(0.6, 1.0, powder) + tms) / PI
+                + e * s.alb * ambient / PI
+                + glow_light;
+            let a = 1.0 - exp(-sig * dt);
+            acc += trans * a * light;
+            trans *= 1.0 - a;
+            if (trans < 0.01) { break; }
+        }
+        t += dt;
+    }
+    return vec4f(acc, trans);
+}
+
+@vertex
+fn vs_fullscreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn hash3(p: vec3f) -> vec3f {
+    var q = fract(p * vec3f(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+fn stars(rd: vec3f) -> vec3f {
+    let scale = 220.0;
+    let p = rd * scale;
+    let cell = floor(p);
+    let h = hash3(cell);
+    if (h.x < 0.92) { return vec3f(0.0); }
+    let centre = cell + 0.25 + 0.5 * hash3(cell + 17.0);
+    let dist = length(p - centre);
+    let size = 0.06 + 0.05 * h.y;
+    let b = smoothstep(size, 0.0, dist) * pow((h.x - 0.92) / 0.08, 6.0) * 3.0;
+    let tint = mix(vec3f(0.75, 0.85, 1.0), vec3f(1.0, 0.85, 0.7), h.z);
+    return tint * b;
+}
+
+struct Scatter {
+    inscatter: vec3f,
+    transmittance: vec3f,
+}
+
+fn atmosphere(ro: vec3f, rd: vec3f, t_limit: f32, l: vec3f) -> Scatter {
+    var out: Scatter;
+    out.inscatter = vec3f(0.0);
+    out.transmittance = vec3f(1.0);
+    if (u.atm2.y < 0.5) { return out; }
+
+    let thickness = u.atm.w;
+    let top = u.planet.x + thickness;
+    let t = ray_sphere(ro, rd, top);
+    if (t.y < 0.0) { return out; }
+    let t0 = max(t.x, 0.0);
+    let t1 = min(t.y, t_limit);
+    if (t1 <= t0) { return out; }
+
+    // Thin scale heights, closer to a real atmosphere (Earth: H/R ~ 0.0013): looking down
+    // crosses little air, so the ground keeps its contrast, while the long grazing path at
+    // the limb still builds a bright rim. lib.rs scales beta so the limb stays as bright.
+    let hr = thickness * 0.15;
+    let hm = thickness * 0.06;
+    let beta_r = u.atm.xyz;
+    let beta_m = u.atm2.x;
+
+    let steps = march_steps(40);
+    let light_steps = 8;
+    let ds = (t1 - t0) / f32(steps);
+    var od_r = 0.0;
+    var od_m = 0.0;
+    var sum_r = vec3f(0.0);
+    var sum_m = vec3f(0.0);
+
+    for (var i = 0; i < steps; i++) {
+        let p = ro + rd * (t0 + (f32(i) + 0.5) * ds);
+        let h = max(length(p) - u.planet.x, 0.0);
+        let dr = exp(-h / hr) * ds;
+        let dm = exp(-h / hm) * ds;
+        od_r += dr;
+        od_m += dm;
+
+        // Points in the planet's shadow receive no sunlight.
+        let sp = ray_sphere(p, l, u.planet.x);
+        if (sp.x > 0.0) { continue; }
+        let exit = ray_sphere(p, l, top).y;
+        let ls = exit / f32(light_steps);
+        var lod_r = 0.0;
+        var lod_m = 0.0;
+        for (var j = 0; j < light_steps; j++) {
+            let q = p + l * (f32(j) + 0.5) * ls;
+            let hq = max(length(q) - u.planet.x, 0.0);
+            lod_r += exp(-hq / hr) * ls;
+            lod_m += exp(-hq / hm) * ls;
+        }
+        let tau = beta_r * (od_r + lod_r) + beta_m * 1.1 * (od_m + lod_m);
+        let att = exp(-tau);
+        sum_r += att * dr;
+        sum_m += att * dm;
+    }
+
+    let mu = dot(rd, l);
+    let g = u.atm2.z;
+    let phase_r = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
+    let phase_m = 3.0 / (8.0 * PI) * ((1.0 - g * g) * (1.0 + mu * mu))
+        / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+
+    let e = u.sun.w * u.sun_color.rgb;
+    out.inscatter = (sum_r * beta_r * phase_r + sum_m * beta_m * phase_m) * e;
+    out.transmittance = exp(-(beta_r * od_r + beta_m * 1.1 * od_m));
+    return out;
+}
+
+fn aces(x: vec3f) -> vec3f {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3f(0.0), vec3f(1.0));
+}
+
+@fragment
+fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+    let px = vec2i(frag.xy);
+    let hdr = textureLoad(hdr_tex, px, 0);
+    let uv = frag.xy / u.screen.xy;
+    let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let far = u.inv_view_proj * vec4f(ndc, 1.0, 1.0);
+    let ro_w = u.cam.xyz;
+    let rd_w = normalize(far.xyz / far.w - ro_w);
+    let l_w = normalize(u.sun.xyz);
+    // The planet's axis frame (spin axis along y, before the tilt): clouds, atmosphere and
+    // the flattening of giants are worked out there. Stars and rings stay in world space.
+    let ro = tilt_inv(ro_w);
+    let rd = tilt_inv(rd_w);
+    let l = tilt_inv(l_w);
+
+    let on_planet = hdr.a > 0.5;
+    var col = select(stars(rd_w), hdr.rgb, on_planet);
+
+    // Distance to the surface: analytic sea-level sphere, or the closest approach at the limb.
+    // A flattened giant is a sphere once y is stretched back by 1 / b: the atmosphere
+    // is integrated in that space so its shell hugs the poles. Identity for round bodies.
+    let b = 1.0 - u.atm2.w;
+    let ros = vec3f(ro.x, ro.y / b, ro.z);
+    let rds = normalize(vec3f(rd.x, rd.y / b, rd.z));
+    let ls = normalize(vec3f(l.x, l.y / b, l.z));
+    var t_limit = 1e9;
+    let tp = ray_sphere(ros, rds, u.planet.x);
+    if (on_planet) {
+        t_limit = select(-dot(ros, rds), tp.x, tp.x > 0.0);
+    }
+
+    // Volumetric clouds over rocky worlds.
+    if (u.cloud.y > 0.0 && u.detail.z > 0.5 && u.deck2.w > 0.0) {
+        let jitter = fract(sin(dot(frag.xy, vec2f(12.9898, 78.233))) * 43758.5453);
+        let v = march_clouds(ros, rds, ls, jitter, t_limit, on_planet);
+        col = v.rgb + col * v.w;
+        if (v.w < 0.95 && u.cam.w > 0.0) {
+            let te = max(ray_sphere(ros, rds, cloud_shell().y).x, 0.0);
+            let nf = spin(normalize(ros + rds * te), -u.ring_color.w);
+            col += vec3f(0.8, 0.85, 1.0) * lightning(nf, weather(nf, 0.0)) * (1.0 - v.w) * u.sun.w * 0.025;
+        }
+    }
+    // Flat cloud layer: a thin shell above the surface.
+    if (u.cloud.y > 0.0 && u.deck2.w <= 0.0) {
+        let tc = ray_sphere(ro, rd, u.planet.x + u.cloud.w);
+        if (tc.x > 0.0 && tc.x < t_limit + 0.05) {
+            let p = ro + rd * tc.x;
+            let n = normalize(p);
+            let rot = u.ring_color.w;
+            let lod = weather_lod(tc.x * u.screen.z);
+            let raw = cloud_density(spin(n, -rot), lod);
+            let dens = raw * u.cloud.y;
+            // Cheap self-shadowing: denser cover towards the sun darkens the cloud.
+            let toward = cloud_density(spin(normalize(p + l * u.cloud.w * 3.0), -rot), lod);
+            let selfshadow = 1.0 - 0.35 * toward * raw;
+            let light = smoothstep(-0.1, 0.25, dot(n, l)) * (0.75 + 0.25 * max(dot(n, l), 0.0)) * selfshadow;
+            let cc = u.cloud_color.rgb / PI * u.sun.w * u.sun_color.rgb * light * 1.15
+                + u.cloud_color.rgb * 0.0015 * u.sun.w;
+            col = mix(col, cc, dens);
+            let nf = spin(n, -rot);
+            col += vec3f(0.8, 0.85, 1.0) * lightning(nf, weather(nf, lod)) * dens * u.sun.w * 0.025;
+        }
+    }
+
+    // Giants with volumetric clouds: the painted bands are the deep layer, seen through
+    // the gaps of the cloud shell and darkened as such.
+    if (u.detail.z < 0.5 && u.deck2.w > 0.0) {
+        let jitter = fract(sin(dot(frag.xy, vec2f(12.9898, 78.233))) * 43758.5453);
+        let v = march_giant(ros, rds, ls, jitter);
+        var behind = col;
+        // The deep layer is shaded by the clouds above it, but a hot interior shines through.
+        if (on_planet) { behind *= mix(0.42, 0.85, clamp(u.thermal.y, 0.0, 1.0)); }
+        col = v.rgb + behind * v.w;
+    }
+
+    // Giants: an upper cloud deck floating above the bands, then a translucent top haze.
+    // Both turn with the planet; integrated in the flattened body's space.
+    if (u.detail.z < 0.5 && u.seed.w > 0.0) {
+        let rot = u.ring_color.w;
+        let td = ray_sphere(ros, rds, u.planet.x + 0.006);
+        if (td.x > 0.0 && td.x < t_limit + 0.02) {
+            let p = ros + rds * td.x;
+            let n = normalize(p);
+            let raw = gas_deck(spin(n, -rot));
+            let toward = gas_deck(spin(normalize(p + ls * 0.02), -rot));
+            let ndl = dot(n, ls);
+            let mu = max(dot(n, -rds), 0.0);
+            let light = smoothstep(-0.1, 0.25, ndl) * (0.6 + 0.4 * max(ndl, 0.0)) * (1.0 - 0.4 * toward * raw)
+                * mix(0.55, 1.0, pow(mu, 0.4));
+            // The deck drifts between its two tints, in broad patches.
+            let dn = spin(n, -rot);
+            let dt = fbm(vec3f(dn.x * 3.0, dn.y * 8.0, dn.z * 3.0) + u.seed.zxy + vec3f(2.2), 4, 2.0, 0.5);
+            let deck_col = mix(u.cloud_color.rgb, u.deck2.rgb, smoothstep(-0.25, 0.35, dt));
+            let dc = deck_col / PI * u.sun.w * u.sun_color.rgb * light * 1.1
+                + deck_col * 0.0015 * u.sun.w;
+            col = mix(col, dc, raw * 0.8);
+        }
+    }
+    if (u.detail.z < 0.5 && u.screen.w > 0.0) {
+        let th = ray_sphere(ros, rds, u.planet.x + 0.02);
+        if (th.y > 0.0) {
+            let t0 = max(th.x, 0.0);
+            let path = max(min(th.y, t_limit) - t0, 0.0);
+            if (path > 0.0) {
+                let pm = ros + rds * (t0 + path * 0.5);
+                let ndl = dot(normalize(pm), ls);
+                let light = smoothstep(-0.15, 0.3, ndl) * (0.5 + 0.5 * max(ndl, 0.0));
+                // Thicker along grazing paths: a soft bright rim, and a veil near the limb.
+                let a = 1.0 - exp(-u.screen.w * path / 0.02 * 0.3);
+                let hc = u.haze.rgb * 0.9 / PI * u.sun.w * u.sun_color.rgb * light;
+                col = mix(col, hc, a * 0.75);
+            }
+        }
+    }
+
+    // Stars: corona and glow around the disc, with streamers.
+    if (u.extra.y > 0.5 && u.extra.z > 0.0) {
+        let tca = max(-dot(ro, rd), 0.0);
+        let pc = ro + rd * tca;
+        let b = length(pc);
+        if (b > 0.97) {
+            let x = max(b - 1.0, 0.0);
+            let around = normalize(pc);
+            let streamer = 0.5 + 0.9 * (fbm(around * 3.0 + u.seed.xyz, 4, 2.0, 0.55) * 0.5 + 0.5);
+            let glow = exp(-x / 0.04) * 0.8 + exp(-x / 0.22) * 0.28 * streamer + exp(-x / 0.8) * 0.03;
+            let add = u.cloud_color.rgb * u.extra.w * u.extra.z * glow;
+            col += select(add * smoothstep(0.97, 1.0, b) * 0.4, add, !on_planet);
+        }
+    }
+
+    let sc = atmosphere(ros, rds, t_limit, ls);
+    col = col * sc.transmittance + sc.inscatter;
+
+    // Rings, in front of the planet or against space.
+    let rh = ring_hit(ro_w, rd_w);
+    if (rh.x > 0.0 && (!on_planet || rh.x < t_limit)) {
+        let p = ro_w + rd_w * rh.x;
+        let dens = ring_density(rh.y);
+        var lit = 1.0;
+        if (ray_sphere(p, l_w, u.planet.x).x > 0.0) { lit = 0.03; }
+        let facing = 0.35 + 0.65 * abs(dot(u.ring_normal.xyz, l_w));
+        let rc = u.ring_color.rgb / PI * u.sun.w * u.sun_color.rgb * lit * facing;
+        col = mix(col, rc, dens);
+    }
+
+    // Exposure is set like a photo from orbit: sunlit clouds just below white. ACES at
+    // full exposure crushed the clouds and lifted the mid-tones, which washed out the ground.
+    var mapped = aces(col * u.sun_color.w * 0.5);
+    // Display layers: a map of the simulated climate laid over the globe.
+    if (u.view2.x > 0.5 && on_planet && u.detail.z > 0.5) {
+        let nf = spin(normalize(ros + rds * t_limit), -u.ring_color.w);
+        let ov = climate_layer(nf, max(t_limit, 1e-3) * u.screen.z, frag.xy);
+        mapped = mix(mapped, ov.rgb, ov.a * u.view2.y);
+    }
+    return vec4f(mapped, 1.0);
+}
+
+// ---------------------------------------------------------------- display layers
+//
+// Colour scales (the same stops as planetgen_render::Layer::legend, for the app's legend).
+
+fn hexc(c: u32) -> vec3f {
+    let s = vec3f(f32((c >> 16u) & 255u), f32((c >> 8u) & 255u), f32(c & 255u)) / 255.0;
+    return s * s;
+}
+
+fn ramp5(x: f32, a: u32, b: u32, c: u32, d: u32, e: u32) -> vec3f {
+    let y = clamp(x, 0.0, 1.0) * 4.0;
+    if (y < 1.0) { return mix(hexc(a), hexc(b), y); }
+    if (y < 2.0) { return mix(hexc(b), hexc(c), y - 1.0); }
+    if (y < 3.0) { return mix(hexc(c), hexc(d), y - 2.0); }
+    return mix(hexc(d), hexc(e), y - 3.0);
+}
+
+// Dark contour lines every `step` of value v; `px` is the value's change across one pixel.
+fn contour(v: f32, step: f32, px: f32) -> f32 {
+    let d = abs(fract(v / step + 0.5) - 0.5) * step;
+    return 1.0 - smoothstep(px * 0.6, px * 1.6, d);
+}
+
+// The layer at the planet-fixed direction nf; fp: size of a pixel there, radians.
+// Returns the colour (display space, before the mix) and its opacity.
+fn climate_layer(nf: vec3f, fp: f32, px: vec2f) -> vec4f {
+    let mode = i32(u.view2.x + 0.5);
+    let t = u.wclock.x;
+    let sp = sun_planet(t);
+    // A neighbour one pixel to the east, for the width of contour lines.
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (abs(nf.y) > 0.995) { up = vec3f(1.0, 0.0, 0.0); }
+    let nb = normalize(nf + normalize(cross(nf, up)) * fp * 1.5);
+    // Coastlines, so the map still reads.
+    let sea = textureSampleLevel(material_tex, lin, nf, 1.0).r;
+    let dsea = max(abs(textureSampleLevel(material_tex, lin, nb, 1.0).r - sea), 0.02);
+    let coast = (1.0 - smoothstep(0.0, dsea, abs(sea - 0.5))) * u.clim2.z;
+    var c = vec3f(0.0);
+    var a = 0.85;
+    if (mode == 1 || mode == 7) {
+        let high = mode == 7;
+        let vscale = select(40.0, 80.0, high);
+        // Wind: speed in colour, arrows on a grid of the cube faces, dashes running along
+        // them with the flow.
+        let w = layer_wind(nf, t, sp, high);
+        c = ramp5(length(w) / vscale, 0x0b1d3au, 0x1f6e8cu, 0x47b39du, 0xe9d96du, 0xf26b38u);
+        // Arrows about 36 pixels apart, at any zoom (the grid halves or doubles).
+        let gc = grid_cell(nf, fp, 36.0);
+        let q = gc.q;
+        let wc = layer_wind(gc.dir, t, sp, high);
+        let spd = length(wc);
+        let w2 = vec2f(dot(wc, gc.fu), dot(wc, gc.fv));
+        let dir = w2 / max(length(w2), 1e-5);
+        let len = 0.42 * clamp(spd / (vscale * 0.6), 0.25, 1.0);
+        let along = dot(q, dir);
+        let across = abs(dot(q, vec2f(-dir.y, dir.x)));
+        let shaft = step(abs(along + 0.06), len - 0.06) * (1.0 - smoothstep(0.025, 0.05, across));
+        let head = step(len - 0.2, along) * step(along, len) * (1.0 - smoothstep(0.0, 0.03, across - (len - along) * 0.55));
+        let dash = 0.45 + 0.55 * fract(along * 2.0 - u.cam.w * (0.8 + spd * 0.06));
+        let arrow = clamp(max(shaft * dash, head), 0.0, 1.0) * step(0.5, spd);
+        c = mix(c, vec3f(1.0), arrow);
+    } else if (mode == 2) {
+        // Temperature, degrees Celsius, isotherms every 10.
+        let tc = slider_kelvin(layer_temp(nf, t, sp)) - 273.15;
+        let tb = slider_kelvin(layer_temp(nb, t, sp)) - 273.15;
+        c = ramp5((tc + 40.0) / 80.0, 0x3b1f8eu, 0x2c7bb6u, 0xf7f7f7u, 0xfdae61u, 0xd7191cu);
+        c *= 1.0 - 0.45 * contour(tc, 10.0, abs(tb - tc) / 1.5);
+        // Each zone between two isotherms is labelled with its value (the middle of its 10
+        // degree band) in a small round badge, upright on screen, about 230 pixels apart,
+        // wherever the badge fits inside its zone.
+        let gc = grid_cell(nf, fp, 230.0);
+        let wpos = to_world(gc.dir);
+        let view_dir = normalize(u.cam.xyz - wpos);
+        let radius = 17.0;
+        // Only where the whole badge fits in its cell on screen (not cut by the cell's edges,
+        // foreshortened towards the limb and smaller near the cube's edges).
+        let mu = dot(view_dir, wpos);
+        // (Half a cell: 1 / cells in face units, at least ~0.6 of that in radians.)
+        let half_cell = 1.0 / gc.cells / fp * mu * 0.6;
+        if (mu > 0.3 && half_cell > radius * 1.15) {
+            let tcen = slider_kelvin(layer_temp(gc.dir, t, sp)) - 273.15;
+            var up2 = vec3f(0.0, 1.0, 0.0);
+            if (abs(gc.dir.y) > 0.995) { up2 = vec3f(1.0, 0.0, 0.0); }
+            let e1 = normalize(cross(gc.dir, up2));
+            let e2 = cross(e1, gc.dir);
+            let step_r = fp * 8.0;
+            let te = slider_kelvin(layer_temp(normalize(gc.dir + e1 * step_r), t, sp)) - 273.15;
+            let tn = slider_kelvin(layer_temp(normalize(gc.dir + e2 * step_r), t, sp)) - 273.15;
+            // Degrees per pixel around the badge.
+            let grad = length(vec2f(te - tcen, tn - tcen)) / 8.0;
+            let band = floor(tcen / 10.0);
+            let margin = min(tcen - band * 10.0, (band + 1.0) * 10.0 - tcen);
+            // Mostly inside its zone (an isotherm may graze the badge's rim).
+            if (margin > grad * radius * 0.7) {
+                let clip = u.view_proj * vec4f(wpos, 1.0);
+                let ndc = clip.xy / clip.w;
+                let centre = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * u.screen.xy;
+                let b = (px - centre) / radius;
+                let badge = number_badge(b, i32(band * 10.0 + 5.0));
+                c = mix(c, vec3f(0.97), badge.x);
+                c = mix(c, vec3f(0.04), badge.y);
+            }
+        }
+    } else if (mode == 3) {
+        // Relative humidity, percent.
+        let rh = layer_humid(nf, t, sp);
+        c = ramp5(rh, 0x8c510au, 0xd8b365u, 0xf5f5f5u, 0x5ab4acu, 0x01665eu);
+    } else if (mode == 4) {
+        // Sea-level pressure, hPa, isobars every 4.
+        let p = layer_press(nf, t, sp);
+        let pb = layer_press(nb, t, sp);
+        c = ramp5((p - 980.0) / 60.0, 0x2166acu, 0x67a9cfu, 0xf7f7f7u, 0xef8a62u, 0xb2182bu);
+        c *= 1.0 - 0.45 * contour(p, 4.0, abs(pb - p) / 1.5);
+    } else if (mode == 5) {
+        // Cloud cover.
+        let w = weather(nf, weather_lod(fp));
+        c = ramp5(w.x, 0x0d1530u, 0x2b3a67u, 0x7d8bb0u, 0xc9d1e6u, 0xffffffu);
+    } else if (mode == 6) {
+        // Rain: the thick, tall clouds, in moist air; mm per hour.
+        var rain: f32;
+        if (u.simu.x > 0.5) {
+            // The simulation's rain (cloud water raining out per hour; a unit is ~19 mm of
+            // water in the column), shaped by the clouds' fine structure.
+            let w = weather(nf, weather_lod(fp));
+            rain = textureSampleLevel(sim_b, lin, nf, 0.0).w * 19.0 * mix(0.4, 1.2, smoothstep(0.2, 0.9, w.x));
+        } else {
+            let w = weather(nf, weather_lod(fp));
+            let rh = layer_humid(nf, t, sp);
+            rain = pow(smoothstep(0.35, 1.0, w.x), 1.5) * smoothstep(0.25, 0.9, w.y) * mix(0.4, 1.0, rh) * 20.0;
+        }
+        c = ramp5(rain / 20.0, 0xdeebf7u, 0x9ecae1u, 0x4292c6u, 0x08519cu, 0x7a0177u);
+        a = 0.85 * smoothstep(0.1, 0.8, rain);
+    }
+    c = mix(c, vec3f(0.05), coast * 0.7);
+    return vec4f(c, max(a, coast * 0.6));
+}
+
+// Cell of a grid on the cube faces around the planet-fixed direction nf, about `spacing`
+// pixels wide at any zoom (the grid halves or doubles): the pixel's position in it (q,
+// -0.5..0.5), the direction of its centre and the face's axes.
+struct GridCell {
+    q: vec2f,
+    dir: vec3f,
+    fu: vec3f,
+    fv: vec3f,
+    cells: f32,
+}
+
+fn grid_cell(nf: vec3f, fp: f32, spacing: f32) -> GridCell {
+    let ab = abs(nf);
+    var fnm: vec3f;
+    var fu: vec3f;
+    var fv: vec3f;
+    if (ab.x >= ab.y && ab.x >= ab.z) {
+        fnm = vec3f(sign(nf.x), 0.0, 0.0); fu = vec3f(0.0, 0.0, 1.0); fv = vec3f(0.0, 1.0, 0.0);
+    } else if (ab.y >= ab.z) {
+        fnm = vec3f(0.0, sign(nf.y), 0.0); fu = vec3f(1.0, 0.0, 0.0); fv = vec3f(0.0, 0.0, 1.0);
+    } else {
+        fnm = vec3f(0.0, 0.0, sign(nf.z)); fu = vec3f(1.0, 0.0, 0.0); fv = vec3f(0.0, 1.0, 0.0);
+    }
+    let pr = nf / dot(nf, fnm);
+    let uv = vec2f(dot(pr, fu), dot(pr, fv));
+    let cells = exp2(clamp(round(log2(1.5708 / max(fp * spacing, 1e-6))), 1.0, 10.0));
+    let g = (uv * 0.5 + 0.5) * cells;
+    let cell = floor(g);
+    let cuv = (cell + 0.5) / cells * 2.0 - 1.0;
+    var out: GridCell;
+    out.q = g - cell - 0.5;
+    out.dir = normalize(fnm + fu * cuv.x + fv * cuv.y);
+    out.fu = fu;
+    out.fv = fv;
+    out.cells = cells;
+    return out;
+}
+
+fn seg_dist(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+// Distance to a seven-segment glyph (bits: a top, b top right, c bottom right, d bottom,
+// e bottom left, f top left, g middle), half-width w, half-height h, y up.
+fn glyph_dist(p: vec2f, mask: u32, w: f32, h: f32) -> f32 {
+    var d = 1e9;
+    if ((mask & 1u) != 0u) { d = min(d, seg_dist(p, vec2f(-w, h), vec2f(w, h))); }
+    if ((mask & 2u) != 0u) { d = min(d, seg_dist(p, vec2f(w, h), vec2f(w, 0.0))); }
+    if ((mask & 4u) != 0u) { d = min(d, seg_dist(p, vec2f(w, 0.0), vec2f(w, -h))); }
+    if ((mask & 8u) != 0u) { d = min(d, seg_dist(p, vec2f(-w, -h), vec2f(w, -h))); }
+    if ((mask & 16u) != 0u) { d = min(d, seg_dist(p, vec2f(-w, -h), vec2f(-w, 0.0))); }
+    if ((mask & 32u) != 0u) { d = min(d, seg_dist(p, vec2f(-w, 0.0), vec2f(-w, h))); }
+    if ((mask & 64u) != 0u) { d = min(d, seg_dist(p, vec2f(-w, 0.0), vec2f(w, 0.0))); }
+    return d;
+}
+
+fn digit_mask(k: i32) -> u32 {
+    switch k {
+        case 0: { return 0x3fu; }
+        case 1: { return 0x06u; }
+        case 2: { return 0x5bu; }
+        case 3: { return 0x4fu; }
+        case 4: { return 0x66u; }
+        case 5: { return 0x6du; }
+        case 6: { return 0x7du; }
+        case 7: { return 0x07u; }
+        case 8: { return 0x7fu; }
+        default: { return 0x6fu; }
+    }
+}
+
+// A round badge holding the number v, at b (badge units, radius 1, y down as on screen).
+// Returns the coverage of the badge's light disc (x) and of its dark ink, ring and figures (y).
+fn number_badge(b: vec2f, v: i32) -> vec2f {
+    let r = length(b);
+    let aa = 0.09;
+    let disc = 1.0 - smoothstep(1.0 - aa, 1.0, r);
+    if (disc <= 0.0) { return vec2f(0.0); }
+    let ring = (1.0 - smoothstep(0.08 - aa * 0.5, 0.08 + aa * 0.5, abs(r - 0.9))) * disc;
+    // The characters: an optional minus sign, then one to three figures.
+    let neg = v < 0;
+    let a = abs(v);
+    var digits = 1;
+    if (a >= 10) { digits = 2; }
+    if (a >= 100) { digits = 3; }
+    let n = digits + select(0, 1, neg);
+    let adv = 0.46;
+    let w = 0.14;
+    let h = 0.3;
+    let x0 = -f32(n - 1) * adv * 0.5;
+    let p = vec2f(b.x, -b.y);
+    var ink = 0.0;
+    for (var i = 0; i < n; i++) {
+        let lp = p - vec2f(x0 + f32(i) * adv, 0.0);
+        var mask = 0x40u;
+        if (!neg || i > 0) {
+            // Figure of rank (digits - 1 - j) from the right.
+            let j = i - select(0, 1, neg);
+            var div = 1;
+            for (var k = 0; k < digits - 1 - j; k++) { div = div * 10; }
+            mask = digit_mask((a / div) % 10);
+        }
+        let d = glyph_dist(lp, mask, w, h);
+        ink = max(ink, 1.0 - smoothstep(0.04, 0.04 + aa, d));
+    }
+    return vec2f(disc, max(ring, ink * disc));
+}
+
+// The fields the layers show: the stateful atmosphere's on solid worlds, else the analytic
+// climate's. Wind in m/s (the simulation's is in radians per hour).
+fn layer_wind(n: vec3f, t: f32, sp: vec3f, high: bool) -> vec3f {
+    if (u.simu.x > 0.5) {
+        var w = textureSampleLevel(sim_b, lin, n, 0.0).xyz;
+        if (high) { w = textureSampleLevel(sim_c, lin, n, 0.0).xyz; }
+        return w * u.simu.y * 1000.0 / 3600.0;
+    }
+    return wind_at(n, t, sp);
+}
+
+fn layer_temp(n: vec3f, t: f32, sp: vec3f) -> f32 {
+    if (u.simu.x > 0.5) { return textureSampleLevel(sim_a, lin, n, 0.0).x; }
+    return temp_at(n, t, sp).x;
+}
+
+fn layer_humid(n: vec3f, t: f32, sp: vec3f) -> f32 {
+    if (u.simu.x > 0.5) { return clamp(textureSampleLevel(sim_a, lin, n, 0.0).y, 0.0, 1.0); }
+    let tp = temp_at(n, t, sp).x;
+    return humid_at(n, t, tp, pressure_at(n, t, sp));
+}
+
+fn layer_press(n: vec3f, t: f32, sp: vec3f) -> f32 {
+    if (u.simu.x > 0.5) {
+        // Smoothed over about a cell of the simulation, so the isobars run clean.
+        var up = vec3f(0.0, 1.0, 0.0);
+        if (abs(n.y) > 0.995) { up = vec3f(1.0, 0.0, 0.0); }
+        let e1 = normalize(cross(n, up)) * 0.012;
+        let e2 = cross(n, e1);
+        let p = textureSampleLevel(sim_a, lin, n, 0.0).w * 2.0
+            + textureSampleLevel(sim_a, lin, normalize(n + e1), 0.0).w + textureSampleLevel(sim_a, lin, normalize(n - e1), 0.0).w
+            + textureSampleLevel(sim_a, lin, normalize(n + e2), 0.0).w + textureSampleLevel(sim_a, lin, normalize(n - e2), 0.0).w;
+        return 1013.0 + p / 6.0;
+    }
+    return pressure_at(n, t, sp);
+}

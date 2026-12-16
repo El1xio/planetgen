@@ -1,0 +1,49 @@
+{
+  "name": "Chthonienne",
+  "seed": 115,
+  "size": 0.6,
+  "terrain": {
+    "frequency": 2.4,
+    "continents": 0.45,
+    "ridged": 0.5,
+    "bump": 9.0,
+    "craters": 0.6,
+    "fractures": 0.5,
+    "volcanoes": 0.4
+  },
+  "liquid": {
+    "level": -0.35,
+    "shallow": "#ffa040",
+    "deep": "#b02000",
+    "depth_fade": 0.06,
+    "roughness": 0.5,
+    "emission": 2.0
+  },
+  "palette": {
+    "beach": "#2e2622",
+    "lowland_dry": "#3a2e28",
+    "lowland_wet": "#2a2320",
+    "highland": "#4a3a30",
+    "rock": "#161210",
+    "snow": "#5a4a40",
+    "fracture": "#ff7a20"
+  },
+  "climate": {
+    "equator_temperature": 3.0,
+    "pole_temperature": 0.0,
+    "freezing": 1.6,
+    "tidal": true,
+    "lapse_rate": 0.5
+  },
+  "atmosphere": {
+    "enabled": false
+  },
+  "clouds": {
+    "coverage": 0.0,
+    "opacity": 0.0
+  },
+  "star": {
+    "color": "#fff3e8",
+    "intensity": 14.0
+  }
+}
