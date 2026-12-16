@@ -5,7 +5,8 @@ planetgen-app.exe : l'application. Double-clic pour lancer.
 
 Elle s'ouvre sur un système stellaire (onglets en haut) :
   - "Vue relative" : planche du système — tailles à l'échelle, distances à l'étoile
-    (échelle logarithmique, zone habitable, ceintures, nuage de comètes), mondes et lunes.
+    (échelle logarithmique jusqu'au dernier monde, zone habitable, ceintures), mondes et lunes.
+    Molette sur une tranche : zoomer dessus ; glisser : se déplacer ; double-clic dans le vide : revenir.
   - "Système complet" : tout le système en mouvement, orbites réelles (Kepler).
     Glisser pour tourner, molette pour zoomer, double-clic pour suivre un corps.
   - Chaque système a un code (ex. SYS-STG-0000B99A) : coller un code puis "Charger"
@@ -16,7 +17,7 @@ Elle s'ouvre sur un système stellaire (onglets en haut) :
   - "Éditer" ouvre un corps dans l'éditeur de planète ; "Appliquer au système" l'y remet.
   - "Enregistrer" écrit le système en JSON dans le dossier systemes\ à côté de l'exe.
 
-Éditeur de planète :
+Éditeur de planète (dézoomer au maximum puis encore ramène à la vue relative) :
   - "Planète au hasard" crée une planète et affiche son code (ex. TER-2C4D2C02).
   - Coller un code puis "Charger" recrée exactement la même planète.
   - Le code suit chaque réglage : une fois des sliders bougés, il s'allonge

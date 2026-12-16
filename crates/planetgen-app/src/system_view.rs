@@ -169,7 +169,12 @@ pub struct Thumbs {
     renderer: Renderer,
     map: HashMap<u32, Thumb>,
     pending: Vec<(u32, String)>,
+    /// Bodies drawn larger than their pictures: a sharper one is rendered next.
+    wanted_hi: std::cell::RefCell<Vec<u32>>,
 }
+
+/// Size of the sharp picture rendered when a body is zoomed in on.
+const HI_LEVEL: u32 = 1280;
 
 /// Share of the picture's half-height the disc fills (room for haze, corona or rings).
 fn fill_for(p: &Preset) -> f32 {
@@ -184,7 +189,12 @@ fn fill_for(p: &Preset) -> f32 {
 
 impl Thumbs {
     pub fn new(device: &wgpu::Device) -> Self {
-        Thumbs { renderer: Renderer::new(device, wgpu::TextureFormat::Rgba8UnormSrgb), map: HashMap::new(), pending: Vec::new() }
+        Thumbs {
+            renderer: Renderer::new(device, wgpu::TextureFormat::Rgba8UnormSrgb),
+            map: HashMap::new(),
+            pending: Vec::new(),
+            wanted_hi: Default::default(),
+        }
     }
 
     /// Notes which bodies look different now (or are new): they get rendered again.
@@ -223,9 +233,53 @@ impl Thumbs {
                 self.render(rs, generator, b, key);
             }
             if start.elapsed() > budget / 2 {
-                break;
+                return;
             }
         }
+        // Then one sharp picture for a body seen large.
+        if self.pending.is_empty() {
+            let want = std::mem::take(&mut *self.wanted_hi.borrow_mut());
+            if let Some(b) = want.into_iter().find_map(|id| sys.body(id)) {
+                self.render_hi(rs, generator, b);
+            }
+        }
+    }
+
+    fn render_hi(&mut self, rs: &egui_wgpu::RenderState, generator: &Generator, b: &Body) {
+        let Some(t) = self.map.get(&b.id) else { return };
+        if t.levels.first().is_some_and(|l| l.0 >= HI_LEVEL) {
+            return;
+        }
+        let p = &b.preset;
+        let res = if p.stellar.enabled || p.gas.enabled { 512 } else { 1536 };
+        let planet = generator.generate(&rs.device, &rs.queue, p, res);
+        self.renderer.set_planet(&rs.device, &planet);
+        let fill = t.fill;
+        let distance = 1.0 / (fill * 16f32.to_radians().tan()).atan().sin();
+        let view = View { camera: Camera { yaw: 0.0, pitch: THUMB_PITCH, distance, ..Default::default() }, transparent: true, ..Default::default() };
+        let tex = rs.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("thumbnail hi"),
+            size: wgpu::Extent3d { width: HI_LEVEL, height: HI_LEVEL, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let tv = tex.create_view(&Default::default());
+        let mut enc = rs.device.create_command_encoder(&Default::default());
+        self.renderer.render(&rs.device, &rs.queue, &mut enc, &tv, HI_LEVEL, HI_LEVEL, p, &view);
+        rs.queue.submit([enc.finish()]);
+        let id = rs.renderer.write().register_native_texture(&rs.device, &tv, wgpu::FilterMode::Linear);
+        if let Some(t) = self.map.get_mut(&b.id) {
+            t.levels.insert(0, (HI_LEVEL, id, tex));
+        }
+    }
+
+    /// Whether sharper pictures are waiting to be rendered.
+    pub fn wants_more(&self) -> bool {
+        !self.wanted_hi.borrow().is_empty()
     }
 
     fn render(&mut self, rs: &egui_wgpu::RenderState, generator: &Generator, b: &Body, key: String) {
@@ -271,6 +325,12 @@ impl Thumbs {
     fn get(&self, id: u32, diameter: f32) -> Option<(egui::TextureId, f32)> {
         let t = self.map.get(&id)?;
         let need = diameter / t.fill;
+        if need > t.levels.first().map_or(0, |l| l.0) as f32 * 1.15 && t.levels.first().is_some_and(|l| l.0 < HI_LEVEL) {
+            let mut w = self.wanted_hi.borrow_mut();
+            if !w.contains(&id) {
+                w.push(id);
+            }
+        }
         let pick = t.levels.iter().rev().find(|(s, _, _)| *s as f32 >= need * 1.1).or(t.levels.first())?;
         Some((pick.1, t.fill))
     }
@@ -319,7 +379,27 @@ pub struct SystemUi {
     speed: f64,
     focus: Option<u32>,
     belt_dots: Vec<(BeltKind, Vec<Dot>)>,
+    /// Zoom and offset of each band of the plate (sizes, distances, worlds).
+    band_zoom: [f32; 3],
+    band_off: [Vec2; 3],
 }
+
+/// A band's zoom: scene points move away from the band's corner, the text keeps its size.
+#[derive(Clone, Copy)]
+struct Zm {
+    o: Pos2,
+    z: f32,
+    off: Vec2,
+}
+
+impl Zm {
+    fn p(&self, q: Pos2) -> Pos2 {
+        self.o + (q - self.o) * self.z + self.off
+    }
+}
+
+/// Largest zoom of each band of the plate.
+const BAND_MAX_ZOOM: [f32; 3] = [60.0, 40.0, 6.0];
 
 const CLASSES: [(Option<&str>, &str); 8] = [
     (None, "au hasard"),
@@ -363,6 +443,8 @@ impl SystemUi {
             speed: 8.0,
             focus: None,
             belt_dots: Vec::new(),
+            band_zoom: [1.0; 3],
+            band_off: [Vec2::ZERO; 3],
         };
         ui.changed();
         ui
@@ -419,7 +501,17 @@ impl SystemUi {
         self.selected = None;
         self.focus = None;
         self.zoom = 1.0;
+        self.band_zoom = [1.0; 3];
+        self.band_off = [Vec2::ZERO; 3];
         self.changed();
+    }
+
+    /// Zooms a band of the plate (0 sizes, 1 distances, 2 worlds) on its centre.
+    pub fn set_band_zoom(&mut self, k: usize, zoom: f32) {
+        if k < 3 {
+            self.band_zoom[k] = zoom.clamp(1.0, BAND_MAX_ZOOM[k]);
+            self.band_off[k] = Vec2::NAN;
+        }
     }
 
     // ------------------------------------------------------------ paint helpers
@@ -754,72 +846,140 @@ impl SystemUi {
 
     fn relative(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let ppp = ui.ctx().pixels_per_point();
-        let avail = ui.available_size();
-        let h = avail.y.max(780.0);
+        let ctx = ui.ctx().clone();
         let mut action = None;
-        egui::ScrollArea::vertical().id_salt("plate").show(ui, |ui| {
-            let (resp, painter) = ui.allocate_painter(vec2(avail.x, h), Sense::click());
-            let rect = resp.rect;
-            self.paint_background(&painter, rect);
-            let n = self.sys.planets().count();
-            painter.text(
-                rect.left_top() + vec2(24.0, 8.0),
-                Align2::LEFT_TOP,
-                format!("L'étoile {} et ses {} mondes", self.sys.name, n),
-                serif_italic(14.0),
-                GREY,
-            );
-            let top = rect.top() + 30.0;
-            let hh = rect.bottom() - top;
-            let r1 = Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + hh * 0.34));
-            let r2 = Rect::from_min_max(pos2(rect.left(), r1.bottom()), pos2(rect.right(), r1.bottom() + hh * 0.39));
-            let r3 = Rect::from_min_max(pos2(rect.left(), r2.bottom()), rect.max);
-            let mut hits = Vec::new();
-            self.sizes_section(&painter, r1, ppp, &mut hits);
-            self.distance_section(&painter, r2, ppp, &mut hits);
-            self.worlds_section(&painter, r3, ppp, &mut hits);
-            if let Some(sel) = self.selected {
-                for (c, r, id) in &hits {
-                    if *id == sel {
-                        painter.circle_stroke(*c, r + 3.0, Stroke::new(1.2, alpha(GOLD, 0.8)));
-                    }
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+        let rect = resp.rect;
+        self.paint_background(&painter, rect);
+        let n = self.sys.planets().count();
+        painter.text(rect.left_top() + vec2(24.0, 8.0), Align2::LEFT_TOP, format!("L'étoile {} et ses {} mondes", self.sys.name, n), serif_italic(14.0), GREY);
+        painter.text(
+            rect.right_top() + vec2(-24.0, 8.0),
+            Align2::RIGHT_TOP,
+            "molette : zoomer dans une tranche · glisser : se déplacer · double-clic dans le vide : revenir",
+            sans(11.0),
+            DIM,
+        );
+        let top = rect.top() + 30.0;
+        let hh = rect.bottom() - top;
+        let r1 = Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + hh * 0.34));
+        let r2 = Rect::from_min_max(pos2(rect.left(), r1.bottom()), pos2(rect.right(), r1.bottom() + hh * 0.39));
+        let r3 = Rect::from_min_max(pos2(rect.left(), r2.bottom()), rect.max);
+        let bands = [r1, r2, r3];
+
+        // Zoom with the wheel around the pointer, pan by dragging, in the band under it.
+        let pointer = resp.hover_pos();
+        let band_at = pointer.and_then(|p| bands.iter().position(|r| r.contains(p)));
+        if let (Some(k), Some(p)) = (band_at, pointer) {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                let z = self.band_zoom[k];
+                let nz = (z * (scroll * 0.003).exp()).clamp(1.0, BAND_MAX_ZOOM[k]);
+                let o = bands[k].min;
+                let scene = o + (p - o - self.band_off[k]) / z;
+                self.band_off[k] = p - o - (scene - o) * nz;
+                if k == 1 {
+                    self.band_off[k].y = 0.0;
+                }
+                self.band_zoom[k] = nz;
+            }
+        }
+        if resp.dragged() {
+            if let Some(k) = resp.interact_pointer_pos().and_then(|p| bands.iter().position(|r| r.contains(p - resp.drag_delta()))) {
+                self.band_off[k] += resp.drag_delta();
+                if k == 1 {
+                    self.band_off[k].y = 0.0;
                 }
             }
-            let hovered = Self::hit(&hits, resp.hover_pos());
-            if let Some(id) = hovered {
-                for (c, r, hid) in &hits {
-                    if *hid == id {
-                        painter.circle_stroke(*c, r + 2.0, Stroke::new(1.0, alpha(INK, 0.5)));
-                    }
-                }
-                self.tooltip(&resp, id);
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        for k in 0..3 {
+            if self.band_off[k].x.is_nan() {
+                self.band_off[k] = bands[k].size() * (1.0 - self.band_zoom[k]) / 2.0;
             }
-            if resp.double_clicked() {
-                if let Some(id) = hovered {
-                    action = Some(Action::Edit(id));
-                }
-            } else if resp.clicked() {
-                self.selected = hovered;
+            // Keep the band covered: no panning past its edges.
+            let (z, r) = (self.band_zoom[k], bands[k]);
+            let lim = r.size() * (1.0 - z);
+            self.band_off[k] = vec2(self.band_off[k].x.clamp(lim.x, 0.0), self.band_off[k].y.clamp(lim.y, 0.0));
+        }
+
+        let mut hits = Vec::new();
+        let zm = |k: usize| Zm { o: bands[k].min, z: self.band_zoom[k], off: self.band_off[k] };
+        self.sizes_section(&painter.with_clip_rect(r1.intersect(painter.clip_rect())), r1, ppp, zm(0), &mut hits);
+        self.distance_section(&painter.with_clip_rect(r2.intersect(painter.clip_rect())), r2, ppp, self.band_zoom[1], self.band_off[1].x, &mut hits);
+        self.worlds_section(&painter.with_clip_rect(r3.intersect(painter.clip_rect())), r3, ppp, zm(2), &mut hits);
+        hits.retain(|(c, _, _)| bands.iter().any(|r| r.contains(*c)));
+
+        // Titles and highlights on top of everything.
+        let top_painter = painter.clone();
+        for (k, (title, sub)) in [
+            ("Tailles à l'échelle", None),
+            ("Distance à l'étoile", Some("chaque graduation vers la droite est dix fois plus loin")),
+            ("Les mondes et leurs lunes", Some("pas à l'échelle, dans l'ordre depuis l'étoile")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let end = self.section_title(&top_painter, bands[k], title, sub);
+            if self.band_zoom[k] > 1.01 {
+                top_painter.text(pos2(end + 16.0, bands[k].top() + 13.0), Align2::LEFT_TOP, format!("×{}", num(self.band_zoom[k] as f64, 1)), sans(12.0), GOLD);
             }
-        });
+        }
+        if let Some(sel) = self.selected {
+            for (c, r, id) in &hits {
+                if *id == sel {
+                    top_painter.circle_stroke(*c, r + 3.0, Stroke::new(1.2, alpha(GOLD, 0.8)));
+                }
+            }
+        }
+        let hovered = Self::hit(&hits, pointer);
+        if let Some(id) = hovered {
+            for (c, r, hid) in &hits {
+                if *hid == id {
+                    top_painter.circle_stroke(*c, r + 2.0, Stroke::new(1.0, alpha(INK, 0.5)));
+                }
+            }
+            self.tooltip(&resp, id);
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.double_clicked() {
+            match (hovered, band_at) {
+                (Some(id), _) => action = Some(Action::Edit(id)),
+                (None, Some(k)) => {
+                    self.band_zoom[k] = 1.0;
+                    self.band_off[k] = Vec2::ZERO;
+                }
+                _ => {}
+            }
+        } else if resp.clicked() {
+            self.selected = hovered;
+        }
         action
     }
 
-    fn section_title(&self, painter: &Painter, rect: Rect, title: &str, sub: Option<&str>) {
-        let r = painter.text(rect.left_top() + vec2(28.0, 10.0), Align2::LEFT_TOP, title, serif_bold(19.0), GOLD);
-        if let Some(s) = sub {
-            painter.text(pos2(r.right() + 22.0, r.center().y + 1.0), Align2::LEFT_CENTER, s, serif_italic(14.0), GREY);
+    /// A band's title, on a dark backing so it reads over zoomed pictures. Returns where it ends.
+    fn section_title(&self, painter: &Painter, rect: Rect, title: &str, sub: Option<&str>) -> f32 {
+        let at = rect.left_top() + vec2(28.0, 10.0);
+        let tg = painter.layout_no_wrap(title.to_string(), serif_bold(19.0), GOLD);
+        let sg = sub.map(|s| painter.layout_no_wrap(s.to_string(), serif_italic(14.0), GREY));
+        let w = tg.size().x + sg.as_ref().map_or(0.0, |g| g.size().x + 22.0);
+        let back = Rect::from_min_size(at, vec2(w, tg.size().y)).expand2(vec2(10.0, 4.0));
+        painter.rect_filled(back, 6.0, alpha(BG, 0.72));
+        let r = Rect::from_min_size(at, tg.size());
+        painter.galley(at, tg, GOLD);
+        if let Some(g) = sg {
+            let p = pos2(r.right() + 22.0, r.center().y + 1.0 - g.size().y / 2.0);
+            painter.galley(p, g, GREY);
         }
+        back.right()
     }
 
     /// Sizes to scale: the star's limb on the left, then every world and its moons.
-    fn sizes_section(&self, painter: &Painter, rect: Rect, ppp: f32, hits: &mut Vec<(Pos2, f32, u32)>) {
+    fn sizes_section(&self, painter: &Painter, rect: Rect, ppp: f32, t: Zm, hits: &mut Vec<(Pos2, f32, u32)>) {
         // Rubble too small to show as more than a dot stays out of this one.
         let worlds: Vec<&Body> = self.sys.planets().filter(|b| b.info.radius_km > 250.0).collect();
         let inner = Rect::from_min_max(pos2(rect.left(), rect.top() + 34.0), rect.max);
-        let row_h = 32.0;
-        let dmax = (inner.height() - row_h * 3.0 - 8.0).clamp(30.0, 300.0);
+        let row_h = 30.0;
+        let dmax = (inner.height() - row_h * 2.0 - 56.0).clamp(30.0, 300.0);
         let cy = inner.top() + 10.0 + dmax / 2.0;
         let star = self.sys.star_body();
         let star_w = (painter.layout_no_wrap(star.name.clone(), serif_bold(17.0), INK).size().x + 64.0).max(130.0);
@@ -854,20 +1014,23 @@ impl SystemUi {
         let limb_x = rect.left() + star_w - 30.0;
         let center = pos2(limb_x - rs, cy);
         let clip = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-        paint_star_disc(&clip, center, rs, star_tint(&self.sys), rect.top(), rect.bottom());
+        paint_star_disc(&clip, t.p(center), rs * t.z, star_tint(&self.sys), rect.top(), rect.bottom());
         let ly = cy + dmax / 2.0 + 10.0;
         let dark = rs > 70.0;
         let (c1, c2) = if dark { (Color32::from_rgb(70, 52, 30), Color32::from_rgb(95, 78, 55)) } else { (INK, GREY) };
-        clip.text(pos2(rect.left() + 12.0, ly), Align2::LEFT_TOP, &star.name, serif_bold(17.0), c1);
-        clip.text(pos2(rect.left() + 12.0, ly + 20.0), Align2::LEFT_TOP, diameter_text(star.info.radius_km), sans(11.0), c2);
-        hits.push((pos2(limb_x - 30.0, cy), 30.0, star.id));
+        // Zoomed in, the worlds move over its corner: its name goes.
+        if t.z < 1.05 {
+            clip.text(pos2(rect.left() + 12.0, ly), Align2::LEFT_TOP, &star.name, serif_bold(17.0), c1);
+            clip.text(pos2(rect.left() + 12.0, ly + 20.0), Align2::LEFT_TOP, diameter_text(star.info.radius_km), sans(11.0), c2);
+            hits.push((pos2(limb_x - 30.0, cy), 30.0, star.id));
+        }
 
         let mut x = inner.left() + star_w;
         let mut rows_end = [f32::MIN; 3];
         for (i, b) in worlds.iter().enumerate() {
             let body_w = ((d_km[i] * ring[i] * s) as f32).max(min_w * squeeze) + spare;
-            let c = pos2(x + body_w / 2.0, cy);
-            let r = ((d_km[i] * s) as f32 / 2.0).max(1.0);
+            let c = t.p(pos2(x + body_w / 2.0, cy));
+            let r = ((d_km[i] * s) as f32 / 2.0 * t.z).max(1.0);
             self.paint_body(painter, b, c, r, ppp);
             self.paint_axis(painter, b, c, r);
             hits.push((c, r.max(5.0), b.id));
@@ -877,8 +1040,10 @@ impl SystemUi {
             let lw = painter.layout_no_wrap(b.name.clone(), name_font.clone(), INK).size().x.max(painter.layout_no_wrap(diam.clone(), sans(11.0), GREY).size().x) + 10.0;
             let row = (0..3).find(|&k| rows_end[k] < c.x - lw / 2.0).unwrap_or_else(|| (0..3).min_by(|&a, &b| rows_end[a].total_cmp(&rows_end[b])).unwrap_or(2));
             rows_end[row] = c.x + lw / 2.0;
-            let y = ly + row as f32 * row_h;
-            if row > 0 {
+            // Under the worlds, kept on the plate when zoomed in.
+            let y0 = t.p(pos2(c.x, ly)).y.min(rect.bottom() - 34.0 - 2.0 * row_h);
+            let y = y0 + row as f32 * row_h;
+            if row > 0 && y > c.y + r {
                 painter.line_segment([pos2(c.x, c.y + r + 3.0), pos2(c.x, y - 2.0)], Stroke::new(0.6, alpha(GREY, 0.35)));
             }
             painter.text(pos2(c.x, y), Align2::CENTER_TOP, &b.name, name_font, INK);
@@ -886,8 +1051,8 @@ impl SystemUi {
             // Its moons, to scale, beside it, named above.
             let mut mx = x + body_w + 6.0 * squeeze;
             for (k, m) in moons[i].iter().enumerate() {
-                let mc = pos2(mx + moon_w * squeeze / 2.0, cy);
-                let mr = ((m.info.radius_km * 2.0 * s) as f32 / 2.0).max(1.0);
+                let mc = t.p(pos2(mx + moon_w * squeeze / 2.0, cy));
+                let mr = ((m.info.radius_km * 2.0 * s) as f32 / 2.0 * t.z).max(1.0);
                 self.paint_body(painter, m, mc, mr, ppp);
                 hits.push((mc, mr.max(4.0), m.id));
                 let lift = mr + 12.0 + (k % 3) as f32 * 12.0;
@@ -897,26 +1062,45 @@ impl SystemUi {
             }
             x += body_w + extra[i] * squeeze + gap * squeeze;
         }
-        self.section_title(painter, rect, "Tailles à l'échelle", None);
     }
 
     /// Distance from the star on a log scale: one decade per step, zones and belts as bands.
-    fn distance_section(&self, painter: &Painter, rect: Rect, ppp: f32, hits: &mut Vec<(Pos2, f32, u32)>) {
-        self.section_title(painter, rect, "Distance à l'étoile", Some("chaque graduation vers la droite est dix fois plus loin"));
+    /// `zoom` and `off` stretch the axis around a point (the labels keep their size, so
+    /// crowded worlds spread apart).
+    fn distance_section(&self, painter: &Painter, rect: Rect, ppp: f32, zoom: f32, off: f32, hits: &mut Vec<(Pos2, f32, u32)>) {
         let worlds: Vec<&Body> = self.sys.planets().collect();
         let st = &self.sys.star;
         let axis_y = rect.top() + rect.height() * 0.58;
         let (x0, x1) = (rect.left() + 120.0, rect.right() - 28.0);
         let min_km = worlds.iter().map(|b| b.orbit.periapsis() * AU_KM).fold(st.hz_inner * AU_KM, f64::min);
-        let mut max_km = worlds.iter().map(|b| b.orbit.apoapsis() * AU_KM).fold(st.hz_outer * AU_KM, f64::max);
-        for belt in &self.sys.belts {
-            // The comet cloud runs off the edge: a few times its inner edge is enough.
-            let edge = if belt.kind == BeltKind::Comets { belt.inner * 2.5 } else { belt.outer };
-            max_km = max_km.max(edge * AU_KM);
-        }
+        // The axis ends just past the last world; what lies beyond is named in a corner.
+        let max_km = if worlds.is_empty() { st.hz_outer * AU_KM } else { worlds.iter().map(|b| b.orbit.apoapsis() * AU_KM).fold(0.0, f64::max) };
         let lo = (min_km * 0.6).log10().floor();
-        let hi = (max_km * 1.02).log10().ceil().max(lo + 3.0);
-        let xf = |km: f64| x0 + ((km.max(1.0).log10() - lo) / (hi - lo)) as f32 * (x1 - x0);
+        let hi = (max_km * 1.3).log10().max(lo + 1.0);
+        let end_km = 10f64.powf(hi);
+        let xf = |km: f64| {
+            let base = x0 + ((km.max(1.0).log10() - lo) / (hi - lo)) as f32 * (x1 - x0);
+            x0 + (base - x0) * zoom + off
+        };
+        let star_painter = painter.clone();
+        let clipped = painter.with_clip_rect(Rect::from_min_max(pos2(x0 - 14.0, rect.top()), rect.max).intersect(painter.clip_rect()));
+        let painter = &clipped;
+        let beyond: Vec<String> = self
+            .sys
+            .belts
+            .iter()
+            .filter(|b| b.inner * AU_KM > end_km)
+            .map(|b| format!("{} (dès {})", b.name, km_text(b.inner * AU_KM)))
+            .collect();
+        if !beyond.is_empty() {
+            star_painter.text(
+                pos2(rect.right() - 24.0, rect.top() + 14.0),
+                Align2::RIGHT_TOP,
+                format!("au-delà : {} →", beyond.join(" · ")),
+                serif_italic(13.0),
+                GREY,
+            );
+        }
         let band = Rect::from_min_max(pos2(x0, rect.top() + 58.0), pos2(x1, (axis_y + rect.height() * 0.2).min(rect.bottom() - 44.0)));
         // Labels of the bands, on one or two rows above them.
         let mut band_rows = [f32::MIN; 2];
@@ -929,7 +1113,7 @@ impl SystemUi {
         };
 
         // The comet cloud: a soft glow.
-        for belt in self.sys.belts.iter().filter(|b| b.kind == BeltKind::Comets) {
+        for belt in self.sys.belts.iter().filter(|b| b.kind == BeltKind::Comets && b.inner * AU_KM < end_km) {
             let (a, b) = (xf(belt.inner * AU_KM), xf(belt.outer * AU_KM).min(x1 + (x1 - x0) * 0.25));
             let m = (a + b) / 2.0;
             let col = Color32::from_rgb(120, 110, 190);
@@ -957,7 +1141,7 @@ impl SystemUi {
         let hz = Rect::from_min_max(pos2(xf(st.hz_inner * AU_KM), band.top()), pos2(xf(st.hz_outer * AU_KM), band.bottom()));
         painter.rect_filled(hz, 0.0, alpha(Color32::from_rgb(70, 160, 95), 0.22));
         band_label("Zone habitable", hz.center().x, Color32::from_rgb(150, 210, 160), &mut band_rows);
-        for belt in self.sys.belts.iter().filter(|b| b.kind != BeltKind::Comets) {
+        for belt in self.sys.belts.iter().filter(|b| b.kind != BeltKind::Comets && b.inner * AU_KM < end_km) {
             let r = Rect::from_min_max(pos2(xf(belt.inner * AU_KM), band.top()), pos2(xf(belt.outer * AU_KM), band.bottom()));
             let col = if belt.kind == BeltKind::Rocky { Color32::from_rgb(130, 100, 75) } else { Color32::from_rgb(95, 115, 150) };
             painter.rect_filled(r, 0.0, alpha(col, 0.3));
@@ -974,12 +1158,14 @@ impl SystemUi {
         }
         // The axis.
         painter.line_segment([pos2(x0 - 30.0, axis_y), pos2(x1 + 10.0, axis_y)], Stroke::new(1.0, alpha(INK, 0.55)));
-        for k in (lo as i32)..=(hi as i32) {
+        for k in (lo as i32)..=(hi.floor() as i32) {
             let x = xf(10f64.powi(k));
             painter.line_segment([pos2(x, axis_y - 6.0), pos2(x, axis_y + 6.0)], Stroke::new(1.2, alpha(INK, 0.8)));
-            painter.text(pos2(x, rect.bottom() - 26.0), Align2::CENTER_TOP, decade_label(k), sans(11.0), GREY);
-            if k < hi as i32 {
-                for m in 2..10 {
+            if (x0 - 40.0..=x1 + 40.0).contains(&x) {
+                star_painter.text(pos2(x, rect.bottom() - 26.0), Align2::CENTER_TOP, decade_label(k), sans(11.0), GREY);
+            }
+            for m in 2..10 {
+                if 10f64.powi(k) * m as f64 <= end_km {
                     let xm = xf(10f64.powi(k) * m as f64);
                     painter.line_segment([pos2(xm, axis_y - 2.5), pos2(xm, axis_y + 2.5)], Stroke::new(0.8, alpha(INK, 0.35)));
                 }
@@ -989,10 +1175,10 @@ impl SystemUi {
         let star = self.sys.star_body();
         let sc = pos2(rect.left() + 62.0, axis_y);
         for (k, a) in [(2.6, 0.05), (1.9, 0.09), (1.4, 0.16)] {
-            painter.circle_filled(sc, 17.0 * k, alpha(star_tint(&self.sys), a));
+            star_painter.circle_filled(sc, 17.0 * k, alpha(star_tint(&self.sys), a));
         }
-        painter.circle_filled(sc, 17.0, star_tint(&self.sys));
-        painter.text(pos2(sc.x, axis_y + 26.0), Align2::CENTER_TOP, &star.name, sans(11.0), INK);
+        star_painter.circle_filled(sc, 17.0, star_tint(&self.sys));
+        star_painter.text(pos2(sc.x, axis_y + 26.0), Align2::CENTER_TOP, &star.name, sans(11.0), INK);
         hits.push((sc, 17.0, star.id));
 
         // Eccentric orbits: the range from periapsis to apoapsis along the axis.
@@ -1011,6 +1197,7 @@ impl SystemUi {
         for b in &worlds {
             let x = xf(b.orbit.a * AU_KM);
             let r = if b.preset.gas.enabled { 15.0 } else if b.role == Role::Dwarf { 8.0 } else { 12.0 };
+            let r = r * zoom.powf(0.3).min(2.0);
             let low = b.orbit.e > 0.3;
             let c = if low { pos2(x, axis_y + 34.0) } else { pos2(x, axis_y) };
             if low {
@@ -1080,8 +1267,7 @@ impl SystemUi {
     }
 
     /// Every world and its moons, not to scale, in order from the star.
-    fn worlds_section(&self, painter: &Painter, rect: Rect, ppp: f32, hits: &mut Vec<(Pos2, f32, u32)>) {
-        self.section_title(painter, rect, "Les mondes et leurs lunes", Some("pas à l'échelle, dans l'ordre depuis l'étoile"));
+    fn worlds_section(&self, painter: &Painter, rect: Rect, ppp: f32, t: Zm, hits: &mut Vec<(Pos2, f32, u32)>) {
         let mut items: Vec<&Body> = Vec::new();
         for p in self.sys.planets() {
             items.push(p);
@@ -1123,8 +1309,9 @@ impl SystemUi {
             let count = if row + 1 == rows { n - row * per_row } else { per_row };
             let total = (count as f32 - 1.0) * pitch;
             let left = rect.center().x - total / 2.0;
-            centers.push(pos2(left + col as f32 * pitch, rect.top() + 46.0 + row as f32 * row_h + size / 2.0));
+            centers.push(t.p(pos2(left + col as f32 * pitch, rect.top() + 46.0 + row as f32 * row_h + size / 2.0)));
         }
+        let size = size * t.z;
         // Dashed links from each planet to its moons.
         for (k, b) in items.iter().enumerate() {
             if b.role == Role::Moon && k > 0 && centers[k].y == centers[k - 1].y {

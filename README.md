@@ -86,6 +86,7 @@ s.insert_moon(terre, "LUN-00000002", 384_400.0)?;    // à 384 400 km
 planetgen --system SYS-STG-0000B99A            # étoile, zones, et chaque corps : orbite, période, température…
 planetgen --system SYS-STG-0000B99A --system-json > systeme.json
 planetgen-app --system SYS-STM-00000002 --mode complet --screenshot systeme.png --size 1920x1080
+planetgen-app --zoom 0:5 --screenshot tailles.png   # une tranche de la planche zoomée (0 tailles, 1 distances, 2 mondes)
 ```
 
 ## Codes planète

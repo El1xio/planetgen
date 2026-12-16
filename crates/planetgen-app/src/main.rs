@@ -38,6 +38,8 @@ struct Args {
     scale: Option<f32>,
     /// Frames drawn at least before the screenshot (to catch layouts that drift).
     frames: Option<u32>,
+    /// `--zoom BAND:Z`: zoom a band of the plate (0 sizes, 1 distances, 2 worlds) on its centre.
+    zoom: Option<(usize, f32)>,
 }
 
 fn args() -> Args {
@@ -53,6 +55,12 @@ fn args() -> Args {
             "--screenshot" => a.screenshot = next.map(PathBuf::from),
             "--scale" => a.scale = next.and_then(|x| x.parse().ok()),
             "--frames" => a.frames = next.and_then(|x| x.parse().ok()),
+            "--zoom" => {
+                a.zoom = next.and_then(|x| {
+                    let (k, z) = x.split_once(':')?;
+                    Some((k.parse().ok()?, z.parse().ok()?))
+                })
+            }
             "--size" => {
                 a.size = next.and_then(|x| {
                     let (w, h) = x.split_once('x')?;
@@ -139,6 +147,9 @@ struct App {
     system: system_view::SystemUi,
     /// The system body being edited in the planet editor, if any.
     editing: Option<u32>,
+    /// Scrolling out past the farthest camera distance, accumulated: enough of it leaves
+    /// the editor for the system.
+    zoom_out: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -146,6 +157,9 @@ enum Mode {
     System,
     Planet,
 }
+
+/// Farthest the editor's camera goes, in planet radii.
+const MAX_DISTANCE: f32 = 20.0;
 
 /// The system shown at start.
 const DEFAULT_SYSTEM: &str = "SYS-STG-0000B99A";
@@ -193,6 +207,9 @@ impl App {
         let systems_dir = presets_dir.parent().map_or_else(|| PathBuf::from("systemes"), |p| p.join("systemes"));
         let mut system = system_view::SystemUi::new(&rs.device, sys, systems_dir);
         system.selected = a.select;
+        if let Some((k, z)) = a.zoom {
+            system.set_band_zoom(k, z);
+        }
         let mode = match a.mode.as_deref() {
             Some("planete" | "planet") => Mode::Planet,
             Some("complet" | "full") => {
@@ -205,6 +222,7 @@ impl App {
             mode,
             system,
             editing: None,
+            zoom_out: 0.0,
             generator: Generator::new(&rs.device),
             renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
             preset,
@@ -981,7 +999,7 @@ impl eframe::App for App {
 impl App {
     /// Whether pictures are still being rendered (an off-screen capture waits for them).
     fn busy(&self) -> bool {
-        if self.mode == Mode::System { self.system.thumbs.busy() } else { self.dirty }
+        if self.mode == Mode::System { self.system.thumbs.busy() || self.system.thumbs.wants_more() } else { self.dirty }
     }
 
     fn frame_ui(&mut self, root: &mut egui::Ui, rs: &egui_wgpu::RenderState) {
@@ -1089,10 +1107,28 @@ impl App {
             if response.hovered() {
                 let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
                 if scroll != 0.0 {
-                    cam.distance = (cam.distance * (1.0 - scroll * 0.002)).clamp(1.15, 20.0);
+                    // Zooming out on, once the camera is as far as it goes, leaves for the
+                    // system's plate.
+                    let at_max = cam.distance >= MAX_DISTANCE * 0.995;
+                    cam.distance = (cam.distance * (1.0 - scroll * 0.002)).clamp(1.15, MAX_DISTANCE);
+                    if scroll < 0.0 && at_max {
+                        self.zoom_out += -scroll;
+                    } else if scroll > 0.0 {
+                        self.zoom_out = 0.0;
+                    }
                 }
             }
         });
+        if self.zoom_out > 160.0 {
+            self.zoom_out = 0.0;
+            self.mode = Mode::System;
+            self.system.mode = system_view::SysMode::Relative;
+            if self.editing.is_some() {
+                self.system.selected = self.editing;
+            }
+            // Back in the editor later, the planet is framed again.
+            self.view.camera.distance = framing_distance(&self.preset);
+        }
     }
 }
 
@@ -1146,7 +1182,7 @@ impl App {
     fn system_ui(&mut self, root: &mut egui::Ui, rs: &egui_wgpu::RenderState) {
         let s = &mut self.system;
         s.thumbs.update(rs, &self.generator, &s.sys, std::time::Duration::from_millis(30));
-        if s.thumbs.busy() {
+        if s.thumbs.busy() || s.thumbs.wants_more() {
             root.ctx().request_repaint();
         }
         let mut action = None;
