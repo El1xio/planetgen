@@ -90,7 +90,21 @@ fn cloud_shell() -> vec2f {
 // rise and fall in billows, so no cut-out outline appears at any scale.
 fn cloud_tex(p: vec3f, fine: bool) -> f32 {
     // Carried by the wind with the cover (weather()), and boiling faster than it.
-    let pl = spin(p, -u.ring_color.w - WEATHER_WIND * u.wclock.x);
+    if (u.simu.x < 0.5) {
+        return cloud_tex_at(spin(p, -u.ring_color.w - WEATHER_WIND * u.wclock.x), fine);
+    }
+    // Along the simulated winds: read at each keyframe's origin of the air (cloud_flow_mix).
+    let pl = spin(p, -u.ring_color.w);
+    let r = length(pl);
+    let n = pl / max(r, 1e-6);
+    let g = cloud_flow_mix();
+    var t = 0.0;
+    if (g < 1.0) { t = cloud_tex_at(cloud_from(n, false) * r, fine); }
+    if (g > 0.0) { t = mix(t, cloud_tex_at(cloud_from(n, true) * r, fine), g); }
+    return t;
+}
+
+fn cloud_tex_at(pl: vec3f, fine: bool) -> f32 {
     // Drawn out a little along the zonal wind.
     let q = vec3f(pl.x * 38.0, pl.y * 60.0, pl.z * 38.0) + u.seed.zxy + weather_drift(u.wclock.x) * 3.0;
     var t = snoise(q) * 0.5 + snoise(q * 2.3 + vec3f(5.3)) * 0.27;
@@ -206,6 +220,7 @@ fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits
     var trans = 1.0;
     var acc = vec3f(0.0);
     var t = t_in + dt * jitter;
+    cloud_lag_ray(spin(normalize(ro + rd * (t_in + t_out) * 0.5), -rot));
     for (var i = 0; i < steps; i++) {
         let p = ro + rd * t;
         let wk = weather(spin(normalize(p), -rot), lod);
@@ -237,6 +252,7 @@ fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits
         }
         t += dt;
     }
+    ray_lag_set = false;
     return vec4f(acc, trans);
 }
 
@@ -622,8 +638,10 @@ fn climate_layer(nf: vec3f, fp: f32, px: vec2f) -> vec4f {
         // them with the flow.
         let w = layer_wind(nf, t, sp, high);
         c = ramp5(length(w) / vscale, 0x0b1d3au, 0x1f6e8cu, 0x47b39du, 0xe9d96du, 0xf26b38u);
-        // Arrows about 36 pixels apart, at any zoom (the grid halves or doubles).
-        let gc = grid_cell(nf, fp, 36.0);
+        // Streamlines: fine streaks drawn along the flow, rippling downstream.
+        c = mix(c, vec3f(1.0), wind_streaks(nf, fp, t, sp, high) * 0.55);
+        // Arrows about 60 pixels apart, at any zoom (the grid halves or doubles).
+        let gc = grid_cell(nf, fp, 60.0);
         let q = gc.q;
         let wc = layer_wind(gc.dir, t, sp, high);
         let spd = length(wc);
@@ -826,6 +844,32 @@ fn number_badge(b: vec2f, v: i32) -> vec2f {
 
 // The fields the layers show: the stateful atmosphere's on solid worlds, else the analytic
 // climate's. Wind in m/s (the simulation's is in radians per hour).
+// Streamlines of the wind at nf (0..1): a fine noise smeared along the flow over ~55 pixels
+// (line integral convolution), weighted by a saw-tooth that slides upstream with time, so
+// the streaks ripple along with the wind; and fade where the air is calm.
+fn wind_streaks(nf: vec3f, fp: f32, t: f32, sp: vec3f, high: bool) -> f32 {
+    let steps = 14;
+    let ds = fp * 4.0;
+    let freq = 1.0 / (fp * 6.0);
+    let ph = fract(u.cam.w * 0.5);
+    var acc = 0.0;
+    var ksum = 1e-4;
+    var x = nf;
+    var calm = 0.0;
+    for (var i = 0; i < steps; i++) {
+        let w = layer_wind(x, t, sp, high);
+        let l = length(w);
+        if (i == 0) { calm = smoothstep(0.3, 2.0, l); }
+        if (l < 1e-3) { break; }
+        let k = fract(f32(i) / f32(steps) - ph);
+        acc += max(snoise(x * freq + u.seed.xyz), 0.0) * k;
+        ksum += k;
+        // Upstream.
+        x = normalize(x - w / l * ds);
+    }
+    return smoothstep(0.12, 0.42, acc / ksum) * calm;
+}
+
 fn layer_wind(n: vec3f, t: f32, sp: vec3f, high: bool) -> vec3f {
     if (u.simu.x > 0.5) {
         var w = textureSampleLevel(sim_b, lin, n, 0.0).xyz;

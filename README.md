@@ -83,7 +83,9 @@ heures : rotation, nuages, éruptions), `--anim` (horloge d'animation en seconde
 éclairs), `--tilt` (remplace l'inclinaison de l'axe du preset, degrés), `--play` (avec `--bench` :
 la simulation tourne pendant la mesure), `--layer` (carte du climat simulé sur le globe : `vent`,
 `temperature`, `humidite`, `pression`, `nuages`, `pluie`), `--sim-stats` (statistiques de
-l'atmosphère simulée), `--sim-spinup H` (durée de mise en route de l'atmosphère, 72 h par défaut).
+l'atmosphère simulée), `--sim-spinup H` (durée de mise en route de l'atmosphère, 72 h par défaut),
+`--frames N --frame-step H` (N images d'une même simulation, espacées de H heures, avec l'écart
+entre deux images successives : pour repérer les sauts).
 
 </details>
 
@@ -100,6 +102,10 @@ une grille de 6 × 128 × 128 cellules avancée sur le GPU, à deux couches d'ai
 vents des deux couches, température de la colonne, vapeur, eau nuageuse, pression. Les courants-jets
 et les dépressions des latitudes moyennes y naissent d'eux-mêmes (instabilité barocline), et la météo
 est chaotique. Les nuages et les cartes du menu Affichage en dépendent à chaque pas (≤ 9 min simulées).
+Les nuages sont transportés par les vents simulés (`sim_lag.wgsl`) : pour chaque point, on remonte
+la trajectoire de l'air jusqu'aux deux dernières images clés de la météo (toutes les 3 h), et on y lit
+les nuages. Ils s'enroulent dans les dépressions et s'étirent le long des jets, sans saut d'une image clé
+à l'autre. La carte « Vent » trace des lignes de courant animées.
 
 | Crate | Rôle |
 | --- | --- |

@@ -95,6 +95,12 @@ struct Args {
     /// Print statistics of the stateful atmosphere after rendering (diagnostics).
     #[arg(long)]
     sim_stats: bool,
+    /// Render this many images of the same running simulation, --frame-step hours apart
+    /// (written next to --out, -fNNN), printing how much each differs from the one before.
+    #[arg(long, default_value_t = 0)]
+    frames: u32,
+    #[arg(long, default_value_t = 0.25)]
+    frame_step: f32,
     /// Hours the atmosphere runs before the image (diagnostics; default 72, at most 1000).
     #[arg(long)]
     sim_spinup: Option<f64>,
@@ -222,6 +228,25 @@ fn main() -> anyhow::Result<()> {
             bench(&gpu, &mut renderer, &preset, &view, args.size, args.bench, args.play)?;
             continue;
         }
+        if args.frames > 0 {
+            let dir = args.out.parent().map(PathBuf::from).unwrap_or_default();
+            std::fs::create_dir_all(&dir)?;
+            let stem = args.out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let mut v = view.clone();
+            let mut prev: Option<image::RgbaImage> = None;
+            for f in 0..args.frames {
+                let img = render_to_image(&gpu, &mut renderer, &preset, &v, args.size)?;
+                let diff = prev.as_ref().map_or(0.0, |p| {
+                    let s: u64 = p.as_raw().iter().zip(img.as_raw()).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+                    s as f64 / p.as_raw().len() as f64
+                });
+                eprintln!("  image {f:>3}  {:>8.2} h  ecart {diff:.3}", v.sim_hours);
+                img.save(dir.join(format!("{stem}-f{f:03}.png")))?;
+                prev = Some(img);
+                v.sim_hours += args.frame_step;
+            }
+            continue;
+        }
         let ss = args.ssaa.clamp(1, 4);
         let mut img = render_to_image(&gpu, &mut renderer, &preset, &view, args.size * ss)?;
         if ss > 1 {
@@ -254,7 +279,7 @@ fn main() -> anyhow::Result<()> {
         images.push((stem, img));
     }
 
-    if args.bench > 0 {
+    if args.bench > 0 || args.frames > 0 {
         return Ok(());
     }
     if let Some(dir) = args.out.parent() {

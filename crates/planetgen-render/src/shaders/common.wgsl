@@ -83,6 +83,9 @@ fn blackbody(t_k: f32) -> vec3f {
 @group(0) @binding(12) var sim_b: texture_cube<f32>;
 // Wind of the upper layer (radians per hour).
 @group(0) @binding(13) var sim_c: texture_cube<f32>;
+// Where the air over each place was at the weather keyframes, carried back along the
+// simulated winds (sim_lag.wgsl), as a displacement: a cube per phase.
+@group(0) @binding(14) var lag_tex: texture_cube_array<f32>;
 
 // Days between two baked weather keyframes (same as lib.rs).
 const WEATHER_KEY_DAYS: f32 = 0.125;
@@ -167,15 +170,66 @@ fn weather_lod(angle: f32) -> f32 {
     return clamp(log2(max(angle, 1e-9) / texel), 0.0, 8.0);
 }
 
+// Where the cloud now at n was at the frame's weather keyframe A (b false) or B: carried
+// back along the simulated winds, or with the stateless weather turned back with the
+// planet-wide drift.
+fn cloud_from(n: vec3f, b: bool) -> vec3f {
+    if (u.simu.x < 0.5) {
+        return spin(n, -WEATHER_WIND * (u.wclock.x - select(u.wclock.y, u.wclock.z, b)));
+    }
+    if (ray_lag_set) {
+        return normalize(n + select(ray_lag_a, ray_lag_b, b));
+    }
+    return normalize(n + cloud_lag(n, b));
+}
+
+// The displacement behind cloud_from. Keyframe A's trajectories are in phase u.simu.z, B's
+// in the other.
+fn cloud_lag(n: vec3f, b: bool) -> vec3f {
+    let one = (u.simu.z > 0.5) != b;
+    return textureSampleLevel(lag_tex, lin, n, select(0, 1, one), 0.0).xyz;
+}
+
+// The displacements, read once for a whole ray through the cloud deck (cloud_lag_ray): the
+// flow is smooth on the scale of the deck's depth, and the march reads them at every step.
+var<private> ray_lag_set: bool = false;
+var<private> ray_lag_a: vec3f;
+var<private> ray_lag_b: vec3f;
+
+fn cloud_lag_ray(n: vec3f) {
+    if (u.simu.x < 0.5) { return; }
+    ray_lag_a = cloud_lag(n, false);
+    ray_lag_b = cloud_lag(n, true);
+    ray_lag_set = true;
+}
+
+// Blend of the two keyframes' cloud fields (a, b), keeping the contrast of the cover: a plain
+// mix of two different fields washes out halfway (thin veils where either has a cloud) and
+// sharpens again at the keyframe, a pulse every keyframe. Departures from the local mean
+// (ma, mb: the fields read coarser) are scaled back up by the blend's loss of variance.
+fn weather_mix(a: vec2f, b: vec2f, ma: f32, mb: f32, f: f32) -> vec2f {
+    let m = mix(ma, mb, f);
+    let g = inverseSqrt(f * f + (1.0 - f) * (1.0 - f));
+    let d = m + (mix(a.x, b.x, f) - m) * g;
+    return vec2f(clamp(d, 0.0, 1.0), mix(a.y, b.y, f));
+}
+
+// Levels coarser than the read that give the local mean of the cover (weather_mix).
+const WEATHER_MEAN_LOD: f32 = 3.0;
+
 // Baked weather at a planet-fixed direction: (optical density 0..1, cloud-top altitude 0..1).
-// Each keyframe is carried on by the wind from its own time to the frame's, then the two
-// are blended: the clouds move smoothly and change shape between keyframes.
+// Each keyframe is read where the cloud now here was at its time (cloud_from), then the two
+// are blended: the clouds travel and change shape smoothly between keyframes.
 fn weather(n: vec3f, lod: f32) -> vec2f {
-    let t = u.wclock.x;
-    var w = textureSampleLevel(weather_tex, lin, spin(n, -WEATHER_WIND * (t - u.wclock.y)), lod).xy;
+    let na = cloud_from(n, false);
+    var w = textureSampleLevel(weather_tex, lin, na, lod).xy;
+    var nb = na;
     if (u.wclock.w > 0.0) {
-        let b = textureSampleLevel(weather_next, lin, spin(n, -WEATHER_WIND * (t - u.wclock.z)), lod).xy;
-        w = mix(w, b, u.wclock.w);
+        nb = cloud_from(n, true);
+        let b = textureSampleLevel(weather_next, lin, nb, lod).xy;
+        let ma = textureSampleLevel(weather_tex, lin, na, lod + WEATHER_MEAN_LOD).x;
+        let mb = textureSampleLevel(weather_next, lin, nb, lod + WEATHER_MEAN_LOD).x;
+        w = weather_mix(w, b, ma, mb, u.wclock.w);
     }
     if (u.patch_t1.w > 0.5 && u.axis.z > 0.5) {
         // (The patch, then the atmosphere's clouds over both, below.)
@@ -185,7 +239,7 @@ fn weather(n: vec3f, lod: f32) -> vec2f {
         }
     }
     if (u.simu.x > 0.5) {
-        w = sim_clouds(n, w, lod);
+        w = sim_clouds(n, w, lod, na, nb);
     }
     return w;
 }
@@ -194,18 +248,30 @@ fn weather(n: vec3f, lod: f32) -> vec2f {
 // of the simulation (minutes) rather than the baked keyframes (hours): humid air thickens the
 // cover and dry air or a high thins it; wherever the simulation has condensed water, cloud
 // forms, given its texture by the same cloud field read at another place of the sphere.
-fn sim_clouds(n: vec3f, w: vec2f, lod: f32) -> vec2f {
+fn sim_clouds(n: vec3f, w: vec2f, lod: f32, na: vec3f, nb: vec3f) -> vec2f {
     let sa = textureSampleLevel(sim_a, lin, n, 0.0);
     let rh = clamp(sa.y, 0.0, 1.0);
     let cw = sa.z;
     var dens = w.x * mix(0.3, 1.2, smoothstep(0.3, 0.95, rh));
     dens *= 1.0 - 0.5 * clamp((sa.w - 5.0) / 15.0, 0.0, 1.0);
-    let detail = textureSampleLevel(weather_tex, lin, vec3f(n.z, n.x, n.y), lod).x;
+    // (Read where the air came from, like the cover: the texture travels with it.)
+    var detail = textureSampleLevel(weather_tex, lin, na.zxy, lod).x;
+    if (u.wclock.w > 0.0) {
+        detail = mix(detail, textureSampleLevel(weather_next, lin, nb.zxy, lod).x, u.wclock.w);
+    }
     dens = max(dens, smoothstep(0.01, 0.25, cw) * mix(0.35, 1.0, detail));
     // Heavy condensation in warm air: towering convection.
     let warm = smoothstep(u.clim2.x - 0.2, u.clim2.x + 0.6, sa.x);
     let top = mix(w.y, 0.95, smoothstep(0.1, 0.5, cw) * warm);
     return vec2f(clamp(dens, 0.0, 1.0), top);
+}
+
+// Small-scale cloud texture is read once per keyframe where the air came from (cloud_from),
+// like the cover, and the two blended: blending the places instead would leave the texture
+// standing still. This weight swaps keyframes over the middle of the interval only, so most
+// of the time a single read is needed.
+fn cloud_flow_mix() -> f32 {
+    return smoothstep(0.38, 0.62, u.wclock.w);
 }
 
 // Patch coordinates of a planet-fixed direction (xy) and how much of the patch to use

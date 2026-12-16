@@ -14,6 +14,8 @@ const BAKE_WEATHER_WGSL: &str = include_str!("shaders/bake_weather.wgsl");
 const WEATHER_MIP_WGSL: &str = include_str!("shaders/weather_mip.wgsl");
 const SIM_WGSL: &str = include_str!("shaders/sim.wgsl");
 const SIM_VIEW_WGSL: &str = include_str!("shaders/sim_view.wgsl");
+const SIM_GRID_WGSL: &str = include_str!("shaders/sim_grid.wgsl");
+const SIM_LAG_WGSL: &str = include_str!("shaders/sim_lag.wgsl");
 
 mod sim;
 pub use sim::set_spinup as set_atmosphere_spinup;
@@ -298,7 +300,8 @@ struct Frame {
     clim: [f32; 4],
     /// Freezing, boiling, water available (0..1), length of the day (hours).
     clim2: [f32; 4],
-    /// Stateful atmosphere on, planet radius (km), unused x2.
+    /// Stateful atmosphere on, planet radius (km), phase of the cloud trajectories of
+    /// keyframe A (sim_lag.wgsl), unused.
     simu: [f32; 4],
 }
 
@@ -506,6 +509,7 @@ pub struct Renderer {
     /// Texels per face of the weather cube: follows the planet's fields.
     weather_res: u32,
     dummy_cube: wgpu::TextureView,
+    dummy_cube_array: wgpu::TextureView,
     dummy_2d: wgpu::TextureView,
     /// The stateful atmosphere of solid worlds.
     atmos: sim::Atmosphere,
@@ -574,6 +578,16 @@ impl Renderer {
                 cube(11),
                 cube(12),
                 cube(13),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 14,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::CubeArray,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 9,
                     visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
@@ -744,6 +758,21 @@ impl Renderer {
                 dimension: Some(wgpu::TextureViewDimension::Cube),
                 ..Default::default()
             });
+        let dummy_cube_array = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no cloud trajectories"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 12 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::CubeArray),
+                ..Default::default()
+            });
         let dummy_2d = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("no weather patch"),
@@ -776,7 +805,13 @@ impl Renderer {
         let vertices = buffer_init(device, "cube-sphere vertices", bytemuck::cast_slice(&verts), wgpu::BufferUsages::VERTEX);
         let indices = buffer_init(device, "cube-sphere indices", bytemuck::cast_slice(&idx), wgpu::BufferUsages::INDEX);
 
-        let atmos = sim::Atmosphere::new(device, &layout0, source(SIM_WGSL), source(SIM_VIEW_WGSL));
+        let atmos = sim::Atmosphere::new(
+            device,
+            &layout0,
+            source(&format!("{SIM_GRID_WGSL}\n{SIM_WGSL}")),
+            source(SIM_VIEW_WGSL),
+            source(&format!("{SIM_GRID_WGSL}\n{SIM_LAG_WGSL}")),
+        );
         Renderer {
             planet_pipeline,
             composite_pipeline,
@@ -804,6 +839,7 @@ impl Renderer {
             weather_res: 1024,
             atmos,
             dummy_cube,
+            dummy_cube_array,
             dummy_2d,
             cloud_threshold: None,
             planet_serial: 0,
@@ -1034,20 +1070,26 @@ impl Renderer {
         let x = t / WEATHER_KEY_DAYS;
         let k = x.floor() as u32;
         let f = x - k as f32;
+        // With the stateful atmosphere the clouds are carried by its winds from the keyframes
+        // before the frame's time (sim_lag.wgsl): k - 1 and k. Otherwise each keyframe turns
+        // with the planet towards the frame's time, from k and k + 1.
+        let sim = frame.simu[0] > 0.5;
+        let (ka, kb, f) = if !sim { (k, k + 1, f) } else if k == 0 { (0, 0, 0.0) } else { (k - 1, k, f) };
         let blend = f > 1e-5;
-        let keep = [k, k + 1, k + 2];
-        let a = self.weather_key(device, encoder, &bg, k, None, &keep);
-        let b = if blend { self.weather_key(device, encoder, &bg, k + 1, None, &keep) } else { a };
+        let keep = [ka, kb, kb + 1];
+        let a = self.weather_key(device, encoder, &bg, ka, None, &keep);
+        let b = if blend { self.weather_key(device, encoder, &bg, kb, None, &keep) } else { a };
         if live {
-            self.weather_key(device, encoder, &bg, k + 2, Some(1), &keep);
+            self.weather_key(device, encoder, &bg, kb + 1, Some(1), &keep);
         }
+        frame.simu[2] = (ka % 2) as f32;
         let (ka, kb) = (self.weather_keys[a].k, self.weather_keys[b].k);
         if self.weather_bound != Some((ka, kb)) {
             self.weather_ab = Some((self.weather_keys[a].cube.clone(), self.weather_keys[b].cube.clone()));
             self.weather_bound = Some((ka, kb));
             self.rebind(device);
         }
-        frame.wclock = [t, k as f32 * WEATHER_KEY_DAYS, (k + 1) as f32 * WEATHER_KEY_DAYS, if blend { f } else { 0.0 }];
+        frame.wclock = [t, ka as f32 * WEATHER_KEY_DAYS, kb as f32 * WEATHER_KEY_DAYS, if blend { f } else { 0.0 }];
         // The fine patch is baked for a still weather only (it would need baking every frame).
         if !live && let Some(spec) = self.patch_views.as_ref().map(|p| p.1) {
             let key = format!("{} {t} {spec:?}", self.weather_base);
@@ -1060,7 +1102,9 @@ impl Renderer {
 
     /// Bakes the weather field over the detail patch (the frame uniforms place it).
     fn bake_weather_patch(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, key: String) {
-        let Some(bg) = self.make_bg(device, &self.dummy_cube, &self.dummy_2d, &self.dummy_cube, true) else { return };
+        // The keyframes bound: the patch's contrast follows the cube's around it (weather_mix).
+        let (wa, wb) = self.weather_ab.as_ref().map_or((&self.dummy_cube, &self.dummy_cube), |w| (&w.0, &w.1));
+        let Some(bg) = self.make_bg(device, wa, &self.dummy_2d, wb, true) else { return };
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("weather patch"),
             size: wgpu::Extent3d { width: WEATHER_PATCH, height: WEATHER_PATCH, depth_or_array_layers: 1 },
@@ -1138,6 +1182,7 @@ impl Renderer {
     ) -> Option<wgpu::BindGroup> {
         let (sa, sb, sc) =
             if sim { (&self.atmos.view_a, &self.atmos.view_b, &self.atmos.view_c) } else { (&self.dummy_cube, &self.dummy_cube, &self.dummy_cube) };
+        let lag = if sim { &self.atmos.lag_view } else { &self.dummy_cube_array };
         let Some([s, a, m]) = &self.planet_views else { return None };
         let d = &self.dummy;
         let (ps, pa, pm) = match &self.patch_views {
@@ -1163,6 +1208,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 11, resource: tv(sa) },
                 wgpu::BindGroupEntry { binding: 12, resource: tv(sb) },
                 wgpu::BindGroupEntry { binding: 13, resource: tv(sc) },
+                wgpu::BindGroupEntry { binding: 14, resource: tv(lag) },
             ],
         }))
     }

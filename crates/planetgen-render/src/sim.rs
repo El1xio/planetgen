@@ -38,9 +38,14 @@ struct Field {
 }
 
 fn field(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat) -> (Field, wgpu::Texture) {
+    fields(device, label, format, 1)
+}
+
+/// `count` fields of six faces in one array (layers 6 i .. 6 i + 5).
+fn fields(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat, count: u32) -> (Field, wgpu::Texture) {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
-        size: wgpu::Extent3d { width: SIM_CELLS, height: SIM_CELLS, depth_or_array_layers: 6 },
+        size: wgpu::Extent3d { width: SIM_CELLS, height: SIM_CELLS, depth_or_array_layers: 6 * count },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -60,6 +65,7 @@ pub struct Atmosphere {
     wind: wgpu::ComputePipeline,
     scalar: wgpu::ComputePipeline,
     view: wgpu::ComputePipeline,
+    lag: wgpu::ComputePipeline,
     params: wgpu::Buffer,
     params_bg: wgpu::BindGroup,
     /// Bind groups by parity of the current state: init (writes state 0), wind and scalar
@@ -68,6 +74,12 @@ pub struct Atmosphere {
     wind_bg: [wgpu::BindGroup; 2],
     scalar_bg: [wgpu::BindGroup; 2],
     view_bg: [wgpu::BindGroup; 2],
+    /// The cloud trajectories' pass, by parity of the trajectories then of the state.
+    lag_bg: [[wgpu::BindGroup; 2]; 2],
+    lag_cur: usize,
+    /// Where the air over each place was at the weather keyframes: a cube array, a cube per
+    /// phase (sim_lag.wgsl).
+    pub lag_view: wgpu::TextureView,
     /// The state as the render layers read it.
     pub view_a: wgpu::TextureView,
     pub view_b: wgpu::TextureView,
@@ -84,7 +96,7 @@ pub struct Atmosphere {
 }
 
 impl Atmosphere {
-    pub fn new(device: &wgpu::Device, layout0: &wgpu::BindGroupLayout, sim_src: String, view_src: String) -> Self {
+    pub fn new(device: &wgpu::Device, layout0: &wgpu::BindGroupLayout, sim_src: String, view_src: String, lag_src: String) -> Self {
         let sampled = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -114,6 +126,10 @@ impl Atmosphere {
             label: Some("atmosphere view"),
             entries: &[sampled(0), sampled(1), storage(2, VIEW_FORMAT), storage(3, VIEW_FORMAT), sampled(4), storage(5, VIEW_FORMAT)],
         });
+        let lag_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cloud trajectories"),
+            entries: &[sampled(0), sampled(1), sampled(2), storage(3, STATE_FORMAT), storage(4, VIEW_FORMAT)],
+        });
         let params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("atmosphere step"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -134,6 +150,15 @@ impl Atmosphere {
         let view_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("atmosphere view"),
             source: wgpu::ShaderSource::Wgsl(view_src.into()),
+        });
+        let lag_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("cloud trajectories"),
+            source: wgpu::ShaderSource::Wgsl(lag_src.into()),
+        });
+        let lag_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("cloud trajectories"),
+            bind_group_layouts: &[Some(layout0), Some(&lag_layout), Some(&params_layout)],
+            ..Default::default()
         });
         let step_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("atmosphere"),
@@ -159,6 +184,7 @@ impl Atmosphere {
         let wind = pipeline(&step_pl, &sim_module, "wind_main");
         let scalar = pipeline(&step_pl, &sim_module, "scalar_main");
         let view = pipeline(&view_pl, &view_module, "view_main");
+        let lag = pipeline(&lag_pl, &lag_module, "lag_main");
 
         let (a0, a0t) = field(device, "atmosphere a0", STATE_FORMAT);
         let (a1, a1t) = field(device, "atmosphere a1", STATE_FORMAT);
@@ -172,6 +198,9 @@ impl Atmosphere {
         let (va, va_tex) = field(device, "atmosphere view a", VIEW_FORMAT);
         let (vb, vb_tex) = field(device, "atmosphere view b", VIEW_FORMAT);
         let (vc, vc_tex) = field(device, "atmosphere view c", VIEW_FORMAT);
+        let (l0, _) = fields(device, "cloud trajectories a", STATE_FORMAT, 2);
+        let (l1, _) = fields(device, "cloud trajectories b", STATE_FORMAT, 2);
+        let (lv, lv_tex) = fields(device, "cloud trajectories view", VIEW_FORMAT, 2);
         let cube = |t: &wgpu::Texture| {
             t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::Cube), ..Default::default() })
         };
@@ -197,7 +226,23 @@ impl Atmosphere {
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &params, offset: 0, size: wgpu::BufferSize::new(16) }),
             }],
         });
+        // [trajectories in, lower wind, upper wind, trajectories out, view]
+        let lag_group = |li: usize, si: usize| {
+            let (i, o) = if li == 0 { (&l0.view, &l1.view) } else { (&l1.view, &l0.view) };
+            let v: [&wgpu::TextureView; 5] = [i, b[si], c[si], o, &lv.view];
+            let entries: Vec<wgpu::BindGroupEntry> =
+                (0..5).map(|i| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v[i]) }).collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("cloud trajectories"), layout: &lag_layout, entries: &entries })
+        };
+        let lag_bg = [[lag_group(0, 0), lag_group(0, 1)], [lag_group(1, 0), lag_group(1, 1)]];
         Atmosphere {
+            lag,
+            lag_bg,
+            lag_cur: 0,
+            lag_view: lv_tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::CubeArray),
+                ..Default::default()
+            }),
             init,
             wind,
             scalar,
@@ -286,8 +331,14 @@ impl Atmosphere {
             steps = if restart { need } else { need.min(MAX_STEPS) };
             dt = if steps == need { remaining / steps as f64 } else { DT_MAX };
         }
+        // Each step also carries the clouds' trajectories, resetting a phase when it passes a
+        // weather keyframe (sim_lag.wgsl).
+        let key_h = crate::WEATHER_KEY_DAYS as f64 * 24.0;
         for i in 0..steps {
-            params.push([(self.t + dt * (i as f64 + 1.0)) as f32, dt as f32, 0.0, 0.0]);
+            let (t0, t1) = (self.t + dt * i as f64, self.t + dt * (i as f64 + 1.0));
+            let (k0, k1) = ((t0 / key_h).floor() as i64, (t1 / key_h).floor() as i64);
+            let (reset, since) = if k1 > k0 { ((k1.rem_euclid(2) + 1) as f32, (t1 - k1 as f64 * key_h) as f32) } else { (0.0, 0.0) };
+            params.push([t1 as f32, dt as f32, reset, since]);
         }
         if params.is_empty() {
             return false;
@@ -320,6 +371,10 @@ impl Atmosphere {
                 pass.set_bind_group(1, &self.scalar_bg[self.cur], &[]);
                 pass.dispatch_workgroups(groups, groups, 6);
                 self.cur = 1 - self.cur;
+                pass.set_pipeline(&self.lag);
+                pass.set_bind_group(1, &self.lag_bg[self.lag_cur][self.cur], &[]);
+                pass.dispatch_workgroups(groups, groups, 6);
+                self.lag_cur = 1 - self.lag_cur;
                 k += 1;
             }
             pass.set_pipeline(&self.view);

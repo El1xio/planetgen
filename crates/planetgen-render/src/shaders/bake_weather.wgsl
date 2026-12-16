@@ -32,10 +32,13 @@ fn fs_cube(in: BakeOut) -> @location(0) vec4f {
 fn fs_patch(in: BakeOut) -> @location(0) vec4f {
     let ab = (in.uv * 2.0 - 1.0) * u.patch_c.w;
     let d = normalize(u.patch_c.xyz + u.patch_t1.xyz * ab.x + u.patch_t2.xyz * ab.y);
-    let t = u.wclock.x;
-    var w = weather_eval(spin(d, -WEATHER_WIND * (t - u.wclock.y)), u.wclock.y);
+    let na = cloud_from(d, false);
+    var w = weather_eval(na, u.wclock.y);
     if (u.wclock.w > 0.0) {
-        w = mix(w, weather_eval(spin(d, -WEATHER_WIND * (t - u.wclock.z)), u.wclock.z), u.wclock.w);
+        let nb = cloud_from(d, true);
+        let ma = textureSampleLevel(weather_tex, lin, na, WEATHER_MEAN_LOD).x;
+        let mb = textureSampleLevel(weather_next, lin, nb, WEATHER_MEAN_LOD).x;
+        w = weather_mix(w, weather_eval(nb, u.wclock.z), ma, mb, u.wclock.w);
     }
     return vec4f(w, 0.0, 1.0);
 }
