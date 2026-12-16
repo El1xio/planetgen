@@ -469,11 +469,15 @@ impl SystemUi {
     pub fn controls(&mut self, ui: &mut egui::Ui, fresh: u32) {
         ui.add_space(6.0);
         ui.heading("Système stellaire");
-        ui.horizontal(|ui| {
-            let edit = egui::TextEdit::singleline(&mut self.code_input).desired_width(ui.available_width() - 70.0).font(egui::TextStyle::Monospace);
+        // Button first, from the right; the field then takes exactly the room left. (A field
+        // sized from the panel width plus a button made the panel grow every frame.)
+        let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let load = ui.button("Charger").clicked();
+            let edit = egui::TextEdit::singleline(&mut self.code_input).desired_width(ui.available_width()).font(egui::TextStyle::Monospace);
             let r = ui.add(edit).on_hover_text("Code du système : il recrée exactement le même système, changements compris");
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ui.button("Charger").clicked() || enter {
+            if load || enter {
                 match StarSystem::from_code(&self.code_input) {
                     Ok(s) => {
                         self.status = format!("Système {} chargé", s.name);
@@ -534,7 +538,8 @@ impl SystemUi {
         let mut act: Option<(u32, &str)> = None;
         egui::ScrollArea::vertical().id_salt("bodies").max_height(ui.available_height() - 90.0).show(ui, |ui| {
             for b in &self.sys.bodies {
-                ui.horizontal(|ui| {
+                let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
+                ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let indent = match b.role {
                         Role::Moon => 22.0,
                         Role::Star => 0.0,
@@ -545,7 +550,15 @@ impl SystemUi {
                     painter.circle_filled(r.rect.center(), if b.role == Role::Moon { 4.0 } else { 6.0 }, body_color(&b.preset));
                     let label = format!("{}  ·  {}", b.name, role_label(&self.sys, b));
                     let sel = self.selected == Some(b.id);
-                    if ui.selectable_label(sel, label).clicked() {
+                    let label = egui::RichText::new(label);
+                    let w = (ui.available_width() - 56.0).max(40.0);
+                    let clicked = ui
+                        .scope(|ui| {
+                            ui.set_max_width(w);
+                            ui.add(egui::Button::selectable(sel, label).truncate()).clicked()
+                        })
+                        .inner;
+                    if clicked {
                         self.selected = if sel { None } else { Some(b.id) };
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

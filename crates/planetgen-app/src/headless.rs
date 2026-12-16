@@ -29,8 +29,9 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     let mut app = App::create(&ctx, &rs)?;
     let [w, h] = a.size.unwrap_or([1600.0, 1000.0]);
     let ppp = a.scale.unwrap_or(1.0).clamp(0.5, 4.0);
+    let min_frames = a.frames.unwrap_or(8);
     let mut t = 0.0;
-    for frame in 0..4000 {
+    for frame in 0..(4000 + min_frames) {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
             time: Some(t),
@@ -39,7 +40,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
         t += 1.0 / 30.0;
         let out = ctx.run_ui(input, |ui| app.frame_ui(ui, &rs));
-        let done = frame > 8 && !app.busy();
+        let done = frame > min_frames && !app.busy();
         let mut er = rs.renderer.write();
         for (id, deltas) in &out.textures_delta.set {
             for d in deltas {

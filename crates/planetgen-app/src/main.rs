@@ -36,6 +36,8 @@ struct Args {
     screenshot: Option<PathBuf>,
     /// Pixels per point of the screenshot (1 by default).
     scale: Option<f32>,
+    /// Frames drawn at least before the screenshot (to catch layouts that drift).
+    frames: Option<u32>,
 }
 
 fn args() -> Args {
@@ -50,6 +52,7 @@ fn args() -> Args {
             "--select" => a.select = next.and_then(|x| x.parse().ok()),
             "--screenshot" => a.screenshot = next.map(PathBuf::from),
             "--scale" => a.scale = next.and_then(|x| x.parse().ok()),
+            "--frames" => a.frames = next.and_then(|x| x.parse().ok()),
             "--size" => {
                 a.size = next.and_then(|x| {
                     let (w, h) = x.split_once('x')?;
@@ -1147,11 +1150,11 @@ impl App {
             root.ctx().request_repaint();
         }
         let mut action = None;
-        egui::Panel::left("sys_controls").resizable(true).default_size(340.0).show(root, |ui| {
+        egui::Panel::left("sys_controls").resizable(true).default_size(340.0).size_range(260.0..=560.0).show(root, |ui| {
             let f = fresh_seed(ui);
             self.system.controls(ui, f);
         });
-        egui::Panel::right("sys_info").resizable(true).default_size(320.0).show(root, |ui| {
+        egui::Panel::right("sys_info").resizable(true).default_size(320.0).size_range(240.0..=560.0).show(root, |ui| {
             let f = fresh_seed(ui);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if let Some(a) = self.system.info(ui, f) {
