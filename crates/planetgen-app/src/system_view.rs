@@ -421,6 +421,23 @@ pub struct SystemUi {
     /// Zoom and offset of each band of the plate (sizes, distances, worlds).
     band_zoom: [f32; 3],
     band_off: [Vec2; 3],
+    /// A world being dragged along the distance axis.
+    drag: Option<AxisDrag>,
+    /// The distance axis of the last frame: its decades (log10 km), and the worlds on it.
+    dist_axis: (f64, f64),
+    dist_hits: Vec<(Pos2, f32, u32)>,
+    /// The name being typed for a body.
+    name_edit: (u32, String),
+    /// A body shown on an orbit not yet written in the code.
+    orbit_dirty: Option<u32>,
+}
+
+/// A world dragged along the distance axis: the axis stays as it was when the drag began.
+struct AxisDrag {
+    id: u32,
+    axis: (f64, f64),
+    /// Where it was, to put it back (Échap).
+    from: f64,
 }
 
 /// A band's zoom: scene points move away from the band's corner, the text keeps its size.
@@ -484,6 +501,11 @@ impl SystemUi {
             belt_dots: Vec::new(),
             band_zoom: [1.0; 3],
             band_off: [Vec2::ZERO; 3],
+            drag: None,
+            dist_axis: (0.0, 1.0),
+            dist_hits: Vec::new(),
+            name_edit: (u32::MAX, String::new()),
+            orbit_dirty: None,
         };
         ui.changed();
         ui
@@ -537,12 +559,63 @@ impl SystemUi {
 
     pub fn set_system(&mut self, sys: StarSystem) {
         self.sys = sys;
+        self.drag = None;
+        self.orbit_dirty = None;
         self.selected = None;
         self.focus = None;
         self.zoom = 1.0;
         self.band_zoom = [1.0; 3];
         self.band_off = [Vec2::ZERO; 3];
         self.changed();
+    }
+
+    /// Shows a body on another orbit at once (figures, plate), without writing it in the
+    /// code yet: [`Self::commit_orbit`] does, once the gesture ends.
+    fn preview_orbit(&mut self, id: u32, a: f64, e: f64, i: f64) {
+        if let Some(b) = self.sys.bodies.iter_mut().find(|b| b.id == id) {
+            b.orbit.a = a;
+            b.orbit.e = e;
+            b.orbit.i = i;
+            self.sys.update();
+            self.orbit_dirty = Some(id);
+        }
+    }
+
+    /// Writes a body's current orbit in the system's code.
+    fn commit_orbit(&mut self, id: u32) {
+        if self.orbit_dirty.take() != Some(id) {
+            return;
+        }
+        let Some(b) = self.sys.body(id).cloned() else { return };
+        let moons = self.sys.moons_of(id).count();
+        match self.sys.set_orbit(id, b.orbit.a, b.orbit.e, b.orbit.i) {
+            Ok(()) => {
+                let lost = moons.saturating_sub(self.sys.moons_of(id).count());
+                let d = if b.role == Role::Moon { format!("{} km", num(b.orbit.a * AU_KM, 0)) } else { format!("{} UA", num(b.orbit.a, 3)) };
+                self.status = format!("{} : orbite à {d}", b.name);
+                if lost > 0 {
+                    self.status.push_str(&format!(" ({lost} lune{} perdue{}, hors de sa sphère de Hill)", if lost > 1 { "s" } else { "" }, if lost > 1 { "s" } else { "" }));
+                }
+            }
+            Err(e) => self.status = format!("{e}"),
+        }
+        self.changed();
+    }
+
+    /// What goes wrong at a world's orbit: an other world too close for both to stay.
+    fn crowding(&self, b: &Body) -> Option<String> {
+        if b.role == Role::Moon {
+            return None;
+        }
+        self.sys
+            .planets()
+            .filter(|p| p.id != b.id)
+            .find(|p| {
+                let cross = b.orbit.periapsis() < p.orbit.apoapsis() && p.orbit.periapsis() < b.orbit.apoapsis();
+                let ratio = (b.orbit.a / p.orbit.a).max(p.orbit.a / b.orbit.a);
+                cross || ratio < 1.18
+            })
+            .map(|p| format!("trop près de {} : orbites instables", p.name))
     }
 
     /// Zooms a band of the plate (0 sizes, 1 distances, 2 worlds) on its centre.
@@ -634,10 +707,25 @@ impl SystemUi {
                 .response
                 .on_hover_text("Type d'étoile des prochains systèmes tirés");
         });
-        if ui.button("📋 Copier le code").clicked() {
-            ui.ctx().copy_text(self.sys.code());
-            self.status = "Code copié".into();
-        }
+        ui.horizontal(|ui| {
+            if ui.button("📋 Copier le code").clicked() {
+                ui.ctx().copy_text(self.sys.code());
+                self.status = "Code copié".into();
+            }
+            let can = !self.sys.ops.is_empty() && self.drag.is_none();
+            let typing = ui.ctx().memory(|m| m.focused().is_some());
+            let key = !typing && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z));
+            let clicked = ui.add_enabled(can, egui::Button::new("↶ Annuler")).on_hover_text("Défait le dernier changement (Ctrl+Z)").clicked();
+            if can && (clicked || key) {
+                if let Some(s) = self.sys.undo() {
+                    let sel = self.selected;
+                    self.sys = s;
+                    self.selected = sel;
+                    self.status = "Dernier changement défait".into();
+                    self.changed();
+                }
+            }
+        });
 
         ui.separator();
         let st = &self.sys.star;
@@ -659,7 +747,8 @@ impl SystemUi {
                 match self.sys.add_planet(fresh) {
                     Some(id) => {
                         self.selected = Some(id);
-                        self.status = format!("{} ajoutée", self.sys.body(id).map_or("", |b| b.name.as_str()));
+                        let name = self.sys.body(id).map_or("", |b| b.name.as_str());
+                        self.status = format!("{name} ajoutée : glissez-la sur l'axe des distances pour la placer");
                     }
                     None => self.status = "Plus d'orbite stable libre".into(),
                 }
@@ -802,6 +891,11 @@ impl SystemUi {
                 self.do_action(b.id, "x", fresh);
             }
         });
+        if b.role != Role::Star {
+            ui.separator();
+            self.customize(ui, &b);
+        }
+        let Some(b) = self.sys.body(id).cloned() else { return action };
         ui.separator();
         let i = &b.info;
         egui::Grid::new("orbit").num_columns(2).spacing([12.0, 3.0]).show(ui, |ui| {
@@ -852,6 +946,85 @@ impl SystemUi {
         action
     }
 
+    /// Name and orbit of a body, changed in place: sliders show the change at once and
+    /// write it in the code when let go.
+    fn customize(&mut self, ui: &mut egui::Ui, b: &Body) {
+        if self.name_edit.0 != b.id {
+            self.name_edit = (b.id, b.name.clone());
+        }
+        let moon = b.role == Role::Moon;
+        let mut released = false;
+        let mut held = false;
+        let (mut a, mut e, mut inc) = (b.orbit.a, b.orbit.e, b.orbit.i);
+        egui::Grid::new("customize").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+            ui.label("Nom");
+            let r = ui.add(egui::TextEdit::singleline(&mut self.name_edit.1).desired_width(ui.available_width().min(220.0)));
+            if r.lost_focus() && self.name_edit.1.trim() != b.name {
+                match self.sys.rename(b.id, &self.name_edit.1) {
+                    Ok(()) => {
+                        self.status = format!("{} renommé en {}", b.name, self.name_edit.1.trim());
+                        self.changed();
+                    }
+                    Err(e) => {
+                        self.status = format!("{e}");
+                        self.name_edit.1 = b.name.clone();
+                    }
+                }
+            }
+            ui.end_row();
+
+            let mut slider = |r: egui::Response| {
+                released |= r.drag_stopped();
+                held |= r.dragged();
+            };
+            if moon {
+                let host = b.parent.and_then(|h| self.sys.body(h)).cloned();
+                if let Some(h) = host {
+                    let (lo, hi) = self.sys.moon_limits(&h);
+                    let (lo, hi) = (lo * AU_KM, (hi * AU_KM).max(lo * AU_KM * 1.5).max(b.orbit.a * AU_KM));
+                    let mut km = a * AU_KM;
+                    ui.label("Distance");
+                    let r = ui.add(egui::Slider::new(&mut km, lo..=hi).logarithmic(true).custom_formatter(|v, _| format!("{} km", num(v, 0))).custom_parser(parse_typed))
+                        .on_hover_text("Distance à sa planète, de sa limite de Roche au tiers de sa sphère de Hill");
+                    slider(r);
+                    a = km / AU_KM;
+                    ui.end_row();
+                }
+            } else {
+                let st = &self.sys.star;
+                let lo = (st.radius_sun * planetgen_core::SUN_RADIUS_KM / AU_KM * 4.0).max(0.005);
+                let hi = (st.hz_outer * 60.0).max(a * 2.0);
+                ui.label("Distance");
+                let r = ui
+                    .add(egui::Slider::new(&mut a, lo..=hi).logarithmic(true).custom_formatter(|v, _| format!("{} UA", num(v, if v < 1.0 { 3 } else { 2 }))).custom_parser(parse_typed))
+                    .on_hover_text("Distance à l'étoile ; on peut aussi glisser le monde sur l'axe des distances");
+                slider(r);
+                ui.end_row();
+            }
+            ui.label("Excentricité");
+            let r = ui.add(egui::Slider::new(&mut e, 0.0..=0.9).custom_formatter(|v, _| format!("{v:.3}"))).on_hover_text("0 : cercle ; vers 1 : longue ellipse");
+            slider(r);
+            ui.end_row();
+            ui.label("Inclinaison");
+            let r = ui.add(egui::Slider::new(&mut inc, 0.0..=180.0).custom_formatter(|v, _| format!("{v:.1} °"))).on_hover_text("Inclinaison de l'orbite ; au-delà de 90 °, elle tourne à rebours");
+            slider(r);
+            ui.end_row();
+        });
+        // Sliders may report a change without one (rounding): only real moves count.
+        let moved = |x: f64, y: f64| (x - y).abs() > 1e-7 * x.abs().max(y.abs()).max(1e-3);
+        if moved(a, b.orbit.a) || moved(e, b.orbit.e) || moved(inc, b.orbit.i) {
+            self.preview_orbit(b.id, a, e, inc);
+        }
+        if released || (!held && self.drag.is_none()) {
+            self.commit_orbit(b.id);
+        }
+        if let Some(b) = self.sys.body(b.id) {
+            if let Some(w) = self.crowding(b) {
+                ui.colored_label(Color32::from_rgb(230, 150, 90), format!("⚠ {w}"));
+            }
+        }
+    }
+
     // ------------------------------------------------------------ centre
 
     /// The plate or the system in motion. `ppp`: physical pixels per point.
@@ -880,6 +1053,9 @@ impl SystemUi {
                 ui.label(format!("Ø {} · {} K", diameter_text(b.info.radius_km), num(b.info.t_eq, 0)));
             }
             ui.small("clic : fiche · double-clic : éditer");
+            if matches!(b.role, Role::Planet | Role::Dwarf) {
+                ui.small("sur l'axe des distances : glisser pour le déplacer");
+            }
         });
     }
 
@@ -897,7 +1073,7 @@ impl SystemUi {
         painter.text(
             rect.right_top() + vec2(-24.0, 8.0),
             Align2::RIGHT_TOP,
-            "molette : zoomer dans une tranche · glisser : se déplacer · double-clic dans le vide : revenir",
+            "glisser un monde sur l'axe des distances : le déplacer · molette : zoomer · glisser : se déplacer · double-clic dans le vide : revenir",
             sans(11.0),
             DIM,
         );
@@ -925,7 +1101,45 @@ impl SystemUi {
                 self.band_zoom[k] = nz;
             }
         }
-        if resp.dragged() {
+        // A world grabbed on the distance axis moves along it; the axis holds still meanwhile.
+        if resp.drag_started() {
+            let press = ui.input(|i| i.pointer.press_origin());
+            let grabbed = Self::hit(&self.dist_hits, press).and_then(|id| self.sys.body(id)).filter(|b| matches!(b.role, Role::Planet | Role::Dwarf));
+            if let Some(b) = grabbed {
+                self.drag = Some(AxisDrag { id: b.id, axis: self.dist_axis, from: b.orbit.a });
+                self.selected = Some(b.id);
+            }
+        }
+        if let Some(d) = &self.drag {
+            let (id, (lo, hi), from) = (d.id, d.axis, d.from);
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if let Some(o) = self.sys.body(id).map(|b| b.orbit) {
+                    self.preview_orbit(id, from, o.e, o.i);
+                }
+                self.orbit_dirty = None;
+                self.drag = None;
+                self.status = "Déplacement annulé".into();
+            } else if resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
+                self.drag = None;
+                if self.sys.body(id).is_some_and(|b| (b.orbit.a / from - 1.0).abs() > 1e-4) {
+                    self.commit_orbit(id);
+                } else {
+                    self.orbit_dirty = None;
+                }
+            } else if let (Some(p), Some(o)) = (resp.interact_pointer_pos(), self.sys.body(id).map(|b| b.orbit)) {
+                let (x0, x1) = (r2.left() + 120.0, r2.right() - 28.0);
+                let base = x0 + (p.x - x0 - self.band_off[1].x) / self.band_zoom[1];
+                let lg = lo + ((base - x0) / (x1 - x0)) as f64 * (hi - lo);
+                let st = &self.sys.star;
+                let a_min = (st.radius_sun * planetgen_core::SUN_RADIUS_KM / AU_KM * 4.0).max(0.005);
+                let a = (10f64.powf(lg.clamp(lo, hi)) / AU_KM).max(a_min);
+                if (a / o.a - 1.0).abs() > 1e-6 {
+                    self.preview_orbit(id, a, o.e, o.i);
+                }
+                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+        }
+        if resp.dragged() && self.drag.is_none() {
             if let Some(k) = resp.interact_pointer_pos().and_then(|p| bands.iter().position(|r| r.contains(p - resp.drag_delta()))) {
                 self.band_off[k] += resp.drag_delta();
                 if k == 1 {
@@ -946,7 +1160,12 @@ impl SystemUi {
         let mut hits = Vec::new();
         let zm = |k: usize| Zm { o: bands[k].min, z: self.band_zoom[k], off: self.band_off[k] };
         self.sizes_section(&painter.with_clip_rect(r1.intersect(painter.clip_rect())), r1, ppp, zm(0), &mut hits);
-        self.distance_section(&painter.with_clip_rect(r2.intersect(painter.clip_rect())), r2, ppp, self.band_zoom[1], self.band_off[1].x, &mut hits);
+        let axis = self.drag.as_ref().map(|d| d.axis);
+        let mut dist_hits = Vec::new();
+        self.dist_axis = self.distance_section(&painter.with_clip_rect(r2.intersect(painter.clip_rect())), r2, ppp, self.band_zoom[1], self.band_off[1].x, axis, &mut dist_hits);
+        dist_hits.retain(|(c, _, _)| r2.contains(*c));
+        hits.extend(dist_hits.iter().copied());
+        self.dist_hits = dist_hits;
         self.worlds_section(&painter.with_clip_rect(r3.intersect(painter.clip_rect())), r3, ppp, zm(2), &mut hits);
         hits.retain(|(c, _, _)| bands.iter().any(|r| r.contains(*c)));
 
@@ -972,7 +1191,7 @@ impl SystemUi {
                 }
             }
         }
-        let hovered = Self::hit(&hits, pointer);
+        let hovered = if self.drag.is_some() { None } else { Self::hit(&hits, pointer) };
         if let Some(id) = hovered {
             for (c, r, hid) in &hits {
                 if *hid == id {
@@ -980,7 +1199,13 @@ impl SystemUi {
                 }
             }
             self.tooltip(&resp, id);
-            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            let on_axis = Self::hit(&self.dist_hits, pointer).is_some_and(|h| h == id && id != 0);
+            ctx.set_cursor_icon(if on_axis { egui::CursorIcon::Grab } else { egui::CursorIcon::PointingHand });
+        }
+        if let Some(d) = &self.drag {
+            if let (Some(b), Some((c, r, _))) = (self.sys.body(d.id), self.dist_hits.iter().find(|h| h.2 == d.id)) {
+                self.drag_card(&top_painter, r2, *c, *r, b);
+            }
         }
         if resp.double_clicked() {
             match (hovered, band_at) {
@@ -1108,7 +1333,7 @@ impl SystemUi {
     /// Distance from the star on a log scale: one decade per step, zones and belts as bands.
     /// `zoom` and `off` stretch the axis around a point (the labels keep their size, so
     /// crowded worlds spread apart).
-    fn distance_section(&self, painter: &Painter, rect: Rect, ppp: f32, zoom: f32, off: f32, hits: &mut Vec<(Pos2, f32, u32)>) {
+    fn distance_section(&self, painter: &Painter, rect: Rect, ppp: f32, zoom: f32, off: f32, axis: Option<(f64, f64)>, hits: &mut Vec<(Pos2, f32, u32)>) -> (f64, f64) {
         let worlds: Vec<&Body> = self.sys.planets().collect();
         let st = &self.sys.star;
         let axis_y = rect.top() + rect.height() * 0.58;
@@ -1116,8 +1341,10 @@ impl SystemUi {
         let min_km = worlds.iter().map(|b| b.orbit.periapsis() * AU_KM).fold(st.hz_inner * AU_KM, f64::min);
         // The axis ends just past the last world; what lies beyond is named in a corner.
         let max_km = if worlds.is_empty() { st.hz_outer * AU_KM } else { worlds.iter().map(|b| b.orbit.apoapsis() * AU_KM).fold(0.0, f64::max) };
-        let lo = (min_km * 0.6).log10().floor();
-        let hi = (max_km * 1.3).log10().max(lo + 1.0);
+        let (lo, hi) = axis.unwrap_or_else(|| {
+            let lo = (min_km * 0.6).log10().floor();
+            (lo, (max_km * 1.3).log10().max(lo + 1.0))
+        });
         let end_km = 10f64.powf(hi);
         let xf = |km: f64| {
             let base = x0 + ((km.max(1.0).log10() - lo) / (hi - lo)) as f32 * (x1 - x0);
@@ -1304,6 +1531,41 @@ impl SystemUi {
                     painter.line_segment([pos2(x, c.y + r + 2.0), pos2(x, base - 2.0)], Stroke::new(0.6, alpha(GREY, 0.3)));
                 }
             }
+        }
+        (lo, hi)
+    }
+
+    /// While a world is dragged on the axis: a guide down to the axis and a card with what
+    /// its new orbit makes of it.
+    fn drag_card(&self, painter: &Painter, band: Rect, c: Pos2, r: f32, b: &Body) {
+        painter.line_segment([pos2(c.x, band.top() + 40.0), pos2(c.x, band.bottom() - 30.0)], Stroke::new(1.0, alpha(GOLD, 0.6)));
+        painter.circle_stroke(c, r + 4.0, Stroke::new(1.6, GOLD));
+        let i = &b.info;
+        let mut lines = vec![
+            (b.name.clone(), serif_bold(15.0), INK),
+            (format!("{} · {} UA", km_text(b.orbit.a * AU_KM), num(b.orbit.a, 3)), sans(11.5), INK),
+            (format!("{} K ({} °C) · {}", num(i.t_eq, 0), num(i.t_eq - 273.15, 0), i.zone.name()), sans(11.0), GREY),
+            (format!("lumière {} × la Terre · année de {}", num(i.insolation, if i.insolation < 0.1 { 4 } else { 2 }), days_text(i.period_days)), sans(11.0), GREY),
+        ];
+        if let Some(w) = self.crowding(b) {
+            lines.push((format!("⚠ {w}"), sans(11.0), Color32::from_rgb(230, 150, 90)));
+        }
+        lines.push(("relâcher : placer · Échap : annuler".into(), sans(10.0), DIM));
+        let galleys: Vec<_> = lines.into_iter().map(|(t, f, col)| painter.layout_no_wrap(t, f, col)).collect();
+        let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
+        let h: f32 = galleys.iter().map(|g| g.size().y + 2.0).sum();
+        let mut at = pos2(c.x + r + 14.0, band.top() + 44.0);
+        if at.x + w + 20.0 > band.right() {
+            at.x = c.x - r - 14.0 - w;
+        }
+        let back = Rect::from_min_size(at, vec2(w, h)).expand2(vec2(10.0, 7.0));
+        painter.rect_filled(back, 6.0, alpha(BG, 0.92));
+        painter.rect_stroke(back, 6.0, Stroke::new(1.0, alpha(GOLD, 0.5)), egui::StrokeKind::Outside);
+        let mut y = at.y;
+        for g in galleys {
+            let gh = g.size().y;
+            painter.galley(pos2(at.x, y), g, INK);
+            y += gh + 2.0;
         }
     }
 
@@ -1660,4 +1922,10 @@ fn list_json(dir: &Path) -> Vec<PathBuf> {
         .unwrap_or_default();
     v.sort();
     v
+}
+
+/// A number typed in a slider's box, units and spaces aside, a comma or a dot for decimals.
+fn parse_typed(t: &str) -> Option<f64> {
+    let s: String = t.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | 'e' | 'E')).map(|c| if c == ',' { '.' } else { c }).collect();
+    s.parse().ok()
 }

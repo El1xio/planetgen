@@ -40,6 +40,10 @@ struct Args {
     frames: Option<u32>,
     /// `--zoom BAND:Z`: zoom a band of the plate (0 sizes, 1 distances, 2 worlds) on its centre.
     zoom: Option<(usize, f32)>,
+    /// `--drag X0,Y0,X1,Y1`: the mouse pressed at one point and moved to the other, still
+    /// held at the screenshot; `--drop` lets it go first.
+    drag: Option<[f32; 4]>,
+    drop: bool,
 }
 
 fn args() -> Args {
@@ -59,6 +63,17 @@ fn args() -> Args {
                 a.zoom = next.and_then(|x| {
                     let (k, z) = x.split_once(':')?;
                     Some((k.parse().ok()?, z.parse().ok()?))
+                })
+            }
+            "--drop" => {
+                a.drop = true;
+                i += 1;
+                continue;
+            }
+            "--drag" => {
+                a.drag = next.and_then(|x| {
+                    let v: Vec<f32> = x.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                    (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
                 })
             }
             "--size" => {

@@ -29,7 +29,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     let mut app = App::create(&ctx, &rs)?;
     let [w, h] = a.size.unwrap_or([1600.0, 1000.0]);
     let ppp = a.scale.unwrap_or(1.0).clamp(0.5, 4.0);
-    let min_frames = a.frames.unwrap_or(8);
+    let min_frames = a.frames.unwrap_or(8).max(if a.drag.is_some() { 18 } else { 0 });
     let mut t = 0.0;
     for frame in 0..(4000 + min_frames) {
         let mut input = egui::RawInput {
@@ -38,6 +38,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             ..Default::default()
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+        input.events = drag_events(a, frame);
         t += 1.0 / 30.0;
         let out = ctx.run_ui(input, |ui| app.frame_ui(ui, &rs));
         let done = frame > min_frames && !app.busy();
@@ -63,6 +64,20 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         }
     }
     anyhow::bail!("les rendus ne se sont pas terminés")
+}
+
+/// Pointer events of `--drag` for a frame: move, press, glide over a few frames, maybe let go.
+fn drag_events(a: &Args, frame: u32) -> Vec<egui::Event> {
+    let Some([x0, y0, x1, y1]) = a.drag else { return Vec::new() };
+    let at = |t: f32| egui::pos2(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    match frame {
+        2 => vec![egui::Event::PointerMoved(at(0.0))],
+        3 => vec![button(at(0.0), true)],
+        4..=12 => vec![egui::Event::PointerMoved(at((frame - 3) as f32 / 9.0))],
+        13 if a.drop => vec![button(at(1.0), false)],
+        _ => Vec::new(),
+    }
 }
 
 fn paint(

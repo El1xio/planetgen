@@ -322,6 +322,16 @@ const ICY_MOONS: Pool = &[("EUR", 3.0), ("LUN", 2.0), ("PLU", 1.0), ("AST", 0.8)
 const WARM_MOONS: Pool = &[("LUN", 3.0), ("AST", 1.0), ("SOU", 0.8)];
 const HOT_MOONS: Pool = &[("LUN", 2.0), ("AST", 1.0), ("SOU", 1.0), ("LAV", 0.5)];
 
+/// A number in a code: six significant digits, no trailing zeros.
+fn short_num(x: f64) -> String {
+    if x == 0.0 {
+        return "0".into();
+    }
+    let digits = (5 - x.abs().log10().floor() as i32).clamp(0, 12) as usize;
+    let s = format!("{x:.digits$}");
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+}
+
 fn pick(r: &mut Rng, pool: Pool) -> &'static str {
     let known: Vec<(&'static str, f32)> = pool.iter().copied().filter(|(p, _)| Archetype::by_prefix(p).is_some()).collect();
     let total: f32 = known.iter().map(|x| x.1).sum();
@@ -791,6 +801,14 @@ impl StarSystem {
             let (a, c) = rest.split_once('=').ok_or_else(bad)?;
             let a: f64 = a.parse().map_err(|_| bad())?;
             self.insert_planet_inner(c, a)?;
+        } else if let Some(rest) = op.strip_prefix('o') {
+            let (b, v) = rest.split_once('=').ok_or_else(bad)?;
+            let v: Vec<f64> = v.split(',').map(|x| x.parse::<f64>().map_err(|_| bad())).collect::<anyhow::Result<_>>()?;
+            anyhow::ensure!(v.len() == 3, "orbite illisible : {op}");
+            self.set_orbit_inner(id(b)?, v[0], v[1], v[2])?;
+        } else if let Some(rest) = op.strip_prefix('n') {
+            let (b, name) = rest.split_once('=').ok_or_else(bad)?;
+            self.rename_inner(id(b)?, name)?;
         } else if let Some(rest) = op.strip_prefix('q') {
             let (h, rest) = rest.split_once('@').ok_or_else(bad)?;
             let (a, c) = rest.split_once('=').ok_or_else(bad)?;
@@ -801,6 +819,18 @@ impl StarSystem {
         }
         self.ops.push(op.to_string());
         self.update();
+        if let Some(rest) = op.strip_prefix('o') {
+            // Moons that no longer fit around a moved planet (a smaller Hill sphere) go.
+            let id = id(rest.split('=').next().unwrap_or_default())?;
+            if let Some(host) = self.body(id).filter(|b| b.role != Role::Moon).cloned() {
+                let (lo, hi) = self.moon_limits(&host);
+                let before = self.bodies.len();
+                self.bodies.retain(|m| m.parent != Some(id) || (m.orbit.periapsis() >= lo * 0.8 && m.orbit.apoapsis() <= hi * 1.2));
+                if self.bodies.len() != before {
+                    self.update();
+                }
+            }
+        }
         Ok(())
     }
 
@@ -847,6 +877,62 @@ impl StarSystem {
         let id = self.next_id();
         self.apply_op(&format!("q{host}@{a_km}={}", code.trim()))?;
         Ok(id)
+    }
+
+    /// Moves a body to another orbit: semi-major axis (AU, around its star or its planet),
+    /// eccentricity, inclination (degrees). It keeps what it is; its climate follows the
+    /// light. Moons that no longer fit go. Moving the same body again replaces the last
+    /// move in the code.
+    pub fn set_orbit(&mut self, id: u32, a_au: f64, e: f64, i_deg: f64) -> anyhow::Result<()> {
+        let prefix = format!("o{id}=");
+        let op = format!("{prefix}{},{},{}", short_num(a_au), short_num(e), short_num(i_deg));
+        if self.ops.last().is_some_and(|o| o.starts_with(&prefix)) {
+            // Rebuilt from the code without the last move (moons it dropped come back), as
+            // replaying the code will.
+            let mut fresh = self.undo().ok_or_else(|| anyhow::anyhow!("code illisible"))?;
+            fresh.apply_op(&op)?;
+            *self = fresh;
+            return Ok(());
+        }
+        self.apply_op(&op)
+    }
+
+    /// Renames a body (the star's name is the system's).
+    pub fn rename(&mut self, id: u32, name: &str) -> anyhow::Result<()> {
+        let name: String = name.chars().filter(|c| *c != '~' && !c.is_control()).collect();
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "nom vide");
+        let prefix = format!("n{id}=");
+        if self.ops.last().is_some_and(|o| o.starts_with(&prefix)) {
+            self.ops.pop();
+        }
+        self.apply_op(&format!("{prefix}{name}"))
+    }
+
+    /// The system as it was before its last change.
+    pub fn undo(&self) -> Option<StarSystem> {
+        let mut s = self.clone();
+        s.ops.pop()?;
+        StarSystem::from_code(&s.code()).ok()
+    }
+
+    fn set_orbit_inner(&mut self, id: u32, a: f64, e: f64, i: f64) -> anyhow::Result<()> {
+        anyhow::ensure!(id != 0, "l'étoile ne se déplace pas");
+        anyhow::ensure!(a.is_finite() && a > 0.0, "distance invalide");
+        let a_min = self.star.radius_sun * SUN_RADIUS_KM / AU_KM * 2.0;
+        let b = self.bodies.iter_mut().find(|b| b.id == id).ok_or_else(|| anyhow::anyhow!("pas de corps n° {id}"))?;
+        let a = if b.role == Role::Moon { a } else { a.max(a_min) };
+        b.orbit.a = a;
+        b.orbit.e = e.clamp(0.0, 0.95);
+        b.orbit.i = i.clamp(0.0, 180.0);
+        Ok(())
+    }
+
+    fn rename_inner(&mut self, id: u32, name: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(!name.is_empty() && !name.contains('~'), "nom invalide");
+        let b = self.bodies.iter_mut().find(|b| b.id == id).ok_or_else(|| anyhow::anyhow!("pas de corps n° {id}"))?;
+        b.name = name.to_string();
+        Ok(())
     }
 
     fn next_id(&self) -> u32 {
@@ -1249,7 +1335,7 @@ impl StarSystem {
 
     /// Range of stable moon orbits around a body, AU: from outside its Roche limit (and
     /// rings) to a third of its Hill sphere.
-    fn moon_limits(&self, host: &Body) -> (f64, f64) {
+    pub fn moon_limits(&self, host: &Body) -> (f64, f64) {
         let rp = host.info.radius_km / AU_KM;
         let rings = if host.preset.rings.enabled { host.preset.rings.outer as f64 * rp * 1.25 } else { 0.0 };
         let lo = (host.info.roche_au * 1.3).max(rings).max(rp * 3.0);
@@ -1674,6 +1760,23 @@ mod tests {
         same(&again.to_json(), &s.to_json());
         let back = StarSystem::from_json(&s.to_json()).unwrap();
         same(&back.to_json(), &s.to_json());
+    }
+
+    #[test]
+    fn moves_and_names_round_trip_through_the_code() {
+        let mut s = StarSystem::generate(0x2c4d2c02, None);
+        let p = s.planets().next().unwrap().id;
+        s.set_orbit(p, 0.73, 0.02, 1.5).unwrap();
+        s.set_orbit(p, 0.81, 0.02, 1.5).unwrap();
+        s.rename(p, "Nouvelle Terre").unwrap();
+        assert_eq!(s.ops.len(), 2, "{:?}", s.ops);
+        let b = s.body(p).unwrap();
+        assert!((b.orbit.a - 0.81).abs() < 1e-9 && b.name == "Nouvelle Terre");
+        let again = StarSystem::from_code(&s.code()).unwrap();
+        same(&again.to_json(), &s.to_json());
+        let before = s.undo().unwrap();
+        assert_eq!(before.ops.len(), 1);
+        assert!(before.body(p).unwrap().name != "Nouvelle Terre");
     }
 
     #[test]
