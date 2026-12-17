@@ -14,6 +14,7 @@ use crate::{App, Args};
 pub fn run(a: &Args) -> anyhow::Result<()> {
     let path = a.screenshot.clone().expect("screenshot path");
     let gpu = planetgen_core::Gpu::headless()?;
+    gpu.device.on_uncaptured_error(Arc::new(|e| eprintln!("WGPU {e}")));
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let renderer = egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
     let rs = egui_wgpu::RenderState {
@@ -27,6 +28,19 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     };
     let ctx = egui::Context::default();
     let mut app = App::create(&ctx, &rs)?;
+    // `--mode planete --select ID`: that body of the system opened in the planet editor.
+    if let (Some(id), Some("planete" | "planet")) = (a.select, a.mode.as_deref()) {
+        if let Some(b) = app.system.sys.body(id) {
+            app.preset = b.preset.clone();
+            app.editing = Some(id);
+            app.view.camera.distance = crate::framing_distance(&app.preset);
+            app.dirty = true;
+        }
+    }
+    if let Some(v) = a.play {
+        app.playing = true;
+        app.sim_speed = v;
+    }
     let [w, h] = a.size.unwrap_or([1600.0, 1000.0]);
     let ppp = a.scale.unwrap_or(1.0).clamp(0.5, 4.0);
     let min_frames = a.frames.unwrap_or(8).max(if a.drag.is_some() { 18 } else { 0 });
@@ -41,6 +55,11 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         input.events = drag_events(a, frame);
         t += 1.0 / 30.0;
         let out = ctx.run_ui(input, |ui| app.frame_ui(ui, &rs));
+        if std::env::var("PG_SYNC").is_ok() {
+            let t0 = std::time::Instant::now();
+            let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
+            eprintln!("SYNC frame {frame} {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
+        }
         let done = frame > min_frames && !app.busy();
         let mut er = rs.renderer.write();
         for (id, deltas) in &out.textures_delta.set {
@@ -56,7 +75,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
                 std::fs::create_dir_all(dir)?;
             }
             img.save(&path)?;
-            eprintln!("-> {} ({} images)", path.display(), frame + 1);
+            eprintln!("-> {} ({} images, {:.2} h simulées)", path.display(), frame + 1, app.view.sim_hours);
             return Ok(());
         }
         for id in &out.textures_delta.free {

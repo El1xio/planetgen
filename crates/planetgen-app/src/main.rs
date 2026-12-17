@@ -40,6 +40,8 @@ struct Args {
     frames: Option<u32>,
     /// `--zoom BAND:Z`: zoom a band of the plate (0 sizes, 1 distances, 2 worlds) on its centre.
     zoom: Option<(usize, f32)>,
+    /// `--lecture V`: the simulation playing at V times real time (with --screenshot).
+    play: Option<f32>,
     /// `--onglet K` or `--onglet K:DEPUIS:P`: the band of the plate in front (0 sizes,
     /// 1 distances, 2 worlds), caught partway (P, 0 to 1) through the swap from another.
     tab: Option<(usize, Option<(usize, f32)>)>,
@@ -62,6 +64,7 @@ fn args() -> Args {
             "--screenshot" => a.screenshot = next.map(PathBuf::from),
             "--scale" => a.scale = next.and_then(|x| x.parse().ok()),
             "--frames" => a.frames = next.and_then(|x| x.parse().ok()),
+            "--lecture" | "--play" => a.play = next.and_then(|x| x.parse().ok()),
             "--onglet" | "--tab" => {
                 a.tab = next.and_then(|x| {
                     let mut it = x.split(':');
