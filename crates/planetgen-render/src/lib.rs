@@ -466,6 +466,13 @@ struct WeatherKey {
     cube: wgpu::TextureView,
 }
 
+/// A keyframe of the weather carried along the stateful atmosphere's winds (fs_chain).
+struct ChainKey {
+    k: u32,
+    tex: wgpu::Texture,
+    cube: wgpu::TextureView,
+}
+
 struct Targets {
     width: u32,
     height: u32,
@@ -500,12 +507,19 @@ pub struct Renderer {
     /// the key of the planet and cloud settings it was baked for). Until then, a blank cube.
     bake_cube: wgpu::RenderPipeline,
     bake_patch: wgpu::RenderPipeline,
+    bake_chain: wgpu::RenderPipeline,
+    bake_fresh: wgpu::RenderPipeline,
     weather_mip: wgpu::RenderPipeline,
     /// What the baked keyframes were baked for (planet, cloud settings, calibration,
     /// resolution), the keyframes themselves, and the two bound (A, B).
     weather_base: String,
     weather_keys: Vec<WeatherKey>,
-    weather_bound: Option<(u32, u32)>,
+    /// The keyframes bound, and whether they are the carried ones (`chain`).
+    weather_bound: Option<(u32, u32, bool)>,
+    /// With the stateful atmosphere: the carried keyframes (at most two) and the atmosphere's
+    /// epoch they were carried by.
+    chain: Vec<ChainKey>,
+    chain_epoch: u64,
     weather_ab: Option<(wgpu::TextureView, wgpu::TextureView)>,
     /// Weather time of the last frame: when it moves, the weather is live.
     last_weather_time: f32,
@@ -742,6 +756,8 @@ impl Renderer {
         };
         let bake_cube = fullscreen("weather bake", Some(&bake_pl), &bake_module, "vs_bake", "fs_cube");
         let bake_patch = fullscreen("weather patch bake", Some(&bake_pl), &bake_module, "vs_bake", "fs_patch");
+        let bake_chain = fullscreen("weather chain", Some(&bake_pl), &bake_module, "vs_bake", "fs_chain");
+        let bake_fresh = fullscreen("weather chain start", Some(&bake_pl), &bake_module, "vs_bake", "fs_fresh");
         let mip_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("weather mips"),
             source: wgpu::ShaderSource::Wgsl(WEATHER_MIP_WGSL.into()),
@@ -833,10 +849,14 @@ impl Renderer {
             calib_layout,
             bake_cube,
             bake_patch,
+            bake_chain,
+            bake_fresh,
             weather_mip,
             weather_base: String::new(),
             weather_keys: Vec::new(),
             weather_bound: None,
+            chain: Vec::new(),
+            chain_epoch: 0,
             weather_ab: None,
             last_weather_time: 0.0,
             weather_patch: None,
@@ -1031,6 +1051,22 @@ impl Renderer {
         if to < ALL {
             return idx;
         }
+        self.weather_mips(device, encoder, &tex, mips);
+        idx
+    }
+
+    /// Builds the mips of a weather cube from its first level.
+    fn weather_mips(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, tex: &wgpu::Texture, mips: u32) {
+        let face_view = |mip: u32, face: u32| {
+            tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_mip_level: mip,
+                mip_level_count: Some(1),
+                base_array_layer: face,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        };
         for mip in 1..mips {
             let above = tex.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -1054,7 +1090,65 @@ impl Renderer {
                 pass.draw(0..3, face..face + 1);
             }
         }
-        idx
+    }
+
+    /// Makes sure the carried keyframe `k` is there (sim mode, k >= 1) and returns its slot:
+    /// keyframe k - 1 carried along the winds and renewed by the fresh keyframe k (fs_chain),
+    /// or, with no k - 1 to carry, the fresh keyframe k itself. Only the stateful atmosphere's
+    /// own time moves the chain forward, so it is built as the atmosphere crosses keyframes.
+    fn chain_key(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, bg: &wgpu::BindGroup, k: u32, carry: bool) -> Option<usize> {
+        if let Some(i) = self.chain.iter().position(|c| c.k == k) {
+            return Some(i);
+        }
+        let prev = if carry { self.chain.iter().position(|c| c.k + 1 == k) } else { None };
+        let keep = [k.saturating_sub(1), k, k + 1];
+        let fresh = self.weather_key(device, encoder, bg, k, None, &keep);
+        let res = self.weather_res;
+        let mips = WEATHER_MIPS.min(res.ilog2() + 1);
+        // Into a slot that is not the one carried from.
+        let slot = match (0..self.chain.len()).find(|&i| Some(i) != prev) {
+            Some(i) if self.chain.len() >= 2 => i,
+            _ => {
+                let tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("weather chain"),
+                    size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 6 },
+                    mip_level_count: mips,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: WEATHER_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                let cube = tex.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::Cube),
+                    ..Default::default()
+                });
+                self.chain.push(ChainKey { k, tex, cube });
+                self.chain.len() - 1
+            }
+        };
+        self.chain[slot].k = k;
+        let from = prev.map(|i| self.chain[i].cube.clone()).unwrap_or_else(|| self.dummy_cube.clone());
+        let fresh_cube = self.weather_keys[fresh].cube.clone();
+        let cbg = self.make_bg(device, &from, &self.dummy_2d, &fresh_cube, true)?;
+        let tex = self.chain[slot].tex.clone();
+        for face in 0..6 {
+            let view = tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_mip_level: 0,
+                mip_level_count: Some(1),
+                base_array_layer: face,
+                array_layer_count: Some(1),
+                ..Default::default()
+            });
+            let mut pass = fill_pass(encoder, &view, "weather chain");
+            pass.set_pipeline(if prev.is_some() { &self.bake_chain } else { &self.bake_fresh });
+            pass.set_bind_group(0, &cbg, &[]);
+            let inst = face + 6 * k;
+            pass.draw(0..3, inst..inst + 1);
+        }
+        self.weather_mips(device, encoder, &tex, mips);
+        Some(slot)
     }
 
     /// Keeps the weather keyframes around the frame's weather time baked and bound, and
@@ -1063,6 +1157,7 @@ impl Renderer {
     fn update_weather(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, base: String, frame: &mut Frame) {
         if base != self.weather_base {
             self.weather_keys.clear();
+            self.chain.clear();
             self.weather_bound = None;
             self.weather_patch = None;
             self.weather_base = base;
@@ -1080,6 +1175,29 @@ impl Renderer {
         let sim = frame.simu[0] > 0.5;
         let (ka, kb, f) = if !sim { (k, k + 1, f) } else if k == 0 { (0, 0, 0.0) } else { (k - 1, k, f) };
         let blend = f > 1e-5;
+        if sim && k > 0 {
+            // A new atmosphere carries nothing over.
+            if self.chain_epoch != self.atmos.epoch {
+                self.chain.clear();
+                self.chain_epoch = self.atmos.epoch;
+            }
+            // (Going back in time restarts the atmosphere, hence the chain, too.)
+            let a = self.chain_key(device, encoder, &bg, k - 1, false);
+            let b = self.chain_key(device, encoder, &bg, k, true);
+            if live {
+                self.weather_key(device, encoder, &bg, k + 1, Some(1), &[k, k + 1]);
+            }
+            if let (Some(a), Some(b)) = (a, b) {
+                frame.simu[2] = ((k - 1) % 2) as f32;
+                if self.weather_bound != Some((k - 1, k, true)) {
+                    self.weather_ab = Some((self.chain[a].cube.clone(), self.chain[b].cube.clone()));
+                    self.weather_bound = Some((k - 1, k, true));
+                    self.rebind(device);
+                }
+                frame.wclock = [t, (k - 1) as f32 * WEATHER_KEY_DAYS, k as f32 * WEATHER_KEY_DAYS, if blend { f } else { 0.0 }];
+                return;
+            }
+        }
         let keep = [ka, kb, kb + 1];
         let a = self.weather_key(device, encoder, &bg, ka, None, &keep);
         let b = if blend { self.weather_key(device, encoder, &bg, kb, None, &keep) } else { a };
@@ -1088,9 +1206,9 @@ impl Renderer {
         }
         frame.simu[2] = (ka % 2) as f32;
         let (ka, kb) = (self.weather_keys[a].k, self.weather_keys[b].k);
-        if self.weather_bound != Some((ka, kb)) {
+        if self.weather_bound != Some((ka, kb, false)) {
             self.weather_ab = Some((self.weather_keys[a].cube.clone(), self.weather_keys[b].cube.clone()));
-            self.weather_bound = Some((ka, kb));
+            self.weather_bound = Some((ka, kb, false));
             self.rebind(device);
         }
         frame.wclock = [t, ka as f32 * WEATHER_KEY_DAYS, kb as f32 * WEATHER_KEY_DAYS, if blend { f } else { 0.0 }];
@@ -1288,6 +1406,9 @@ impl Renderer {
                     queue.submit([enc.finish()]);
                 }
             }
+            // The clouds follow the atmosphere's own time: its trajectories are of that time
+            // (it can trail the view's by a step).
+            frame.wclock[0] = (self.atmos.time().max(0.0) / 24.0) as f32;
         }
         if p_has_clouds(preset) {
             let bg = self.planet_bg.clone().expect("planet bind group");

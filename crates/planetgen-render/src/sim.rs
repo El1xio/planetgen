@@ -96,6 +96,11 @@ pub struct Atmosphere {
 }
 
 impl Atmosphere {
+    /// Simulated time the state has reached, hours.
+    pub fn time(&self) -> f64 {
+        self.t
+    }
+
     pub fn new(device: &wgpu::Device, layout0: &wgpu::BindGroupLayout, sim_src: String, view_src: String, lag_src: String) -> Self {
         let sampled = |binding| wgpu::BindGroupLayoutEntry {
             binding,

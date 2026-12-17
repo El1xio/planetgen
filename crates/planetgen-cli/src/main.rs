@@ -101,6 +101,9 @@ struct Args {
     frames: u32,
     #[arg(long, default_value_t = 0.25)]
     frame_step: f32,
+    /// With --frames: the camera turns with the ground, so only the weather moves.
+    #[arg(long)]
+    still_ground: bool,
     /// Hours the atmosphere runs before the image (diagnostics; default 72, at most 1000).
     #[arg(long)]
     sim_spinup: Option<f64>,
@@ -254,7 +257,12 @@ fn main() -> anyhow::Result<()> {
             let stem = args.out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let mut v = view.clone();
             let mut prev: Option<image::RgbaImage> = None;
+            let spin0 = preset.rotation.angle(v.sim_hours, planetgen_render::locked(&preset));
+            let rot0 = v.rotation;
             for f in 0..args.frames {
+                if args.still_ground {
+                    v.rotation = rot0 + spin0 - preset.rotation.angle(v.sim_hours, planetgen_render::locked(&preset));
+                }
                 let img = render_to_image(&gpu, &mut renderer, &preset, &v, args.size)?;
                 let diff = prev.as_ref().map_or(0.0, |p| {
                     let s: u64 = p.as_raw().iter().zip(img.as_raw()).map(|(a, b)| a.abs_diff(*b) as u64).sum();

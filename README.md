@@ -143,7 +143,8 @@ la simulation tourne pendant la mesure), `--layer` (carte du climat simulé sur 
 `temperature`, `humidite`, `pression`, `nuages`, `pluie`), `--sim-stats` (statistiques de
 l'atmosphère simulée), `--sim-spinup H` (durée de mise en route de l'atmosphère, 72 h par défaut),
 `--frames N --frame-step H` (N images d'une même simulation, espacées de H heures, avec l'écart
-entre deux images successives : pour repérer les sauts).
+entre deux images successives : pour repérer les sauts ; avec `--still-ground`, la caméra suit le sol,
+pour ne voir bouger que la météo).
 
 </details>
 
@@ -163,7 +164,9 @@ est chaotique. Les nuages et les cartes du menu Affichage en dépendent à chaqu
 Les nuages sont transportés par les vents simulés (`sim_lag.wgsl`) : pour chaque point, on remonte
 la trajectoire de l'air jusqu'aux deux dernières images clés de la météo (toutes les 3 h), et on y lit
 les nuages. Ils s'enroulent dans les dépressions et s'étirent le long des jets, sans saut d'une image clé
-à l'autre. La carte « Vent » trace des lignes de courant animées.
+à l'autre. Chaque image clé est la précédente transportée par le vent, renouvelée par plaques par la
+météo fraîche (davantage là où le vent est fort) : les nuages continuent leur route d'une image clé à la
+suivante au lieu de revenir à leur place. La carte « Vent » trace des lignes de courant animées.
 
 | Crate | Rôle |
 | --- | --- |
