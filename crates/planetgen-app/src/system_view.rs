@@ -421,6 +421,13 @@ pub struct SystemUi {
     /// Zoom and offset of each band of the plate (sizes, distances, worlds).
     band_zoom: [f32; 3],
     band_off: [Vec2; 3],
+    /// The band shown full page (0 sizes, 1 distances, 2 worlds), the one it is replacing,
+    /// and how far along that swap is (0 to 1).
+    tab: usize,
+    tab_from: usize,
+    tab_p: f32,
+    /// The swap held where it is (for screenshots).
+    tab_hold: bool,
     /// A world being dragged along the distance axis.
     drag: Option<AxisDrag>,
     /// The distance axis of the last frame: its decades (log10 km), and the worlds on it.
@@ -456,6 +463,33 @@ impl Zm {
 
 /// Largest zoom of each band of the plate.
 const BAND_MAX_ZOOM: [f32; 3] = [60.0, 40.0, 6.0];
+
+/// The folder tabs of the plate: title, and what to know to read it.
+const TABS: [(&str, Option<&str>); 3] = [
+    ("Tailles à l'échelle", None),
+    ("Distance à l'étoile", Some("chaque graduation vers la droite est dix fois plus loin")),
+    ("Les mondes et leurs lunes", Some("pas à l'échelle, dans l'ordre depuis l'étoile")),
+];
+/// Height of the strip of tabs under the plate.
+const TAB_H: f32 = 46.0;
+/// Seconds a folder takes to come to the front.
+const TAB_SWAP_S: f32 = 0.62;
+const STRIP: Color32 = Color32::from_rgb(4, 6, 11);
+
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(4)
+}
+fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+}
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let m = |x: u8, y: u8| lerp(x as f32, y as f32, t.clamp(0.0, 1.0)).round() as u8;
+    Color32::from_rgba_unmultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), m(a.a(), b.a()))
+}
 
 const CLASSES: [(Option<&str>, &str); 8] = [
     (None, "au hasard"),
@@ -501,6 +535,10 @@ impl SystemUi {
             belt_dots: Vec::new(),
             band_zoom: [1.0; 3],
             band_off: [Vec2::ZERO; 3],
+            tab: 0,
+            tab_from: 0,
+            tab_p: 1.0,
+            tab_hold: false,
             drag: None,
             dist_axis: (0.0, 1.0),
             dist_hits: Vec::new(),
@@ -623,6 +661,29 @@ impl SystemUi {
         if k < 3 {
             self.band_zoom[k] = zoom.clamp(1.0, BAND_MAX_ZOOM[k]);
             self.band_off[k] = Vec2::NAN;
+            self.tab = k;
+            self.tab_p = 1.0;
+        }
+    }
+
+    /// Show a band of the plate full page; with `from`, caught partway through the swap
+    /// from another one (`(band, progress)`).
+    pub fn set_tab(&mut self, k: usize, from: Option<(usize, f32)>) {
+        if k < 3 {
+            self.tab = k;
+            (self.tab_from, self.tab_p) = from.map_or((k, 1.0), |(f, p)| (f.min(2), p.clamp(0.0, 1.0)));
+            self.tab_hold = from.is_some();
+        }
+    }
+
+    /// Bring a band of the plate to the front, the folder way.
+    fn open_tab(&mut self, k: usize) {
+        if k != self.tab {
+            self.drag = None;
+            self.tab_from = self.tab;
+            self.tab = k;
+            self.tab_p = 0.0;
+            self.tab_hold = false;
         }
     }
 
@@ -1067,32 +1128,45 @@ impl SystemUi {
         let mut action = None;
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let rect = resp.rect;
-        self.paint_background(&painter, rect);
-        let n = self.sys.planets().count();
-        painter.text(rect.left_top() + vec2(24.0, 8.0), Align2::LEFT_TOP, format!("L'étoile {} et ses {} mondes", self.sys.name, n), serif_italic(14.0), GREY);
-        painter.text(
-            rect.right_top() + vec2(-24.0, 8.0),
-            Align2::RIGHT_TOP,
-            "glisser un monde sur l'axe des distances : le déplacer · molette : zoomer · glisser : se déplacer · double-clic dans le vide : revenir",
-            sans(11.0),
-            DIM,
-        );
-        let top = rect.top() + 30.0;
-        let hh = rect.bottom() - top;
-        let r1 = Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + hh * 0.34));
-        let r2 = Rect::from_min_max(pos2(rect.left(), r1.bottom()), pos2(rect.right(), r1.bottom() + hh * 0.39));
-        let r3 = Rect::from_min_max(pos2(rect.left(), r2.bottom()), rect.max);
-        let bands = [r1, r2, r3];
+        // The page: the band in front takes all of it but a strip of folder tabs at the bottom.
+        let content = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - TAB_H));
+        let tabs = self.tab_rects(&painter, rect, content);
 
-        // Zoom with the wheel around the pointer, pan by dragging, in the band under it.
+        // Tabs: a click, or 1 2 3 when nothing is being typed.
+        let mut hovered_tab = None;
+        for (k, r) in tabs.iter().enumerate() {
+            let tr = ui.interact(r.expand2(vec2(0.0, 2.0)), ui.scope_id().with(("folder-tab", k)), Sense::click());
+            if tr.hovered() {
+                hovered_tab = Some(k);
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if tr.clicked() {
+                self.open_tab(k);
+            }
+        }
+        if ctx.memory(|m| m.focused().is_none()) {
+            for (k, key) in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3].into_iter().enumerate() {
+                if ui.input(|i| i.key_pressed(key)) {
+                    self.open_tab(k);
+                }
+            }
+        }
+        if self.tab_p < 1.0 && !self.tab_hold {
+            self.tab_p = (self.tab_p + ui.input(|i| i.stable_dt).min(1.0 / 30.0) / TAB_SWAP_S).min(1.0);
+            ctx.request_repaint();
+        }
+        let k = self.tab;
+        let swapping = self.tab_p < 1.0;
+
+        // Zoom with the wheel around the pointer, pan by dragging, in the band in front.
         let pointer = resp.hover_pos();
-        let band_at = pointer.and_then(|p| bands.iter().position(|r| r.contains(p)));
-        if let (Some(k), Some(p)) = (band_at, pointer) {
+        let on_plate = !swapping && pointer.is_some_and(|p| content.contains(p));
+        if let (true, Some(p)) = (on_plate, pointer) {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
                 let z = self.band_zoom[k];
                 let nz = (z * (scroll * 0.003).exp()).clamp(1.0, BAND_MAX_ZOOM[k]);
-                let o = bands[k].min;
+                let o = content.min;
                 let scene = o + (p - o - self.band_off[k]) / z;
                 self.band_off[k] = p - o - (scene - o) * nz;
                 if k == 1 {
@@ -1102,7 +1176,7 @@ impl SystemUi {
             }
         }
         // A world grabbed on the distance axis moves along it; the axis holds still meanwhile.
-        if resp.drag_started() {
+        if resp.drag_started() && k == 1 && !swapping {
             let press = ui.input(|i| i.pointer.press_origin());
             let grabbed = Self::hit(&self.dist_hits, press).and_then(|id| self.sys.body(id)).filter(|b| matches!(b.role, Role::Planet | Role::Dwarf));
             if let Some(b) = grabbed {
@@ -1127,7 +1201,7 @@ impl SystemUi {
                     self.orbit_dirty = None;
                 }
             } else if let (Some(p), Some(o)) = (resp.interact_pointer_pos(), self.sys.body(id).map(|b| b.orbit)) {
-                let (x0, x1) = (r2.left() + 120.0, r2.right() - 28.0);
+                let (x0, x1) = (content.left() + 120.0, content.right() - 28.0);
                 let base = x0 + (p.x - x0 - self.band_off[1].x) / self.band_zoom[1];
                 let lg = lo + ((base - x0) / (x1 - x0)) as f64 * (hi - lo);
                 let st = &self.sys.star;
@@ -1139,51 +1213,77 @@ impl SystemUi {
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             }
         }
-        if resp.dragged() && self.drag.is_none() {
-            if let Some(k) = resp.interact_pointer_pos().and_then(|p| bands.iter().position(|r| r.contains(p - resp.drag_delta()))) {
-                self.band_off[k] += resp.drag_delta();
-                if k == 1 {
-                    self.band_off[k].y = 0.0;
-                }
+        if resp.dragged() && self.drag.is_none() && !swapping && resp.interact_pointer_pos().is_some_and(|p| content.contains(p - resp.drag_delta())) {
+            self.band_off[k] += resp.drag_delta();
+            if k == 1 {
+                self.band_off[k].y = 0.0;
             }
         }
-        for k in 0..3 {
-            if self.band_off[k].x.is_nan() {
-                self.band_off[k] = bands[k].size() * (1.0 - self.band_zoom[k]) / 2.0;
+        for b in 0..3 {
+            if self.band_off[b].x.is_nan() {
+                self.band_off[b] = content.size() * (1.0 - self.band_zoom[b]) / 2.0;
             }
             // Keep the band covered: no panning past its edges.
-            let (z, r) = (self.band_zoom[k], bands[k]);
-            let lim = r.size() * (1.0 - z);
-            self.band_off[k] = vec2(self.band_off[k].x.clamp(lim.x, 0.0), self.band_off[k].y.clamp(lim.y, 0.0));
+            let lim = content.size() * (1.0 - self.band_zoom[b]);
+            self.band_off[b] = vec2(self.band_off[b].x.clamp(lim.x, 0.0), self.band_off[b].y.clamp(lim.y, 0.0));
         }
 
+        // The folders. During a swap the one that was in front sinks back and dims, and the
+        // new one rises out of its tab, opening to the whole width as it comes.
+        painter.rect_filled(rect, 0.0, STRIP);
+        let p = self.tab_p;
         let mut hits = Vec::new();
-        let zm = |k: usize| Zm { o: bands[k].min, z: self.band_zoom[k], off: self.band_off[k] };
-        self.sizes_section(&painter.with_clip_rect(r1.intersect(painter.clip_rect())), r1, ppp, zm(0), &mut hits);
-        let axis = self.drag.as_ref().map(|d| d.axis);
-        let mut dist_hits = Vec::new();
-        self.dist_axis = self.distance_section(&painter.with_clip_rect(r2.intersect(painter.clip_rect())), r2, ppp, self.band_zoom[1], self.band_off[1].x, axis, &mut dist_hits);
-        dist_hits.retain(|(c, _, _)| r2.contains(*c));
-        hits.extend(dist_hits.iter().copied());
-        self.dist_hits = dist_hits;
-        self.worlds_section(&painter.with_clip_rect(r3.intersect(painter.clip_rect())), r3, ppp, zm(2), &mut hits);
-        hits.retain(|(c, _, _)| bands.iter().any(|r| r.contains(*c)));
-
-        // Titles and highlights on top of everything.
-        let top_painter = painter.clone();
-        for (k, (title, sub)) in [
-            ("Tailles à l'échelle", None),
-            ("Distance à l'étoile", Some("chaque graduation vers la droite est dix fois plus loin")),
-            ("Les mondes et leurs lunes", Some("pas à l'échelle, dans l'ordre depuis l'étoile")),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let end = self.section_title(&top_painter, bands[k], title, sub);
-            if self.band_zoom[k] > 1.01 {
-                top_painter.text(pos2(end + 16.0, bands[k].top() + 13.0), Align2::LEFT_TOP, format!("×{}", num(self.band_zoom[k] as f64, 1)), sans(12.0), GOLD);
+        let front_clip;
+        if swapping {
+            let e = ease_in_out(p);
+            let old = content.translate(vec2(0.0, 40.0 * e));
+            let mut ignored = Vec::new();
+            self.paint_band(&painter, self.tab_from, old, old.intersect(content), ppp, &mut ignored);
+            painter.rect_filled(content, 0.0, alpha(Color32::BLACK, 0.7 * e));
+            let rise = ease_out(p);
+            let open = ease_out((p * 1.6).min(1.0));
+            let t = tabs[k];
+            let top = lerp(content.bottom(), content.top(), rise);
+            front_clip = Rect::from_min_max(pos2(lerp(t.left(), content.left(), open), top), pos2(lerp(t.right(), content.right(), open), content.bottom()));
+            let panel = content.translate(vec2(0.0, top - content.top()));
+            // A soft shadow over what it covers.
+            let sh = 46.0;
+            let mut mesh = egui::Mesh::default();
+            let (l, r) = (front_clip.left(), front_clip.right());
+            mesh.colored_vertex(pos2(l, top - sh), alpha(Color32::BLACK, 0.0));
+            mesh.colored_vertex(pos2(r, top - sh), alpha(Color32::BLACK, 0.0));
+            mesh.colored_vertex(pos2(l, top), alpha(Color32::BLACK, 0.55));
+            mesh.colored_vertex(pos2(r, top), alpha(Color32::BLACK, 0.55));
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(1, 3, 2);
+            painter.with_clip_rect(content).add(Shape::mesh(mesh));
+            let mut panel_hits = Vec::new();
+            let axis = self.paint_band(&painter, k, panel, front_clip, ppp, &mut panel_hits);
+            if let Some(a) = axis {
+                self.dist_axis = a;
             }
+            // Its edge, lit as it comes up.
+            let glow = alpha(GOLD, 0.75 * (1.0 - p).powf(0.5));
+            painter.line_segment([front_clip.left_top(), front_clip.right_top()], Stroke::new(1.5, glow));
+            for x in [front_clip.left(), front_clip.right()] {
+                painter.line_segment([pos2(x, front_clip.top()), pos2(x, front_clip.bottom())], Stroke::new(1.0, alpha(GOLD, 0.3 * (1.0 - p))));
+            }
+            self.dist_hits.clear();
+        } else {
+            front_clip = content;
+            let axis = self.paint_band(&painter, k, content, content, ppp, &mut hits);
+            if let Some(a) = axis {
+                self.dist_axis = a;
+                self.dist_hits = hits.clone();
+            } else {
+                self.dist_hits.clear();
+            }
+            hits.retain(|(c, _, _)| content.contains(*c));
         }
+        self.paint_tabs(&painter, rect, content, &tabs, hovered_tab, front_clip);
+
+        // Highlights on top of everything.
+        let top_painter = painter.with_clip_rect(content.intersect(painter.clip_rect()));
         if let Some(sel) = self.selected {
             for (c, r, id) in &hits {
                 if *id == sel {
@@ -1191,7 +1291,7 @@ impl SystemUi {
                 }
             }
         }
-        let hovered = if self.drag.is_some() { None } else { Self::hit(&hits, pointer) };
+        let hovered = if self.drag.is_some() || hovered_tab.is_some() { None } else { Self::hit(&hits, pointer) };
         if let Some(id) = hovered {
             for (c, r, hid) in &hits {
                 if *hid == id {
@@ -1204,22 +1304,136 @@ impl SystemUi {
         }
         if let Some(d) = &self.drag {
             if let (Some(b), Some((c, r, _))) = (self.sys.body(d.id), self.dist_hits.iter().find(|h| h.2 == d.id)) {
-                self.drag_card(&top_painter, r2, *c, *r, b);
+                self.drag_card(&top_painter, content, *c, *r, b);
             }
         }
         if resp.double_clicked() {
-            match (hovered, band_at) {
+            match (hovered, on_plate) {
                 (Some(id), _) => action = Some(Action::Edit(id)),
-                (None, Some(k)) => {
+                (None, true) => {
                     self.band_zoom[k] = 1.0;
                     self.band_off[k] = Vec2::ZERO;
                 }
                 _ => {}
             }
-        } else if resp.clicked() {
+        } else if resp.clicked() && on_plate {
             self.selected = hovered;
         }
         action
+    }
+
+    /// One band of the plate drawn in `rect`, seen through `clip`, with its title. Returns the
+    /// distance axis when it is the distance band.
+    fn paint_band(&self, painter: &Painter, k: usize, rect: Rect, clip: Rect, ppp: f32, hits: &mut Vec<(Pos2, f32, u32)>) -> Option<(f64, f64)> {
+        let clip = clip.intersect(painter.clip_rect());
+        if clip.width() <= 0.0 || clip.height() <= 0.0 {
+            return None;
+        }
+        let painter = painter.with_clip_rect(clip);
+        self.paint_background(&painter, rect);
+        let zm = Zm { o: rect.min, z: self.band_zoom[k], off: self.band_off[k] };
+        let mut axis = None;
+        match k {
+            0 => self.sizes_section(&painter, rect, ppp, zm, hits),
+            1 => {
+                let held = self.drag.as_ref().map(|d| d.axis);
+                axis = Some(self.distance_section(&painter, rect, ppp, self.band_zoom[1], self.band_off[1].x, held, hits));
+            }
+            _ => self.worlds_section(&painter, rect, ppp, zm, hits),
+        }
+        hits.retain(|(c, _, _)| clip.contains(*c));
+        let (title, sub) = TABS[k];
+        let end = self.section_title(&painter, rect, title, sub);
+        if self.band_zoom[k] > 1.01 {
+            painter.text(pos2(end + 16.0, rect.top() + 13.0), Align2::LEFT_TOP, format!("×{}", num(self.band_zoom[k] as f64, 1)), sans(12.0), GOLD);
+        }
+        axis
+    }
+
+    /// Where the folder tabs sit, along the bottom.
+    fn tab_rects(&self, painter: &Painter, rect: Rect, content: Rect) -> [Rect; 3] {
+        let mut x = rect.left() + 22.0;
+        // Narrow pages share the width out evenly.
+        let share = (rect.width() - 44.0 - 16.0) / 3.0;
+        std::array::from_fn(|k| {
+            let w = (painter.layout_no_wrap(TABS[k].0.to_string(), serif_bold(16.0), INK).size().x + 66.0).min(share);
+            let r = Rect::from_min_max(pos2(x, content.bottom()), pos2(x + w, rect.bottom() - 7.0));
+            x += w + 8.0;
+            r
+        })
+    }
+
+    /// The tabs: the one in front hangs from its folder, the others wait behind; a gold
+    /// marker slides from the old to the new during a swap.
+    fn paint_tabs(&self, painter: &Painter, rect: Rect, content: Rect, tabs: &[Rect; 3], hovered: Option<usize>, front: Rect) {
+        let ctx = painter.ctx();
+        let p = self.tab_p;
+        let corner = egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
+        // The folder's lower edge, open where the tab in front hangs.
+        let edge = Stroke::new(1.0, alpha(GOLD, 0.28));
+        let front_tab = tabs[self.tab];
+        let gap = if p < 1.0 { (front.left().max(front_tab.left()), front.right().min(front_tab.right())) } else { (front_tab.left(), front_tab.right()) };
+        painter.line_segment([pos2(rect.left(), content.bottom()), pos2(gap.0, content.bottom())], edge);
+        painter.line_segment([pos2(gap.1, content.bottom()), pos2(rect.right(), content.bottom())], edge);
+        for (k, r) in tabs.iter().enumerate() {
+            let on = k == self.tab;
+            // Front-ness fades in for the new tab and out for the old one.
+            let f = if on { ease_out(p) } else if k == self.tab_from && p < 1.0 { 1.0 - ease_out(p) } else { 0.0 };
+            let h = ctx.animate_bool_with_time(egui::Id::unique(("folder-tab-hover", k)), hovered == Some(k) && !on, 0.15);
+            let r = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + 4.0 * h - 3.0 * (1.0 - f) * (1.0 - h)));
+            let idle = Color32::from_rgb(14, 18, 29);
+            let lit = Color32::from_rgb(24, 29, 44);
+            let fill = lerp_color(lerp_color(idle, lit, h), BG, f);
+            painter.rect_filled(r, corner, fill);
+            painter.rect_stroke(r, corner, Stroke::new(1.0, alpha(GOLD, 0.18 + 0.4 * f + 0.15 * h)), egui::StrokeKind::Inside);
+            // Hide the stroke's top where the tab meets its folder.
+            if f > 0.01 {
+                painter.line_segment([pos2(r.left() + 1.0, r.top()), pos2(r.right() - 1.0, r.top())], Stroke::new(2.0, alpha(BG, f)));
+            }
+            let text = lerp_color(lerp_color(GREY, INK, h), GOLD, f);
+            let badge = pos2(r.left() + 22.0, r.center().y);
+            painter.circle_stroke(badge, 10.0, Stroke::new(1.0, alpha(text, 0.6)));
+            painter.text(badge, Align2::CENTER_CENTER, format!("{}", k + 1), sans(11.0), text);
+            let tw = painter.layout_no_wrap(TABS[k].0.to_string(), serif_bold(16.0), text).size().x;
+            let size = (16.0 * (r.width() - 58.0) / tw).clamp(10.0, 16.0);
+            painter.with_clip_rect(r.shrink(2.0)).text(pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, TABS[k].0, serif_bold(size), text);
+        }
+        // The marker, gliding under the tabs.
+        let (a, b) = (tabs[self.tab_from], tabs[self.tab]);
+        let e = ease_in_out(p);
+        let m = Rect::from_min_max(pos2(lerp(a.left(), b.left(), e) + 16.0, rect.bottom() - 9.0), pos2(lerp(a.right(), b.right(), e) - 16.0, rect.bottom() - 7.0));
+        painter.rect_filled(m, 1.0, alpha(GOLD, 0.85));
+
+        // On the right: what the plate shows and how to handle it, as room allows.
+        let n = self.sys.planets().count();
+        let hint = if self.tab == 1 {
+            "glisser un monde sur l'axe : le déplacer · molette : zoomer · glisser : se déplacer · double-clic dans le vide : revenir"
+        } else {
+            "molette : zoomer · glisser : se déplacer · double-clic dans le vide : revenir · 1 2 3 : changer d'onglet"
+        };
+        let cy = (content.bottom() + rect.bottom()) / 2.0;
+        let room = rect.right() - 24.0 - tabs[2].right() - 30.0;
+        let title = format!("L'étoile {} et ses {} mondes", self.sys.name, n);
+        let short = if self.tab == 1 { "glisser un monde : le déplacer · molette : zoom · double-clic : revenir" } else { "molette : zoom · glisser : se déplacer · double-clic : revenir" };
+        let lines: [&[(&str, FontId, Color32)]; 4] = [
+            &[(hint, sans(11.0), DIM), (&title, serif_italic(14.0), GREY)],
+            &[(hint, sans(11.0), DIM)],
+            &[(short, sans(11.0), DIM)],
+            &[(&title, serif_italic(14.0), GREY)],
+        ];
+        for line in lines {
+            let gs: Vec<_> = line.iter().map(|(t, f, c)| painter.layout_no_wrap(t.to_string(), f.clone(), *c)).collect();
+            let w = gs.iter().map(|g| g.size().x).sum::<f32>() + 28.0 * (gs.len() - 1) as f32;
+            if w <= room {
+                let mut x = rect.right() - 24.0 - w;
+                for (g, (_, _, c)) in gs.into_iter().zip(line) {
+                    let gw = g.size().x;
+                    painter.galley(pos2(x, cy - g.size().y / 2.0), g, *c);
+                    x += gw + 28.0;
+                }
+                break;
+            }
+        }
     }
 
     /// A band's title, on a dark backing so it reads over zoomed pictures. Returns where it ends.
@@ -1245,8 +1459,7 @@ impl SystemUi {
         let worlds: Vec<&Body> = self.sys.planets().filter(|b| b.info.radius_km > 250.0).collect();
         let inner = Rect::from_min_max(pos2(rect.left(), rect.top() + 34.0), rect.max);
         let row_h = 30.0;
-        let dmax = (inner.height() - row_h * 2.0 - 56.0).clamp(30.0, 300.0);
-        let cy = inner.top() + 10.0 + dmax / 2.0;
+        let dmax = (inner.height() - row_h * 2.0 - 120.0).clamp(30.0, 560.0);
         let star = self.sys.star_body();
         let star_w = (painter.layout_no_wrap(star.name.clone(), serif_bold(17.0), INK).size().x + 64.0).max(130.0);
         let gap = 12.0;
@@ -1272,6 +1485,9 @@ impl SystemUi {
             s = lo;
         }
         let squeeze = (avail / width_at(s).max(1.0)).min(1.0);
+        // The row of worlds, centred in the page: moon names above, two rows of names below.
+        let disc = (dmax_km * s) as f32;
+        let cy = (inner.center().y - 25.0).max(inner.top() + 10.0 + disc / 2.0);
         // Spread the worlds over the width when they need less.
         let spare = ((avail - width_at(s)) / worlds.len().max(1) as f32).clamp(0.0, 60.0);
 
@@ -1281,7 +1497,7 @@ impl SystemUi {
         let center = pos2(limb_x - rs, cy);
         let clip = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
         paint_star_disc(&clip, t.p(center), rs * t.z, star_tint(&self.sys), rect.top(), rect.bottom());
-        let ly = cy + dmax / 2.0 + 10.0;
+        let ly = cy + disc.max(22.0) / 2.0 + 12.0;
         let dark = rs > 70.0;
         let (c1, c2) = if dark { (Color32::from_rgb(70, 52, 30), Color32::from_rgb(95, 78, 55)) } else { (INK, GREY) };
         // Zoomed in, the worlds move over its corner: its name goes.
@@ -1442,12 +1658,13 @@ impl SystemUi {
         // The star at the start of the axis.
         let star = self.sys.star_body();
         let sc = pos2(rect.left() + 62.0, axis_y);
+        let sr = 17.0 * (rect.height() / 380.0).clamp(1.0, 1.6);
         for (k, a) in [(2.6, 0.05), (1.9, 0.09), (1.4, 0.16)] {
-            star_painter.circle_filled(sc, 17.0 * k, alpha(star_tint(&self.sys), a));
+            star_painter.circle_filled(sc, sr * k, alpha(star_tint(&self.sys), a));
         }
-        star_painter.circle_filled(sc, 17.0, star_tint(&self.sys));
-        star_painter.text(pos2(sc.x, axis_y + 26.0), Align2::CENTER_TOP, &star.name, sans(11.0), INK);
-        hits.push((sc, 17.0, star.id));
+        star_painter.circle_filled(sc, sr, star_tint(&self.sys));
+        star_painter.text(pos2(sc.x, axis_y + sr + 9.0), Align2::CENTER_TOP, &star.name, sans(11.0), INK);
+        hits.push((sc, sr, star.id));
 
         // Eccentric orbits: the range from periapsis to apoapsis along the axis.
         for b in &worlds {
@@ -1457,17 +1674,19 @@ impl SystemUi {
             }
         }
         // Bodies, with their labels placed in lanes above and below the axis.
-        let step = 42.0;
-        let n_up = (((axis_y - 22.0 - (band.top() + 50.0)) / step).floor() as usize + 1).clamp(1, 5);
-        let n_down = (((rect.bottom() - 34.0 - axis_y - 22.0) / step).floor() as usize).clamp(1, 4);
+        // A tall page gets larger worlds and more room between the lanes of labels.
+        let u = (rect.height() / 380.0).clamp(1.0, 1.9);
+        let step = 42.0 * u.sqrt();
+        let n_up = (((axis_y - 22.0 - (band.top() + 50.0)) / step).floor() as usize + 1).clamp(1, 8);
+        let n_down = (((rect.bottom() - 34.0 - axis_y - 22.0) / step).floor() as usize).clamp(1, 7);
         let mut lanes_up: Vec<f32> = vec![f32::MIN; n_up];
         let mut lanes_down: Vec<f32> = vec![f32::MIN; n_down];
         for b in &worlds {
             let x = xf(b.orbit.a * AU_KM);
             let r = if b.preset.gas.enabled { 15.0 } else if b.role == Role::Dwarf { 8.0 } else { 12.0 };
-            let r = r * zoom.powf(0.3).min(2.0);
+            let r = r * u * zoom.powf(0.3).min(2.0);
             let low = b.orbit.e > 0.3;
-            let c = if low { pos2(x, axis_y + 34.0) } else { pos2(x, axis_y) };
+            let c = if low { pos2(x, axis_y + 34.0 * u) } else { pos2(x, axis_y) };
             if low {
                 painter.line_segment([pos2(x, axis_y), pos2(x, c.y - r)], Stroke::new(0.8, alpha(INK, 0.5)));
             }
@@ -1510,7 +1729,7 @@ impl SystemUi {
                 if u <= d { lanes_up[n_up - 1] = rr; (true, n_up - 1) } else { lanes_down[n_down - 1] = rr; (false, n_down - 1) }
             });
             if up {
-                let base = axis_y - 22.0 - k as f32 * step;
+                let base = axis_y - r.max(12.0) - 10.0 - k as f32 * step;
                 painter.text(pos2(x, base), Align2::CENTER_BOTTOM, &dist, sans(10.0), GREY);
                 painter.text(pos2(x, base - 12.0), Align2::CENTER_BOTTOM, &b.name, serif_bold(14.5), INK);
                 if !moon_line.is_empty() {
@@ -1592,27 +1811,26 @@ impl SystemUi {
                 a.max(c) + 6.0
             })
             .fold(0.0, f32::max);
-        let mut rows = 1;
-        let (mut per_row, mut size, mut pitch);
-        loop {
-            per_row = n.div_ceil(rows);
+        // The number of rows that gives the largest pictures that still fit.
+        let fit = |rows: usize| {
+            let per_row = n.div_ceil(rows);
             let slot = (w - gap * (per_row as f32 - 1.0)) / per_row as f32;
-            size = slot.min(84.0).min(room / rows as f32 - 40.0);
-            pitch = (size + gap).max(label_w + 6.0);
-            if (pitch * per_row as f32 <= w + gap && size >= 40.0) || rows >= 3 {
-                break;
-            }
-            rows += 1;
-        }
+            let size = slot.min(170.0).min(room / rows as f32 - 52.0);
+            let pitch = (size + gap).max(label_w + 6.0);
+            (per_row, size, pitch, pitch * per_row as f32 <= w + gap && size >= 24.0)
+        };
+        let rows = (1..=n.min(5)).filter(|&r| fit(r).3).max_by(|&a, &b| fit(a).1.total_cmp(&fit(b).1)).unwrap_or(n.min(5).max(1));
+        let (per_row, size, pitch, _) = fit(rows);
         let size = size.max(24.0);
-        let row_h = (room / rows as f32).max(size + 36.0);
+        let row_h = size + 52.0;
+        let y0 = rect.top() + 46.0 + ((room - row_h * rows as f32) / 2.0).max(0.0);
         let mut centers = Vec::new();
         for (k, _) in items.iter().enumerate() {
             let (row, col) = (k / per_row, k % per_row);
             let count = if row + 1 == rows { n - row * per_row } else { per_row };
             let total = (count as f32 - 1.0) * pitch;
             let left = rect.center().x - total / 2.0;
-            centers.push(t.p(pos2(left + col as f32 * pitch, rect.top() + 46.0 + row as f32 * row_h + size / 2.0)));
+            centers.push(t.p(pos2(left + col as f32 * pitch, y0 + row as f32 * row_h + size / 2.0)));
         }
         let size = size * t.z;
         // Dashed links from each planet to its moons.
@@ -1622,7 +1840,7 @@ impl SystemUi {
                 painter.extend(Shape::dashed_line(&[pos2(a.x + size * 0.5, a.y), pos2(c.x - size * 0.5, c.y)], Stroke::new(1.0, alpha(GREY, 0.6)), 3.0, 3.0));
             }
         }
-        let fs = if size < 50.0 { 11.5 } else { 13.5 };
+        let fs = if size < 50.0 { 11.5 } else if size < 110.0 { 13.5 } else { 16.0 };
         for (k, b) in items.iter().enumerate() {
             let c = centers[k];
             let r = size * 0.46 / if b.preset.rings.enabled { (b.preset.rings.outer * 0.75).max(1.0) } else { 1.0 };

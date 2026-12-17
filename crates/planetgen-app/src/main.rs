@@ -40,6 +40,9 @@ struct Args {
     frames: Option<u32>,
     /// `--zoom BAND:Z`: zoom a band of the plate (0 sizes, 1 distances, 2 worlds) on its centre.
     zoom: Option<(usize, f32)>,
+    /// `--onglet K` or `--onglet K:DEPUIS:P`: the band of the plate in front (0 sizes,
+    /// 1 distances, 2 worlds), caught partway (P, 0 to 1) through the swap from another.
+    tab: Option<(usize, Option<(usize, f32)>)>,
     /// `--drag X0,Y0,X1,Y1`: the mouse pressed at one point and moved to the other, still
     /// held at the screenshot; `--drop` lets it go first.
     drag: Option<[f32; 4]>,
@@ -59,6 +62,14 @@ fn args() -> Args {
             "--screenshot" => a.screenshot = next.map(PathBuf::from),
             "--scale" => a.scale = next.and_then(|x| x.parse().ok()),
             "--frames" => a.frames = next.and_then(|x| x.parse().ok()),
+            "--onglet" | "--tab" => {
+                a.tab = next.and_then(|x| {
+                    let mut it = x.split(':');
+                    let k = it.next()?.parse().ok()?;
+                    let from = it.next().and_then(|f| Some((f.parse().ok()?, it.next()?.parse().ok()?)));
+                    Some((k, from))
+                })
+            }
             "--zoom" => {
                 a.zoom = next.and_then(|x| {
                     let (k, z) = x.split_once(':')?;
@@ -224,6 +235,9 @@ impl App {
         system.selected = a.select;
         if let Some((k, z)) = a.zoom {
             system.set_band_zoom(k, z);
+        }
+        if let Some((k, from)) = a.tab {
+            system.set_tab(k, from);
         }
         let mode = match a.mode.as_deref() {
             Some("planete" | "planet") => Mode::Planet,
