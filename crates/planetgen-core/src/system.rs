@@ -162,6 +162,10 @@ pub struct BodyInfo {
     pub zone: Zone,
     /// Turns one face to what it orbits: its star (planets) or its planet (moons).
     pub locked: bool,
+    /// What the tides have made of its spin.
+    pub spin: Spin,
+    /// Billions of years its tides take to lock it (infinite without tides).
+    pub lock_gyr: f64,
     /// Radius of the Hill sphere, AU (how far its moons can be).
     pub hill_au: f64,
     /// Mean distance from the star, AU (the planet's, for a moon).
@@ -453,12 +457,147 @@ fn period_days(a_au: f64, m_total_kg: f64) -> f64 {
     std::f64::consts::TAU * (a.powi(3) / (G * m_total_kg.max(1.0))).sqrt() / DAY_S
 }
 
-/// Years for a body to be tidally locked by what it orbits (Gladman et al. 1996, rigidity
-/// 3×10¹⁰ Pa), with a dissipation ten times weaker than their Q = 100: the Earth stays free,
-/// Venus is slowed down, Mercury and the planets of red dwarfs' habitable zones lock.
-fn lock_years(a_au: f64, radius_km: f64, mass_kg: f64, primary_kg: f64) -> f64 {
-    let a = a_au * AU_KM * 1000.0;
-    6.0 * a.powi(6) * radius_km * 1000.0 * 3e10 / (mass_kg * primary_kg * primary_kg) * 1e11
+// ---------------------------------------------------------------- tides
+
+const YEAR_S: f64 = 3.155_76e7;
+
+/// How a body answers the tides raised on it: Love number k₂, dissipation Q and moment of
+/// inertia factor I/(mR²). A solid body is a homogeneous elastic sphere,
+/// k₂ = 1.5 / (1 + 19μ / 2ρgR), of rock (rigidity μ = 3×10¹⁰ Pa) or of ice (4×10⁹ Pa),
+/// Q = 100 (Gladman et al. 1996). A giant is a fluid, centrally condensed (k₂ = 0.5,
+/// I = 0.25 mR²) and dissipates little (Q = 10⁵, Jupiter's order of magnitude).
+fn tidal_response(radius_km: f64, density: f64, gas: bool) -> (f64, f64, f64) {
+    if gas {
+        return (0.5, 1e5, 0.25);
+    }
+    let (r, rho) = (radius_km * 1000.0, density.max(0.3) * 1000.0);
+    let g = G * rho * 4.0 / 3.0 * std::f64::consts::PI * r;
+    let icy = density < 2.6;
+    let mu = if icy { 4e9 } else { 3e10 };
+    let k2 = 1.5 / (1.0 + 19.0 * mu / (2.0 * rho * g * r).max(1e-6));
+    (k2, 100.0, if icy { 0.35 } else { 0.33 })
+}
+
+/// How fast the tides of a mass `primary_kg` at `a_au` slow a body's spin, in rad/s lost
+/// per year: dω/dt = 3 k₂ G M² R⁵ / (Q a⁶ I), with I = α m R² (constant-Q despinning).
+fn despin(primary_kg: f64, a_au: f64, radius_km: f64, mass_kg: f64, density: f64, gas: bool) -> f64 {
+    let (k2, q, alpha) = tidal_response(radius_km, density, gas);
+    let (a, r) = (a_au * AU_KM * 1000.0, radius_km * 1000.0);
+    3.0 * k2 * G * primary_kg * primary_kg * r.powi(3) / (q * alpha * mass_kg.max(1.0) * a.powi(6)) * YEAR_S
+}
+
+/// Spin rate a fluid body settles to on an eccentric orbit, in units of the mean motion
+/// (Hut 1981): faster than the orbit, to follow the tide at periapsis.
+fn pseudo_synchronous(e: f64) -> f64 {
+    let e2 = e.clamp(0.0, 0.95).powi(2);
+    (1.0 + 7.5 * e2 + 5.625 * e2 * e2 + 0.3125 * e2 * e2 * e2) / ((1.0 + 3.0 * e2 + 0.375 * e2 * e2) * (1.0 - e2).powf(1.5))
+}
+
+/// Spin-orbit resonance a solid body is caught in, (spin turns, orbits): its frozen bulge
+/// stops it at the half-integer ratio nearest its pseudo-synchronous rate. 1:1 on a near
+/// circle; 3:2 from e ≈ 0.2 (Mercury, e = 0.206); 2:1 near e = 0.4.
+fn resonance(e: f64) -> (u8, u8) {
+    let half = (2.0 * pseudo_synchronous(e)).round().clamp(2.0, 8.0) as u8;
+    if half % 2 == 0 { (half / 2, 1) } else { (half, 2) }
+}
+
+/// What the tides have made of a body's spin.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Spin {
+    /// Turns as it was born, or nearly.
+    #[default]
+    Free,
+    /// Slowed down by tides: its day is longer than it was born with.
+    Slowed,
+    /// One face always to body `to`: its star, its planet, or a heavy moon (Pluto and Charon).
+    Synchronous { to: u32 },
+    /// Caught in a spin-orbit resonance on an eccentric orbit: `spin` turns every `orbits`
+    /// orbits (Mercury: 3 in 2).
+    Resonant { spin: u8, orbits: u8 },
+    /// Tides would lock it, but the thermal tides of its thick atmosphere hold it off
+    /// (Venus): a slow day, often retrograde.
+    AirTides,
+}
+
+/// What a body orbits, as its tides see it: its id, mean motion (rad/s), eccentricity and
+/// the despin it causes (rad/s per year).
+struct Tug {
+    to: u32,
+    n: f64,
+    e: f64,
+    rate: f64,
+}
+
+/// Spin of a body born at `omega0` (rad/s), after `age_years` of the tides of what it
+/// orbits: the spin falls by rate × age until it reaches the orbit's (or the resonant
+/// rate). Returns the spin and the rate it turns at now (rad/s, sidereal).
+fn spin_after(omega0: f64, age_years: f64, tug: &Tug, solid: bool) -> (Spin, f64) {
+    let omega = omega0 - tug.rate * age_years;
+    let (spin, orbits) = if solid { resonance(tug.e) } else { (1, 1) };
+    let ratio = if solid { spin as f64 / orbits as f64 } else { pseudo_synchronous(tug.e) };
+    let target = tug.n * ratio;
+    if omega <= target {
+        let state = if (spin, orbits) == (1, 1) { Spin::Synchronous { to: tug.to } } else { Spin::Resonant { spin, orbits } };
+        return (state, target);
+    }
+    let state = if omega < omega0 * 0.8 { Spin::Slowed } else { Spin::Free };
+    (state, omega)
+}
+
+/// Years a moon takes to lock its planet too (both turning one face to the other, like
+/// Pluto and Charon), or None if it never will. The planet's spin goes into the moon's
+/// orbit, which widens: the angular momentum L = Iω + m√(GMa) is kept, and the pair is
+/// locked where Iₙ(a) + m√(GMa) = L, n(a) = √(GM/a³) (Darwin). The moon gets there as
+/// tides push it out, da/dt = 3 (k₂/Q) (m/M) (R/a)⁵ n a: from a to a_f it takes
+/// (2/13) (Q/3k₂) (M/m) (a_f^13/2 − a^13/2) / (R⁵√(GM)). A light moon (ours) widens
+/// far and slowly: tens of billions of years. A heavy one (Charon): a few million.
+fn mutual_lock_years(omega: f64, planet_kg: f64, radius_km: f64, density: f64, gas: bool, moon_kg: f64, a_au: f64) -> Option<f64> {
+    let (k2, q, alpha) = tidal_response(radius_km, density, gas);
+    let (r, a) = (radius_km * 1000.0, a_au * AU_KM * 1000.0);
+    let i = alpha * planet_kg * r * r;
+    let sgm = (G * (planet_kg + moon_kg)).sqrt();
+    let n = |a: f64| sgm / a.powf(1.5);
+    // A moon inside the synchronous orbit (Phobos) falls in instead.
+    if omega <= n(a) {
+        return None;
+    }
+    let l = i * omega + moon_kg * sgm * a.sqrt();
+    let f = |x: f64| i * n(x) + moon_kg * sgm * x.sqrt();
+    let (mut lo, mut hi) = (a, a * 2.0);
+    while f(hi) < l {
+        hi *= 2.0;
+        if hi > a * 1e6 {
+            return None;
+        }
+    }
+    for _ in 0..80 {
+        let mid = (lo * hi).sqrt();
+        if f(mid) < l { lo = mid } else { hi = mid }
+    }
+    let t = 2.0 / 13.0 * q / (3.0 * k2) * planet_kg / moon_kg.max(1.0) * (hi.powf(6.5) - a.powf(6.5)) / (r.powi(5) * sgm);
+    Some(t / YEAR_S)
+}
+
+/// Strength of a planet's atmospheric thermal tides against the star's gravitational ones,
+/// ∝ p·L·a⁴/M² (Leconte et al. 2015): past 3×10⁻³ the atmosphere holds the planet off
+/// synchronism. Venus (92 bar): 25. A 1 bar world in the habitable zone: off above
+/// about 0.6 solar masses, locked around red dwarfs.
+fn air_tides(pressure_bar: f64, luminosity: f64, a_au: f64, star_mass_sun: f64) -> bool {
+    pressure_bar * luminosity * a_au.powi(4) / (star_mass_sun * star_mass_sun).max(1e-6) > 3e-3
+}
+
+/// Generator temperature for `k` kelvin (inverse of [`kelvin`]).
+fn from_kelvin(k: f64) -> f32 {
+    let c = k - 273.15;
+    (if c < 0.0 {
+        c / 45.0
+    } else if c < 30.0 {
+        c / 30.0
+    } else if c < 65.0 {
+        1.0 + (c - 30.0) / 35.0
+    } else {
+        2.0 + (c - 65.0) / 150.0
+    }) as f32
 }
 
 fn zone_of(s: f64, star: &StarInfo) -> Zone {
@@ -748,6 +887,9 @@ impl StarSystem {
             return None;
         }
         let (lo, hi) = self.moon_limits(h);
+        if hi <= lo {
+            return None;
+        }
         let mut taken: Vec<f64> = self.moons_of(host).map(|m| m.orbit.a).collect();
         taken.sort_by(f64::total_cmp);
         // Free stretches, at a ratio of 1.5 from the moons already there.
@@ -780,9 +922,7 @@ impl StarSystem {
             }
             Role::Planet | Role::Dwarf => {
                 let mut f = Formation { giants: self.planets().filter(|p| p.preset.gas.enabled && p.id != id).count(), ..Default::default() };
-                let prefix = self.draw_kind(b.orbit.a, &mut r, &mut f, b.role);
-                let arch = Archetype::by_prefix(prefix).expect("pool prefix");
-                self.bodies[idx].code = planet_code(arch, r.next_u32());
+                self.bodies[idx].code = self.draw_planet_code(id, b.orbit.a, &mut r, &mut f, b.role).1;
             }
             Role::Moon => {
                 let host = b.parent.and_then(|h| self.body(h)).cloned().ok_or_else(|| anyhow::anyhow!("lune sans planète"))?;
@@ -976,7 +1116,8 @@ impl StarSystem {
     }
 
     /// What forms at `a`: by the light it gets, the frost line and the giants already there.
-    fn draw_kind(&self, a: f64, r: &mut Rng, f: &mut Formation, role: Role) -> &'static str {
+    /// `free`: the body drawn would not lock after all; no locked kind.
+    fn draw_kind(&self, a: f64, r: &mut Rng, f: &mut Formation, role: Role, free: bool) -> &'static str {
         let st = &self.star;
         let s = st.luminosity / (a * a);
         let zone = zone_of(s, st);
@@ -1008,8 +1149,13 @@ impl StarSystem {
         if a < st.frost_line && r.chance(0.15) {
             return if matches!(zone, Zone::Habitable | Zone::Cold) && r.chance(0.5) { "ROU" } else { "LUN" };
         }
-        // Worlds close to a dim star turn one face to it.
-        let locked = lock_years(a, 6371.0, EARTH_MASS_KG, st.mass_sun * SUN_MASS_KG) < self.age_gyr.max(0.5) * 1e9;
+        // Worlds close to a dim star turn one face to it: an Earth born with a 24 h day
+        // stands in for the world to come (its own tides are checked once it is drawn).
+        let star_kg = st.mass_sun * SUN_MASS_KG;
+        let n = std::f64::consts::TAU / (period_days(a, star_kg) * DAY_S);
+        let omega0 = std::f64::consts::TAU / (24.0 * 3600.0);
+        let tug = Tug { to: 0, n, e: 0.0, rate: despin(star_kg, a, 6371.0, EARTH_MASS_KG, 5.51, false) };
+        let locked = !free && matches!(spin_after(omega0, self.age_gyr.max(0.5) * 1e9, &tug, true).0, Spin::Synchronous { .. });
         let hz = st.s_inner.ln() - st.s_outer.ln();
         let x = ((st.s_inner.ln() - s.ln()) / hz).clamp(0.0, 1.0);
         match zone {
@@ -1027,10 +1173,39 @@ impl StarSystem {
         }
     }
 
+    /// Code of a world drawn at `a`. A kind made to be locked (one face to its star) is
+    /// kept only if the drawn world's own tides lock it; else the world is drawn again
+    /// among the free ones.
+    fn draw_planet_code(&self, id: u32, a: f64, r: &mut Rng, f: &mut Formation, role: Role) -> (&'static Archetype, String) {
+        let f0 = f.clone();
+        let mut free = false;
+        loop {
+            let arch = Archetype::by_prefix(self.draw_kind(a, r, f, role, free)).expect("pool prefix");
+            let code = planet_code(arch, r.next_u32());
+            if free || !matches!(arch.kind, "TID" | "CAL" | "CHT") {
+                return (arch, code);
+            }
+            let probe = Body {
+                id,
+                name: String::new(),
+                role,
+                parent: None,
+                code: code.clone(),
+                edited: false,
+                orbit: Orbit { a, ..Default::default() },
+                preset: Preset::default(),
+                info: BodyInfo::default(),
+            };
+            if self.dress(&probe, None).1.locked {
+                return (arch, code);
+            }
+            *f = f0.clone();
+            free = true;
+        }
+    }
+
     fn place_planet(&mut self, a: f64, r: &mut Rng, f: &mut Formation, role: Role) -> u32 {
-        let prefix = self.draw_kind(a, r, f, role);
-        let arch = Archetype::by_prefix(prefix).expect("pool prefix");
-        let code = planet_code(arch, r.next_u32());
+        let (arch, code) = self.draw_planet_code(self.next_id(), a, r, f, role);
         // Now and then a giant on an eccentric orbit, stirred by a past encounter.
         let eccentric = arch.kind != "CHA" && matches!(arch.kind, "GAZ" | "JOV" | "NEP") && r.chance(0.12);
         let orbit = Orbit { a, ..self.draw_orbit(r, eccentric) };
@@ -1078,7 +1253,18 @@ impl StarSystem {
         let rp = host.info.radius_km / AU_KM;
         let rings = if host.preset.rings.enabled { host.preset.rings.outer as f64 * rp * 1.25 } else { 0.0 };
         let lo = (host.info.roche_au * 1.3).max(rings).max(rp * 3.0);
-        (lo, host.info.hill_au * 0.33)
+        let hi = host.info.hill_au * 0.33;
+        // A moon below the synchronous orbit (where it would go round as fast as the planet
+        // turns) raises a tide that drags it down onto the planet, as Phobos is falling. A
+        // planet turning so slowly that this orbit lies past the stable part of its Hill
+        // sphere keeps no moon (Barnes & O'Brien 2002): worlds locked to their star, hot
+        // Jupiters, worlds slowed like Venus.
+        let hours = host.preset.rotation.period.max(0.1) as f64;
+        let sync_au = (G * host.info.mass_kg * (hours * 3600.0 / std::f64::consts::TAU).powi(2)).cbrt() / 1000.0 / AU_KM;
+        if host.role != Role::Star && sync_au >= hi && !matches!(host.info.spin, Spin::Synchronous { to } if to != 0) {
+            return (lo, 0.0);
+        }
+        (lo, hi)
     }
 
     fn draw_moons(&mut self, host: u32, r: &mut Rng) {
@@ -1204,11 +1390,15 @@ impl StarSystem {
             density: self.bodies[0].preset.physical.density as f64,
             ..Default::default()
         };
-        // Planets first: moons need their planet.
-        for pass in 0..2 {
+        // Planets first: moons need their planet. Then the planets with moons again: their
+        // moons' tides slow them too.
+        for pass in 0..3 {
             for i in 1..self.bodies.len() {
                 let is_moon = self.bodies[i].role == Role::Moon;
                 if is_moon != (pass == 1) {
+                    continue;
+                }
+                if pass == 2 && self.moons_of(self.bodies[i].id).next().is_none() {
                     continue;
                 }
                 let host = self.bodies[i].parent.and_then(|h| self.body(h)).map(|h| (h.info.clone(), h.preset.gas.enabled, h.role));
@@ -1295,31 +1485,67 @@ impl StarSystem {
             None => (star_kg, b.orbit.a),
         };
         let period = period_days(a, primary_kg + mass_kg);
-        let lock = lock_years(a, radius_km, mass_kg, primary_kg);
         let age_years = self.age_gyr * 1e9;
-        let locked = b.role != Role::Star && lock < age_years;
+        // Tides: from what it orbits; and a heavy moon may lock its planet (Charon, Pluto).
+        let tau_n = |days: f64| std::f64::consts::TAU / (days.max(1e-6) * DAY_S);
+        let gas = p.gas.enabled;
+        let tug = Tug { to: b.parent.unwrap_or(0), n: tau_n(period), e: b.orbit.e, rate: despin(primary_kg, a, radius_km, mass_kg, density, gas) };
+        let omega0 = std::f64::consts::TAU / (p.rotation.period.max(0.5) as f64 * 3600.0);
+        let (mut spin, mut omega) = if b.role == Role::Star { (Spin::Free, omega0) } else { spin_after(omega0, age_years, &tug, solid) };
+        if host.is_none() && b.role != Role::Star && matches!(spin, Spin::Free | Spin::Slowed) {
+            let first = self
+                .moons_of(b.id)
+                .filter(|m| m.info.mass_kg > 0.0)
+                .filter_map(|m| Some((mutual_lock_years(omega, mass_kg, radius_km, density, gas, m.info.mass_kg, m.orbit.a)?, m)))
+                .min_by(|x, y| x.0.total_cmp(&y.0));
+            if let Some((_, m)) = first.filter(|(t, _)| *t < age_years) {
+                spin = Spin::Synchronous { to: m.id };
+                omega = tau_n(m.info.period_days);
+            }
+        }
+        // A thick atmosphere warmed by its star holds the planet off synchronism (Venus).
+        let pressure = if solid && p.atmosphere.enabled { crate::physics::facts(&p).pressure_bar.unwrap_or(0.0) as f64 } else { 0.0 };
+        if host.is_none() && solid && b.role != Role::Star && matches!(spin, Spin::Synchronous { to: 0 } | Spin::Resonant { .. } | Spin::Slowed)
+            && omega < omega0 * 0.5 && air_tides(pressure, st.luminosity, a, st.mass_sun)
+        {
+            spin = Spin::AirTides;
+        }
+        let lock_gyr = if tug.rate > 0.0 { ((omega0 - tug.n).max(0.0) / tug.rate / 1e9).min(1e6) } else { f64::INFINITY };
+        let to_star = host.is_none() && b.role != Role::Star;
+        let locked = matches!(spin, Spin::Synchronous { to } if to == tug.to);
 
         if !b.edited && b.role != Role::Star {
             let hours = (period * 24.0) as f32;
-            if host.is_some() {
-                // Moons turn with their orbit: one face to their planet, the axis upright.
-                if locked {
-                    p.rotation.period = hours;
-                    p.rotation.tilt = (b.orbit.i.min(10.0) * 0.1) as f32;
+            // Only a world turning one face to its star has a day side and a night side.
+            p.climate.tidal = to_star && solid && locked;
+            match spin {
+                Spin::Synchronous { .. } | Spin::Resonant { .. } => {
+                    p.rotation.period = (std::f64::consts::TAU / omega / 3600.0) as f32;
+                    // Tides also stand the axis upright (Cassini state); a moon's follows its orbit.
+                    p.rotation.tilt = if host.is_some() { (b.orbit.i.min(10.0) * 0.1) as f32 } else if solid { 0.0 } else { range(&mut r, 0.0, 1.5) as f32 };
                 }
-            } else if locked {
-                p.rotation.period = hours;
-                p.rotation.tilt = range(&mut r, 0.0, 1.5) as f32;
-                if solid {
-                    p.climate.tidal = true;
-                    p.rotation.tilt = 0.0;
+                Spin::AirTides => {
+                    // A slow day of the order of its year, as often backwards as forwards.
+                    p.rotation.period = hours * log_range(&mut r, 0.4, 1.6) as f32;
+                    if r.chance(0.5) {
+                        p.rotation.tilt = 180.0 - p.rotation.tilt.min(10.0);
+                    }
                 }
-            } else if lock < age_years * 5.0 && solid {
-                // Slowed down by its star (Venus): a long day, often retrograde.
-                p.rotation.period = log_range(&mut r, 600.0, 6000.0) as f32;
-                if r.chance(0.35) {
-                    p.rotation.tilt = 180.0 - p.rotation.tilt.min(10.0);
-                }
+                Spin::Slowed | Spin::Free => p.rotation.period = (std::f64::consts::TAU / omega / 3600.0) as f32,
+            }
+            // A locked world's day side and night side, by how much its air carries the heat
+            // round (Cowan & Agol 2011): bare rock, √2·T_eq under the star and a night at
+            // 40 K; 1 bar, about 100 K apart (as climate models of such worlds find); thick
+            // air, nearly even.
+            if p.climate.tidal && matches!(zone, Zone::Warm | Zone::InnerEdge | Zone::Habitable | Zone::Cold) {
+                let eps = pressure / (pressure + 1.0);
+                let tau = if p.atmosphere.enabled { 0.84 * (p.atmosphere.density.max(0.05) as f64).powf(0.6) } else { 0.0 };
+                let t0 = t_eq * (1.0 + 0.75 * tau).powf(0.25);
+                let day = t0 * (4.0 * (1.0 - eps) + eps).powf(0.25);
+                let night = (t0 * eps.powf(0.25)).max(40.0);
+                let c = &mut p.climate;
+                c.equator_temperature = from_kelvin(day);
+                c.pole_temperature = from_kelvin(night);
             }
             // Warmed or cooled towards what its orbit gives, within its kind's identity.
             if solid && p.atmosphere.enabled && !p.climate.tidal && matches!(zone, Zone::InnerEdge | Zone::Habitable | Zone::Cold) {
@@ -1348,6 +1574,8 @@ impl StarSystem {
             t_eq,
             zone,
             locked,
+            spin,
+            lock_gyr,
             hill_au,
             star_distance,
             roche_au,
@@ -1356,7 +1584,7 @@ impl StarSystem {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Formation {
     beyond_frost: usize,
     giants: usize,
@@ -1479,5 +1707,76 @@ mod tests {
             }
         }
         assert!(hz > 10, "trop peu de mondes dans la zone habitable : {hz}");
+    }
+
+    /// The tides of the real Solar System, body by body (radius km, mass kg, density,
+    /// day it was born with in hours), checked against what is seen.
+    #[test]
+    fn tides_of_the_solar_system() {
+        let sun = SUN_MASS_KG;
+        let (earth, jupiter, saturn) = (EARTH_MASS_KG, 1.898e27, 5.683e26);
+        let age = 4.57e9;
+        let spin = |p0_h: f64, a_au: f64, e: f64, primary: f64, r_km: f64, m: f64, d: f64, gas: bool, moons: &[(f64, f64, u32)]| {
+            let n = std::f64::consts::TAU / (period_days(a_au, primary + m) * DAY_S);
+            let tug = Tug { to: 0, n, e, rate: despin(primary, a_au, r_km, m, d, gas) };
+            let (s, omega) = spin_after(std::f64::consts::TAU / (p0_h * 3600.0), age, &tug, !gas);
+            for &(mk, ak, id) in moons {
+                if mutual_lock_years(omega, m, r_km, d, gas, mk, ak).is_some_and(|t| t < age) {
+                    return Spin::Synchronous { to: id };
+                }
+            }
+            s
+        };
+        let km = |x: f64| x / AU_KM;
+        // Mercury: caught in 3:2 by its eccentric orbit.
+        assert_eq!(spin(12.0, 0.387, 0.2056, sun, 2440.0, 3.30e23, 5.43, false, &[]), Spin::Resonant { spin: 3, orbits: 2 });
+        // The Earth turns freely, its day lengthened by the Moon and the Sun.
+        let moon = (7.35e22, km(384_400.0), 1);
+        assert!(matches!(spin(12.0, 1.0, 0.017, sun, 6371.0, earth, 5.51, false, &[moon]), Spin::Free | Spin::Slowed));
+        // The Moon, Io, Callisto, Titan and far Iapetus all show one face to their planet.
+        assert!(matches!(spin(12.0, km(384_400.0), 0.055, earth, 1737.0, 7.35e22, 3.34, false, &[]), Spin::Synchronous { to: 0 }));
+        assert!(matches!(spin(12.0, km(421_700.0), 0.004, jupiter, 1822.0, 8.93e22, 3.53, false, &[]), Spin::Synchronous { to: 0 }));
+        assert!(matches!(spin(12.0, km(1_882_700.0), 0.007, jupiter, 2410.0, 1.08e23, 1.83, false, &[]), Spin::Synchronous { to: 0 }));
+        assert!(matches!(spin(12.0, km(1_221_870.0), 0.029, saturn, 2575.0, 1.345e23, 1.88, false, &[]), Spin::Synchronous { to: 0 }));
+        assert!(matches!(spin(12.0, km(3_560_820.0), 0.028, saturn, 735.0, 1.806e21, 1.09, false, &[]), Spin::Synchronous { to: 0 }));
+        // Pluto turns one face to Charon.
+        assert_eq!(spin(12.0, 39.5, 0.25, sun, 1188.0, 1.303e22, 1.85, false, &[(1.586e21, km(19_591.0), 9)]), Spin::Synchronous { to: 9 });
+        // The Moon will only lock the Earth in tens of billions of years.
+        let t = mutual_lock_years(std::f64::consts::TAU / 86_164.0, earth, 6371.0, 5.51, false, 7.35e22, km(384_400.0)).unwrap();
+        assert!(t > 2e10 && t < 2e11, "{t:e}");
+        // Jupiter spins on, a hot Jupiter at 0.05 AU is locked.
+        assert_eq!(spin(10.0, 5.2, 0.049, sun, 69_911.0, jupiter, 1.33, true, &[]), Spin::Free);
+        assert!(matches!(spin(10.0, 0.05, 0.0, sun, 69_911.0, jupiter, 1.33, true, &[]), Spin::Synchronous { to: 0 }));
+        // Venus: its tides alone nearly stop it; its 92 bar of air hold it off.
+        assert!(air_tides(92.0, 1.0, 0.723, 1.0));
+        // A 1 bar world of a red dwarf's habitable zone is locked; around the Sun it is not.
+        assert!(matches!(spin(24.0, 0.1, 0.0, 0.3 * sun, 6371.0, earth, 5.51, false, &[]), Spin::Synchronous { to: 0 }));
+        assert!(!air_tides(1.0, 0.012, 0.1, 0.3));
+        assert!(air_tides(1.0, 1.0, 1.0, 1.0));
+    }
+
+    /// In generated systems, a world shows a hot face to its star exactly when its tides lock
+    /// it there, and moons never do.
+    #[test]
+    fn locked_worlds_follow_their_tides() {
+        let (mut locked, mut resonant, mut mutual) = (0, 0, 0);
+        for seed in 0..300u32 {
+            let s = StarSystem::generate(seed.wrapping_mul(2_654_435_761), None);
+            for b in s.bodies.iter().filter(|b| b.role != Role::Star) {
+                let solid = !b.preset.gas.enabled && !b.preset.stellar.enabled;
+                let to_star = b.role != Role::Moon && solid && b.info.spin == (Spin::Synchronous { to: 0 });
+                assert_eq!(b.preset.climate.tidal, to_star, "{} {} {:?}", s.code(), b.code, b.info.spin);
+                if let Ok((arch, _)) = parse_code(&b.code) {
+                    if b.role != Role::Moon && matches!(arch.kind, "TID" | "CAL" | "CHT") {
+                        assert!(to_star, "{} {} : monde verrouillé libre ({:?})", s.code(), b.code, b.info.spin);
+                    }
+                }
+                locked += usize::from(to_star);
+                resonant += usize::from(matches!(b.info.spin, Spin::Resonant { .. }));
+                mutual += usize::from(b.role != Role::Moon && matches!(b.info.spin, Spin::Synchronous { to } if to != 0));
+            }
+        }
+        println!("verrouillés {locked}, en résonance {resonant}, synchrones avec leur lune {mutual}");
+        assert!(locked > 50);
     }
 }

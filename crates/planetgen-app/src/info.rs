@@ -169,8 +169,11 @@ pub fn panel(ui: &mut egui::Ui, p: &Preset, stats: Option<&MapStats>) {
             if p.gas.enabled {
                 row(ui, "Température effective", celsius(f.temp_mean));
             } else {
-                row(ui, "Équateur", celsius(f.temp_equator));
-                row(ui, "Pôles", celsius(f.temp_poles));
+                // A locked world is hottest under its star and coldest opposite, not at its
+                // equator and poles.
+                let (hot, cold) = if f.tidally_locked { ("Sous l'étoile", "Face nocturne") } else { ("Équateur", "Pôles") };
+                row(ui, hot, celsius(f.temp_equator));
+                row(ui, cold, celsius(f.temp_poles));
                 row(ui, "Moyenne", celsius(f.temp_mean));
             }
         });

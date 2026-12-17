@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
 use eframe::egui_wgpu;
 use eframe::wgpu;
-use planetgen_core::{AU_KM, BeltKind, Body, Generator, LIGHT_YEAR_KM, Orbit, Preset, Role, StarSystem, Zone, role_label};
+use planetgen_core::{AU_KM, BeltKind, Body, Generator, LIGHT_YEAR_KM, Orbit, Preset, Role, Spin, StarSystem, Zone, role_label};
 use planetgen_render::{Camera, Renderer, View};
 
 use crate::info::num;
@@ -148,6 +148,45 @@ fn days_text(d: f64) -> String {
         format!("{} jours", num(d, if d < 20.0 { 1 } else { 0 }))
     } else {
         format!("{} ans", num(d / 365.25, if d < 36525.0 { 1 } else { 0 }))
+    }
+}
+
+/// Length of a body's day, and what the tides made of it (short: the panel does not widen).
+fn day_text(sys: &StarSystem, b: &Body) -> String {
+    let p = &b.preset;
+    let days = days_text(p.rotation.period as f64 / 24.0);
+    let name = |id: u32| sys.body(id).map_or("?".to_string(), |x| x.name.clone());
+    match b.info.spin {
+        Spin::Synchronous { to: 0 } if p.gas.enabled => format!("{days}, synchrone"),
+        Spin::Synchronous { to: 0 } => "verrouillé sur l'étoile".into(),
+        Spin::Synchronous { to } if b.role == Role::Moon => format!("synchrone avec {}", name(to)),
+        Spin::Synchronous { to } => format!("{days}, synchrone avec {}", name(to)),
+        Spin::Resonant { spin, orbits } => format!("{days}, résonance {spin}:{orbits}"),
+        Spin::AirTides if p.rotation.tilt > 90.0 => format!("{days}, rétrograde"),
+        Spin::Slowed => format!("{days}, freiné"),
+        _ => days,
+    }
+}
+
+/// What the tides have done or will do to the body's spin, when it is worth saying.
+fn tides_text(sys: &StarSystem, b: &Body) -> Option<String> {
+    let t = b.info.lock_gyr;
+    let span = |g: f64| {
+        if g < 0.001 {
+            format!("{} mille ans", num((g * 1e6).max(1.0), 0))
+        } else if g < 1.0 {
+            format!("{} millions d'années", num(g * 1000.0, 0))
+        } else {
+            format!("{} milliards d'années", num(g, 1))
+        }
+    };
+    match b.info.spin {
+        Spin::Synchronous { to } if b.role != Role::Moon && to != 0 => Some("verrouillage mutuel".into()),
+        Spin::Synchronous { .. } => Some(format!("verrouillé depuis {}", span((sys.age_gyr - t).max(0.0)))),
+        Spin::Resonant { .. } => Some(format!("capturé depuis {}", span((sys.age_gyr - t).max(0.0)))),
+        Spin::AirTides => Some("l'atmosphère empêche le verrouillage".into()),
+        _ if t < sys.age_gyr * 50.0 => Some(format!("verrouillé dans {}", span(t - sys.age_gyr))),
+        _ => None,
     }
 }
 
@@ -799,8 +838,10 @@ impl SystemUi {
                 row("Température d'équilibre", format!("{} K ({} °C)", num(i.t_eq, 0), num(i.t_eq - 273.15, 0)));
                 row("Zone", i.zone.name().to_string());
                 row("Inclinaison de l'axe", format!("{} °", num(b.preset.rotation.tilt as f64, 1)));
-                let day = if i.locked && !moon && !b.preset.gas.enabled { "verrouillé (une face vers l'étoile)".to_string() } else if i.locked && moon { "synchrone (une face vers sa planète)".to_string() } else { days_text(b.preset.rotation.period as f64 / 24.0) };
-                row("Jour", day);
+                row("Jour", day_text(&self.sys, &b));
+                if let Some(t) = tides_text(&self.sys, &b) {
+                    row("Marées", t);
+                }
                 if !moon && i.hill_au > 0.0 {
                     row("Sphère de Hill", km_text(i.hill_au * AU_KM));
                 }

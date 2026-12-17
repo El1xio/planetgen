@@ -453,7 +453,14 @@ fn print_system(sys: &planetgen_core::StarSystem) {
         let dist = if b.role == Role::Moon { format!("{:>9.0} km", b.orbit.a * planetgen_core::AU_KM) } else { format!("{:>9.3} UA", b.orbit.a) };
         println!("{indent}#{:<2} {:<10} {:<13} {:<14} {dist} e{:.2} i{:>5.1}°  R {:>6.0} km  M {:>8.3} M⊕  P {:>9.1} j  S {:>8.3}  Teq {:>4.0} K  {}{}  axe {:>5.1}° jour {:>7.1} h  {}",
             b.id, b.name, role_label(sys, b), b.code.split('.').next().unwrap_or(""), b.orbit.e, b.orbit.i, i.radius_km, i.mass_kg / EARTH_MASS_KG,
-            i.period_days, i.insolation, i.t_eq, i.zone.name(), if i.locked { " [verrouillé]" } else { "" },
+            i.period_days, i.insolation, i.t_eq, i.zone.name(), match i.spin {
+                planetgen_core::Spin::Synchronous { to } if Some(to) == b.parent || (to == 0 && b.parent.is_none()) => " [verrouillé]".to_string(),
+                planetgen_core::Spin::Synchronous { to } => format!(" [synchrone avec #{to}]"),
+                planetgen_core::Spin::Resonant { spin, orbits } => format!(" [résonance {spin}:{orbits}]"),
+                planetgen_core::Spin::AirTides => " [marées atmosphériques]".to_string(),
+                planetgen_core::Spin::Slowed => " [freiné]".to_string(),
+                planetgen_core::Spin::Free => String::new(),
+            },
             b.preset.rotation.tilt, b.preset.rotation.period, if b.preset.rings.enabled { "anneaux" } else { "" });
     }
     for belt in &sys.belts {

@@ -60,9 +60,15 @@ Ce que la graine décide, et comment :
 - **Les lunes** : entre la limite de Roche (et les anneaux) et un tiers de la sphère de Hill, sur l'équateur de leur
   planète ; volcaniques au plus près des géantes, glacées au-delà de la ligne des glaces, parfois une lune capturée
   rétrograde, rarement une lune habitable autour d'une géante tempérée.
-- **Rotation** : verrouillage de marée calculé (Gladman et al. 1996) — les mondes de la zone habitable des naines
-  rouges montrent toujours la même face, les lunes sont synchrones ; ailleurs inclinaison de l'axe et durée du jour
-  tirées, rotations lentes ou rétrogrades pour les mondes freinés (Vénus). Les anneaux sont dans le plan de l'équateur.
+- **Rotation et marées** : chaque corps est freiné par les marées de ce qu'il orbite, dω/dt = 3k₂GM²R⁵/(Qa⁶I)
+  (Gladman et al. 1996), avec k₂, Q et I selon sa nature (roche, glace, gaz), sur l'âge du système. Résultat :
+  verrouillé (une face vers l'étoile : les mondes de la zone habitable des naines rouges, les Jupiter chauds),
+  pris en résonance 3:2 sur une orbite excentrique (Mercure, Hut 1981), freiné, ou libre. Une atmosphère épaisse
+  peut le tenir hors du verrouillage par ses marées thermiques (Vénus, Leconte et al. 2015) : jour lent, souvent
+  rétrograde. Une lune lourde peut verrouiller sa planète (Pluton et Charon) : moment cinétique conservé, état
+  doublement synchrone de Darwin et temps de migration de la lune. Une planète qui tourne trop lentement (dont les
+  mondes verrouillés) ne garde pas de lune. Un monde verrouillé a une face jour et une face nuit calculées selon la
+  pression de son atmosphère (Cowan & Agol 2011). Les anneaux sont dans le plan de l'équateur.
 - **Ceintures** : d'astéroïdes là où une géante a empêché une planète de se former, un disque glacé au-delà des planètes,
   le nuage de comètes jusqu'à près d'une année-lumière ; une errante sur une longue ellipse de temps en temps.
 
