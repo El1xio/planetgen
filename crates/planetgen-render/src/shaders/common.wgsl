@@ -86,6 +86,15 @@ fn blackbody(t_k: f32) -> vec3f {
 // Where the air over each place was at the weather keyframes, carried back along the
 // simulated winds (sim_lag.wgsl), as a displacement: a cube per phase.
 @group(0) @binding(14) var lag_tex: texture_cube_array<f32>;
+// (sim_b.w holds the cirrus ice, sim_c.w the convective cloud water: sim_view.wgsl.)
+
+// Rain from the stateful atmosphere at n (cloud water raining out per hour): layer cloud
+// rains out in hours, showers in an hour or two (sim.wgsl).
+fn sim_rain(n: vec3f) -> f32 {
+    let c = textureSampleLevel(sim_a, lin, n, 0.0).z;
+    let cv = textureSampleLevel(sim_c, lin, n, 0.0).w;
+    return c / 6.0 + cv / 1.5 * smoothstep(0.02, 0.15, cv);
+}
 
 // Days between two baked weather keyframes (same as lib.rs).
 const WEATHER_KEY_DAYS: f32 = 0.125;
@@ -97,6 +106,11 @@ const WEATHER_WIND: f32 = 0.19;
 fn weather_drift(t: f32) -> vec3f {
     return vec3f(0.31, 0.12, -0.36) * t;
 }
+
+// Whether the stateful atmosphere makes the clouds (sim_clouds), rather than only carrying
+// the stateless field along its winds (worlds whose clouds are not of water: lib.rs,
+// cloud_threshold).
+fn sim_clouds_on() -> bool { return u.simu.x > 0.5 && u.simu.w > 0.5; }
 
 // Simulated time, hours (the weather clock is in days).
 fn sim_hours() -> f32 { return u.wclock.x * 24.0; }
@@ -207,11 +221,13 @@ fn cloud_lag_ray(n: vec3f) {
 // mix of two different fields washes out halfway (thin veils where either has a cloud) and
 // sharpens again at the keyframe, a pulse every keyframe. Departures from the local mean
 // (ma, mb: the fields read coarser) are scaled back up by the blend's loss of variance.
-fn weather_mix(a: vec2f, b: vec2f, ma: f32, mb: f32, f: f32) -> vec2f {
+// With the stateful atmosphere both channels are textures (weather_texture), both kept so.
+fn weather_mix(a: vec2f, b: vec2f, ma: vec2f, mb: vec2f, f: f32) -> vec2f {
     let m = mix(ma, mb, f);
     let g = inverseSqrt(f * f + (1.0 - f) * (1.0 - f));
-    let d = m + (mix(a.x, b.x, f) - m) * g;
-    return vec2f(clamp(d, 0.0, 1.0), mix(a.y, b.y, f));
+    let d = clamp(m + (mix(a, b, f) - m) * g, vec2f(0.0), vec2f(1.0));
+    if (sim_clouds_on()) { return d; }
+    return vec2f(d.x, mix(a.y, b.y, f));
 }
 
 // Levels coarser than the read that give the local mean of the cover (weather_mix).
@@ -227,8 +243,8 @@ fn weather(n: vec3f, lod: f32) -> vec2f {
     if (u.wclock.w > 0.0) {
         nb = cloud_from(n, true);
         let b = textureSampleLevel(weather_next, lin, nb, lod).xy;
-        let ma = textureSampleLevel(weather_tex, lin, na, lod + WEATHER_MEAN_LOD).x;
-        let mb = textureSampleLevel(weather_next, lin, nb, lod + WEATHER_MEAN_LOD).x;
+        let ma = textureSampleLevel(weather_tex, lin, na, lod + WEATHER_MEAN_LOD).xy;
+        let mb = textureSampleLevel(weather_next, lin, nb, lod + WEATHER_MEAN_LOD).xy;
         w = weather_mix(w, b, ma, mb, u.wclock.w);
     }
     if (u.patch_t1.w > 0.5 && u.axis.z > 0.5) {
@@ -238,31 +254,61 @@ fn weather(n: vec3f, lod: f32) -> vec2f {
             w = mix(w, textureSampleLevel(weather_patch, lin, pu.xy, 0.0).xy, pu.z);
         }
     }
-    if (u.simu.x > 0.5) {
+    if (sim_clouds_on()) {
         w = sim_clouds(n, w, lod, na, nb);
     }
     return w;
 }
 
 // The stateful atmosphere's clouds, applied as the field is read, so they follow every step
-// of the simulation (minutes) rather than the baked keyframes (hours): humid air thickens the
-// cover and dry air or a high thins it; wherever the simulation has condensed water, cloud
-// forms, given its texture by the same cloud field read at another place of the sphere.
+// of the simulation (minutes) rather than the baked keyframes (hours). The simulation says
+// where there is cloud and of which kind; the baked field (here only a texture:
+// weather_texture) gives it its shape. Each kind's amount is a threshold on its texture: a
+// little water shows as scattered cells or the densest hearts of a mass, more fills it in,
+// so the cover grows, frays and breaks up as the simulated water comes and goes, wherever the
+// winds carry it, over sea and land alike.
 fn sim_clouds(n: vec3f, w: vec2f, lod: f32, na: vec3f, nb: vec3f) -> vec2f {
     let sa = textureSampleLevel(sim_a, lin, n, 0.0);
-    let rh = clamp(sa.y, 0.0, 1.0);
-    let cw = sa.z;
-    var dens = w.x * mix(0.3, 1.2, smoothstep(0.3, 0.95, rh));
-    dens *= 1.0 - 0.5 * clamp((sa.w - 5.0) / 15.0, 0.0, 1.0);
-    // (Read where the air came from, like the cover: the texture travels with it.)
-    var detail = textureSampleLevel(weather_tex, lin, na.zxy, lod).x;
+    let cv = textureSampleLevel(sim_c, lin, n, 0.0).w;
+    let ice = textureSampleLevel(sim_b, lin, n, 0.0).w;
+    let rh = clamp(sa.y, 0.0, 1.2);
+    // How readily the simulated water shows as cloud: measured so that the share of the sky
+    // the coverage setting asks for is clouded on average (cloud_threshold, sim::cloud_gain:
+    // the same formulas as here, keep them in step).
+    let gain = select(mix(0.35, 2.5, clamp(u.cloud.x, 0.0, 1.0)), u.thermal.z, u.thermal.z > 0.0 && u.thermal.z < 1e8);
+    // Layer cloud: fronts, lows, the windward side of ranges; and, as climate models have
+    // it, humid air short of saturation partly clouded already (the air is not uniform within
+    // a cell of the grid): broken fields that thicken as the air moistens.
+    let humid = smoothstep(0.3, 0.72, rh) * 0.8 * min(gain, 1.0);
+    let la = clamp(max(smoothstep(0.0, 0.1, sa.z * gain), humid), 0.0, 1.0);
+    let e1 = 1.0 - 0.72 * la;
+    // Thick inside, thinning to frayed veils at the margins; never a uniform sheet.
+    let layer = smoothstep(e1 - 0.16, e1 + 0.14, w.x) * mix(0.4, 1.0, la) * (0.45 + 0.55 * smoothstep(e1, e1 + 0.5, w.x));
+    // Convective cloud: fair-weather cumulus cells, growing into towering storm clusters.
+    // (Cells with clear air between them even when vigorous: only the storm clusters, the
+    // heaviest convection, merge into solid masses.)
+    let ca = smoothstep(0.0, 0.3, cv * gain);
+    let e2 = 1.02 - mix(0.6, 0.85, smoothstep(0.6, 1.0, ca)) * ca;
+    // (Soft-edged: from orbit cumulus fields read as a grain of small soft puffs, not cut-out
+    // flakes.)
+    let cumu = smoothstep(e2 - 0.24, e2 + 0.2, w.y) * mix(0.15, 0.85, ca) * (0.45 + 0.55 * smoothstep(e2, e2 + 0.45, w.y));
+    // Cirrus: thin fibres, the layer texture read at another place of the sphere.
+    var fib = textureSampleLevel(weather_tex, lin, na.zxy, lod).x;
     if (u.wclock.w > 0.0) {
-        detail = mix(detail, textureSampleLevel(weather_next, lin, nb.zxy, lod).x, u.wclock.w);
+        fib = mix(fib, textureSampleLevel(weather_next, lin, nb.zxy, lod).x, u.wclock.w);
     }
-    dens = max(dens, smoothstep(0.01, 0.25, cw) * mix(0.35, 1.0, detail));
-    // Heavy condensation in warm air: towering convection.
-    let warm = smoothstep(u.clim2.x - 0.2, u.clim2.x + 0.6, sa.x);
-    let top = mix(w.y, 0.95, smoothstep(0.1, 0.5, cw) * warm);
+    let ia = smoothstep(0.0, 0.12, ice * gain);
+    let veil = ia * smoothstep(0.4, 0.8, fib) * 0.3;
+    var dens = max(layer, cumu);
+    // Cloud tops: low decks, higher thick frontal shields; cumulus from shallow puffs to
+    // towers as the convection grows vigorous.
+    let top_l = mix(0.3, 0.8, smoothstep(0.3, 1.0, la) * smoothstep(0.05, 0.4, sa.z * gain));
+    // (A tall top over a thin cover would stand as a sheer wall, seen edge-on as a bright
+    // blade: only the vigorous storm clusters tower.)
+    let top_c = mix(0.22, 0.95, smoothstep(0.55, 1.0, ca) * smoothstep(0.3, 0.7, cumu));
+    var top = select(top_l, top_c, cumu > layer);
+    if (veil > dens) { top = mix(top, 0.95, smoothstep(0.0, 0.08, veil - dens)); }
+    dens = max(dens, veil);
     return vec2f(clamp(dens, 0.0, 1.0), top);
 }
 
@@ -374,6 +420,8 @@ fn closed_cells(p: vec3f) -> f32 {
 // Returns (optical density 0..1, cloud-top altitude 0..1).
 fn weather_eval(n0: vec3f, t: f32) -> vec2f {
     let raw = weather_raw(n0, t);
+    // (The texture of the stateful atmosphere's clouds: sim_clouds places them.)
+    if (sim_clouds_on()) { return raw.xy; }
     if (u.thermal.w <= 0.0) { return vec2f(clamp(raw.x, 0.0, 1.0), raw.y); }
     let q = u.thermal.z;
     let x = (raw.x - q) / u.thermal.w;
@@ -402,6 +450,7 @@ fn weather_eval(n0: vec3f, t: f32) -> vec2f {
 // (and the star, on locked worlds) stay where they are below them.
 fn weather_raw(n0: vec3f, t: f32) -> vec3f {
     if (u.cloud.y <= 0.0) { return vec3f(0.0); }
+    if (sim_clouds_on()) { return weather_texture(n0, t); }
     // Cyclones wind the whole field into spirals first.
     // Locked worlds: the permanent storm under the star winds the field first.
     let ts = tidal_storm(n0, t);
@@ -535,7 +584,7 @@ fn weather_raw(n0: vec3f, t: f32) -> vec3f {
     // them; by day warm moist land boils up into fair-weather cumulus. (With it, its clouds are
     // applied as the field is read: sim_clouds.)
     let sp = sun_planet(t);
-    if (u.simu.x <= 0.5) {
+    if (!sim_clouds_on()) {
         let temp_air = temp_at(n0, t, sp).x;
         let pr = pressure_at(n0, t, sp);
         let rh = humid_at(n0, t, temp_air, pr);
@@ -565,6 +614,53 @@ fn weather_raw(n0: vec3f, t: f32) -> vec3f {
     // Deep convection under the star: the highest cloud tops of the planet.
     top = mix(top, 1.0, clamp(ts.w, 0.0, 1.0) * u.extra.x);
     return vec3f(cov, top, veil);
+}
+
+// With the stateful atmosphere, the simulation says where the clouds are and of which kind
+// (sim_clouds); the baked field only gives them their texture: x, the masses, bands and
+// frayed margins of layer cloud; y, fields of cumulus cells in clusters. Both spread over
+// 0..1 evenly enough for the simulated amounts to be thresholds on them. Nothing here
+// depends on latitude, land or sea: the simulation decides that.
+fn weather_texture(n: vec3f, t: f32) -> vec3f {
+    let s0 = u.seed.xyz;
+    let s = s0 + weather_drift(t);
+    let k = u.cloud.z / 2.2;
+    let st = cyc_hash(s0 * 0.173 + vec3f(5.3, 1.1, 9.7));
+    let grow = mix(0.75, 1.35, st.x);
+    let w = vec3f(snoise(n * 1.4 + s), snoise(n * 1.4 + s + vec3f(5.1)), snoise(n * 1.4 + s + vec3f(9.7)));
+    let a = abs(asin(clamp(n.y, -1.0, 1.0)) + w.y * 0.1);
+    // Drawn out along the zonal winds, most along the jets.
+    let jet = smoothstep(0.5, 0.8, a) * (1.0 - smoothstep(1.0, 1.3, a));
+    let stretch = 1.0 + (2.5 * jet + 0.8 * (1.0 - smoothstep(0.1, 0.5, a))) * mix(0.35, 1.8, st.y);
+    // Two levels of eddies advect the lookup: masses curl and shed filaments.
+    let qw0 = n * k + w * 0.15;
+    let e1 = vec3f(snoise(qw0 * 3.3 + s.yzx), snoise(qw0 * 3.3 + s.yzx + vec3f(3.7)), snoise(qw0 * 3.3 + s.yzx + vec3f(7.9)));
+    let qw1 = qw0 + e1 * 0.05;
+    let e2 = vec3f(snoise(qw1 * 9.0 + s.zxy), snoise(qw1 * 9.0 + s.zxy + vec3f(2.3)), snoise(qw1 * 9.0 + s.zxy + vec3f(6.1)));
+    let qw = qw1 + e2 * 0.012;
+    // Masses with dense hearts and thinning margins.
+    let masses = fbm(vec3f(qw.x * 2.6, qw.y * 2.6 * (1.0 + jet), qw.z * 2.6) * grow + s + vec3f(4.4), 5, 2.0, 0.5);
+    // Bands along the ridges of a warped field: fronts, cloud streets.
+    let fq = vec3f(qw.x * 2.4, qw.y * 6.0, qw.z * 2.4) * grow + w * 0.9 + s.zxy;
+    let ridge = 1.0 - abs(snoise(fq) + 0.1 * snoise(fq * 5.0));
+    // Frayed margins drawn out along the wind.
+    let fr = fbm(vec3f(qw.x * 40.0, qw.y * 40.0 * stretch, qw.z * 40.0) + s.yzx, 4, 2.2, 0.5);
+    let fr2 = snoise(vec3f(qw.x * 130.0, qw.y * 130.0 * stretch * 1.5, qw.z * 130.0) + s.zxy);
+    // (The fine grain mostly at the margins, as the cover reads it: inside the masses it
+    // would hatch them with streaks.)
+    let body = 0.36 + masses * 0.95 + (ridge - 0.6) * 0.3;
+    let edge = 1.0 - smoothstep(0.15, 0.45, abs(body - 0.55));
+    let layer = body + (fr * 0.1 + fr2 * 0.012) * mix(0.4, 1.0, edge);
+    // Cumulus: cells of varied sizes, gathered in clusters. (No finer than the baked cube
+    // resolves: smaller puffs, magnified, would show as hard flakes; the grain finer than
+    // this is the render's own, cloud_tex in composite.wgsl.)
+    // (Read nearly unwarped: the eddies that draw layer cloud into filaments would smear the
+    // cells into blades.)
+    let pq = (qw0 + e1 * 0.008) * grow;
+    let clump = fbm(pq * 7.0 + s.zxy, 3, 2.1, 0.5);
+    let cells = max(puffs(pq * 26.0 + s.zxy), puffs(pq * 13.0 + s.yxz) * 0.85);
+    let cu = 0.42 + clump * 0.9 + (cells - 0.3) * 0.35 + fr * 0.1;
+    return vec3f(clamp(layer, 0.0, 1.0), clamp(cu, 0.0, 1.0), 0.0);
 }
 
 fn cloud_density(n: vec3f, lod: f32) -> f32 {

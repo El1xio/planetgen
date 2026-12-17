@@ -499,7 +499,8 @@ pub struct Renderer {
     /// and cloud settings (with the key it was measured for).
     calibrate: wgpu::ComputePipeline,
     calib_layout: wgpu::BindGroupLayout,
-    cloud_threshold: Option<(String, [f32; 2])>,
+    /// The clouds' calibration and whether the stateful atmosphere makes them (cloud_threshold).
+    cloud_threshold: Option<(String, [f32; 3])>,
     planet_serial: u64,
     patch_views: Option<([wgpu::TextureView; 3], PatchSpec)>,
     dummy: wgpu::TextureView,
@@ -910,7 +911,7 @@ impl Renderer {
     }
 
     /// The stateful atmosphere's cells, read back (see sim::Atmosphere::read): diagnostics.
-    pub fn atmosphere_cells(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 12]>> {
+    pub fn atmosphere_cells(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 16]>> {
         self.atmos.read(device, queue)
     }
 
@@ -922,7 +923,9 @@ impl Renderer {
     /// how far above it the densest part of the cover lies (the field's spread inside the
     /// clouds, which sets how they thicken from edge to core), measured once per planet and
     /// cloud settings.
-    fn cloud_threshold(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &Preset, frame: &Frame, bg: wgpu::BindGroup) -> [f32; 2] {
+    /// Returns the threshold and spread (or, for the atmosphere's clouds, the gain and 1) and
+    /// whether the atmosphere's clouds are shown (1) or the stateless field (0).
+    fn cloud_threshold(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &Preset, frame: &Frame, bg: wgpu::BindGroup) -> [f32; 3] {
         let key = self.cloud_key(p);
         let c = &p.clouds;
         if let Some((k, q)) = &self.cloud_threshold {
@@ -931,8 +934,20 @@ impl Renderer {
             }
         }
         let cov = c.coverage.clamp(0.0, 1.0);
-        let q = if cov <= 0.0 {
-            [1e9, 1.0]
+        // The stateful atmosphere places the clouds itself: what is measured is how readily its
+        // water shows as cloud (sim_clouds), so that the wanted share of the sky is clouded on
+        // average while the clouds come and go. Worlds whose clouds are not of water, or too
+        // dry for the asked cover (sulphuric decks, dust), keep the stateless field, carried
+        // along the simulated winds.
+        let sim_gain = if cov > 0.0 && has_atmosphere_sim(p) {
+            self.atmos.read(device, queue).ok().and_then(|cells| sim::cloud_gain(&cells, cov))
+        } else {
+            None
+        };
+        let q = if let Some(g) = sim_gain {
+            [g, 1.0, 1.0]
+        } else if cov <= 0.0 {
+            [1e9, 1.0, 0.0]
         } else {
             match self.measure_weather(device, queue, frame, bg) {
                 Ok(mut v) => {
@@ -943,12 +958,12 @@ impl Renderer {
                     let spread = (at(1.0 - cov * 0.45) - q).max(1e-3);
                     if cov >= 1.0 {
                         // Total cover: even the thinnest point is thick cloud.
-                        [v[0] - spread * 2.5, spread]
+                        [v[0] - spread * 2.5, spread, 0.0]
                     } else {
-                        [q, spread]
+                        [q, spread, 0.0]
                     }
                 }
-                Err(_) => [0.3, 0.2],
+                Err(_) => [0.3, 0.2, 0.0],
             }
         };
         self.cloud_threshold = Some((key, q));
@@ -1415,6 +1430,7 @@ impl Renderer {
             let q = self.cloud_threshold(device, queue, preset, &frame, bg);
             frame.thermal[2] = q[0];
             frame.thermal[3] = q[1];
+            frame.simu[3] = q[2];
         }
         // The weather field, baked for these planet and cloud settings at the keyframes
         // around the weather time.

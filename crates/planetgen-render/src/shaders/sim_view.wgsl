@@ -1,6 +1,7 @@
 // The atmosphere's state as the render layers read it (rgba16float, filterable cubes):
 // temperature, relative humidity, cloud water, pressure anomaly; lower wind xyz, rain (cloud
-// water raining out per hour); upper wind xyz. See sim.wgsl.
+// water raining out per hour) replaced by the cirrus ice; upper wind xyz, convective cloud
+// water. See sim.wgsl.
 
 @group(1) @binding(0) var in_a: texture_2d_array<f32>;
 @group(1) @binding(1) var in_b: texture_2d_array<f32>;
@@ -19,6 +20,8 @@ fn view_main(@builtin(global_invocation_id) id: vec3u) {
     let n = face_dir(id.z, (vec2f(id.xy) + 0.5) / f32(n_cells));
     let ground = a.x + diurnal_swing(n, sun_planet(u.wclock.x));
     textureStore(view_a, vec2i(id.xy), i32(id.z), vec4f(ground, clamp(a.y / qsat(a.x), 0.0, 1.5), a.z, a.w));
-    textureStore(view_b, vec2i(id.xy), i32(id.z), vec4f(b.xyz, a.z / 6.0));
-    textureStore(view_c, vec2i(id.xy), i32(id.z), textureLoad(in_c, vec2i(id.xy), i32(id.z), 0));
+    // Convective water, cirrus ice (state D, sim.wgsl).
+    let dd = textureLoad(in_a, vec2i(id.xy), 6 + i32(id.z), 0);
+    textureStore(view_b, vec2i(id.xy), i32(id.z), vec4f(b.xyz, dd.y));
+    textureStore(view_c, vec2i(id.xy), i32(id.z), vec4f(textureLoad(in_c, vec2i(id.xy), i32(id.z), 0).xyz, dd.x));
 }

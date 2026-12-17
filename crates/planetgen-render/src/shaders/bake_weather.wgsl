@@ -36,8 +36,8 @@ fn fs_patch(in: BakeOut) -> @location(0) vec4f {
     var w = weather_eval(na, u.wclock.y);
     if (u.wclock.w > 0.0) {
         let nb = cloud_from(d, true);
-        let ma = textureSampleLevel(weather_tex, lin, na, WEATHER_MEAN_LOD).x;
-        let mb = textureSampleLevel(weather_next, lin, nb, WEATHER_MEAN_LOD).x;
+        let ma = textureSampleLevel(weather_tex, lin, na, WEATHER_MEAN_LOD).xy;
+        let mb = textureSampleLevel(weather_next, lin, nb, WEATHER_MEAN_LOD).xy;
         w = weather_mix(w, weather_eval(nb, u.wclock.z), ma, mb, u.wclock.w);
     }
     return vec4f(w, 0.0, 1.0);
@@ -72,6 +72,12 @@ fn fs_chain(in: BakeOut) -> @location(0) vec4f {
     let renew = 1.0 - smoothstep(share - 0.1, share + 0.1, v);
     let a = textureSampleLevel(weather_tex, lin, src, 0.0).xy;
     let b = textureSampleLevel(weather_next, lin, n, 0.0).xy;
+    // The atmosphere's cumulus texture (y) is not carried on: a cumulus lives for hours, and
+    // carried from keyframe to keyframe its cells would be drawn out by the wind's shear into
+    // long blades. Fresh at each keyframe, it still travels with the winds between them.
+    if (sim_clouds_on()) {
+        return vec4f(mix(a.x, b.x, renew), b.y, 0.0, 1.0);
+    }
     return vec4f(mix(a, b, renew), 0.0, 1.0);
 }
 

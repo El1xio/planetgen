@@ -726,7 +726,7 @@ fn climate_layer(nf: vec3f, fp: f32, px: vec2f) -> vec4f {
             // The simulation's rain (cloud water raining out per hour; a unit is ~19 mm of
             // water in the column), shaped by the clouds' fine structure.
             let w = weather(nf, weather_lod(fp));
-            rain = textureSampleLevel(sim_b, lin, nf, 0.0).w * 19.0 * mix(0.4, 1.2, smoothstep(0.2, 0.9, w.x));
+            rain = sim_rain(nf) * 19.0 * mix(0.4, 1.2, smoothstep(0.2, 0.9, w.x));
         } else {
             let w = weather(nf, weather_lod(fp));
             let rh = layer_humid(nf, t, sp);

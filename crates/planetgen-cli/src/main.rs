@@ -283,13 +283,20 @@ fn main() -> anyhow::Result<()> {
         eprintln!("{:<24} {:<14} {:>6} ms", preset.name, preset.code, start.elapsed().as_millis());
         if args.sim_stats {
             let cells = renderer.atmosphere_cells(&gpu.device, &gpu.queue)?;
-            let names = ["T", "q", "c", "p", "vent", "jet"];
+            let names = ["T", "q", "c", "p", "vent", "jet", "conv", "cirr", "sol", "vig", "hr"];
+            // Saturation vapour as sim.wgsl has it (qsat, slider_kelvin in common.wgsl).
+            let qsat = |t: f32| {
+                let k = if t < 0.0 { 273.15 + 45.0 * t } else if t < 1.0 { 273.15 + 30.0 * t } else if t < 2.0 { 303.15 + 35.0 * (t - 1.0) } else { 338.15 + 150.0 * (t - 2.0) };
+                (0.065 * (k - 273.15)).exp().clamp(0.004, 80.0)
+            };
             for (k, name) in names.iter().enumerate() {
                 let v: Vec<f32> = cells
                     .iter()
                     .map(|c| match k {
                         4 => (c[4] * c[4] + c[5] * c[5] + c[6] * c[6]).sqrt(),
                         5 => (c[8] * c[8] + c[9] * c[9] + c[10] * c[10]).sqrt(),
+                        6..=9 => c[k + 6],
+                        10 => c[1] / qsat(c[0]),
                         _ => c[k],
                     })
                     .collect();

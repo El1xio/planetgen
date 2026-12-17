@@ -191,14 +191,15 @@ impl Atmosphere {
         let view = pipeline(&view_pl, &view_module, "view_main");
         let lag = pipeline(&lag_pl, &lag_module, "lag_main");
 
-        let (a0, a0t) = field(device, "atmosphere a0", STATE_FORMAT);
-        let (a1, a1t) = field(device, "atmosphere a1", STATE_FORMAT);
+        // State a holds two fields: the air (layers 0..5) and its clouds and ground (6..11).
+        let (a0, a0t) = fields(device, "atmosphere a0", STATE_FORMAT, 2);
+        let (a1, a1t) = fields(device, "atmosphere a1", STATE_FORMAT, 2);
         let (b0, b0t) = field(device, "atmosphere b0", STATE_FORMAT);
         let (b1, b1t) = field(device, "atmosphere b1", STATE_FORMAT);
         let (c0, c0t) = field(device, "atmosphere c0", STATE_FORMAT);
         let (c1, c1t) = field(device, "atmosphere c1", STATE_FORMAT);
         // Written by the passes that have no use for some of their outputs.
-        let (scratch, _) = field(device, "atmosphere scratch", STATE_FORMAT);
+        let (scratch, _) = fields(device, "atmosphere scratch", STATE_FORMAT, 2);
         let (scratch2, _) = field(device, "atmosphere scratch 2", STATE_FORMAT);
         let (va, va_tex) = field(device, "atmosphere view a", VIEW_FORMAT);
         let (vb, vb_tex) = field(device, "atmosphere view b", VIEW_FORMAT);
@@ -281,14 +282,16 @@ impl Atmosphere {
     }
 
     /// The current state, read back: for each cell, state a (temperature, vapour, cloud water,
-    /// pressure anomaly), b (lower wind xyz, unused) and c (upper wind). For diagnostics.
-    pub fn read(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 12]>> {
+    /// pressure anomaly), b (lower wind xyz, unused), c (upper wind) and d (convective cloud
+    /// water, cirrus ice, soil moisture, convective vigour). For diagnostics.
+    pub fn read(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 16]>> {
         let n = SIM_CELLS;
         let row = n * 16;
-        let bytes = (row * n * 6) as u64;
+        let bytes = (row * n * 12) as u64;
         let mut out = Vec::new();
         let mut halves = Vec::new();
-        for tex in &self.state_tex[self.cur] {
+        for (k, tex) in self.state_tex[self.cur].iter().enumerate() {
+            let layers = if k == 0 { 12 } else { 6 };
             let buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("atmosphere readback"),
                 size: bytes,
@@ -299,7 +302,7 @@ impl Atmosphere {
             enc.copy_texture_to_buffer(
                 tex.as_image_copy(),
                 wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(n) } },
-                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 6 },
+                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: layers },
             );
             queue.submit([enc.finish()]);
             let slice = buf.slice(..);
@@ -309,8 +312,10 @@ impl Atmosphere {
             halves.push(v);
         }
         for i in 0..(n * n * 6) as usize {
-            let (a, b, c) = (&halves[0][i * 4..i * 4 + 4], &halves[1][i * 4..i * 4 + 4], &halves[2][i * 4..i * 4 + 4]);
-            out.push([a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3]]);
+            let j = i + (n * n * 6) as usize;
+            let (a, b, c, d) =
+                (&halves[0][i * 4..i * 4 + 4], &halves[1][i * 4..i * 4 + 4], &halves[2][i * 4..i * 4 + 4], &halves[0][j * 4..j * 4 + 4]);
+            out.push([a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3], d[0], d[1], d[2], d[3]]);
         }
         Ok(out)
     }
@@ -389,4 +394,70 @@ impl Atmosphere {
         self.t += dt * steps as f64;
         true
     }
+}
+
+/// Saturation vapour as the shaders have it (qsat and slider_kelvin in common.wgsl).
+fn qsat(t: f32) -> f32 {
+    let k = if t < 0.0 {
+        273.15 + 45.0 * t
+    } else if t < 1.0 {
+        273.15 + 30.0 * t
+    } else if t < 2.0 {
+        303.15 + 35.0 * (t - 1.0)
+    } else {
+        338.15 + 150.0 * (t - 2.0)
+    };
+    (0.065 * (k - 273.15)).exp().clamp(0.004, 80.0)
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Share of the sky the simulated clouds cover with a gain `g` (as sim_clouds in
+/// common.wgsl reads them), over the cells of a state read back by `Atmosphere::read`, each
+/// weighed by the area it covers on the sphere.
+fn cloud_share(cells: &[[f32; 16]], g: f32) -> f32 {
+    let n = SIM_CELLS as usize;
+    let mut sum = 0.0f64;
+    let mut wsum = 0.0f64;
+    for (i, c) in cells.iter().enumerate() {
+        let (x, y) = (i % n, (i / n) % n);
+        let a = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+        let b = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+        let w = (1.0 + a * a + b * b).powf(-1.5) as f64;
+        let rh = (c[1] / qsat(c[0])).clamp(0.0, 1.2);
+        let humid = smoothstep(0.3, 0.72, rh) * 0.8 * g.min(1.0);
+        let la = smoothstep(0.0, 0.1, c[2] * g).max(humid).clamp(0.0, 1.0);
+        let ca = smoothstep(0.0, 0.3, c[12] * g);
+        // Share of the texture above each kind's threshold (it spreads over about 0.1..0.9).
+        let fl = ((0.72 * la - 0.1) / 0.8).clamp(0.0, 1.0);
+        let fc = ((ca * 0.75 - 0.08) / 0.8).clamp(0.0, 1.0);
+        sum += w * (1.0 - (1.0 - fl) * (1.0 - fc)) as f64;
+        wsum += w;
+    }
+    (sum / wsum.max(1e-9)) as f32
+}
+
+/// The gain that leaves `coverage` of the sky under the simulated clouds, on average; None
+/// when the atmosphere holds too little water for half of it.
+pub fn cloud_gain(cells: &[[f32; 16]], coverage: f32) -> Option<f32> {
+    let (mut lo, mut hi) = (0.01f32, 200.0f32);
+    let most = cloud_share(cells, hi);
+    if most < coverage * 0.5 {
+        return None;
+    }
+    if most <= coverage {
+        return Some(hi);
+    }
+    for _ in 0..30 {
+        let mid = (lo * hi).sqrt();
+        if cloud_share(cells, mid) < coverage {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some((lo * hi).sqrt())
 }
