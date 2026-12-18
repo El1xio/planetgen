@@ -3,10 +3,13 @@ planetgen pour Windows
 
 planetgen-app.exe : l'application. Double-clic pour lancer.
 
-Elle s'ouvre sur un système stellaire (onglets en haut) :
+Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - "Vue relative" : planche du système — tailles à l'échelle, distances à l'étoile
     (échelle logarithmique jusqu'au dernier monde, zone habitable, ceintures), mondes et lunes.
+    Trois onglets en bas de la page (ou touches 1, 2, 3).
     Molette sur une tranche : zoomer dessus ; glisser : se déplacer ; double-clic dans le vide : revenir.
+    Sur l'axe des distances, attraper une planète la déplace (Échap annule) ; Ctrl+Z ou "Annuler"
+    défait le dernier changement. La fiche d'un corps permet de changer son nom et son orbite.
   - "Système complet" : tout le système en mouvement, orbites réelles (Kepler).
     Glisser pour tourner, molette pour zoomer, double-clic pour suivre un corps.
   - Chaque système a un code (ex. SYS-STG-0000B99A) : coller un code puis "Charger"
@@ -24,6 +27,10 @@ Elle s'ouvre sur un système stellaire (onglets en haut) :
     (ex. GAZ-00001234.AQUAAIA_...) et recrée la planète avec ces réglages exacts.
   - "Nouvelle variante de…" tire une planète d'un type choisi.
   - Glisser pour tourner autour, molette pour zoomer.
+  - "Lecture" fait tourner la planète, la météo et les saisons ; le menu Affichage montre
+    les calques du climat (vent, température, humidité, pression, nuages, pluie, courants marins).
+  - Écuménopolis (types ECU et ECT) : section "Ville" pour l'urbanisation, les mégastructures
+    et leur forme, le pavage hexagonal, l'option "Gros galets colorés", les couleurs.
   - "Enregistrer le preset" écrit un fichier JSON dans le dossier presets\ à côté de l'exe.
 
 planetgen.exe : rendu en PNG sans fenêtre, depuis une invite de commandes.

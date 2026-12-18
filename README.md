@@ -14,6 +14,9 @@ Rust · wgpu · compute shaders WGSL — une planète tient dans un code de 12 c
 
 ![Douze presets rendus par planetgen](docs/images/planches.png)
 
+[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v020) · [Systèmes stellaires](#systèmes-stellaires) ·
+[Écuménopolis](#écuménopolis) · [Météo](#météo-et-océans) · [Compiler](#compiler-et-lancer) · [Fonctionnement](#comment-ça-marche)
+
 </div>
 
 ## Télécharger
@@ -22,17 +25,30 @@ Pour Windows : prends le zip de la [dernière release](https://github.com/El1xio
 Il faut une carte graphique compatible DirectX 12 ou Vulkan (la plupart des PC depuis 2016).
 L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la première fois.
 
+![L'éditeur de planète : réglages à gauche, fiche physique à droite](docs/images/app.png)
+
+## Nouveautés de la v0.2.0
+
+| | |
+| --- | --- |
+| 🏙️ **Écuménopolis** | mondes-villes continentaux (`ECU`) et totaux (`ECT`, à la Coruscant) ; gravier de constructions fin à toutes les distances, gratte-ciel effilés ; mégastructures dorées en réseau (cercles, triangles, carrés, hexagones) ; pavage hexagonal de toute la sphère ; option « Gros galets colorés » ; zoom sans saut ni blocage |
+| 🌌 **Systèmes stellaires** | étoile, planètes, lunes et ceintures placées par la physique ; verrouillage de marée calculé par les vraies équations ; un système différent à chaque lancement |
+| 🗂️ **Vue relative** | onglets-dossiers animés (tailles à l'échelle, distances, mondes et lunes), chaque vue en pleine page ; glisser un monde sur l'axe des distances ; nom et orbite modifiables ; Ctrl+Z |
+| 🌦️ **Météo** | la simulation place elle-même les nuages (dépressions en virgule, cyclones tropicaux, fronts, orages, cirrus) ; nuages transportés par les vents, sans saut |
+| 🌊 **Océans** | courants marins de surface et profonds couplés à l'atmosphère, remontées d'eau froide ; calque « Courants marins » |
+| ☀️ **Saisons** | lumière de l'étoile selon la distance, saisons qui défilent au rythme de l'orbite, neige et banquise saisonnières |
+
 ## Ce qu'il fait
 
 | | |
 | --- | --- |
 | 🏔️ **Relief** | fBm, crêtes, torsion de domaine, plaques tectoniques, rivières et lacs, détail local jusqu'à 4096 texels |
-| 🌊 **Liquides** | océans, mers intérieures, lave émissive, atolls |
-| 🌦️ **Climat vivant** | atmosphère simulée à deux couches : vents, courants-jets, dépressions, nuages, pluie, éclairs |
-| 🌍 **Biomes** | climat et biomes déduits de la température et de l'humidité, calottes glaciaires |
+| 🌊 **Liquides** | océans et leurs courants, mers intérieures, lave émissive, atolls |
+| 🌦️ **Climat vivant** | atmosphère simulée à deux couches : vents, courants-jets, dépressions, cyclones, nuages, pluie, éclairs, saisons |
+| 🌍 **Biomes** | climat et biomes déduits de la température et de l'humidité, calottes glaciaires, neige et banquise saisonnières |
 | ☁️ **Atmosphère** | diffusion Rayleigh + Mie, brume, nuages avec ombres portées |
 | 🪐 **Géantes** | bandes animées, tempêtes, anneaux avec ombres croisées |
-| 🏙️ **Écuménopolis** | mondes-villes : continents ou planète entière bâtis, nappes de lumière fractales, mégastructures dorées en réseau (anneaux, triangles, carrés, hexagones), pavage hexagonal de la sphère, districts en anneaux, ruches hexagonales, damiers ou vieilles villes, lumières la nuit jusque sous les nuages |
+| 🏙️ **Écuménopolis** | mondes-villes bâtis sur les continents ou sur toute la planète, mégastructures dorées, pavage hexagonal, lumières la nuit jusque sous les nuages |
 | 🌌 **Systèmes stellaires** | étoile, planètes, lunes, ceintures et nuage de comètes, placés par la physique : zone habitable, ligne des glaces, orbites stables, verrouillage de marée |
 | ⭐ **Catalogue** | des dizaines de types : telluriques, océans, déserts, mondes de lave, lunes glacées, géantes, naines brunes, étoiles… avec leurs données physiques |
 | 🗺️ **Cartes** | export en Mercator ou équirectangulaire : satellite, relief ou plaques |
@@ -43,7 +59,12 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 
 ![Planche d'un système stellaire : tailles à l'échelle, distances, mondes et lunes](docs/images/systeme.png)
 
-L'appli s'ouvre sur un système. Un code comme `SYS-STG-0000B99A` (ou `SYS-0000B99A` pour une étoile tirée au hasard)
+L'appli s'ouvre sur un système tiré au hasard (`--system CODE` en impose un). La vue relative le montre en trois
+onglets-dossiers : tailles à l'échelle, distances à l'étoile, mondes et leurs lunes. On y attrape une planète pour la
+faire glisser sur l'axe des distances (une fiche montre sa température, sa zone, son année), on renomme un corps, on
+retouche son orbite ; Ctrl+Z défait le dernier changement.
+
+Un code comme `SYS-STG-0000B99A` (ou `SYS-0000B99A` pour une étoile tirée au hasard)
 recrée tout le système, et chaque changement s'ajoute au code : `SYS-STG-0000B99A~+0BADCAFE~r3+00000007~x5`
 ajoute une planète, tire à nouveau le corps 3, retire le corps 5.
 
@@ -98,42 +119,77 @@ planetgen-app --zoom 0:5 --screenshot tailles.png   # une tranche de la planche 
 
 ## Écuménopolis
 
-![Écuménopolis : face nocturne, districts au soleil, capitale au terminateur](docs/images/ecumenopolis.png)
+![Écuménopolis totale : pavage hexagonal vu d'orbite, gravier et mégastructures de près, face nocturne](docs/images/ecumenopolis.png)
 
-Deux types de mondes-villes, `ECU` (écuménopolis continentale : chaque continent est bâti, les mers restent libres)
-et `ECT` (écuménopolis totale, comme Coruscant : mers, lacs et fleuves bâtis, ni eau ni parc), et leurs variantes
-du catalogue : capitale galactique, ruche, forge industrielle, néons, cité-jardin, cité des glaces, mégalopoles.
-Une écuménopolis apparaît aussi, rarement, dans la zone habitable d'un système.
+<sub>De gauche à droite : écuménopolis totale avec pavage hexagonal et mégastructures mêlées, vue d'orbite ; la même au ras du sol,
+gravier fin et gratte-ciel ; la face nocturne, nappes de lumière sous les murs dorés.</sub>
 
-Vue d'orbite, la ville est un gravier de constructions sans rues visibles : des cailloux de quatre tailles, chacun
-de sa nuance (rouille, pêche, métal sombre, or, verre pâle), des failles d'ombre entre eux, chacun éclairé à sa
-façon la nuit, sous des voiles de nuances à toutes les échelles. Des gratte-ciel en sortent, groupés en quartiers
-d'affaires : des flèches qui s'affinent en gradins vers le sommet, une façade au soleil et une à l'ombre, des étages,
-une balise à la pointe et leur ombre portée au sol. C'est le plan par défaut. Les mondes-villes sont toujours générés
-au détail maximal (4096 texels par face, 8192 au zoom) ; plus près encore, le gravier est dessiné au pixel. Les tailles de galets trop
-fines pour les texels comptent par leur moyenne (teinte, crevasses, lumières) : la ville a de loin l'aspect du gravier fin
-vu de près, zoomer ne fait que l'affiner. L'option « Gros galets colorés » donne à la place un gravier de gros galets contrastés,
-chacun de sa couleur, lui aussi identique de l'orbite au sol.
-Le patch de détail se calcule par bandes, quelques lignes par image, puis apparaît en fondu : la vue ne se fige jamais. Les plans à rues restent
-disponibles dans l'éditeur : la planète est alors découpée en mégadistricts (cellules de Voronoï sur la sphère), chacun avec son plan :
+Deux types de mondes-villes, et leurs variantes du catalogue (capitale galactique, ruche, forge industrielle, néons,
+cité-jardin, cité des glaces, mégalopoles). Une écuménopolis apparaît aussi, rarement, dans la zone habitable d'un système.
+
+| Code | Monde | |
+| --- | --- | --- |
+| `ECU` | écuménopolis continentale | chaque continent est bâti, les mers restent libres |
+| `ECT` | écuménopolis totale | comme Coruscant : mers, lacs et fleuves bâtis, ni eau ni parc |
+
+**Le gravier** (plan par défaut). Vue d'orbite, la ville est un gravier de constructions sans rues visibles : des cailloux
+de toutes tailles, chacun de sa nuance (rouille, pêche, métal sombre, or, verre pâle), des failles d'ombre entre eux,
+chacun éclairé à sa façon la nuit. Des gratte-ciel en sortent, groupés en quartiers d'affaires : des flèches qui
+s'affinent en gradins, une façade au soleil et une à l'ombre, une balise à la pointe et leur ombre portée au sol.
+
+- **Même aspect à toutes les distances** : les mondes-villes sont générés au détail maximal (4096 texels par face,
+  8192 au zoom), et plus près encore le gravier est dessiné au pixel. Les galets trop fins pour les texels comptent
+  par leur moyenne (teinte, crevasses, lumières) : de loin la ville a déjà l'aspect du gravier fin vu de près,
+  zoomer ne fait que l'affiner.
+- **« Gros galets colorés »** : une option qui donne à la place de gros galets contrastés, chacun de sa couleur,
+  eux aussi identiques de l'orbite au sol.
+- **Jamais figé** : le patch de détail se calcule par bandes, quelques lignes par image, puis apparaît en fondu.
+
+**Les mégastructures**, dorées le jour, lumineuses la nuit, forment un réseau : anneaux concentriques autour de phares,
+reliés à leurs voisins par des liaisons droites, un port à chaque raccord (les grands nœuds en ossature, les petits
+en maillage), arcs géants. Les nœuds peuvent être des cercles, des triangles, des carrés, des hexagones emboîtés ou un
+mélange : les liaisons partent alors de leurs sommets, et leurs satellites se posent sur leurs coins.
+
+**Le pavage hexagonal** découpe toute la planète : les cellules d'un icosaèdre subdivisé (10 n² + 2, dont les douze
+pentagones qu'exige une sphère), murées d'or, une tour à chaque jonction et un phare au centre de chaque cellule.
+
+**La nuit**, de vastes nappes métropolitaines aux contours fractals brûlent en orange sur un étalement rouge sombre,
+jamais noir, semées de points blanc-jaune ; la couleur suit l'intensité. La lumière des villes éclaire le dessous des nuages.
+
+<details>
+<summary>Les plans à rues</summary>
+
+Dans l'éditeur, la planète peut aussi être découpée en mégadistricts (cellules de Voronoï sur la sphère), chacun avec son plan :
 anneaux concentriques autour d'une mégastructure en gradins, avenues rayonnantes qui se dédoublent vers l'extérieur ;
 ruche d'îlots hexagonaux autour de tours rondes ; damier de longs îlots, boulevards en diagonale, parc central ;
-vieille ville aux îlots irréguliers. Quatre niveaux (avenues, rues, ruelles entre les lots, bâtiments) apparaissent
-avec le zoom, filtrés sur le texel : la teinte moyenne le jour et la lumière moyenne la nuit ne changent pas d'une
-distance à l'autre. Entre les districts courent des corridors de transport, des canaux entre deux quais éclairés
-ou des ceintures vertes. La nuit, de vastes nappes métropolitaines aux contours fractals brûlent en orange sur un étalement rouge sombre
-jamais noir, semées de points blanc-jaune ; la couleur suit l'intensité (rouge profond, orange, blanc). Par-dessus,
-des mégastructures en réseau : anneaux concentriques autour de phares, reliés à leurs voisins d'anneau à anneau
-par des liaisons droites, un port à chaque raccord (les grands nœuds en ossature, les petits en maillage), arcs géants,
-dorés le jour, lumineux la nuit. Les nœuds peuvent aussi être des triangles, des carrés ou des hexagones emboîtés
-(ou un mélange) : leurs liaisons partent alors de leurs sommets, et leurs satellites se posent sur leurs coins.
-Un pavage hexagonal peut découper toute la planète : les cellules d'un icosaèdre subdivisé (10 n² + 2, dont les
-douze pentagones qu'exige une sphère, un à chaque pôle), murées d'or, une tour à chaque jonction et un phare au
-centre de chaque cellule. La lumière des villes éclaire le dessous des nuages.
+vieille ville aux îlots irréguliers. Quatre niveaux (avenues, rues, ruelles, bâtiments) apparaissent avec le zoom,
+filtrés sur le texel : la teinte moyenne le jour et la lumière moyenne la nuit ne changent pas d'une distance à l'autre.
+Entre les districts courent des corridors de transport, des canaux entre deux quais éclairés ou des ceintures vertes.
+
+</details>
 
 Réglages (section « Ville » de l'éditeur, valable aussi sur une planète ordinaire) : urbanisation des terres,
-mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, mégastructures et leur
-forme, nombre de cellules du pavage hexagonal et épaisseur de ses murs, couleurs des toits et des lumières.
+mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, gros galets colorés,
+mégastructures et leur forme, nombre de cellules du pavage hexagonal et épaisseur de ses murs, couleurs des toits et des lumières.
+
+## Météo et océans
+
+![Calques « Vent » et « Courants marins » sur la planète terrestre](docs/images/meteo.png)
+
+Sur les mondes solides, l'atmosphère est une simulation qui tourne sur le GPU pendant qu'on regarde :
+
+- **Les nuages viennent de la simulation**, au-dessus des terres comme des mers : dépressions et anticyclones mobiles
+  en virgule, cyclones tropicaux nés sur mer chaude qui s'affaiblissent en touchant terre, fronts, pluie au vent des
+  reliefs et foehn sous le vent, cumulus de l'après-midi, amas orageux, cirrus d'enclume.
+- **Transportés par les vents**, ils s'enroulent dans les dépressions et s'étirent le long des jets, sans saut.
+- **Les océans ont leurs courants** : gyres de surface déviés par les côtes (chauds vers les pôles, froids vers
+  l'équateur), dérive d'Ekman, retour profond des eaux polaires et remontées d'eau froide. L'air y prend sa chaleur
+  et son humidité : orages sur les courants chauds, brumes sur les eaux froides.
+- **Les saisons défilent** au rythme de l'orbite ; la limite des neiges descend les pentes en hiver, la banquise
+  couvre les mers polaires puis se disloque en été. La lumière reçue dépend de la distance à l'étoile.
+
+Le menu Affichage superpose les calques : vent (lignes de courant animées), température, humidité, pression, nuages,
+pluie, courants marins.
 
 ## Codes planète
 
@@ -180,7 +236,7 @@ cargo run --release -p planetgen-cli -- --print-default
 heures : rotation, nuages, éruptions), `--anim` (horloge d'animation en secondes, nécessaire aux
 éclairs), `--tilt` (remplace l'inclinaison de l'axe du preset, degrés), `--play` (avec `--bench` :
 la simulation tourne pendant la mesure), `--layer` (carte du climat simulé sur le globe : `vent`,
-`temperature`, `humidite`, `pression`, `nuages`, `pluie`), `--sim-stats` (statistiques de
+`temperature`, `humidite`, `pression`, `nuages`, `pluie`, `courants`), `--sim-stats` (statistiques de
 l'atmosphère simulée), `--sim-spinup H` (durée de mise en route de l'atmosphère, 72 h par défaut),
 `--frames N --frame-step H` (N images d'une même simulation, espacées de H heures, avec l'écart
 entre deux images successives : pour repérer les sauts ; avec `--still-ground`, la caméra suit le sol,
