@@ -11,7 +11,7 @@ use eframe::egui;
 use eframe::egui_wgpu;
 use eframe::wgpu;
 use planetgen_core::{
-    ARCHETYPES, BodyClass, ColorPart, Generator, MapMaker, MapMode, MapStats, PatchSpec, PatchTextures, PlanetTextures, Preset, Projection, Rgb,
+    ARCHETYPES, BodyClass, ColorPart, Generator, MapMaker, MapMode, MapStats, PatchJob, PatchSpec, PatchTextures, PlanetTextures, Preset, Projection, Rgb,
     CITY_LAYOUTS, HEX_GRID_MAX, MEGA_SHAPES, hex_grid_cells, apparent_size, body_class, facts, parse_code, styles,
 };
 
@@ -38,6 +38,8 @@ struct Args {
     scale: Option<f32>,
     /// Frames drawn at least before the screenshot (to catch layouts that drift).
     frames: Option<u32>,
+    /// `--distance D`: the planet editor's camera this many radii from the centre.
+    distance: Option<f32>,
     /// `--zoom BAND:Z`: zoom a band of the plate (0 sizes, 1 distances, 2 worlds) on its centre.
     zoom: Option<(usize, f32)>,
     /// `--lecture V`: the simulation playing at V times real time (with --screenshot).
@@ -64,6 +66,7 @@ fn args() -> Args {
             "--screenshot" => a.screenshot = next.map(PathBuf::from),
             "--scale" => a.scale = next.and_then(|x| x.parse().ok()),
             "--frames" => a.frames = next.and_then(|x| x.parse().ok()),
+            "--distance" => a.distance = next.and_then(|x| x.parse().ok()),
             "--lecture" | "--play" => a.play = next.and_then(|x| x.parse().ok()),
             "--onglet" | "--tab" => {
                 a.tab = next.and_then(|x| {
@@ -167,6 +170,12 @@ struct App {
     /// last moved: the patch is regenerated once it has been still for a moment.
     detail_size: u32,
     patch: Option<PatchTextures>,
+    /// A patch being generated a band of rows per frame, so the view never freezes.
+    patch_job: Option<PatchJob>,
+    /// Rows of the patch generated per frame, adjusted to keep the frame rate up.
+    patch_rows: u32,
+    /// When the shown patch arrived (it fades in over the cube), while it fades.
+    patch_fade_start: Option<f64>,
     last_move: f64,
     last_camera: [f32; 5],
     aspect: f32,
@@ -281,6 +290,9 @@ impl App {
             planet: None,
             detail_size: 4096,
             patch: None,
+            patch_job: None,
+            patch_rows: 64,
+            patch_fade_start: None,
             last_move: 0.0,
             last_camera: [0.0; 5],
             aspect: 1.5,
@@ -906,7 +918,20 @@ impl App {
         } else {
             None
         };
+        // A new patch fades in over the cube rather than popping up.
+        if let Some(t0) = self.patch_fade_start {
+            let f = ((now - t0) / 0.6) as f32;
+            let f = f.clamp(0.0, 1.0);
+            self.renderer.set_patch_fade(f * f * (3.0 - 2.0 * f));
+            self.scene_serial += 1;
+            if f >= 1.0 {
+                self.patch_fade_start = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
         let Some(want) = want else {
+            self.patch_job = None;
             if self.patch.is_some() {
                 self.patch = None;
                 self.renderer.set_patch(&rs.device, None);
@@ -914,21 +939,46 @@ impl App {
             }
             return;
         };
+        if !full {
+            self.patch_job = None;
+            return;
+        }
         let still = now - self.last_move > 0.25 && !dragging && !self.playing;
-        if !still || !full {
-            if !still {
-                // Check again once the camera has settled.
-                ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        if still {
+            let covered = self.patch.as_ref().is_some_and(|p| covers(&p.spec, &want));
+            let underway = self.patch_job.as_ref().is_some_and(|j| covers(&j.spec, &want));
+            if covered {
+                self.patch_job = None;
+            } else if !underway {
+                self.patch_job = Some(self.generator.start_patch(&rs.device, &rs.queue, &self.preset, want));
             }
-            return;
+        } else if self.patch_job.is_none() {
+            // Check again once the camera has settled.
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
-        if self.patch.as_ref().is_some_and(|p| covers(&p.spec, &want)) {
-            return;
+        // A band of the patch under way each frame (it goes on while the camera moves), as
+        // many rows as keep the frame rate up.
+        if let Some(job) = self.patch_job.as_mut() {
+            let dt = ctx.input(|i| i.unstable_dt);
+            self.patch_rows = if dt < 1.0 / 55.0 {
+                (self.patch_rows + self.patch_rows / 4).min(2048)
+            } else if dt > 1.0 / 45.0 {
+                (self.patch_rows * 2 / 3).max(16)
+            } else {
+                self.patch_rows
+            };
+            if let Some(pt) = self.generator.advance_patch(&rs.device, &rs.queue, job, self.patch_rows) {
+                if self.patch.is_none() {
+                    self.patch_fade_start = Some(now);
+                    self.renderer.set_patch_fade(0.0);
+                }
+                self.renderer.set_patch(&rs.device, Some(&pt));
+                self.patch = Some(pt);
+                self.patch_job = None;
+                self.scene_serial += 1;
+            }
+            ctx.request_repaint();
         }
-        let pt = self.generator.generate_patch(&rs.device, &rs.queue, &self.preset, want);
-        self.renderer.set_patch(&rs.device, Some(&pt));
-        self.patch = Some(pt);
-        self.scene_serial += 1;
     }
 
     fn map_window(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) {
@@ -1096,7 +1146,11 @@ impl eframe::App for App {
 impl App {
     /// Whether pictures are still being rendered (an off-screen capture waits for them).
     fn busy(&self) -> bool {
-        if self.mode == Mode::System { self.system.thumbs.busy() || self.system.thumbs.wants_more() } else { self.dirty }
+        if self.mode == Mode::System {
+            self.system.thumbs.busy() || self.system.thumbs.wants_more()
+        } else {
+            self.dirty || self.patch_job.is_some() || self.patch_fade_start.is_some()
+        }
     }
 
     fn frame_ui(&mut self, root: &mut egui::Ui, rs: &egui_wgpu::RenderState) {
@@ -1142,6 +1196,7 @@ impl App {
             }
             self.planet = Some(planet);
             self.patch = None;
+            self.patch_job = None;
         }
         self.update_patch(&ctx, &rs, dragging);
         self.map_window(&ctx, &rs);

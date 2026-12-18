@@ -39,6 +39,9 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             app.dirty = true;
         }
     }
+    if let Some(d) = a.distance {
+        app.view.camera.distance = d.max(1.01);
+    }
     if let Some(v) = a.play {
         app.playing = true;
         app.sim_speed = v;

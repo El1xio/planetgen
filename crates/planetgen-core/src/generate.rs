@@ -414,26 +414,46 @@ impl Generator {
     /// Generates the fields of one region at high resolution: the same planet (same
     /// heights and colours where both exist), with every detail the finer texels can hold.
     pub fn generate_patch(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, spec: PatchSpec) -> PatchTextures {
+        let mut job = self.start_patch(device, queue, preset, spec);
+        loop {
+            if let Some(p) = self.advance_patch(device, queue, &mut job, u32::MAX) {
+                return p;
+            }
+        }
+    }
+
+    /// Starts generating a patch a band of rows at a time (see advance_patch), so that an
+    /// interactive view keeps drawing frames meanwhile.
+    pub fn start_patch(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, spec: PatchSpec) -> PatchJob {
         let spec = PatchSpec { size: spec.size.clamp(64, 8192), half_tan: spec.half_tan.clamp(1e-4, 4.0), ..spec };
         let (rv, on) = self.river_network(device, queue, preset);
         let mut u = GenUniforms::new(preset, spec.size, Some(&spec));
         u.v[26][3] = if on { 1.0 } else { 0.0 };
-        let f = self.build(device, queue, u, spec.size, 1, (&rv.0, &rv.1));
+        PatchJob { spec, job: self.begin(device, u, spec.size, 1, (&rv.0, &rv.1)) }
+    }
+
+    /// Generates up to `rows` more rows of the patch (the cheap relief eight times as many),
+    /// and submits them. Returns the patch once it is complete.
+    pub fn advance_patch(&self, device: &wgpu::Device, queue: &wgpu::Queue, job: &mut PatchJob, rows: u32) -> Option<PatchTextures> {
+        if !self.advance(device, queue, &mut job.job, rows) {
+            return None;
+        }
+        let f = &job.job.fields;
         let arr = |t: &wgpu::Texture| {
             t.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
             })
         };
-        PatchTextures {
-            spec,
+        Some(PatchTextures {
+            spec: job.spec,
             surface_view: arr(&f.surface),
             albedo_view: arr(&f.albedo),
             material_view: arr(&f.material),
-            surface: f.surface,
-            albedo: f.albedo,
-            material: f.material,
-        }
+            surface: f.surface.clone(),
+            albedo: f.albedo.clone(),
+            material: f.material.clone(),
+        })
     }
 
     /// The river network of `preset` (cached: patches of the same planet reuse it): river and
@@ -534,7 +554,13 @@ impl Generator {
 
     /// Runs the relief, materials and mip passes over `layers` square layers of `size` texels.
     fn build(&self, device: &wgpu::Device, queue: &wgpu::Queue, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView)) -> Fields {
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        let mut job = self.begin(device, uniforms, size, layers, rivers);
+        while !self.advance(device, queue, &mut job, u32::MAX) {}
+        job.fields
+    }
+
+    /// Allocates the fields of a generation and its bindings; nothing is computed yet.
+    fn begin(&self, device: &wgpu::Device, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView)) -> Job {
         let mips = size.ilog2() + 1;
         let field = |label: &str, format: wgpu::TextureFormat, mip_level_count: u32| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -588,22 +614,91 @@ impl Generator {
             ],
         });
 
+        Job {
+            uniforms,
+            size,
+            layers,
+            relief_bg,
+            materials_bg,
+            relief_done: 0,
+            materials_done: 0,
+            fields: Fields { height, surface, albedo, material },
+        }
+    }
+
+    /// Computes the next band of a generation, up to `rows` rows of materials (eight times
+    /// as many of the cheap relief), and submits it; with u32::MAX, all that is left at once.
+    /// Returns true once the fields are complete, mip chains included.
+    fn advance(&self, device: &wgpu::Device, queue: &wgpu::Queue, job: &mut Job, rows: u32) -> bool {
+        let size = job.size;
+        let layers = job.layers;
         let groups = size.div_ceil(8);
+        // Bands of whole workgroups.
+        let band = |done: u32, r: u32| (r.max(8) / 8 * 8).min(size - done);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("generate") });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("relief"), timestamp_writes: None });
-            pass.set_pipeline(&self.relief);
-            pass.set_bind_group(0, &relief_bg, &[]);
-            pass.dispatch_workgroups(groups, groups, layers);
+        // The uniforms of this generation, with the band's first row: rewritten for each band,
+        // since other generations may have used the buffer in between.
+        let write = |row: u32| {
+            let mut u = job.uniforms;
+            u.v[35][0] = row as f32;
+            queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
+        };
+        if rows >= size && job.relief_done == 0 && job.materials_done == 0 {
+            // All at once, in one submission.
+            write(0);
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("relief"), timestamp_writes: None });
+                pass.set_pipeline(&self.relief);
+                pass.set_bind_group(0, &job.relief_bg, &[]);
+                pass.dispatch_workgroups(groups, groups, layers);
+            }
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("materials"), timestamp_writes: None });
+                pass.set_pipeline(&self.materials);
+                pass.set_bind_group(0, &job.materials_bg, &[]);
+                pass.dispatch_workgroups(groups, groups, layers);
+            }
+            job.relief_done = size;
+            job.materials_done = size;
+        } else if job.relief_done < size {
+            let n = band(job.relief_done, rows.saturating_mul(8));
+            write(job.relief_done);
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("relief"), timestamp_writes: None });
+                pass.set_pipeline(&self.relief);
+                pass.set_bind_group(0, &job.relief_bg, &[]);
+                pass.dispatch_workgroups(groups, n.div_ceil(8), layers);
+            }
+            job.relief_done += n;
+            queue.submit([encoder.finish()]);
+            return false;
+        } else {
+            let n = band(job.materials_done, rows);
+            write(job.materials_done);
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("materials"), timestamp_writes: None });
+                pass.set_pipeline(&self.materials);
+                pass.set_bind_group(0, &job.materials_bg, &[]);
+                pass.dispatch_workgroups(groups, n.div_ceil(8), layers);
+            }
+            job.materials_done += n;
+            if job.materials_done < size {
+                queue.submit([encoder.finish()]);
+                return false;
+            }
         }
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("materials"), timestamp_writes: None });
-            pass.set_pipeline(&self.materials);
-            pass.set_bind_group(0, &materials_bg, &[]);
-            pass.dispatch_workgroups(groups, groups, layers);
-        }
+        let mips = size.ilog2() + 1;
+        let level = |t: &wgpu::Texture, mip: u32| {
+            t.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                base_mip_level: mip,
+                mip_level_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let f = &job.fields;
         // Mip chains, so that distant views are filtered instead of sparkling.
-        for tex in [&surface, &albedo, &material] {
+        for tex in [&f.surface, &f.albedo, &f.material] {
             for mip in 1..mips {
                 let sz = (size >> mip).max(1);
                 let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -622,8 +717,26 @@ impl Generator {
             }
         }
         queue.submit([encoder.finish()]);
-        Fields { height, surface, albedo, material }
+        true
     }
+}
+
+/// A generation under way (see Generator::begin and advance).
+struct Job {
+    uniforms: GenUniforms,
+    size: u32,
+    layers: u32,
+    relief_bg: wgpu::BindGroup,
+    materials_bg: wgpu::BindGroup,
+    relief_done: u32,
+    materials_done: u32,
+    fields: Fields,
+}
+
+/// A detail patch being generated a band of rows at a time.
+pub struct PatchJob {
+    pub spec: PatchSpec,
+    job: Job,
 }
 
 struct Fields {
@@ -645,4 +758,49 @@ fn river_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mip 0 of a patch texture, read back.
+    fn read(gpu: &crate::Gpu, t: &wgpu::Texture, size: u32) -> Vec<u8> {
+        let row = size * 8;
+        let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (row * size) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(size) } },
+            wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        );
+        gpu.queue.submit([enc.finish()]);
+        let slice = buf.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        slice.get_mapped_range().unwrap().to_vec()
+    }
+
+    #[test]
+    fn patches_in_bands_match_patches_at_once() {
+        let Ok(gpu) = crate::Gpu::headless() else { return };
+        let g = Generator::new(&gpu.device);
+        let p = Preset::from_code("ECT-00000005").unwrap();
+        let spec = PatchSpec { center: [0.3, 0.5, 0.81], half_tan: 0.05, size: 256 };
+        let whole = g.generate_patch(&gpu.device, &gpu.queue, &p, spec);
+        let mut job = g.start_patch(&gpu.device, &gpu.queue, &p, spec);
+        let banded = loop {
+            if let Some(t) = g.advance_patch(&gpu.device, &gpu.queue, &mut job, 24) {
+                break t;
+            }
+        };
+        for (a, b) in [(&whole.surface, &banded.surface), (&whole.albedo, &banded.albedo), (&whole.material, &banded.material)] {
+            assert!(read(&gpu, a, 256) == read(&gpu, b, 256));
+        }
+    }
 }

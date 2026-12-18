@@ -548,6 +548,8 @@ pub struct Renderer {
     cloud_threshold: Option<(String, [f32; 3])>,
     planet_serial: u64,
     patch_views: Option<([wgpu::TextureView; 3], PatchSpec)>,
+    /// How much the detail patch shows over the cube (0..1): a new one fades in.
+    patch_fade: f32,
     dummy: wgpu::TextureView,
     /// Weather baking: pipeline, output layout, mip downsampling, and the baked cube (with
     /// the key of the planet and cloud settings it was baked for). Until then, a blank cube.
@@ -924,6 +926,7 @@ impl Renderer {
             cloud_threshold: None,
             planet_serial: 0,
             patch_views: None,
+            patch_fade: 1.0,
             dummy: device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("no patch"),
@@ -968,6 +971,11 @@ impl Renderer {
     /// The stateful atmosphere's cells, read back (see sim::Atmosphere::read): diagnostics.
     pub fn atmosphere_cells(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 24]>> {
         self.atmos.read(device, queue)
+    }
+
+    /// How much the detail patch shows over the cube (0..1), to fade a new one in.
+    pub fn set_patch_fade(&mut self, fade: f32) {
+        self.patch_fade = fade;
     }
 
     pub fn patch(&self) -> Option<PatchSpec> {
@@ -1460,7 +1468,7 @@ impl Renderer {
             let c = Vec3::from(sp.center).normalize_or(Vec3::Z);
             frame.patch_c = [c.x, c.y, c.z, sp.half_tan];
             frame.patch_t1 = [t1[0], t1[1], t1[2], 1.0];
-            frame.patch_t2 = [t2[0], t2[1], t2[2], 0.0];
+            frame.patch_t2 = [t2[0], t2[1], t2[2], self.patch_fade.clamp(0.0, 1.0)];
         }
         // The stateful atmosphere moves on to this frame's time first: calibration and the
         // weather bake read it. In a submission of its own, so they see it.

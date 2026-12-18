@@ -24,7 +24,8 @@ struct Gen {
     // 28, 29, 30: tropical, tundra, desert colours (linear rgb)
     // 31: local detail patch (1 = on), patch size in texels, open lava, ice chaos
     // 32: patch centre direction xyz, half-size (tangent units); 33, 34: patch axes
-    // 29.w: biome structure; 34.w: erosion; 35.w: bioluminescence
+    // 29.w: biome structure; 34.w: erosion; 35.x: first row of a band of rows (fields
+    // generated a band at a time); 35.w: bioluminescence
     // With a patch, 0.w holds the equivalent cube resolution (size / half-size), so every
     // detail limit follows the patch's much finer texels.
     v: array<vec4f, 36>,
@@ -1079,7 +1080,9 @@ fn field_uv(d: vec3f) -> vec3f {
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn relief_main(@builtin(global_invocation_id) id: vec3u) {
+fn relief_main(@builtin(global_invocation_id) id0: vec3u) {
+    // Fields can be generated in bands of rows, 35.x the first row of this one.
+    let id = vec3u(id0.x, id0.y + u32(g.v[35].x), id0.z);
     let n = field_size();
     if (id.x >= n || id.y >= n) { return; }
     let uv = (vec2f(id.xy) + 0.5) / f32(n);
@@ -1625,7 +1628,9 @@ fn fairy_rings(p: vec3f, width: f32) -> f32 {
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn materials_main(@builtin(global_invocation_id) id: vec3u) {
+fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
+    // Fields can be generated in bands of rows, 35.x the first row of this one.
+    let id = vec3u(id0.x, id0.y + u32(g.v[35].x), id0.z);
     let n = field_size();
     if (id.x >= n || id.y >= n) { return; }
     let uv = (vec2f(id.xy) + 0.5) / f32(n);

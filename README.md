@@ -110,7 +110,9 @@ de sa nuance (rouille, pêche, métal sombre, or, verre pâle), des failles d'om
 façon la nuit, sous des voiles de nuances à toutes les échelles. Des gratte-ciel en sortent, groupés en quartiers
 d'affaires : des flèches qui s'affinent en gradins vers le sommet, une façade au soleil et une à l'ombre, des étages,
 une balise à la pointe et leur ombre portée au sol. C'est le plan par défaut. Les mondes-villes sont toujours générés
-au détail maximal (4096 texels par face, 8192 au zoom) ; plus près encore, le gravier est dessiné au pixel. Les plans à rues restent
+au détail maximal (4096 texels par face, 8192 au zoom) ; plus près encore, le gravier est dessiné au pixel. Chaque taille de galets
+varie autour de la teinte de celle qui la porte sans en changer la moyenne : zoomer ajoute du détail sans changer l'aspect.
+Le patch de détail se calcule par bandes, quelques lignes par image, puis apparaît en fondu : la vue ne se fige jamais. Les plans à rues restent
 disponibles dans l'éditeur : la planète est alors découpée en mégadistricts (cellules de Voronoï sur la sphère), chacun avec son plan :
 anneaux concentriques autour d'une mégastructure en gradins, avenues rayonnantes qui se dédoublent vers l'extérieur ;
 ruche d'îlots hexagonaux autour de tours rondes ; damier de longs îlots, boulevards en diagonale, parc central ;

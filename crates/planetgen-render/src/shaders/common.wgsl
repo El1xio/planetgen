@@ -25,7 +25,7 @@ struct Frame {
     thermal: vec4f,      // emission temperature (K), giant glow strength, unused x2
     patch_c: vec4f,      // detail patch: centre direction xyz, half-size (tangent units)
     patch_t1: vec4f,     // patch axis 1, enabled
-    patch_t2: vec4f,     // patch axis 2
+    patch_t2: vec4f,     // patch axis 2, opacity (a new patch fades in)
     bio: vec4f,          // bioluminescence on land: linear rgb, strength
     bio2: vec4f,         // bioluminescence in the seas: linear rgb; march quality (steps scale)
     axis: vec4f,         // cos and sin of the axial tilt, weather patch valid, volcanic activity
@@ -351,7 +351,7 @@ fn patch_uv(d: vec3f) -> vec3f {
     let l = d / max(c, 1e-4);
     let uv = vec2f(dot(l, u.patch_t1.xyz), dot(l, u.patch_t2.xyz)) / u.patch_c.w * 0.5 + 0.5;
     let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    let w = smoothstep(0.0, 0.08, edge) * step(0.0, c);
+    let w = smoothstep(0.0, 0.08, edge) * step(0.0, c) * u.patch_t2.w;
     return vec3f(clamp(uv, vec2f(0.0), vec2f(1.0)), w);
 }
 

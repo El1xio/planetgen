@@ -56,9 +56,11 @@ fn wave_height(p: vec3f, oct: f32) -> f32 {
 fn city_grain(d: vec3f, footprint: f32, tex: f32) -> vec2f {
     var out = vec2f(1.0);
     // The sizes of the generated gravel, and finer: wherever the fields cannot hold one (out
-    // of the detail patch, or closer than it), it is drawn here instead.
-    var size = 0.00027;
-    for (var k = 0; k < 5; k++) {
+    // of the detail patch, or closer than it), it is drawn here instead. From the third size of the generated gravel (the first the whole-planet fields cannot
+    // hold), each varying around the tone it lies on with its mean kept at 1, as the generated
+    // ones do: the look stays the same whether a size is drawn here or in the fields.
+    var size = 0.00075;
+    for (var k = 0; k < 6; k++) {
         // Only where the fields cannot hold this size and the pixels can.
         let v = smoothstep(2.0, 4.0, size / footprint) * smoothstep(3.0, 1.5, size / tex);
         if (v > 0.0) {
@@ -73,10 +75,13 @@ fn city_grain(d: vec3f, footprint: f32, tex: f32) -> vec2f {
                 let dd = length(p - q);
                 if (dd < f1) { f2 = f1; f1 = dd; id = cyc_hash(c * 1.31 + vec3f(f32(k) * 5.1)); } else if (dd < f2) { f2 = dd; }
             }
+            // Crevices cover 0.276 of a cell on average.
             let crev = 1.0 - smoothstep(0.0, 0.16, f2 - f1);
-            let tone = (0.68 + 0.64 * id.y * id.y) * (1.0 - 0.4 * crev) / 0.9;
-            let lit = select(0.25, 2.4, id.x > 0.7) / 0.895 * (1.0 - 0.8 * crev) / 0.92;
-            out *= mix(vec2f(1.0), vec2f(tone, lit), v * vec2f(0.6, mix(0.5, 0.3, f32(k) / 4.0)));
+            let deep = max(0.45 - 0.05 * f32(k), 0.3);
+            let tone = mix(1.0, (0.62 + 0.7 * id.y * id.y) / 0.853, 0.4) * (1.0 - deep * crev) / (1.0 - deep * 0.276);
+            let lit = select(0.25, 2.4, id.x > 0.7) / 0.895 * (1.0 - 0.8 * crev) / (1.0 - 0.8 * 0.276);
+            let contrast = array<f32, 6>(0.65, 0.5, 0.4, 0.35, 0.3, 0.3)[k];
+            out *= mix(vec2f(1.0), vec2f(tone, lit), v * vec2f(1.0, contrast));
         }
         size *= 0.37;
     }
