@@ -790,6 +790,31 @@ fn temp_at(n: vec3f, t: f32, sp: vec3f) -> vec2f {
     return vec2f(temp, season);
 }
 
+// Snow lying on the land and ice on the sea as the stateful atmosphere has it now (0..1
+// each): the snow line follows the seasons and the cold spells, down the slopes in winter,
+// back up them in spring; the pack ice spreads over the polar seas in winter and breaks up
+// in summer. d: planet-fixed direction; elev: the ground's height there (surface .w).
+fn seasonal_cover(d: vec3f, elev: f32) -> vec2f {
+    if (u.simu.x < 0.5 || u.clim2.z < 0.5 || u.extra.y > 0.5) { return vec2f(0.0); }
+    let sa = textureSampleLevel(sim_a, lin, d, 0, 0.0);
+    let sea = textureSampleLevel(sim_a, lin, d, 1, 0.0);
+    // The air of the day, without the warmth of the afternoon or the chill of the night
+    // (snow does not come and go with them), colder up the ranges than the cell around them.
+    let ta = sa.x - diurnal_swing(d, sun_planet(u.wclock.x))
+        - u.clim.z * max(elev - textureSampleLevel(surface_tex, lin, d, 3.0).w, 0.0);
+    // Ragged edges: drifts, sheltered hollows, the snow lingering in some places longer.
+    let g = snoise(d * 90.0 + u.seed.xyz) * 0.5 + snoise(d * 260.0 + u.seed.zxy) * 0.25;
+    let snow = smoothstep(0.03, -0.07, ta + g * 0.05) * smoothstep(0.2, 0.5, sa.y + 0.25);
+    // Sea water freezes a little below 0 (-0.04 on the settings' scale). The pack's edge is
+    // ragged (tongues and bays a few hundred km across, broken into floes at its margin), and
+    // the pack itself is cut by leads of open water.
+    let gi = snoise(d * 11.0 + u.seed.yzx) * 0.6 + snoise(d * 35.0 + u.seed.xzy) * 0.3 + g * 0.2;
+    var ice = smoothstep(-0.025, -0.075, sea.w + gi * 0.05);
+    let floes = snoise(d * 140.0 + u.seed.zyx) * 0.65 + snoise(d * 380.0) * 0.35;
+    ice *= smoothstep(-0.75, -0.45, floes - (1.0 - ice) * 1.2);
+    return vec2f(snow, ice);
+}
+
 // Day and night near the ground (settings' scale): warmer than the column by day, colder at
 // night, the land far more than the sea.
 fn diurnal_swing(n: vec3f, sp: vec3f) -> f32 {

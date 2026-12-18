@@ -222,6 +222,13 @@ pub fn spin_angle(p: &Preset, view: &View) -> f32 {
     view.rotation + p.rotation.angle(view.sim_hours, locked(p))
 }
 
+/// The spin as the caches see it: without the season, which moves on by itself while the
+/// simulation plays (the year goes round), and must not restart the atmosphere nor rebake
+/// the weather at every frame: the atmosphere follows the star's declination as it goes.
+fn spin_key(p: &Preset) -> [f32; 3] {
+    [p.rotation.tilt, p.rotation.period, p.rotation.phase]
+}
+
 /// Tidally locked: keeps its generated hot face to the star, upright, without turning.
 pub fn locked(p: &Preset) -> bool {
     p.climate.tidal && !p.gas.enabled && !p.stellar.enabled
@@ -1006,7 +1013,7 @@ impl Renderer {
         // The climate below steers the clouds, and the spin and tilt set the sun over them.
         format!(
             "{} {} {} {} {} {:?} {} {:?} {:?} {} {}",
-            self.planet_serial, p.seed, c.frequency, c.cyclones, c.opacity, p.star.direction, c.coverage, p.climate, p.rotation, p.liquid.level, p.liquid.emission
+            self.planet_serial, p.seed, c.frequency, c.cyclones, c.opacity, p.star.direction, c.coverage, p.climate, spin_key(p), p.liquid.level, p.liquid.emission
         )
     }
 
@@ -1443,7 +1450,7 @@ impl Renderer {
             if let Some(bg) = self.make_bg(device, &self.dummy_cube, &self.dummy_2d, &self.dummy_cube, false) {
                 let key = format!(
                     "{} {:?} {:?} {:?} {} {}",
-                    self.planet_serial, p_climate(preset), preset.rotation, preset.star.direction, preset.liquid.level, preset.liquid.emission
+                    self.planet_serial, p_climate(preset), spin_key(preset), preset.star.direction, preset.liquid.level, preset.liquid.emission
                 );
                 let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("atmosphere") });
                 if self.atmos.advance(queue, &mut enc, &bg, &key, view.sim_hours.max(0.0) as f64) {

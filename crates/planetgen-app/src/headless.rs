@@ -33,6 +33,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         if let Some(b) = app.system.sys.body(id) {
             app.preset = b.preset.clone();
             app.editing = Some(id);
+            app.year = crate::Year::of(&app.system.sys, id);
             app.view.camera.distance = crate::framing_distance(&app.preset);
             app.dirty = true;
         }
@@ -75,7 +76,15 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
                 std::fs::create_dir_all(dir)?;
             }
             img.save(&path)?;
-            eprintln!("-> {} ({} images, {:.2} h simulées)", path.display(), frame + 1, app.view.sim_hours);
+            eprintln!(
+                "-> {} ({} images, {:.2} h simulées, saison {:.1}°, lumière {:.2}, année {:?})",
+                path.display(),
+                frame + 1,
+                app.view.sim_hours,
+                app.preset.rotation.season,
+                app.preset.star.intensity,
+                app.year
+            );
             return Ok(());
         }
         for id in &out.textures_delta.free {

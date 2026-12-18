@@ -1534,6 +1534,9 @@ impl StarSystem {
         };
         let s = st.luminosity / (star_distance * star_distance).max(1e-12);
         let t_eq = 278.6 * s.powf(0.25) * 0.7f64.powf(0.25);
+        if b.role != Role::Star {
+            p.star.intensity = star_intensity(s);
+        }
         let zone = zone_of(s, st);
         let solid = !p.gas.enabled && !p.stellar.enabled;
 
@@ -1675,6 +1678,14 @@ struct Formation {
     beyond_frost: usize,
     giants: usize,
     migrated: bool,
+}
+
+/// Brightness of the starlight on a body receiving `insolation` (Earth = 1), as the renderer
+/// takes it (the default preset's 10 is the Earth's sun). Softened, as an eye or a camera
+/// adapts to it, so a world near its star glares and one far out lies in a dim light, yet
+/// still shows.
+pub fn star_intensity(insolation: f64) -> f32 {
+    (10.0 * insolation.max(0.0).powf(0.35).clamp(0.15, 4.0)) as f32
 }
 
 /// Kind of a body for display: "monde", "lune de X", "planète naine", "errante"...

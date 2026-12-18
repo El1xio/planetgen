@@ -67,8 +67,16 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
         a = mix(a, pa, pu.z);
         m = mix(m, pm, pu.z);
     }
-    let liquid = m.r;
+    var liquid = m.r;
     var albedo = a.rgb;
+    // Seasonal snow on the land and pack ice on the seas, as the simulated weather has them.
+    let cover = seasonal_cover(d, s.w);
+    if (cover.x + cover.y > 0.0) {
+        let snow_col = vec3f(0.82, 0.85, 0.9);
+        albedo = mix(albedo, snow_col, cover.x * (1.0 - liquid));
+        albedo = mix(albedo, vec3f(0.72, 0.78, 0.84), cover.y * liquid);
+        liquid = liquid * (1.0 - cover.y);
+    }
 
     // A star shines by itself: black-body colour times the photosphere pattern, darker and
     // redder towards the limb (it is seen through cooler upper layers there).

@@ -154,6 +154,10 @@ struct App {
     playing: bool,
     /// Simulation speed: simulated seconds per second of real time (×1: real time).
     sim_speed: f32,
+    /// The orbit of the body in the editor, when it comes from the system: the length of its
+    /// year (the seasons go round with it while playing) and how its distance to the star,
+    /// hence its light, changes along it.
+    year: Option<Year>,
     /// The generated fields, kept for the world map and the surface statistics.
     planet: Option<PlanetTextures>,
     maps: MapMaker,
@@ -273,6 +277,7 @@ impl App {
             code_input,
             playing: false,
             sim_speed: 1.0,
+            year: None,
             planet: None,
             detail_size: 4096,
             patch: None,
@@ -522,6 +527,7 @@ impl App {
                 Ok(preset) => {
                     self.code_input = preset.exact_code();
                     self.preset = preset;
+                    self.year = None;
                 }
                 Err(e) => self.status = format!("Erreur : {e}"),
             }
@@ -996,6 +1002,8 @@ impl App {
         self.code_input = p.exact_code();
         self.status.clear();
         self.preset = p;
+        // Another planet: no longer the system's body, with its orbit.
+        self.year = None;
     }
 
     fn ensure_viewport(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2]) {
@@ -1095,8 +1103,10 @@ impl App {
                 // Simulated hours run at the chosen speed; the animation clock (waves,
                 // pulses, lightning flicker) in real time. Both stop on pause.
                 let dt = ctx.input(|i| i.stable_dt).min(0.1);
-                self.view.sim_hours += dt * self.sim_speed / 3600.0;
+                let hours = dt * self.sim_speed / 3600.0;
+                self.view.sim_hours += hours;
                 self.view.time += dt;
+                advance_year(&mut self.preset, self.year, hours);
                 ctx.request_repaint();
             }
             // While the view moves, lighter ray marches keep the frame rate up; the full
@@ -1167,6 +1177,53 @@ impl App {
         }
     }
 }
+
+/// A body's year, from its orbit in the system (a moon's is its planet's).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Year {
+    /// Length, hours.
+    hours: f32,
+    /// Eccentricity of the orbit round the star.
+    e: f32,
+    /// The starlight at the mean distance (Preset::star.intensity as the system set it).
+    intensity: f32,
+}
+
+impl Year {
+    pub(crate) fn of(sys: &planetgen_core::StarSystem, id: u32) -> Option<Year> {
+        let b = sys.body(id)?;
+        if b.role == planetgen_core::Role::Star {
+            return None;
+        }
+        // Round the star: a moon goes round with its planet.
+        let around = b.parent.and_then(|h| sys.body(h)).unwrap_or(b);
+        Some(Year {
+            hours: (around.info.period_days * 24.0).max(1.0) as f32,
+            e: around.orbit.e.clamp(0.0, 0.95) as f32,
+            intensity: b.preset.star.intensity,
+        })
+    }
+}
+
+/// While the simulation plays, the year goes round: the season moves on along the orbit
+/// (the slider with it), and on an eccentric orbit the light swells towards periapsis
+/// and fades towards apoapsis. A body of no system keeps an Earth's year. The simulated
+/// climate follows: the star's height over each latitude, hence its warmth, the
+/// atmosphere, the seas, the snow and the ice, all move with the season.
+fn advance_year(p: &mut Preset, year: Option<Year>, hours: f32) {
+    if p.stellar.enabled || p.climate.tidal || hours <= 0.0 {
+        return;
+    }
+    let length = year.map_or(365.25 * 24.0, |y| y.hours);
+    p.rotation.season = (p.rotation.season + 360.0 * hours / length).rem_euclid(360.0);
+    if let Some(y) = year.filter(|y| y.e > 0.0) {
+        // Distance over the mean one (periapsis at season 0), and the light as the
+        // system softens it (star_intensity: insolation^0.35).
+        let r = 1.0 - y.e * p.rotation.season.to_radians().cos();
+        p.star.intensity = y.intensity * (1.0f32 / (r * r)).powf(0.35);
+    }
+}
+
 
 impl App {
     /// The tabs across the top: the system's two views and the planet editor; while a
@@ -1245,6 +1302,7 @@ impl App {
                 self.code_input = self.preset.exact_code();
                 self.dirty = true;
                 self.editing = Some(id);
+                self.year = Year::of(&self.system.sys, id);
                 self.mode = Mode::Planet;
                 self.view.camera.distance = framing_distance(&self.preset);
                 self.status = format!("Retouche de {} : « Appliquer au système » pour le remettre", b.name);
