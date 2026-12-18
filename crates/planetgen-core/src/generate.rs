@@ -120,7 +120,7 @@ impl GenUniforms {
             [
                 if urban { cy.coverage.clamp(0.0, 1.0) } else { 0.0 },
                 cy.oceans.clamp(0.0, 1.0),
-                cy.layout.min(4) as f32,
+                cy.layout.min(5) as f32,
                 cy.scale.clamp(0.25, 4.0),
             ],
             [cy.density.clamp(0.0, 1.0), cy.greenery.clamp(0.0, 1.0), cy.lights.max(0.0), cy.monuments.clamp(0.0, 1.0)],

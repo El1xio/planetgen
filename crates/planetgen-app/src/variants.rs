@@ -5,11 +5,11 @@ pub fn variant_text(prefix: &str) -> Option<&'static str> {
     Some(match prefix {
         // Mondes artificiels
         "ECC" => "Le siège d'un pouvoir galactique : d'immenses districts en anneaux concentriques autour de mégastructures étagées, de marbre et d'or, qui brillent toute la nuit.",
-        "ECR" => "Une ruche d'acier : des îlots hexagonaux à perte de vue, chacun autour de sa tour ronde couronnée de lumière.",
-        "ECI" => "Un monde-usine sous un smog roussâtre : damiers d'ateliers et de raffineries rouillés, torchères et lumières orangées.",
-        "ECN" => "Des damiers de tours sombres sous des néons roses et cyan, un monde qui vit la nuit.",
-        "ECJ" => "Une ville basse et verte : des quartiers anciens aux rues sinueuses, entrecoupés de parcs et de ceintures de verdure.",
-        "ECG" => "Une ville sous le givre : des ruches de tours bleutées aux toits enneigés, sur un monde froid.",
+        "ECR" => "Une ruche d'acier sombre et de bronze, dense à perte de vue, où les tours s'allument en blanc froid.",
+        "ECI" => "Un monde-usine sous un smog roussâtre : ateliers et raffineries rouillés à perte de vue, torchères et lumières orangées.",
+        "ECN" => "Des tours sombres sous des néons roses et cyan, un monde qui vit la nuit.",
+        "ECJ" => "Une ville basse et verte, semée de jardins et de bosquets entre les constructions.",
+        "ECG" => "Une ville sous le givre : des tours bleutées aux toits enneigés, sur un monde froid.",
         "ECM" => "Pas encore une écuménopolis : des mégalopoles de centaines de millions d'habitants s'étalent le long des côtes et dans les plaines, entre des campagnes restées sauvages.",
         // Humides — continentaux
         "RET" => "Ses forêts forment de grands réseaux ramifiés, comme les vaisseaux d'une rétine vus d'orbite, séparés par des clairières pâles.",

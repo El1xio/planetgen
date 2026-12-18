@@ -27,7 +27,7 @@
   "city": {
     "coverage": 1.0,
     "oceans": 1.0,
-    "layout": 0,
+    "layout": 5,
     "density": 0.9,
     "greenery": 0.0,
     "monuments": 1.0,

@@ -767,7 +767,7 @@ impl App {
                     if p.city.coverage > 0.0 {
                         slider_pct(ui, &mut p.city.oceans, "Mers bâties");
                         egui::ComboBox::from_label("Plan des districts")
-                            .selected_text(CITY_LAYOUTS[p.city.layout.min(4) as usize])
+                            .selected_text(CITY_LAYOUTS[p.city.layout.min(5) as usize])
                             .show_ui(ui, |ui| {
                                 for (i, name) in CITY_LAYOUTS.iter().enumerate() {
                                     ui.selectable_value(&mut p.city.layout, i as u32, *name);

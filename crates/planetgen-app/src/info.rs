@@ -302,6 +302,7 @@ pub fn about(ui: &mut egui::Ui, p: &Preset, stats: Option<&MapStats>) {
             2 => "sont des ruches d'îlots hexagonaux, une tour ronde au cœur de chacun",
             3 => "sont des damiers de longs îlots, traversés de boulevards en diagonale",
             4 => "sont de vieilles villes aux rues irrégulières",
+            5 => "ne se distinguent plus : vue d'orbite, la ville est un gravier de constructions sans rues visibles, de toutes tailles et de toutes nuances",
             _ => "mêlent anneaux concentriques autour de mégastructures, ruches hexagonales, damiers et vieilles villes",
         };
         let extent = if p.city.coverage >= 0.999 && p.city.oceans >= 0.999 {

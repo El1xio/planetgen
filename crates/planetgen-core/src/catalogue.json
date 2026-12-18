@@ -2995,7 +2995,7 @@
   "base": "ECT",
   "patch": {
    "city": {
-    "layout": 0,
+    "layout": 5,
     "density": 1.0,
     "greenery": 0.12,
     "lights": 1.25,
@@ -3023,7 +3023,7 @@
   "base": "ECT",
   "patch": {
    "city": {
-    "layout": 2,
+    "layout": 5,
     "density": 0.9,
     "greenery": 0.0,
     "lights": 1.1,
@@ -3043,7 +3043,7 @@
   "base": "ECT",
   "patch": {
    "city": {
-    "layout": 3,
+    "layout": 5,
     "density": 0.85,
     "greenery": 0.0,
     "lights": 1.3,
@@ -3076,7 +3076,7 @@
   "base": "ECT",
   "patch": {
    "city": {
-    "layout": 3,
+    "layout": 5,
     "density": 0.95,
     "greenery": 0.0,
     "lights": 1.4,
@@ -3100,7 +3100,7 @@
   "base": "ECU",
   "patch": {
    "city": {
-    "layout": 4,
+    "layout": 5,
     "density": 0.35,
     "greenery": 0.85,
     "lights": 0.8,
@@ -3126,7 +3126,7 @@
     "pole_temperature": -0.7
    },
    "city": {
-    "layout": 2,
+    "layout": 5,
     "density": 0.7,
     "greenery": 0.05,
     "lights": 1.2,
@@ -3146,7 +3146,7 @@
   "patch": {
    "city": {
     "coverage": 0.35,
-    "layout": 0,
+    "layout": 5,
     "density": 0.6,
     "greenery": 0.3,
     "lights": 1.1

@@ -1,10 +1,27 @@
 {
   "name": "Écuménopolis continentale",
   "seed": 7,
-  "terrain": { "frequency": 1.4, "continents": 0.75, "ridged": 0.35 },
-  "liquid": { "level": -0.02, "depth_fade": 0.05 },
-  "palette": { "biomes": 0.6 },
-  "atmosphere": { "haze": 0.9 },
-  "clouds": { "coverage": 0.3 },
-  "city": { "coverage": 1.0, "oceans": 0.0, "layout": 0 }
+  "terrain": {
+    "frequency": 1.4,
+    "continents": 0.75,
+    "ridged": 0.35
+  },
+  "liquid": {
+    "level": -0.02,
+    "depth_fade": 0.05
+  },
+  "palette": {
+    "biomes": 0.6
+  },
+  "atmosphere": {
+    "haze": 0.9
+  },
+  "clouds": {
+    "coverage": 0.3
+  },
+  "city": {
+    "coverage": 1.0,
+    "oceans": 0.0,
+    "layout": 5
+  }
 }

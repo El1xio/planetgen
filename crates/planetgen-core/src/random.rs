@@ -573,17 +573,8 @@ fn urbanize(p: &mut Preset, arch: &Archetype, r: &mut Rng) {
     let c = &mut p.city;
     c.coverage = c.coverage.clamp(0.0, 1.0);
     if !arch.curated {
-        // Mixed, rings, hexagons, grid, organic: total ecumenopolises lean to the great rings.
-        let w: [f32; 5] = if total { [0.35, 0.3, 0.15, 0.12, 0.08] } else { [0.45, 0.15, 0.15, 0.15, 0.1] };
-        let mut t = r.unit() * w.iter().sum::<f32>();
-        c.layout = 4;
-        for (i, wi) in w.iter().enumerate() {
-            if t < *wi {
-                c.layout = i as u32;
-                break;
-            }
-            t -= wi;
-        }
+        // Seen from orbit, a world-city is a gravel of built mass, without streets.
+        c.layout = 5;
         c.density = if total { r.range(0.6, 1.0) } else { r.range(0.4, 0.9) };
         c.greenery = r.range(0.05, 0.5);
         if !total {
@@ -1159,8 +1150,7 @@ mod tests {
         // Other worlds have no city, and their codes are unchanged.
         assert_eq!(Preset::from_code("TER-00000001").unwrap().city.coverage, 0.0);
         // The plans vary from one seed to the next.
-        let layouts: std::collections::HashSet<u32> = (0..40).map(|s| Preset::generate(Archetype::by_prefix("ECU").unwrap(), s).city.layout).collect();
-        assert!(layouts.len() >= 4);
+        assert_eq!(Preset::from_code("ECU-00000007").unwrap().city.layout, 5);
     }
 
     #[test]

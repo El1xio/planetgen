@@ -105,7 +105,10 @@ et `ECT` (écuménopolis totale, comme Coruscant : mers, lacs et fleuves bâtis,
 du catalogue : capitale galactique, ruche, forge industrielle, néons, cité-jardin, cité des glaces, mégalopoles.
 Une écuménopolis apparaît aussi, rarement, dans la zone habitable d'un système.
 
-La planète est découpée en mégadistricts (cellules de Voronoï sur la sphère), chacun avec son plan :
+Vue d'orbite, la ville est un gravier de constructions sans rues visibles : des cailloux de quatre tailles, chacun
+de sa nuance (rouille, pêche, métal sombre, or, verre pâle), des failles d'ombre entre eux, chacun éclairé à sa
+façon la nuit, sous des voiles de nuances à toutes les échelles. C'est le plan par défaut. Les plans à rues restent
+disponibles dans l'éditeur : la planète est alors découpée en mégadistricts (cellules de Voronoï sur la sphère), chacun avec son plan :
 anneaux concentriques autour d'une mégastructure en gradins, avenues rayonnantes qui se dédoublent vers l'extérieur ;
 ruche d'îlots hexagonaux autour de tours rondes ; damier de longs îlots, boulevards en diagonale, parc central ;
 vieille ville aux îlots irréguliers. Quatre niveaux (avenues, rues, ruelles entre les lots, bâtiments) apparaissent

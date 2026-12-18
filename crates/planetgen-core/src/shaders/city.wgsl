@@ -623,7 +623,152 @@ struct CityOut {
 
 // The city at `d`. `px` is a texel, in radians. `sea` is 1 over a built-over sea, where the
 // city stands on platforms: darker metal decks, more canals.
+// ---------------------------------------------------------------- gravel
+//
+// The city as seen from orbit, without streets: a gravel of built mass, pebbles of every
+// size and tone (rust, peach, dark metal, gold, pale glass), crevices of shade between them,
+// each pebble lit its own way at night. Four sizes, each fading in as the texels hold it.
+
+struct Pebble {
+    edge: f32,    // distance to the next pebble, cell units (F2 - F1)
+    off: vec3f,   // from the pebble's centre to the point, cell units
+    id: vec3f,    // hash of the pebble
+}
+
+fn pebble(p: vec3f, salt: f32) -> Pebble {
+    let c0 = floor(p);
+    var f1 = 9.0;
+    var f2 = 9.0;
+    var o: Pebble;
+    for (var k = 0; k < 27; k++) {
+        let c = c0 + vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
+        let q = c + hash33(c + vec3f(salt, salt * 0.37, salt * 1.71));
+        let v = p - q;
+        let dd = length(v);
+        if (dd < f1) {
+            f2 = f1;
+            f1 = dd;
+            o.off = v;
+            o.id = hash33(c * 1.31 + vec3f(salt * 2.3, 7.1, 3.9));
+        } else if (dd < f2) {
+            f2 = dd;
+        }
+    }
+    o.edge = f2 - f1;
+    return o;
+}
+
+// Tone of a pebble: one of the city's colours (or rust, peach, pale glass), its own value.
+fn pebble_tone(id: vec3f, c_main: vec3f, c_dark: vec3f, c_acc: vec3f) -> vec3f {
+    var t = c_main;
+    if (id.x < 0.3) {
+        t = mix(c_dark, c_main, 0.35);
+    } else if (id.x < 0.42) {
+        t = c_main * vec3f(1.1, 0.82, 0.68);
+    } else if (id.x < 0.52) {
+        t = mix(c_main, vec3f(0.85, 0.7, 0.58), 0.5);
+    } else if (id.x < 0.57) {
+        t = mix(c_acc, c_main, 0.4);
+    } else if (id.x < 0.61) {
+        t = vec3f(0.56, 0.6, 0.72);
+    }
+    let hue = mix(vec3f(1.06, 0.98, 0.92), vec3f(0.94, 0.99, 1.06), id.z);
+    return t * hue * (0.62 + 0.7 * id.y * id.y);
+}
+
+fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
+    var o: CityOut;
+    let dist = district_at(d);
+    let dch = dist.id;
+    let dens = g.city[1].x;
+    let met = metro(d, px);
+    let mono = monuments(d, px);
+    let c_main = g.city[2].rgb;
+    let c_dark = g.city[3].rgb;
+    let c_acc = g.city[4].rgb;
+    let off = g.v[5].xyz * 0.53;
+
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (abs(d.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
+    let t1 = normalize(cross(up, d));
+    let t2 = cross(d, t1);
+
+    // Broad nuance first (quarters of their own tone), then four sizes of pebbles.
+    let broad = fbm(d * 11.0 + off.zxy, 4, 2.0, 0.55);
+    var col = mix(c_main, mix(c_dark, c_main, 0.45), smoothstep(-0.25, 0.35, broad)) * (0.85 + 0.3 * dch.x);
+    var lit = 1.0;
+    var warm = mix(0.6, 1.0, dch.z);
+    var grad = vec3f(0.0);
+    var first = vec3f(0.5);
+    let sizes = array<f32, 4>(0.006, 0.0021, 0.00075, 0.00027);
+    let weight = array<f32, 4>(0.75, 0.6, 0.5, 0.4);
+    for (var k = 0; k < 4; k++) {
+        let size = sizes[k];
+        let v = smoothstep(2.0, 4.5, size / px);
+        if (v <= 0.0) { break; }
+        let pb = pebble(d / size + off * f32(k + 1), f32(k) * 17.0 + 3.0);
+        if (k == 0) { first = pb.id; }
+        // Tone: each pebble its own, over the coarser ones; gardens on some of them.
+        var tone = pebble_tone(pb.id, c_main, c_dark, c_acc);
+        let garden = select(0.0, 1.0, !total_city() && fract(pb.id.x * 7.3 + pb.id.z) < g.city[1].y * 0.35);
+        tone = mix(tone, mix(g.v[10].rgb, g.v[9].rgb, 0.3 * pb.id.z) * (0.7 + 0.4 * pb.id.y), garden);
+        col = mix(col, tone, v * weight[k]);
+        // Crevices: shade between the pebbles, deeper between the big ones.
+        let crev = 1.0 - smoothstep(0.0, 0.16, pb.edge);
+        col *= 1.0 - v * crev * mix(0.55, 0.35, f32(k) / 3.0);
+        // Each pebble a little dome: its slopes catch or lose the light.
+        let tall = (0.35 + dens) * 0.08 * (0.4 + pb.id.z);
+        grad += (t1 * dot(pb.off, t1) + t2 * dot(pb.off, t2)) * tall * v * (1.0 - crev);
+        // Night: some pebbles lit, most dim, the crevices dark (mean kept at 1).
+        let on = select(0.25, 2.4, pb.id.y > 0.7) / 0.895 * (1.0 - garden * 0.9);
+        lit *= mix(1.0, on * (1.0 - crev * 0.8) / 0.92, v);
+        warm = mix(warm, mix(0.5, 1.0, pb.id.z), v * 0.3);
+    }
+
+    // Nuances over the gravel at every scale: drifts of pale peach, dark rust, grey-violet
+    // dust, so no two patches of the city have the same tone.
+    let mf = 0.3 / px;
+    let n1 = fbm_f(d * 18.0 + off.yzx, octaves_for(18.0, mf, 2.1, 6.0), 2.1, 0.6);
+    let n2 = fbm_f(d * 47.0 + off.zyx + vec3f(3.3), octaves_for(47.0, mf, 2.1, 6.0), 2.1, 0.6);
+    let n3 = fbm_f(d * 9.0 + off + vec3f(7.7), octaves_for(9.0, mf, 2.1, 5.0), 2.1, 0.55);
+    col *= mix(vec3f(0.74, 0.66, 0.64), vec3f(1.18, 1.08, 0.96), smoothstep(-0.32, 0.32, n1));
+    col = mix(col, col * vec3f(1.22, 1.08, 0.95) + vec3f(0.03, 0.02, 0.01), smoothstep(0.1, 0.35, n2) * 0.6);
+    col = mix(col, vec3f(luma(col)) * vec3f(0.92, 0.9, 1.12), smoothstep(0.05, 0.4, n3) * 0.45);
+    col *= 1.0 - 0.3 * smoothstep(0.15, 0.45, -n2);
+    // The metropolitan masses paler, the sprawl darker; crystalline splashes.
+    col *= mix(vec3f(0.72, 0.62, 0.58), vec3f(1.12, 1.05, 0.98), max(met.x, met.z * 0.7));
+    col = mix(col, vec3f(0.58, 0.63, 0.76) * (0.75 + 0.4 * first.y), met.w * 0.6);
+    // Megastructures: gold, bright and polished.
+    let gold = mix(c_acc, vec3f(0.95, 0.72, 0.32), 0.5) * 1.45;
+    col = mix(col, mix(col, gold, 0.3), mono.y * 0.3);
+    col = mix(col, gold, min(mono.x, 1.0) * 0.9);
+    col = mix(col, vec3f(1.0, 0.95, 0.85), mono.z);
+    o.col = col;
+
+    // Night.
+    let core = met.y;
+    var act = mix(0.12, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 1.3 * core) * 2.0;
+    act *= mix(0.8, 1.2, dch.x);
+    var glow = 0.3 * (0.55 + 0.7 * dens) * lit * act;
+    var warm_acc = glow * clamp(warm - 0.35 * core - 0.5 * met.w, 0.0, 1.0);
+    let hp = hot_points(d, px, mix(0.04, 0.35, core) * mix(0.3, 1.0, met.x));
+    glow += hp;
+    warm_acc += hp * 0.35;
+    let gm = mono.x * 2.4 + mono.y * 0.12 + mono.z * 8.0;
+    glow += gm;
+    warm_acc += gm * 2.0;
+    o.warm = clamp(warm_acc / max(glow, 1e-4), 0.0, 2.0);
+    o.glow = glow;
+    o.canal = 0.0;
+    o.block = first;
+    o.district = dch;
+    o.border = line_cov(dist.border, 0.11 / city_freq() * 0.02, px);
+    o.grad = grad;
+    return o;
+}
+
 fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
+    if (i32(g.city[0].z + 0.5) == 5) { return gravel_city(d, px, sea); }
     var o: CityOut;
     let dist = district_at(d);
     let uv = district_uv(dist, d);
@@ -729,7 +874,7 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     col *= mix(vec3f(0.7, 0.6, 0.56), vec3f(1.12, 1.05, 0.98), max(met.x, met.z * 0.7));
     col = mix(col, vec3f(0.58, 0.63, 0.76) * (0.7 + 0.45 * pl.lot.x), met.w * (0.4 + 0.3 * pl.lot.y));
     // Megastructures: rings of gold metal.
-    let gold = mix(c_acc, vec3f(0.85, 0.62, 0.3), 0.4) * 1.2;
+    let gold = mix(c_acc, vec3f(0.95, 0.72, 0.32), 0.5) * 1.45;
     // Seen close, a ring is an open structure: bright rails over a deck the city shows through.
     col = mix(col, mix(col, gold, 0.25), mono.y * 0.3);
     col = mix(col, gold, min(mono.x, 1.0) * 0.8);
@@ -794,7 +939,7 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     glow += hp;
     warm_acc += hp * 0.35;
     // Megastructures in golden light (warmth 2: the monument colour).
-    let gm = mono.x * 0.9 + mono.y * 0.06 + mono.z * 4.0;
+    let gm = mono.x * 2.4 + mono.y * 0.12 + mono.z * 8.0;
     glow += gm;
     warm_acc += gm * 2.0;
     o.warm = clamp(warm_acc / max(glow, 1e-4), 0.0, 2.0);

@@ -92,7 +92,8 @@ pub struct City {
     /// The seas built over too: 0 the city stops at the shore, 1 the whole planet is city
     /// (a few reservoirs and the canals left). In between, the shallow seas go first.
     pub oceans: f32,
-    /// Plan of the districts: 0 mixed, 1 concentric rings, 2 hexagons, 3 grid, 4 organic.
+    /// Plan of the districts: 0 mixed, 1 concentric rings, 2 hexagons, 3 grid, 4 organic,
+    /// 5 gravel (no streets: pebbles of built mass of every size and tone).
     pub layout: u32,
     /// Size of the districts (1 normal, larger fewer and bigger districts).
     pub scale: f32,
@@ -138,7 +139,7 @@ impl Default for City {
 }
 
 /// Names of the district plans, by `City::layout`.
-pub const CITY_LAYOUTS: [&str; 5] = ["Mixte", "Anneaux concentriques", "Hexagones", "Damier", "Organique"];
+pub const CITY_LAYOUTS: [&str; 6] = ["Mixte", "Anneaux concentriques", "Hexagones", "Damier", "Organique", "Gravier (sans rues)"];
 
 /// How the body turns on its axis. A tidally locked world (climate.tidal) keeps one face
 /// to its star: it does not turn relative to it, whatever the period says.

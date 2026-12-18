@@ -48,7 +48,9 @@ fn city_tint(warm: f32, g: f32) -> vec3f {
     let m = max(max(base.r, base.g), max(base.b, 1e-3));
     let deep = base * base / m;
     let hot = mix(base, vec3f(1.0, 0.95, 0.86), 0.75);
-    return mix(mix(deep, base, smoothstep(0.08, 0.45, g)), hot, smoothstep(1.0, 3.0, g));
+    // The megastructures stay golden however bright they burn.
+    let whiten = smoothstep(1.0, 3.0, g) * (1.0 - 0.7 * clamp(warm - 1.0, 0.0, 1.0));
+    return mix(mix(deep, base, smoothstep(0.08, 0.45, g)), hot, whiten);
 }
 
 // Linear RGB of a black body, brightest channel 1, slightly saturated (same fit as
