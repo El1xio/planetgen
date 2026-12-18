@@ -203,7 +203,7 @@ impl GenUniforms {
                 // xyz: patch axis (patch mode); w: erosion.
                 [0.0, 0.0, 0.0, t.erosion.clamp(0.0, 1.0)],
                 // Bioluminescence: unused xyz, strength (molten worlds glow with heat instead).
-                [0.0, if p.city.coarse_pebbles { 1.0 } else { 0.0 }, 0.0, if l.emission > 0.0 || urban { 0.0 } else { pal.biolum.clamp(0.0, 4.0) }],
+                [0.0, if p.city.coarse_pebbles { 1.0 } else { 0.0 }, p.city.glass.clamp(0.0, 1.0), if l.emission > 0.0 || urban { 0.0 } else { pal.biolum.clamp(0.0, 4.0) }],
             ],
         }
     }
@@ -793,6 +793,11 @@ mod tests {
     #[test]
     fn patches_in_bands_match_patches_at_once() {
         let Ok(gpu) = crate::Gpu::headless() else { return };
+        // Les adaptateurs logiciels (WARP des runners CI) plantent ou sont bien trop lents
+        // sur ce shader : le test n'a de sens que sur un vrai GPU.
+        if matches!(gpu.adapter.get_info().device_type, wgpu::DeviceType::Cpu | wgpu::DeviceType::Other) {
+            return;
+        }
         let g = Generator::new(&gpu.device);
         let p = Preset::from_code("ECT-00000005").unwrap();
         let spec = PatchSpec { center: [0.3, 0.5, 0.81], half_tan: 0.05, size: 256 };

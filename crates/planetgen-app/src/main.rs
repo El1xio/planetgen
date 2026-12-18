@@ -792,6 +792,7 @@ impl App {
                         slider(ui, &mut p.city.scale, 0.4..=3.0, "Taille des districts");
                         slider(ui, &mut p.city.density, 0.0..=1.0, "Densité des tours");
                         slider(ui, &mut p.city.greenery, 0.0..=1.0, "Parcs et ceintures vertes");
+                        slider(ui, &mut p.city.glass, 0.0..=1.0, "Dômes de verre (taches pâles)");
                         slider(ui, &mut p.city.lights, 0.0..=3.0, "Lumières la nuit");
                         slider(ui, &mut p.city.monuments, 0.0..=1.0, "Mégastructures");
                         if p.city.monuments > 0.0 {

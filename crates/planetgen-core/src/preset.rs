@@ -124,6 +124,9 @@ pub struct City {
     /// Gravel plan: big pebbles of contrasted colours, seen the same from orbit to the
     /// ground, instead of the fine, even gravel the close-up views show.
     pub coarse_pebbles: bool,
+    /// Glass and metal domes: pale blue-white splashes scattered over the city by day,
+    /// white lights by night. 0 none, 1 many.
+    pub glass: f32,
     /// Their light at night.
     pub light_monument: Rgb,
 }
@@ -148,6 +151,7 @@ impl Default for City {
             hex_grid: 0,
             hex_width: 1.0,
             coarse_pebbles: false,
+            glass: 0.0,
             light_monument: Rgb::hex(0xffc860),
         }
     }

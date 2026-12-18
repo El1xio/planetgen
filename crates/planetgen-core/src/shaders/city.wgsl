@@ -470,9 +470,13 @@ fn metro(d: vec3f, px: f32) -> vec4f {
     let core = smoothstep(0.17, 0.3, n);
     let b = fbm_f(q * 26.0 + s2, octaves_for(26.0, mf, 2.1, 7.0), 2.1, 0.6);
     let sat = smoothstep(0.18, 0.26, b) * (1.0 - mass);
-    // Crystalline splashes: small, scattered, ragged, thicker in the cores.
-    let cn = fbm_f(q * 15.0 + s2.xzy + vec3f(2.2), octaves_for(15.0, mf, 2.2, 9.0), 2.2, 0.62);
-    let crys = smoothstep(0.3, 0.36, cn + 0.08 * core - 0.04 * (1.0 - mass));
+    // Crystalline splashes: small, scattered, ragged, thicker in the cores (glass domes,
+    // as many as the setting asks: 35.z, none by default).
+    var crys = 0.0;
+    if (g.v[35].z > 0.0) {
+        let cn = fbm_f(q * 15.0 + s2.xzy + vec3f(2.2), octaves_for(15.0, mf, 2.2, 9.0), 2.2, 0.62);
+        crys = smoothstep(0.3, 0.36, cn + 0.08 * core - 0.04 * (1.0 - mass)) * g.v[35].z;
+    }
     return vec4f(mass, core, sat, crys);
 }
 

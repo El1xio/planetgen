@@ -25,7 +25,8 @@ struct Gen {
     // 31: local detail patch (1 = on), patch size in texels, open lava, ice chaos
     // 32: patch centre direction xyz, half-size (tangent units); 33, 34: patch axes
     // 29.w: biome structure; 34.w: erosion; 35.x: first row of a band of rows (fields
-    // generated a band at a time); 35.y: cities' coarse pebbles; 35.w: bioluminescence
+    // generated a band at a time); 35.y: cities' coarse pebbles; 35.z: their glass domes;
+    // 35.w: bioluminescence
     // With a patch, 0.w holds the equivalent cube resolution (size / half-size), so every
     // detail limit follows the patch's much finer texels.
     v: array<vec4f, 36>,

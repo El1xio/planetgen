@@ -170,7 +170,7 @@ Entre les districts courent des corridors de transport, des canaux entre deux qu
 
 Réglages (section « Ville » de l'éditeur, valable aussi sur une planète ordinaire) : urbanisation des terres,
 mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, gros galets colorés,
-mégastructures et leur forme, nombre de cellules du pavage hexagonal et épaisseur de ses murs, couleurs des toits et des lumières.
+mégastructures et leur forme, nombre de cellules du pavage hexagonal et épaisseur de ses murs, dômes de verre (taches bleu pâle, aucune par défaut), couleurs des toits et des lumières.
 
 ## Météo et océans
 
