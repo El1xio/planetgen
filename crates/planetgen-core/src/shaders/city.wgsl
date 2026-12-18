@@ -411,6 +411,7 @@ fn street_cov(pl: Plan, P: f32, px: f32) -> vec3f {
 }
 
 fn is_park(pl: Plan) -> f32 {
+    if (total_city()) { return 0.0; }
     let green = g.city[1].y;
     return max(pl.park, select(0.0, 1.0, pl.block.x < green * 0.2)) * (1.0 - pl.hub);
 }
@@ -449,6 +450,166 @@ fn built_height(pl: Plan, P: f32, px: f32) -> f32 {
     return lvl * (1.0 - open) * mix(0.45, 1.0, dens);
 }
 
+// ---------------------------------------------------------------- metropolitan masses
+
+// A world built over entirely, seas included: no water, no parks, nothing but city.
+fn total_city() -> bool { return g.city[0].x >= 0.999 && g.city[0].y >= 0.999; }
+
+// Where the city burns brightest, at the scale of regions: dense metropolitan masses with
+// fractal, splattered edges and scattered satellite towns, over a dimmer sprawl that is never
+// dark. x: the dense masses (crisp-edged, 0..1), y: their cores, z: satellite blobs off them,
+// w: crystalline patches (glass and metal domes, pale by day, white by night).
+fn metro(d: vec3f, px: f32) -> vec4f {
+    let s2 = g.v[5].xyz;
+    let wq = d * 1.7 + s2.yzx;
+    let w = vec3f(fbm(wq, 4, 2.0, 0.5), fbm(wq + 4.1, 4, 2.0, 0.5), fbm(wq + 8.3, 4, 2.0, 0.5));
+    let q = d + w * 0.3;
+    let mf = 0.3 / px;
+    let n = fbm_f(q * 2.4 + s2.zyx, octaves_for(2.4, mf, 2.13, 13.0), 2.13, 0.6);
+    let mass = smoothstep(-0.05, 0.01, n);
+    let core = smoothstep(0.17, 0.3, n);
+    let b = fbm_f(q * 26.0 + s2, octaves_for(26.0, mf, 2.1, 7.0), 2.1, 0.6);
+    let sat = smoothstep(0.18, 0.26, b) * (1.0 - mass);
+    // Crystalline splashes: small, scattered, ragged, thicker in the cores.
+    let cn = fbm_f(q * 15.0 + s2.xzy + vec3f(2.2), octaves_for(15.0, mf, 2.2, 9.0), 2.2, 0.62);
+    let crys = smoothstep(0.3, 0.36, cn + 0.08 * core - 0.04 * (1.0 - mass));
+    return vec4f(mass, core, sat, crys);
+}
+
+// White-hot points: spires, plazas, stacks. Sparse in the sprawl, crowded in the cores.
+fn hot_points(d: vec3f, px: f32, share: f32) -> f32 {
+    let size = 0.0045;
+    let p = d / size + g.v[5].xyz * 3.1;
+    let c = floor(p);
+    let h = hash33(c + vec3f(4.4, 1.2, 8.8));
+    if (h.x > share) { return share * 0.55 * smoothstep(1.5, 0.5, size / px); }
+    let ctr = (c + 0.3 + 0.4 * hash33(c * 1.9)) * size;
+    let r = length(d - (ctr - g.v[5].xyz * 3.1 * size));
+    let rad = size * mix(0.08, 0.2, h.y);
+    let v = smoothstep(0.5, 1.5, size / px);
+    return mix(share * 0.55, disc_cov(r, rad, px) * mix(2.0, 5.0, h.z) + disc_cov(r, rad * 3.0, px) * 0.4, v);
+}
+
+// ---------------------------------------------------------------- megastructures
+//
+// Sigils of a capital world, laid over the city: nested rings around a beacon, arcs of
+// giant circles crossing whole regions, spokes, long straight lines leaving the outer ring,
+// clusters of small targets on the rings. Lines of gold by day, of golden light by night.
+
+// A band `hw` wide: the whole band from afar; up close, two bright rails along its edges
+// and a centre line over a dimmer deck.
+fn band_cov(dist: f32, hw: f32, px: f32) -> f32 {
+    let c = line_cov(dist, hw, px);
+    let v = smoothstep(3.0, 7.0, hw / px);
+    if (v <= 0.0) { return c; }
+    let rails = line_cov(abs(dist) - hw * 0.8, hw * 0.1, px);
+    let lane = line_cov(dist, hw * 0.06, px);
+    return c * mix(1.0, max(0.25, max(rails, lane * 0.8)), v);
+}
+
+// One scale of megastructures: cells `1/f` wide, a structure in a share `prob` of them,
+// outer radius r0..r1 (radians). Giants are a few great arcs only. x: lines, y: soft glow
+// inside the rings, z: beacons.
+fn monument_layer(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, giant: bool, salt: f32) -> vec3f {
+    let off = g.v[5].xyz * 0.29 + vec3f(salt * 5.3, salt * 3.7, salt * 2.9);
+    let p = d * f + off;
+    let cell = floor(p);
+    var line = 0.0;
+    var fill = 0.0;
+    var hot = 0.0;
+    for (var k = 0; k < 27; k++) {
+        let c = cell + vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
+        let h = hash33(c + vec3f(salt * 3.1, 1.7, 9.2));
+        if (h.x > prob) { continue; }
+        let ctr = normalize(c + 0.2 + 0.6 * hash33(c * 1.37 + vec3f(salt)) - off);
+        let R = mix(r0, r1, h.y * h.y);
+        let v = d - ctr;
+        let r = length(v);
+        if (r > R * 2.4) { continue; }
+        var up = vec3f(0.0, 1.0, 0.0);
+        if (abs(ctr.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
+        let e1 = normalize(cross(up, ctr));
+        let e2 = cross(ctr, e1);
+        let a = atan2(dot(v, e2), dot(v, e1));
+        let hk = hash33(c * 2.11 + vec3f(salt * 5.0, 0.3, 0.9));
+        let w = R * select(mix(0.005, 0.012, hk.x), mix(0.0025, 0.005, hk.x), giant);
+        // Rings, unevenly spaced; some full, some arcs, some ticked.
+        let n = select(3.0 + floor(hk.y * 7.0), 1.0 + floor(hk.y * 2.5), giant);
+        let t = r / R * n;
+        for (var j = -1; j <= 1; j++) {
+            let kk = round(t) + f32(j);
+            if (kk < 1.0 || kk > n) { continue; }
+            let hr = hash33(vec3f(kk, c.x + c.z * 1.3, c.y + salt));
+            let rad = (kk + select(0.35, 0.0, kk >= n) * (hr.x - 0.5)) / n * R;
+            var arc = 1.0;
+            if (hr.y > select(0.5, 0.15, giant)) {
+                let a0 = hr.z * TAU;
+                let span = select(mix(0.7, 2.7, hr.x), mix(0.4, 1.2, hr.x), giant);
+                let da = abs(fract((a - a0) / TAU + 0.5) - 0.5) * TAU;
+                arc = 1.0 - smoothstep(span - 0.03, span, da);
+            }
+            if (!giant && hr.y < 0.14) {
+                // Ticked ring: a graduation all round it.
+                let ticks = 36.0 + floor(hr.z * 3.0) * 24.0;
+                let dt = abs(fract(a / TAU * ticks + 0.5) - 0.5) / ticks * TAU * rad;
+                arc *= line_cov(dt, TAU * rad / ticks * 0.18, px) * 0.8 + 0.2;
+            }
+            line = max(line, band_cov(r - rad, w * mix(0.6, 1.7, hr.z), px) * arc);
+        }
+        if (giant) { continue; }
+        // Spokes between the inner and outer rings.
+        let ns = select(0.0, 3.0 + floor(hk.z * 3.0) * 2.0, hk.z > 0.3);
+        if (ns > 0.0 && r > R * 0.22 && r < R * 1.02) {
+            let ds = abs(fract(a / TAU * ns + hk.x + 0.5) - 0.5) / ns * TAU * r;
+            line = max(line, line_cov(ds, w * 0.55, px));
+        }
+        // Long straight lines leaving the outer ring.
+        for (var q = 0; q < 3; q++) {
+            let hq = hash33(c + vec3f(f32(q) * 7.7, salt, 3.3));
+            if (hq.x < 0.45) { continue; }
+            let ar = hq.y * TAU;
+            let dir = e1 * cos(ar) + e2 * sin(ar);
+            let along = dot(v, dir);
+            let lmax = R * mix(1.3, 2.3, hq.z);
+            if (along > R * 0.85 && along < lmax) {
+                let across = abs(dot(v, cross(ctr, dir)));
+                line = max(line, line_cov(across, w * 0.45, px) * (1.0 - smoothstep(lmax * 0.8, lmax, along)));
+            }
+        }
+        // Small targets set on the rings, each with its own rings and beacon.
+        let nsat = floor(hk.y * 4.5);
+        for (var q = 0; q < 4; q++) {
+            if (f32(q) >= nsat) { break; }
+            let hq = hash33(c + vec3f(f32(q) * 3.3, 11.0, salt));
+            let ar = hq.x * TAU;
+            let rr = R * mix(0.45, 1.0, hq.y);
+            let sc = ctr * cos(rr) + (e1 * cos(ar) + e2 * sin(ar)) * sin(rr);
+            let rs = length(d - sc);
+            let rsat = R * mix(0.09, 0.2, hq.z);
+            if (rs < rsat * 1.05) {
+                let nr = 2.0 + floor(hq.z * 3.0);
+                let ts = rs / rsat * nr;
+                let kd = abs(fract(ts + 0.5) - 0.5) * rsat / nr;
+                line = max(line, line_cov(kd, w * 0.5, px) * step(0.5, ts));
+                hot = max(hot, disc_cov(rs, rsat * 0.1, px));
+            }
+        }
+        // The beacon at the centre, and a soft glow over the whole structure.
+        hot = max(hot, disc_cov(r, R * 0.03, px));
+        fill = max(fill, (1.0 - smoothstep(0.0, R, r)) * (0.5 + 0.5 * hk.x));
+    }
+    return vec3f(line, fill, hot);
+}
+
+fn monuments(d: vec3f, px: f32) -> vec3f {
+    let m = g.city[1].w;
+    if (m <= 0.0) { return vec3f(0.0); }
+    let a = monument_layer(d, px, 1.1, 0.3 * m, 0.22, 0.5, true, 1.0);
+    let b = monument_layer(d, px, 2.6, 0.42 * m, 0.04, 0.16, false, 2.0);
+    let c = monument_layer(d, px, 7.5, 0.3 * m, 0.012, 0.04, false, 3.0);
+    return vec3f(max(a.x * 0.75, max(b.x, c.x)), max(b.y, c.y * 0.6), max(b.z, c.z));
+}
+
 struct CityOut {
     col: vec3f,
     glow: f32,
@@ -473,13 +634,16 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     let green = g.city[1].y;
     let seed2 = g.v[5].xyz;
     let dch = dist.id;
+    let total = total_city();
+    let met = metro(d, px);
+    let mono = monuments(d, px);
 
     // District borders: transit corridors and their tracks, canals between lit quays, or
     // green belts.
     let hwb = P * 0.05;
     let border = line_cov(dist.border, hwb, px);
-    let canal_share = mix(0.1, 0.35, sea);
-    let belt_share = canal_share + 0.25 * green * (1.0 - sea);
+    let canal_share = select(mix(0.1, 0.35, sea), 0.0, total);
+    let belt_share = canal_share + select(0.25 * green * (1.0 - sea), 0.0, total);
     let is_canal = select(0.0, 1.0, dist.pair < canal_share);
     let is_belt = select(0.0, 1.0, dist.pair >= canal_share && dist.pair < belt_share);
     let canal = line_cov(dist.border, hwb * 0.62, px) * is_canal;
@@ -489,7 +653,7 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     let tr = max(line_cov(dist.border - hwb * 0.3, hwb * 0.08, px), line_cov(dist.border - hwb * 0.72, hwb * 0.08, px));
     let tracks = mix(0.32, tr, tv);
 
-    let park = max(is_park(pl), belt);
+    let park = select(max(is_park(pl), belt), 0.0, total);
     let industry = select(0.0, 1.0, pl.block.y < 0.08 + 0.08 * sea) * (1.0 - pl.hub) * (1.0 - park);
 
     // ---- day: roofs, streets, parks
@@ -505,7 +669,7 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     if (pick < dark_share) {
         roof = mix(c_dark, c_main, 0.3);
     } else if (pick > 1.0 - acc_share) {
-        roof = c_acc;
+        roof = mix(c_acc, c_main, 0.55);
     }
     roof *= 0.82 + 0.3 * pl.lot.x * pl.lot.y + 0.1 * (pl.block.x - 0.5);
     roof *= (0.74 + 0.52 * pl.sblock.x) * mix(0.85, 1.15, dch.x);
@@ -529,7 +693,7 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     let court = select(0.0, 1.0, pl.lot.y < 0.3) * smoothstep(pl.t2 * 0.3, pl.t2 * 0.34, pl.d2);
     roof *= ao * mix(1.0, mix(0.97, 0.45, court), v2);
     // Industry: rust, soot and tanks.
-    let rust = mix(c_dark, g.v[8].rgb * 0.7, 0.45);
+    let rust = mix(c_dark, c_main * vec3f(0.75, 0.55, 0.42), 0.45);
     roof = mix(roof, rust * (0.7 + 0.5 * pl.lot.y), industry * 0.85);
     // Parks: lawns and groves.
     let lawn = mix(g.v[10].rgb, g.v[9].rgb, 0.2 + 0.3 * pl.lot.x) * (0.7 + 0.35 * pl.lot.y);
@@ -548,7 +712,7 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     glass = mix(glass, mix(glass, c_main * 1.05, 0.55), crown);
     roof = mix(roof, glass, pl.tower * (1.0 - pl.hub));
     // Platforms over the sea: blue-grey decks.
-    roof = mix(roof, roof * vec3f(0.84, 0.92, 1.03), sea * 0.6);
+    roof = mix(roof, roof * vec3f(0.84, 0.92, 1.03), select(sea * 0.6, 0.0, total));
     // Streets: asphalt canyons; avenues wider and paler; corridors are pale decks with tracks.
     let street = c_dark * 0.75;
     let avenue = mix(c_dark, c_main, 0.3) * 0.8;
@@ -560,18 +724,28 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     // Broad tonal swells: age, dust and grime over whole quarters.
     let swell = fbm(d * 6.0 + seed2.zyx, 4, 2.0, 0.5);
     col *= 0.9 + 0.22 * smoothstep(-0.4, 0.5, swell);
+    // The metropolitan masses are paler and newer, the sprawl between them dark and rusted;
+    // crystalline patches of glass and metal glint pale blue-white.
+    col *= mix(vec3f(0.7, 0.6, 0.56), vec3f(1.12, 1.05, 0.98), max(met.x, met.z * 0.7));
+    col = mix(col, vec3f(0.58, 0.63, 0.76) * (0.7 + 0.45 * pl.lot.x), met.w * (0.4 + 0.3 * pl.lot.y));
+    // Megastructures: rings of gold metal.
+    let gold = mix(c_acc, vec3f(0.85, 0.62, 0.3), 0.4) * 1.2;
+    // Seen close, a ring is an open structure: bright rails over a deck the city shows through.
+    col = mix(col, mix(col, gold, 0.25), mono.y * 0.3);
+    col = mix(col, gold, min(mono.x, 1.0) * 0.8);
+    col = mix(col, vec3f(0.92, 0.88, 0.8), mono.z);
     o.col = col;
 
     // ---- night: avenues of sodium light, cold windows, blazing hubs
     // Activity: metropolitan regions and quieter belts; every district brightest at its
     // heart and fading out towards its edges; quarters busier or quieter.
-    let act_n = fbm(d * 2.3 + seed2.yxz, 4, 2.0, 0.5) * 0.7 + fbm(d * 8.0 + seed2, 3, 2.0, 0.5) * 0.3;
-    var act = 0.45 + 0.8 * smoothstep(-0.35, 0.45, act_n);
-    let rc = length(uv) / max(dist.size, 1e-4);
-    let core = exp(-rc * rc * 2.5);
-    act *= (0.3 + 1.6 * core) * mix(0.55, 1.35, dch.x) * mix(0.3, 1.3, smoothstep(0.08, 0.85, pl.sblock.x));
+    // The metropolitan masses burn bright, their cores brighter still, the sprawl between
+    // them a dim red glow, never dark; quarters busier or quieter.
+    let core = met.y;
+    var act = mix(0.12, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 1.3 * core) * 2.0;
+    act *= mix(0.8, 1.2, dch.x) * mix(0.55, 1.2, smoothstep(0.08, 0.85, pl.sblock.x));
     // Old quarters burn sodium, new towers cold white; the downtowns whiter.
-    let warm_win = clamp(mix(0.45, 1.0, dch.z) + 0.15 * pl.sblock.z - 0.45 * core, 0.0, 1.0);
+    let warm_win = clamp(mix(0.45, 1.0, dch.z) + 0.15 * pl.sblock.z - 0.35 * core - 0.5 * met.w, 0.0, 1.0);
     // Windows: each lot lit its own way, some dark; once the buildings are resolved, some
     // lit, some dark, their windows points of light.
     var win = (0.04 + 0.25 * pl.lot.y * pl.lot.y + 0.06 * pl.block.x) * (0.5 + 0.8 * dens);
@@ -594,9 +768,9 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     // Streets: lines of lamps, brightest along the avenues; each street lit its own way.
     let gl_l = sc.z * (1.0 - sc.y) * 0.12 * (1.0 - park * 0.7) * light_points(uv, pl.t2 * 0.2, px, 41.0);
     let gl_s = (sc.y - sc.x) * (0.25 + 0.3 * pl.block.y) * light_points(uv, pl.t1 * 0.12, px, 37.0);
-    let gl_a = sc.x * (0.75 + 0.3 * pl.w0) * light_points(uv, P * 0.05, px, 31.0);
-    // Corridors: cold white tracks, a dimmer deck.
-    let gl_c = corridor * (0.15 + 1.6 * tracks) * light_points(uv, hwb * 0.4, px, 47.0);
+    let gl_a = sc.x * (0.5 + 0.2 * pl.w0) * light_points(uv, P * 0.05, px, 31.0);
+    // Corridors: cold white tracks, a dimmer deck; seen from orbit, faint threads only.
+    let gl_c = corridor * (0.06 + 0.7 * tracks) * light_points(uv, hwb * 0.4, px, 47.0);
     glow += gl_l + gl_s + gl_a + gl_c;
     warm_acc += gl_l * 0.6 + gl_s * 0.8 + gl_a * 0.95 + gl_c * 0.1;
     // Canal quays: the light along both banks, and its reflection on the water.
@@ -605,7 +779,7 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     warm_acc += (quay * 0.9 + canal * 0.06) * 0.9;
     // Hubs blaze: lit tiers and ribs, a beacon at the spire; hive towers wear a crown.
     let rib = max(sc.y, sc.z);
-    let hub_l = pl.hub * (mix(0.3, 0.6, step(1.5, pl.tier)) * light_points(uv, pl.t2 * 0.15, px, 67.0)
+    let hub_l = 0.6 * pl.hub * (mix(0.3, 0.6, step(1.5, pl.tier)) * light_points(uv, pl.t2 * 0.15, px, 67.0)
         + rib * 2.2 + 6.0 * (1.0 - smoothstep(0.02, 0.06, x)));
     let tower_on = select(0.3, 1.0, pl.block.z > 0.25);
     let tower_l = pl.tower * (1.0 - pl.hub) * tower_on * (0.2 * light_points(uv, pl.t2 * 0.12, px, 71.0)
@@ -613,8 +787,18 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
         + 1.2 * (1.0 - smoothstep(0.38, 0.4, abs(pl.hubx - 0.42) + 0.38)) + 3.0 * (1.0 - smoothstep(0.03, 0.08, pl.hubx)));
     glow += hub_l + tower_l;
     warm_acc += hub_l * 0.4 + tower_l * 0.15;
-    o.warm = clamp(warm_acc / max(glow, 1e-4), 0.0, 1.0);
-    o.glow = glow * act * select(1.0, 0.5, sea > 0.5 && dch.y < 0.3);
+    glow *= act * select(1.0, 0.5, sea > 0.5 && dch.y < 0.3 && !total);
+    warm_acc *= act;
+    // White-hot points everywhere, crowded in the cores.
+    let hp = hot_points(d, px, mix(0.04, 0.35, core) * mix(0.3, 1.0, met.x));
+    glow += hp;
+    warm_acc += hp * 0.35;
+    // Megastructures in golden light (warmth 2: the monument colour).
+    let gm = mono.x * 0.9 + mono.y * 0.06 + mono.z * 4.0;
+    glow += gm;
+    warm_acc += gm * 2.0;
+    o.warm = clamp(warm_acc / max(glow, 1e-4), 0.0, 2.0);
+    o.glow = glow;
     o.canal = canal;
     o.block = pl.block;
     o.district = dch;

@@ -37,6 +37,18 @@ struct Frame {
     simu: vec4f,         // stateful atmosphere on (1), planet radius (km), unused x2
     city: vec4f,         // city lights: warm light (linear rgb), strength (0: no city)
     city2: vec4f,        // cold light of the towers (linear rgb), unused
+    city3: vec4f,        // light of the megastructures (linear rgb), unused
+}
+
+// Colour of the city's light from its baked warmth (0 cold white, 1 sodium, 2 the
+// megastructures' gold) and intensity: dim light reads deep red-orange, as sodium does from
+// orbit, the brightest cores burn towards white.
+fn city_tint(warm: f32, g: f32) -> vec3f {
+    let base = mix(mix(u.city2.rgb, u.city.rgb, clamp(warm, 0.0, 1.0)), u.city3.rgb, clamp(warm - 1.0, 0.0, 1.0));
+    let m = max(max(base.r, base.g), max(base.b, 1e-3));
+    let deep = base * base / m;
+    let hot = mix(base, vec3f(1.0, 0.95, 0.86), 0.75);
+    return mix(mix(deep, base, smoothstep(0.08, 0.45, g)), hot, smoothstep(1.0, 3.0, g));
 }
 
 // Linear RGB of a black body, brightest channel 1, slightly saturated (same fit as

@@ -2995,7 +2995,7 @@
   "base": "ECT",
   "patch": {
    "city": {
-    "layout": 1,
+    "layout": 0,
     "density": 1.0,
     "greenery": 0.12,
     "lights": 1.25,
@@ -3004,7 +3004,9 @@
     "color2": "#5e636c",
     "accent": "#d8c49a",
     "light_warm": "#ffb84a",
-    "light_cool": "#fff0d0"
+    "light_cool": "#fff0d0",
+    "monuments": 1.0,
+    "light_monument": "#ffd890"
    },
    "atmosphere": {
     "haze": 1.2
@@ -3023,13 +3025,14 @@
    "city": {
     "layout": 2,
     "density": 0.9,
-    "greenery": 0.08,
+    "greenery": 0.0,
     "lights": 1.1,
     "color": "#7d848c",
     "color2": "#34393f",
     "accent": "#b39a62",
     "light_warm": "#ffb050",
-    "light_cool": "#b8d8ff"
+    "light_cool": "#b8d8ff",
+    "monuments": 0.6
    }
   }
  },
@@ -3048,7 +3051,8 @@
     "color2": "#3b3430",
     "accent": "#a0603a",
     "light_warm": "#ff8a30",
-    "light_cool": "#ffc070"
+    "light_cool": "#ffc070",
+    "monuments": 0.4
    },
    "atmosphere": {
     "haze": 2.4,
@@ -3074,13 +3078,15 @@
    "city": {
     "layout": 3,
     "density": 0.95,
-    "greenery": 0.05,
+    "greenery": 0.0,
     "lights": 1.4,
     "color": "#5f646d",
     "color2": "#262a31",
     "accent": "#6c7a8c",
     "light_warm": "#ff5ab4",
-    "light_cool": "#4ae0ff"
+    "light_cool": "#4ae0ff",
+    "monuments": 0.5,
+    "light_monument": "#c890ff"
    },
    "clouds": {
     "coverage": 0.3

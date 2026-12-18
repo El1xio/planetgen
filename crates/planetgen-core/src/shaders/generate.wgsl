@@ -2063,6 +2063,9 @@ fn materials_main(@builtin(global_invocation_id) id: vec3u) {
             // are built, fields and woods in between.
             let um = urban_mask(d, e);
             built = select(clamp((um * 1.25 - ct.block.z) * 10.0, 0.0, 1.0), 1.0, um >= 0.999);
+        } else if (total_city()) {
+            // A total ecumenopolis has built over every sea, lake and river.
+            built = 1.0;
         } else if (temp < boiling) {
             let cov = g.city[0].x;
             let oc = g.city[0].y;
@@ -2083,13 +2086,14 @@ fn materials_main(@builtin(global_invocation_id) id: vec3u) {
         }
         if (built > 0.0) {
             // Snow and frost settle on the roofs of the cold cities; the streets are cleared.
-            let frost = smoothstep(freezing + 0.08, freezing - 0.2, temp);
-            var ccol = mix(ct.col, snow * 0.9, frost * 0.5 * (1.0 - ct.canal));
+            let frost = smoothstep(freezing + 0.08, freezing - 0.2, temp) * select(0.5, 0.25, total_city());
+            var ccol = mix(ct.col, snow * 0.9, frost * (1.0 - ct.canal));
             let water = mix(deep, shallow, 0.35) * 0.8;
             ccol = mix(ccol, water, ct.canal);
             col = mix(col, ccol, built);
             // The city levels the ground it stands on: only the broad relief still shows.
-            let cn = normalize(select(normalize(mix(nrm, d, 0.7)), d, e < 0.0) - ct.grad);
+            let flat_k = select(0.7, 0.88, total_city());
+            let cn = normalize(select(normalize(mix(nrm, d, flat_k)), d, e < 0.0) - ct.grad);
             normal = normalize(mix(normal, cn, built));
             liquid = mix(liquid, ct.canal, built);
             glow = ct.glow * built;

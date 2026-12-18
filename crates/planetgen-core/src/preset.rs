@@ -109,6 +109,11 @@ pub struct City {
     pub color: Rgb,
     pub color2: Rgb,
     pub accent: Rgb,
+    /// Megastructures laid over the city (nested rings, giant arcs, spokes, beacons), as on a
+    /// capital world: 0 none, 1 many.
+    pub monuments: f32,
+    /// Their light at night.
+    pub light_monument: Rgb,
 }
 
 impl Default for City {
@@ -126,6 +131,8 @@ impl Default for City {
             color: Rgb::hex(0x9c978e),
             color2: Rgb::hex(0x474c55),
             accent: Rgb::hex(0xb8a27e),
+            monuments: 0.0,
+            light_monument: Rgb::hex(0xffc860),
         }
     }
 }

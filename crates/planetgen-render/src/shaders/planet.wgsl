@@ -247,8 +247,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
         // white in the towers, each district its own blend.
         let night = 1.0 - smoothstep(-0.1, 0.16, dot(dw, l));
         let lum = u.city.w * night * u.sun.w;
-        let tint = mix(u.city2.rgb, u.city.rgb, clamp(m.a, 0.0, 1.0));
-        col += tint * m.g * lum * 0.075;
+        col += city_tint(m.a, m.g) * m.g * lum * 0.075;
         // Light scattered in the air above the city: a soft halo a few pixels wide, so the
         // lit districts glow instead of looking painted on.
         let texel_rad = 1.5708 / f32(textureDimensions(material_tex).x);
@@ -260,7 +259,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
             let pmip = clamp(log2(footprint / ptex) + 2.5, 0.0, 6.0);
             wide = mix(wide, textureSampleLevel(patch_material, lin, pu.xy, 0, pmip), pu.z);
         }
-        col += mix(u.city2.rgb, u.city.rgb, clamp(wide.a, 0.0, 1.0)) * wide.g * lum * 0.035;
+        col += city_tint(wide.a, wide.g) * wide.g * lum * 0.035;
     } else if (u.bio.w > 0.0) {
         // Bioluminescence: cold light of life (fungal mats, mycelium, plankton). It is
         // drowned out by daylight, and the organisms light up mostly at night anyway; it

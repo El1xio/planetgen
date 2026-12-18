@@ -516,7 +516,8 @@ fn diversify(p: &mut Preset, arch: &Archetype, r: &mut Rng) {
 }
 
 /// Roof palettes of the cities: main tone, dark metal and glass, accent.
-const CITY_ROOFS: [(&str, u32, u32, u32); 6] = [
+const CITY_ROOFS: [(&str, u32, u32, u32); 7] = [
+    ("terracotta", 0xa8705a, 0x4e2a1e, 0xd8a050),
     ("concrete", 0x9c978e, 0x474c55, 0xb8a27e),
     ("marble", 0xc9c6bf, 0x6b6f78, 0xd8c9a3),
     ("sandstone", 0xb49a76, 0x5a4a3c, 0xc98a5a),
@@ -525,7 +526,8 @@ const CITY_ROOFS: [(&str, u32, u32, u32); 6] = [
     ("jade", 0xa9b3ad, 0x3c4a4a, 0x6fa39a),
 ];
 /// Night lights: the avenues' and hubs' warm light, the towers' cold light.
-const CITY_LIGHTS: [(&str, u32, u32); 6] = [
+const CITY_LIGHTS: [(&str, u32, u32); 7] = [
+    ("ember", 0xff6a14, 0xffb070),
     ("mixed", 0xffa04a, 0x9cc0ff),
     ("sodium", 0xff9a3c, 0xffc888),
     ("led", 0xffe2b8, 0xb8d8ff),
@@ -547,6 +549,9 @@ fn city_lights(p: &mut Preset, name: &str, r: &mut Rng) {
     let hue = r.range(-0.015, 0.015);
     p.city.light_warm = jitter_color(Rgb::hex(w), r, hue, 0.05, 0.0);
     p.city.light_cool = jitter_color(Rgb::hex(c), r, hue, 0.05, 0.0);
+    // The megastructures' light: a golden version of the warm light.
+    let [wr, wg, wb] = p.city.light_warm.0;
+    p.city.light_monument = Rgb([(wr * 0.6 + 0.4).min(1.0), (wg * 0.5 + 0.42).min(1.0), (wb * 0.4 + 0.2).min(1.0)].map(|c| (c * 255.0).round() / 255.0));
 }
 
 fn weighted<'a>(r: &mut Rng, items: &[(&'a str, f32)]) -> &'a str {
@@ -590,11 +595,19 @@ fn urbanize(p: &mut Preset, arch: &Archetype, r: &mut Rng) {
         c.greenery = (c.greenery * r.range(0.8, 1.25)).clamp(0.0, 1.0);
     }
     c.scale = (c.scale * r.range(0.75, 1.4)).clamp(0.4, 3.0);
+    // Megastructures: the mark of the capital worlds, rarer on continental ones.
+    if !arch.curated {
+        c.monuments = if total { r.range(0.65, 1.0) } else if r.chance(0.6) { r.range(0.15, 0.6) } else { 0.0 };
+    }
+    if total {
+        // Nothing left of nature: no parks.
+        c.greenery = 0.0;
+    }
     c.lights = (c.lights * r.range(0.8, 1.3)).clamp(0.2, 3.0);
     if !arch.curated {
-        let roofs = weighted(r, &[("concrete", 3.0), ("marble", 1.5), ("sandstone", 1.5), ("steel", 2.0), ("rust", 0.8), ("jade", 0.7)]);
+        let roofs = weighted(r, &[("terracotta", if total { 5.0 } else { 1.5 }), ("concrete", 3.0), ("marble", 1.5), ("sandstone", 1.5), ("steel", 2.0), ("rust", 0.8), ("jade", 0.7)]);
         city_roofs(p, roofs, r);
-        let lights = weighted(r, &[("mixed", 3.5), ("sodium", 2.5), ("led", 1.5), ("gold", 1.2), ("neon", 0.8), ("mercury", 0.5)]);
+        let lights = weighted(r, &[("ember", if total { 5.0 } else { 1.5 }), ("mixed", 3.5), ("sodium", 2.5), ("led", 1.5), ("gold", 1.2), ("neon", 0.8), ("mercury", 0.5)]);
         city_lights(p, lights, r);
     }
     // Nothing natural shows through the city: no fresh craters, no erupting volcanoes, and the
@@ -1138,7 +1151,10 @@ mod tests {
             assert!(p.city.coverage > 0.99, "{code}");
             assert_eq!(p.palette.biolum, 0.0, "{code}");
         }
-        assert_eq!(Preset::from_code("ECT-00000005").unwrap().city.oceans, 1.0);
+        let t = Preset::from_code("ECT-00000005").unwrap();
+        assert_eq!(t.city.oceans, 1.0);
+        assert_eq!(t.city.greenery, 0.0);
+        assert!(t.city.monuments > 0.5);
         assert!(Preset::from_code("ECM-00000001").unwrap().city.coverage < 0.5);
         // Other worlds have no city, and their codes are unchanged.
         assert_eq!(Preset::from_code("TER-00000001").unwrap().city.coverage, 0.0);
@@ -1317,6 +1333,7 @@ const CITY: &[Style] = &[
     st("city:steel", "Acier sombre"),
     st("city:rust", "Rouille industrielle"),
     st("city:jade", "Jade"),
+    st("city:terracotta", "Terre cuite (Coruscant)"),
 ];
 const LIGHTS: &[Style] = &[
     st("lights:mixed", "Sodium et LED"),
@@ -1325,6 +1342,7 @@ const LIGHTS: &[Style] = &[
     st("lights:gold", "Dorées"),
     st("lights:neon", "Néons"),
     st("lights:mercury", "Vapeur de mercure"),
+    st("lights:ember", "Braise (Coruscant)"),
 ];
 const STAR: &[Style] = &[
     st("star:O", "O (bleue)"),

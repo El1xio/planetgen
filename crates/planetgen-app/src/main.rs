@@ -777,11 +777,15 @@ impl App {
                         slider(ui, &mut p.city.density, 0.0..=1.0, "Densité des tours");
                         slider(ui, &mut p.city.greenery, 0.0..=1.0, "Parcs et ceintures vertes");
                         slider(ui, &mut p.city.lights, 0.0..=3.0, "Lumières la nuit");
+                        slider(ui, &mut p.city.monuments, 0.0..=1.0, "Mégastructures en anneaux");
                         color(ui, &mut p.city.color, "Toits");
                         color(ui, &mut p.city.color2, "Métal et verre");
                         color(ui, &mut p.city.accent, "Toits (accent)");
                         color(ui, &mut p.city.light_warm, "Lumière des avenues");
                         color(ui, &mut p.city.light_cool, "Lumière des tours");
+                        if p.city.monuments > 0.0 {
+                            color(ui, &mut p.city.light_monument, "Lumière des mégastructures");
+                        }
                     }
                 });
             }

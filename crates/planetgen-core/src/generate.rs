@@ -123,7 +123,7 @@ impl GenUniforms {
                 cy.layout.min(4) as f32,
                 cy.scale.clamp(0.25, 4.0),
             ],
-            [cy.density.clamp(0.0, 1.0), cy.greenery.clamp(0.0, 1.0), cy.lights.max(0.0), 0.0],
+            [cy.density.clamp(0.0, 1.0), cy.greenery.clamp(0.0, 1.0), cy.lights.max(0.0), cy.monuments.clamp(0.0, 1.0)],
             rgb(cy.color),
             rgb(cy.color2),
             rgb(cy.accent),

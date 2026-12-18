@@ -262,7 +262,7 @@ fn kind_text(kind: &str, prefix: &str) -> &'static str {
         "CHT" => "Planète chthonienne : le noyau mis à nu d'une ancienne géante gazeuse, dont l'étoile trop proche a soufflé toute l'atmosphère. Il reste une boule de fer et de roche brûlante.",
         "HYC" => "Monde hycéen : un océan planétaire sous une épaisse atmosphère d'hydrogène, plus grand que la Terre. Un candidat sérieux pour la vie microbienne.",
         "ECU" => "Écuménopolis continentale : une civilisation a bâti chaque continent d'un rivage à l'autre. Plus une forêt, plus une plaine : des districts aux plans tracés, des avenues, des tours, et des mers restées libres entre les terres. La nuit, les continents s'allument.",
-        "ECT" => "Écuménopolis totale : la planète entière n'est plus qu'une ville. Les mers ont été bâties sur pilotis et plates-formes, il n'en reste que des réservoirs et des canaux ; le relief d'origine ne se devine plus qu'aux ondulations de la ville qui le recouvre. Sa face nocturne ne connaît jamais l'obscurité.",
+        "ECT" => "Écuménopolis totale : la planète entière n'est plus qu'une ville, comme Coruscant. Mers, lacs et fleuves ont disparu sous les plates-formes, il n'y reste ni forêt ni parc ; le relief d'origine ne se devine plus qu'aux ondulations de la ville qui le recouvre. Sa face nocturne ne connaît jamais l'obscurité : de vastes nappes de lumière orangée sur une rumeur rouge sombre.",
         "STG" => "Étoile de type G, comme le Soleil : jaune, stable pendant une dizaine de milliards d'années.",
         _ => "Un corps du catalogue de planetgen.",
     }
@@ -313,7 +313,10 @@ pub fn about(ui: &mut egui::Ui, p: &Preset, stats: Option<&MapStats>) {
         } else {
             format!("De grandes métropoles couvrent environ {} % des terres, surtout le long des côtes et dans les plaines", num(p.city.coverage as f64 * 100.0, 0))
         };
-        more.push(format!("{extent}. Ses districts {plan} ; des corridors de transport, des canaux et des ceintures vertes les séparent. La nuit, ses avenues et ses tours s'allument."));
+        more.push(format!("{extent}. Ses districts {plan} ; des corridors de transport les séparent. La nuit, ses avenues et ses tours s'allument."));
+        if p.city.monuments > 0.0 {
+            more.push("Des mégastructures s'y superposent : anneaux concentriques autour de phares, arcs géants qui traversent des régions entières, rayons et longues lignes droites, dorés le jour, lumineux la nuit.".into());
+        }
     }
     if p.gas.enabled && p.gas.glow > 0.0 {
         more.push(format!("Sa chaleur interne la fait rougeoyer, vers {} K dans les couches profondes.", num(p.gas.glow_temperature as f64, 0)));

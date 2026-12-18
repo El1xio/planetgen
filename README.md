@@ -32,7 +32,7 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 | 🌍 **Biomes** | climat et biomes déduits de la température et de l'humidité, calottes glaciaires |
 | ☁️ **Atmosphère** | diffusion Rayleigh + Mie, brume, nuages avec ombres portées |
 | 🪐 **Géantes** | bandes animées, tempêtes, anneaux avec ombres croisées |
-| 🏙️ **Écuménopolis** | mondes-villes : continents ou planète entière bâtis, districts en anneaux concentriques, ruches hexagonales, damiers ou vieilles villes, canaux, réservoirs, lumières la nuit jusque sous les nuages |
+| 🏙️ **Écuménopolis** | mondes-villes : continents ou planète entière bâtis, nappes de lumière fractales, mégastructures en anneaux dorés, districts en anneaux, ruches hexagonales, damiers ou vieilles villes, lumières la nuit jusque sous les nuages |
 | 🌌 **Systèmes stellaires** | étoile, planètes, lunes, ceintures et nuage de comètes, placés par la physique : zone habitable, ligne des glaces, orbites stables, verrouillage de marée |
 | ⭐ **Catalogue** | des dizaines de types : telluriques, océans, déserts, mondes de lave, lunes glacées, géantes, naines brunes, étoiles… avec leurs données physiques |
 | 🗺️ **Cartes** | export en Mercator ou équirectangulaire : satellite, relief ou plaques |
@@ -101,7 +101,7 @@ planetgen-app --zoom 0:5 --screenshot tailles.png   # une tranche de la planche 
 ![Écuménopolis : face nocturne, districts au soleil, capitale au terminateur](docs/images/ecumenopolis.png)
 
 Deux types de mondes-villes, `ECU` (écuménopolis continentale : chaque continent est bâti, les mers restent libres)
-et `ECT` (écuménopolis totale : les mers aussi, il n'en reste que des réservoirs et des canaux), et leurs variantes
+et `ECT` (écuménopolis totale, comme Coruscant : mers, lacs et fleuves bâtis, ni eau ni parc), et leurs variantes
 du catalogue : capitale galactique, ruche, forge industrielle, néons, cité-jardin, cité des glaces, mégalopoles.
 Une écuménopolis apparaît aussi, rarement, dans la zone habitable d'un système.
 
@@ -111,8 +111,10 @@ ruche d'îlots hexagonaux autour de tours rondes ; damier de longs îlots, boule
 vieille ville aux îlots irréguliers. Quatre niveaux (avenues, rues, ruelles entre les lots, bâtiments) apparaissent
 avec le zoom, filtrés sur le texel : la teinte moyenne le jour et la lumière moyenne la nuit ne changent pas d'une
 distance à l'autre. Entre les districts courent des corridors de transport, des canaux entre deux quais éclairés
-ou des ceintures vertes. La nuit, avenues au sodium, tours en blanc froid, centres plus lumineux que les périphéries,
-hubs qui flamboient ; la lumière des villes éclaire le dessous des nuages.
+ou des ceintures vertes. La nuit, de vastes nappes métropolitaines aux contours fractals brûlent en orange sur un étalement rouge sombre
+jamais noir, semées de points blanc-jaune ; la couleur suit l'intensité (rouge profond, orange, blanc). Par-dessus,
+des mégastructures : anneaux concentriques autour de phares, arcs géants, rayons, petites cibles en grappes,
+dorés le jour, lumineux la nuit. La lumière des villes éclaire le dessous des nuages.
 
 Réglages (section « Ville » de l'éditeur, valable aussi sur une planète ordinaire) : urbanisation des terres,
 mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, couleurs des toits et des lumières.

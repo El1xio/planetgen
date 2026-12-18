@@ -337,6 +337,8 @@ struct Frame {
     /// (linear rgb), unused.
     city: [f32; 4],
     city2: [f32; 4],
+    /// Light of the megastructures (linear rgb), unused.
+    city3: [f32; 4],
 }
 
 impl Frame {
@@ -489,6 +491,10 @@ impl Frame {
             },
             city2: {
                 let [r, g, b] = p.city.light_cool.linear();
+                [r, g, b, 0.0]
+            },
+            city3: {
+                let [r, g, b] = p.city.light_monument.linear();
                 [r, g, b, 0.0]
             },
         }
@@ -1664,8 +1670,8 @@ mod tests {
 
     #[test]
     fn frame_uniforms_match_wgsl_layout() {
-        // 2 mat4 + 32 vec4
-        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 32 * 16);
+        // 2 mat4 + 33 vec4
+        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 33 * 16);
     }
 
     #[test]

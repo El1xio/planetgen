@@ -194,8 +194,7 @@ fn lightning(n: vec3f, w: vec2f) -> f32 {
 fn city_glow_on_cloud(n: vec3f) -> vec3f {
     let gm = textureSampleLevel(material_tex, lin, n, 4.5);
     if (gm.g <= 0.001) { return vec3f(0.0); }
-    let tint = mix(u.city2.rgb, u.city.rgb, clamp(gm.a, 0.0, 1.0));
-    return tint * gm.g * u.city.w * u.sun.w * 0.14;
+    return city_tint(gm.a, gm.g) * gm.g * u.city.w * u.sun.w * 0.14;
 }
 
 fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits_ground: bool) -> vec4f {
