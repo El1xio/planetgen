@@ -27,7 +27,7 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 
 ![L'éditeur de planète : réglages à gauche, fiche physique à droite](docs/images/app.png)
 
-## Nouveautés de la v0.2.0
+## Nouveautés de la v0.2.1
 
 | | |
 | --- | --- |
