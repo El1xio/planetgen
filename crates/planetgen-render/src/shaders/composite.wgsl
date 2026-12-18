@@ -97,7 +97,7 @@ fn cloud_tex(p: vec3f, fine: bool) -> f32 {
     let pl = spin(p, -u.ring_color.w);
     let r = length(pl);
     let n = pl / max(r, 1e-6);
-    let g = cloud_flow_mix();
+    let g = cloud_flow_mix(n);
     var t = 0.0;
     if (g < 1.0) { t = cloud_tex_at(cloud_from(n, false) * r, fine); }
     if (g > 0.0) { t = mix(t, cloud_tex_at(cloud_from(n, true) * r, fine), g); }

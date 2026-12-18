@@ -314,10 +314,13 @@ fn sim_clouds(n: vec3f, w: vec2f, lod: f32, na: vec3f, nb: vec3f) -> vec2f {
 
 // Small-scale cloud texture is read once per keyframe where the air came from (cloud_from),
 // like the cover, and the two blended: blending the places instead would leave the texture
-// standing still. This weight swaps keyframes over the middle of the interval only, so most
-// of the time a single read is needed.
-fn cloud_flow_mix() -> f32 {
-    return smoothstep(0.38, 0.62, u.wclock.w);
+// standing still. This weight swaps keyframes over part of the interval only, so most of the
+// time a single read is needed; when, varies over the planet (n, a planet-fixed direction),
+// so the swap creeps across it instead of the whole sky changing at once halfway between
+// keyframes, a jump every keyframe.
+fn cloud_flow_mix(n: vec3f) -> f32 {
+    let c = 0.5 + 0.28 * clamp(snoise(n * 2.2 + u.seed.yzx) * 1.4, -1.0, 1.0);
+    return smoothstep(c - 0.2, c + 0.2, u.wclock.w);
 }
 
 // Patch coordinates of a planet-fixed direction (xy) and how much of the patch to use
