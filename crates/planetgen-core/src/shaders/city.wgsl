@@ -852,7 +852,7 @@ fn hex_grid(d: vec3f, px: f32) -> vec3f {
     }
     // Spacing of the centres, and the width of the walls.
     let s = 1.1071487 / n;
-    let w = max(s * 0.012, 0.0003);
+    let w = max(s * 0.012, 0.0003) * g.city[4].w;
     let h = hash33(round(c1 * 997.0) + vec3f(0.31, 7.3, 2.9));
     let rc = length(q - c1);
     // The outer wall, and a thin line set inside it.
@@ -1102,46 +1102,46 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     // Six sizes, down to what the finest detail patch can hold up close.
     let sizes = array<f32, 6>(0.006, 0.0021, 0.00075, 0.00027, 0.0001, 0.000037);
     let weight = array<f32, 6>(0.75, 0.6, 0.5, 0.4, 0.35, 0.3);
+    let tone_mean = pebble_mean(c_main, c_dark, c_acc);
     for (var k = 0; k < 6; k++) {
         let size = sizes[k];
         let v = smoothstep(2.0, 4.5, size / px);
-        if (v <= 0.0) { break; }
-        let pb = pebble(d / size + off * f32(k + 1), f32(k) * 17.0 + 3.0);
-        if (k == 0) { first = pb.id; }
-        // Tone: each pebble its own, over the coarser ones; gardens on some of them.
-        var tone = pebble_tone(pb.id, c_main, c_dark, c_acc);
-        let garden = select(0.0, 1.0, !total_city() && fract(pb.id.x * 7.3 + pb.id.z) < g.city[1].y * 0.35);
-        tone = mix(tone, mix(g.v[10].rgb, g.v[9].rgb, 0.3 * pb.id.z) * (0.7 + 0.4 * pb.id.y), garden);
-        let crev = 1.0 - smoothstep(0.0, 0.16, pb.edge);
         let deep = mix(0.55, 0.3, f32(k) / 5.0);
-        if (k < 2) {
-            // The two sizes every texture holds (the whole planet's included): they make
-            // the look of the city.
-            col = mix(col, tone, v * weight[k]);
-            // Crevices: shade between the pebbles, deeper between the big ones.
-            col *= 1.0 - v * crev * deep;
-        } else {
-            // The finer ones only appear up close, in the detail patches: each varies
-            // around the tone of the pebble it lies on, and its crevices darken it no more
-            // on average than they lighten its face, so that zooming in adds detail without
-            // changing the look.
-            let rel = tone / pebble_mean(c_main, c_dark, c_acc);
-            col *= mix(vec3f(1.0), rel, v * weight[k] * 0.8);
-            col *= mix(1.0, (1.0 - crev * deep) / (1.0 - CREVICE_MEAN * deep), v);
+        let contrast = array<f32, 6>(1.0, 0.85, 0.65, 0.5, 0.4, 0.35)[k];
+        // A size too fine for these texels still counts, by its average: the mean tone it
+        // brings, the mean shade of its crevices, the mean of its lights. So the city looks
+        // the same from orbit as up close, where each pebble is drawn: the fine gravel's
+        // look all the way out, only sharper as the texels shrink.
+        var tone = tone_mean;
+        var crev = CREVICE_MEAN;
+        // (Lights: 0.92 for the two sizes every texture holds, as the night was tuned with;
+        // the true mean of the crevices for the finer ones, so they keep the night as bright.)
+        let lit_norm = select(1.0 - CREVICE_MEAN * 0.8, 0.92, k < 2);
+        var on_lit = (1.0 - CREVICE_MEAN * 0.8) / lit_norm;
+        if (v > 0.0) {
+            let pb = pebble(d / size + off * f32(k + 1), f32(k) * 17.0 + 3.0);
+            if (k == 0) { first = pb.id; }
+            // Tone: each pebble its own, over the coarser ones; gardens on some of them.
+            var t = pebble_tone(pb.id, c_main, c_dark, c_acc);
+            let garden = select(0.0, 1.0, !total_city() && fract(pb.id.x * 7.3 + pb.id.z) < g.city[1].y * 0.35);
+            t = mix(t, mix(g.v[10].rgb, g.v[9].rgb, 0.3 * pb.id.z) * (0.7 + 0.4 * pb.id.y), garden);
+            let cr = 1.0 - smoothstep(0.0, 0.16, pb.edge);
+            tone = mix(tone, t, v);
+            crev = mix(crev, cr, v);
+            // Each pebble a little dome: its slopes catch or lose the light.
+            let tall = (0.35 + dens) * 0.08 * (0.4 + pb.id.z);
+            grad += (t1 * dot(pb.off, t1) + t2 * dot(pb.off, t2)) * tall * v * (1.0 - cr);
+            // Night: some pebbles lit, most dim, the crevices dark.
+            let on = select(0.25, 2.4, pb.id.y > 0.7) / 0.895 * (1.0 - garden * 0.9);
+            on_lit = mix(on_lit, on * (1.0 - cr * 0.8) / lit_norm, v);
+            warm = mix(warm, mix(0.5, 1.0, pb.id.z), v * 0.3);
         }
-        // Each pebble a little dome: its slopes catch or lose the light.
-        let tall = (0.35 + dens) * 0.08 * (0.4 + pb.id.z);
-        grad += (t1 * dot(pb.off, t1) + t2 * dot(pb.off, t2)) * tall * v * (1.0 - crev);
-        // Night: some pebbles lit, most dim, the crevices dark (mean kept at 1).
+        col = mix(col, tone, weight[k]);
+        // Crevices: shade between the pebbles, deeper between the big ones.
+        col *= 1.0 - crev * deep;
         // Finer pebbles vary less: multiplied over six sizes, full contrast would leave
         // a few blinding points on black.
-        let contrast = array<f32, 6>(1.0, 0.85, 0.65, 0.5, 0.4, 0.35)[k];
-        let on = select(0.25, 2.4, pb.id.y > 0.7) / 0.895 * (1.0 - garden * 0.9);
-        // (0.92 for the two sizes the whole planet shows, as the night was tuned with; the
-        // true mean of the crevices for the finer ones.)
-        let crev_norm = select(1.0 - CREVICE_MEAN * 0.8, 0.92, k < 2);
-        lit *= mix(1.0, on * (1.0 - crev * 0.8) / crev_norm, v * contrast);
-        warm = mix(warm, mix(0.5, 1.0, pb.id.z), v * 0.3);
+        lit *= mix(1.0, on_lit, contrast);
     }
 
     // Nuances over the gravel at every scale: drifts of pale peach, dark rust, grey-violet

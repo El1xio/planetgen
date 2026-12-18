@@ -12,7 +12,7 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 use planetgen_core::{
     ARCHETYPES, BodyClass, ColorPart, Generator, MapMaker, MapMode, MapStats, PatchJob, PatchSpec, PatchTextures, PlanetTextures, Preset, Projection, Rgb,
-    CITY_LAYOUTS, HEX_GRID_MAX, MEGA_SHAPES, hex_grid_cells, apparent_size, body_class, facts, parse_code, styles,
+    CITY_LAYOUTS, HEX_GRID_MAX, HEX_WIDTH_RANGE, MEGA_SHAPES, hex_grid_cells, apparent_size, body_class, facts, parse_code, styles,
 };
 
 mod headless;
@@ -808,6 +808,9 @@ impl App {
                                 .text("Pavage hexagonal"),
                         )
                         .on_hover_text("Découpe toute la planète en hexagones murés d'or. Une sphère ne se pave pas d'hexagones seuls : douze pentagones s'y glissent, dont un à chaque pôle.");
+                        if p.city.hex_grid > 0 {
+                            slider(ui, &mut p.city.hex_width, HEX_WIDTH_RANGE, "Épaisseur des murs hexagonaux");
+                        }
                         color(ui, &mut p.city.color, "Toits");
                         color(ui, &mut p.city.color2, "Métal et verre");
                         color(ui, &mut p.city.accent, "Toits (accent)");

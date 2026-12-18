@@ -1167,12 +1167,14 @@ mod tests {
         p.city.light_warm = Rgb::hex(0x123456);
         p.city.mega_shape = 3;
         p.city.hex_grid = 17;
+        p.city.hex_width = 2.5;
         let back = Preset::from_code(&p.exact_code()).unwrap();
         assert_eq!(back.city.layout, 2);
         assert_eq!(back.city.oceans, 0.4);
         assert_eq!(back.city.light_warm, Rgb::hex(0x123456));
         assert_eq!(back.city.mega_shape, 3);
         assert_eq!(back.city.hex_grid, 17);
+        assert_eq!(back.city.hex_width, 2.5);
     }
 
     #[test]

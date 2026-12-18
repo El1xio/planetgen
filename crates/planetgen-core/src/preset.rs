@@ -119,6 +119,8 @@ pub struct City {
     /// A tiling of the whole sphere into hexagons (and the 12 pentagons a sphere needs),
     /// walled in gold: the subdivision of the icosahedron, 0 none. n gives 10 n² + 2 cells.
     pub hex_grid: u32,
+    /// Thickness of the tiling's walls (1 normal).
+    pub hex_width: f32,
     /// Their light at night.
     pub light_monument: Rgb,
 }
@@ -141,6 +143,7 @@ impl Default for City {
             monuments: 0.0,
             mega_shape: 0,
             hex_grid: 0,
+            hex_width: 1.0,
             light_monument: Rgb::hex(0xffc860),
         }
     }
@@ -157,6 +160,9 @@ pub const MEGA_SHAPES: [&str; 5] = ["Cercles", "Triangles", "Carrés", "Hexagone
 
 /// Most subdivisions of the hexagonal tiling (10 n² + 2 cells).
 pub const HEX_GRID_MAX: u32 = 60;
+
+/// Range of `City::hex_width`.
+pub const HEX_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 0.2..=5.0;
 
 /// Number of cells of the hexagonal tiling of subdivision `n` (12 of them pentagons).
 pub fn hex_grid_cells(n: u32) -> u32 {

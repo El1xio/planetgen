@@ -110,8 +110,9 @@ de sa nuance (rouille, pêche, métal sombre, or, verre pâle), des failles d'om
 façon la nuit, sous des voiles de nuances à toutes les échelles. Des gratte-ciel en sortent, groupés en quartiers
 d'affaires : des flèches qui s'affinent en gradins vers le sommet, une façade au soleil et une à l'ombre, des étages,
 une balise à la pointe et leur ombre portée au sol. C'est le plan par défaut. Les mondes-villes sont toujours générés
-au détail maximal (4096 texels par face, 8192 au zoom) ; plus près encore, le gravier est dessiné au pixel. Chaque taille de galets
-varie autour de la teinte de celle qui la porte sans en changer la moyenne : zoomer ajoute du détail sans changer l'aspect.
+au détail maximal (4096 texels par face, 8192 au zoom) ; plus près encore, le gravier est dessiné au pixel. Les tailles de galets trop
+fines pour les texels comptent par leur moyenne (teinte, crevasses, lumières) : la ville a de loin l'aspect du gravier fin
+vu de près, zoomer ne fait que l'affiner.
 Le patch de détail se calcule par bandes, quelques lignes par image, puis apparaît en fondu : la vue ne se fige jamais. Les plans à rues restent
 disponibles dans l'éditeur : la planète est alors découpée en mégadistricts (cellules de Voronoï sur la sphère), chacun avec son plan :
 anneaux concentriques autour d'une mégastructure en gradins, avenues rayonnantes qui se dédoublent vers l'extérieur ;
@@ -131,7 +132,7 @@ centre de chaque cellule. La lumière des villes éclaire le dessous des nuages.
 
 Réglages (section « Ville » de l'éditeur, valable aussi sur une planète ordinaire) : urbanisation des terres,
 mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, mégastructures et leur
-forme, nombre de cellules du pavage hexagonal, couleurs des toits et des lumières.
+forme, nombre de cellules du pavage hexagonal et épaisseur de ses murs, couleurs des toits et des lumières.
 
 ## Codes planète
 

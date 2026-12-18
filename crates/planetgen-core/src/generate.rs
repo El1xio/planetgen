@@ -134,7 +134,11 @@ impl GenUniforms {
                 c[3] = cy.hex_grid.min(crate::preset::HEX_GRID_MAX) as f32;
                 c
             },
-            rgb(cy.accent),
+            {
+                let mut c = rgb(cy.accent);
+                c[3] = cy.hex_width.clamp(*crate::preset::HEX_WIDTH_RANGE.start(), *crate::preset::HEX_WIDTH_RANGE.end());
+                c
+            },
         ];
         GenUniforms {
             city,
