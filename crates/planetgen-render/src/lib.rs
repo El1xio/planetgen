@@ -104,6 +104,7 @@ pub enum Layer {
     Clouds,
     Rain,
     WindHigh,
+    Currents,
 }
 
 /// The colour scale of a layer, for a legend (the same stops as composite.wgsl).
@@ -118,8 +119,17 @@ pub struct Legend {
 }
 
 impl Layer {
-    pub const ALL: [Layer; 8] =
-        [Layer::Normal, Layer::Wind, Layer::WindHigh, Layer::Temperature, Layer::Humidity, Layer::Pressure, Layer::Clouds, Layer::Rain];
+    pub const ALL: [Layer; 9] = [
+        Layer::Normal,
+        Layer::Wind,
+        Layer::WindHigh,
+        Layer::Temperature,
+        Layer::Humidity,
+        Layer::Pressure,
+        Layer::Clouds,
+        Layer::Rain,
+        Layer::Currents,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -131,6 +141,7 @@ impl Layer {
             Layer::Pressure => "Pression",
             Layer::Clouds => "Couverture nuageuse",
             Layer::Rain => "Précipitations",
+            Layer::Currents => "Courants marins",
         }
     }
 
@@ -192,6 +203,14 @@ impl Layer {
                 max: 20.0,
                 unit: "mm/h",
                 note: "",
+            },
+            Layer::Currents => Legend {
+                title: "Température de la mer",
+                stops: [0x3b1f8e, 0x2c7bb6, 0xf7f7f7, 0xfdae61, 0xd7191c],
+                min: -2.0,
+                max: 30.0,
+                unit: "°C",
+                note: "Flèches : courants de surface, les tirets avancent avec l'eau",
             },
         })
     }
@@ -594,7 +613,17 @@ impl Renderer {
                 array(7),
                 cube(8),
                 cube(10),
-                cube(11),
+                // The atmosphere's air and sea: a cube array of two.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::CubeArray,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 cube(12),
                 cube(13),
                 wgpu::BindGroupLayoutEntry {
@@ -911,7 +940,7 @@ impl Renderer {
     }
 
     /// The stateful atmosphere's cells, read back (see sim::Atmosphere::read): diagnostics.
-    pub fn atmosphere_cells(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 16]>> {
+    pub fn atmosphere_cells(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 24]>> {
         self.atmos.read(device, queue)
     }
 
@@ -1318,7 +1347,7 @@ impl Renderer {
         sim: bool,
     ) -> Option<wgpu::BindGroup> {
         let (sa, sb, sc) =
-            if sim { (&self.atmos.view_a, &self.atmos.view_b, &self.atmos.view_c) } else { (&self.dummy_cube, &self.dummy_cube, &self.dummy_cube) };
+            if sim { (&self.atmos.view_a, &self.atmos.view_b, &self.atmos.view_c) } else { (&self.dummy_cube_array, &self.dummy_cube, &self.dummy_cube) };
         let lag = if sim { &self.atmos.lag_view } else { &self.dummy_cube_array };
         let Some([s, a, m]) = &self.planet_views else { return None };
         let d = &self.dummy;

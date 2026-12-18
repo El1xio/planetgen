@@ -22,6 +22,9 @@ fn spinup() -> f64 {
     let v = f64::from_bits(SPINUP_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed));
     if v > 0.0 { v } else { SPINUP }
 }
+/// How much faster than the air the sea runs during a spin-up (hence its weeks of settling
+/// in a spin-up of days).
+const OCEAN_SPINUP: f32 = 12.0;
 /// At most this many steps a frame once running; faster simulation speeds lag behind.
 const MAX_STEPS: usize = 24;
 /// Jumps in time longer than this restart the atmosphere (with a spin-up) instead.
@@ -80,7 +83,7 @@ pub struct Atmosphere {
     /// Where the air over each place was at the weather keyframes: a cube array, a cube per
     /// phase (sim_lag.wgsl).
     pub lag_view: wgpu::TextureView,
-    /// The state as the render layers read it.
+    /// The state as the render layers read it: the air, and the sea (a cube array of two).
     pub view_a: wgpu::TextureView,
     pub view_b: wgpu::TextureView,
     /// Wind of the upper layer.
@@ -143,7 +146,7 @@ impl Atmosphere {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
-                    min_binding_size: wgpu::BufferSize::new(16),
+                    min_binding_size: wgpu::BufferSize::new(32),
                 },
                 count: None,
             }],
@@ -191,17 +194,19 @@ impl Atmosphere {
         let view = pipeline(&view_pl, &view_module, "view_main");
         let lag = pipeline(&lag_pl, &lag_module, "lag_main");
 
-        // State a holds two fields: the air (layers 0..5) and its clouds and ground (6..11).
-        let (a0, a0t) = fields(device, "atmosphere a0", STATE_FORMAT, 2);
-        let (a1, a1t) = fields(device, "atmosphere a1", STATE_FORMAT, 2);
+        // State a holds four fields: the air (layers 0..5), its clouds and ground (6..11), the
+        // sea's surface (12..17) and its depths (18..23).
+        let (a0, a0t) = fields(device, "atmosphere a0", STATE_FORMAT, 4);
+        let (a1, a1t) = fields(device, "atmosphere a1", STATE_FORMAT, 4);
         let (b0, b0t) = field(device, "atmosphere b0", STATE_FORMAT);
         let (b1, b1t) = field(device, "atmosphere b1", STATE_FORMAT);
         let (c0, c0t) = field(device, "atmosphere c0", STATE_FORMAT);
         let (c1, c1t) = field(device, "atmosphere c1", STATE_FORMAT);
         // Written by the passes that have no use for some of their outputs.
-        let (scratch, _) = fields(device, "atmosphere scratch", STATE_FORMAT, 2);
+        let (scratch, _) = fields(device, "atmosphere scratch", STATE_FORMAT, 4);
         let (scratch2, _) = field(device, "atmosphere scratch 2", STATE_FORMAT);
-        let (va, va_tex) = field(device, "atmosphere view a", VIEW_FORMAT);
+        // The air (layers 0..5) and the sea (6..11).
+        let (va, va_tex) = fields(device, "atmosphere view a", VIEW_FORMAT, 2);
         let (vb, vb_tex) = field(device, "atmosphere view b", VIEW_FORMAT);
         let (vc, vc_tex) = field(device, "atmosphere view c", VIEW_FORMAT);
         let (l0, _) = fields(device, "cloud trajectories a", STATE_FORMAT, 2);
@@ -229,7 +234,7 @@ impl Atmosphere {
             layout: &params_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &params, offset: 0, size: wgpu::BufferSize::new(16) }),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &params, offset: 0, size: wgpu::BufferSize::new(32) }),
             }],
         });
         // [trajectories in, lower wind, upper wind, trajectories out, view]
@@ -270,7 +275,10 @@ impl Atmosphere {
             ],
             params,
             params_bg,
-            view_a: cube(&va_tex),
+            view_a: va_tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::CubeArray),
+                ..Default::default()
+            }),
             view_b: cube(&vb_tex),
             view_c: cube(&vc_tex),
             state_tex: [[a0t, b0t, c0t], [a1t, b1t, c1t]],
@@ -282,16 +290,17 @@ impl Atmosphere {
     }
 
     /// The current state, read back: for each cell, state a (temperature, vapour, cloud water,
-    /// pressure anomaly), b (lower wind xyz, unused), c (upper wind) and d (convective cloud
-    /// water, cirrus ice, soil moisture, convective vigour). For diagnostics.
-    pub fn read(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 16]>> {
+    /// pressure anomaly), b (lower wind xyz, unused), c (upper wind), d (convective cloud
+    /// water, cirrus ice, soil moisture, convective vigour), the sea's surface (current xyz,
+    /// temperature) and depths (current xyz, upwelling). For diagnostics.
+    pub fn read(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 24]>> {
         let n = SIM_CELLS;
         let row = n * 16;
-        let bytes = (row * n * 12) as u64;
+        let bytes = (row * n * 24) as u64;
         let mut out = Vec::new();
         let mut halves = Vec::new();
         for (k, tex) in self.state_tex[self.cur].iter().enumerate() {
-            let layers = if k == 0 { 12 } else { 6 };
+            let layers = if k == 0 { 24 } else { 6 };
             let buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("atmosphere readback"),
                 size: bytes,
@@ -311,11 +320,16 @@ impl Atmosphere {
             let v: Vec<f32> = bytemuck::cast_slice(&slice.get_mapped_range()?).to_vec();
             halves.push(v);
         }
-        for i in 0..(n * n * 6) as usize {
-            let j = i + (n * n * 6) as usize;
-            let (a, b, c, d) =
-                (&halves[0][i * 4..i * 4 + 4], &halves[1][i * 4..i * 4 + 4], &halves[2][i * 4..i * 4 + 4], &halves[0][j * 4..j * 4 + 4]);
-            out.push([a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3], d[0], d[1], d[2], d[3]]);
+        let f = (n * n * 6) as usize;
+        for i in 0..f {
+            let mut cell = [0.0f32; 24];
+            cell[0..4].copy_from_slice(&halves[0][i * 4..i * 4 + 4]);
+            cell[4..8].copy_from_slice(&halves[1][i * 4..i * 4 + 4]);
+            cell[8..12].copy_from_slice(&halves[2][i * 4..i * 4 + 4]);
+            for (k, j) in [(12, i + f), (16, i + 2 * f), (20, i + 3 * f)] {
+                cell[k..k + 4].copy_from_slice(&halves[0][j * 4..j * 4 + 4]);
+            }
+            out.push(cell);
         }
         Ok(out)
     }
@@ -326,12 +340,12 @@ impl Atmosphere {
     /// spin-up. Returns whether its state changed.
     pub fn advance(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, bg0: &wgpu::BindGroup, key: &str, hours: f64) -> bool {
         let restart = key != self.key || hours < self.t - 1e-6 || hours - self.t > MAX_JUMP;
-        let mut params: Vec<[f32; 4]> = Vec::new();
+        let mut params: Vec<[f32; 8]> = Vec::new();
         if restart {
             self.t = hours - spinup();
             self.key = key.to_string();
             self.epoch += 1;
-            params.push([self.t as f32, 0.0, 0.0, 0.0]);
+            params.push([self.t as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         }
         let remaining = hours - self.t;
         let mut steps = 0usize;
@@ -348,14 +362,17 @@ impl Atmosphere {
             let (t0, t1) = (self.t + dt * i as f64, self.t + dt * (i as f64 + 1.0));
             let (k0, k1) = ((t0 / key_h).floor() as i64, (t1 / key_h).floor() as i64);
             let (reset, since) = if k1 > k0 { ((k1.rem_euclid(2) + 1) as f32, (t1 - k1 as f64 * key_h) as f32) } else { (0.0, 0.0) };
-            params.push([t1 as f32, dt as f32, reset, since]);
+            // The sea runs faster through a spin-up: its currents and temperatures take weeks
+            // to settle.
+            let ocean = if restart { OCEAN_SPINUP } else { 1.0 };
+            params.push([t1 as f32, dt as f32, reset, since, ocean, 0.0, 0.0, 0.0]);
         }
         if params.is_empty() {
             return false;
         }
         let mut bytes = vec![0u8; params.len() * PARAM_STRIDE as usize];
         for (i, p) in params.iter().enumerate() {
-            bytes[i * PARAM_STRIDE as usize..i * PARAM_STRIDE as usize + 16].copy_from_slice(bytemuck::bytes_of(p));
+            bytes[i * PARAM_STRIDE as usize..i * PARAM_STRIDE as usize + 32].copy_from_slice(bytemuck::bytes_of(p));
         }
         queue.write_buffer(&self.params, 0, &bytes);
         let groups = SIM_CELLS.div_ceil(8);
@@ -418,7 +435,7 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 /// Share of the sky the simulated clouds cover with a gain `g` (as sim_clouds in
 /// common.wgsl reads them), over the cells of a state read back by `Atmosphere::read`, each
 /// weighed by the area it covers on the sphere.
-fn cloud_share(cells: &[[f32; 16]], g: f32) -> f32 {
+fn cloud_share(cells: &[[f32; 24]], g: f32) -> f32 {
     let n = SIM_CELLS as usize;
     let mut sum = 0.0f64;
     let mut wsum = 0.0f64;
@@ -442,7 +459,7 @@ fn cloud_share(cells: &[[f32; 16]], g: f32) -> f32 {
 
 /// The gain that leaves `coverage` of the sky under the simulated clouds, on average; None
 /// when the atmosphere holds too little water for half of it.
-pub fn cloud_gain(cells: &[[f32; 16]], coverage: f32) -> Option<f32> {
+pub fn cloud_gain(cells: &[[f32; 24]], coverage: f32) -> Option<f32> {
     let (mut lo, mut hi) = (0.01f32, 200.0f32);
     let most = cloud_share(cells, hi);
     if most < coverage * 0.5 {

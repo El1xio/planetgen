@@ -30,13 +30,23 @@
 // cumulus over the land, tropical storm clusters), cirrus from the storms' anvils and the
 // lifted air of the lows, carried far by the wind aloft. The land holds the rain it gets and
 // gives it back to the air by day, so continents grow their own clouds after a rainy spell.
+//
+// Under the air, the sea (see "the sea" below): surface and deep currents that carry warm
+// and cold water about; the air takes its warmth and moisture from the water under it.
 
 struct Step {
     // Simulated time of the step and its length, hours.
     t: f32,
     dt: f32,
+    // (The cloud trajectories' fields: sim_lag.wgsl.)
+    reset: f32,
+    since: f32,
+    // How much faster than the air the sea runs this step (the spin-up runs it faster, so its
+    // currents and their warm and cold waters have settled when the planet is shown).
+    ocean: f32,
     pad0: f32,
     pad1: f32,
+    pad2: f32,
 }
 
 @group(1) @binding(0) var in_a: texture_2d_array<f32>;
@@ -48,6 +58,11 @@ struct Step {
 // State D, in layers 6..11 of state A: convective cloud water (cumulus, storms), cirrus ice,
 // soil moisture of the land (0..1), convective vigour (0..1, diagnostic).
 const D: i32 = 6;
+// The sea, in layers 12..17 of state A: surface current xyz (radians per hour, tangent),
+// sea-surface temperature (the climate settings' scale); layers 18..23: the deep current xyz
+// and the upwelling (diagnostic: how fast deep water comes up, per hour).
+const OS: i32 = 12;
+const OD: i32 = 18;
 @group(2) @binding(0) var<uniform> stp: Step;
 
 // Coupling constants (planet radius 1, hours, hPa).
@@ -120,6 +135,11 @@ fn init_main(@builtin(global_invocation_id) id: vec3u) {
     textureStore(out_b, vec2i(id.xy), i32(id.z), vec4f(0.0));
     textureStore(out_c, vec2i(id.xy), i32(id.z), vec4f(0.0));
     textureStore(out_a, vec2i(id.xy), D + i32(id.z), vec4f(0.0, 0.0, mix(0.08, 0.75, vegetation(n)), 0.0));
+    let sea = sea_cell(n);
+    let bs = basis(n);
+    let cd = coast_dir(n, bs);
+    textureStore(out_a, vec2i(id.xy), OS + i32(id.z), vec4f(gyre(n, bs, cd) * sea, tr));
+    textureStore(out_a, vec2i(id.xy), OD + i32(id.z), vec4f(deep_flow(n, bs, cd) * sea, 0.0));
 }
 
 // Laplacian of a wind field at n, brought into n's tangent plane.
@@ -349,6 +369,162 @@ const SIM_FRONT: f32 = 1.0;
 // windward side of the ranges, dry sinking air (rain shadow, foehn) on the lee side.
 const SIM_ORO: f32 = 0.6;
 
+// ---------------------------------------------------------------- the sea
+//
+// Where there is water, its currents: at the surface the great gyres the prevailing winds
+// drive (westward in the trade-wind belt, eastward under the westerlies), turned along the
+// coasts (the westward flow piles against a continent and runs poleward along it, warm, the
+// eastward one comes down its far side towards the equator, cold); on top, the drift each
+// passing storm's winds push (to the right of the wind in the north, the left in the south:
+// Ekman), and slow meanders and eddies. At depth, the slow overturning: water cooled at high
+// latitudes sinks and creeps back towards the equator along the deep western boundaries,
+// coming up again where the surface waters part (along the equator, off the coasts where the
+// wind pushes the water out to sea).
+//
+// The sea's surface temperature rides the currents, warms and cools slowly with the
+// seasons, is chilled where deep water wells up and where storms stir it; the air above
+// takes its warmth and its moisture from it: warm currents feed showers and storms, cold
+// upwelling coasts lie under fog and low decks, with deserts inland.
+
+// Fastest current, radians per hour (about 2 m/s on an Earth-sized world).
+const SEA_VMAX: f32 = 0.0012;
+
+// How much of the cell is sea, at the grid's scale.
+fn sea_cell(n: vec3f) -> f32 {
+    // (Seas of water only: no currents in lava.)
+    return smoothstep(0.35, 0.65, textureSampleLevel(material_tex, lin, n, 2.0).r) * step(0.5, u.clim2.z);
+}
+
+// Towards the open sea, from a coast within a few cells (zero far from any coast), and how
+// near the coast is (0..1).
+fn coast_dir(n: vec3f, bs: mat2x3f) -> vec4f {
+    let e = 1.5708 / 128.0 * 3.0;
+    let s = vec4f(textureSampleLevel(material_tex, lin, normalize(n + bs[0] * e), 5.0).r,
+        textureSampleLevel(material_tex, lin, normalize(n - bs[0] * e), 5.0).r,
+        textureSampleLevel(material_tex, lin, normalize(n + bs[1] * e), 5.0).r,
+        textureSampleLevel(material_tex, lin, normalize(n - bs[1] * e), 5.0).r);
+    let g = bs[0] * (s.x - s.y) + bs[1] * (s.z - s.w);
+    let l = length(g);
+    return vec4f(g / max(l, 1e-6), smoothstep(0.05, 0.4, l));
+}
+
+// A flow `v` near a coast: what heads for the shore is turned along it, the way `pole`
+// says (+1: towards the nearer pole, -1: towards the equator).
+fn along_coast(n: vec3f, v: vec3f, cd: vec4f, pole: f32) -> vec3f {
+    let into = -dot(v, cd.xyz);
+    if (into <= 0.0 || cd.w <= 0.0) { return v; }
+    var t = cross(n, cd.xyz);
+    // Northward component of t, signed by hemisphere: + is poleward.
+    let pw = t.y * select(-1.0, 1.0, n.y >= 0.0);
+    if (pw * pole < 0.0) { t = -t; }
+    return v + (cd.xyz + t * 0.9) * into * cd.w;
+}
+
+// The surface currents the prevailing winds drive, settled (radians per hour).
+fn gyre(n: vec3f, bs: mat2x3f, cd: vec4f) -> vec3f {
+    let lat = asin(clamp(n.y, -1.0, 1.0));
+    // As many wind belts as p_equilibrium has circulation cells.
+    let cells = clamp(3.0 * sqrt(24.0 / max(u.clim2.w, 0.05)), 1.0, 5.0);
+    let band = -sin(2.0 * cells * abs(lat));
+    // (Weaker at the poles, and none on a world that does not turn its faces.)
+    let east = band * SEA_VMAX * 0.55 * (1.0 - smoothstep(1.2, 1.5, abs(lat))) * (1.0 - u.extra.x);
+    // (The planet turns towards -bs[0], as the Coriolis turn in wind_step has it: the trade
+    // winds blow along +bs[0].)
+    let v = -bs[0] * east;
+    // Westward flow runs poleward along the coast it meets, eastward flow towards the equator.
+    return along_coast(n, v, cd, select(-1.0, 1.0, east < 0.0)) * 1.6;
+}
+
+// The deep overturning (radians per hour): from the cold high latitudes back towards the
+// equator, hugging the western boundaries of the basins.
+fn deep_flow(n: vec3f, bs: mat2x3f, cd: vec4f) -> vec3f {
+    let lat = asin(clamp(n.y, -1.0, 1.0));
+    let v = -bs[1] * sign(lat) * SEA_VMAX * 0.12 * smoothstep(0.05, 0.6, abs(lat)) * (1.0 - smoothstep(1.1, 1.45, abs(lat)));
+    return along_coast(n, v, cd, -1.0);
+}
+
+// Temperature of the deep water: as cold as the polar seas get (settings' scale; sea water
+// freezes a little below 0, -0.04).
+fn deep_temp() -> f32 {
+    return max(u.clim.y, -0.04);
+}
+
+// Step of the sea at cell id (dt: the sea's own step, hours). Returns the new surface state
+// (current, temperature) in a and the deep one in b.
+struct Sea { s: vec4f, d: vec4f, }
+
+fn sea_step(id: vec3u, n: vec3f, bs: mat2x3f, d: f32, dt: f32, w1: vec3f, tr: f32, air: f32) -> Sea {
+    var out: Sea;
+    let sea = sea_cell(n);
+    if (sea < 0.02) {
+        out.s = vec4f(0.0, 0.0, 0.0, air);
+        out.d = vec4f(0.0);
+        return out;
+    }
+    let s0 = textureLoad(in_a, vec2i(id.xy), OS + i32(id.z), 0);
+    let d0 = textureLoad(in_a, vec2i(id.xy), OD + i32(id.z), 0);
+    let cd = coast_dir(n, bs);
+    // Carried along by itself (semi-Lagrangian).
+    let src = normalize(n - s0.xyz * dt);
+    var v = load_in(in_a, OS, src).xyz;
+    v -= n * dot(v, n);
+    var sst = load_in(in_a, OS, src).w;
+    var vd = load_in(in_a, OD, normalize(n - d0.xyz * dt)).xyz;
+    vd -= n * dot(vd, n);
+    // Stirred between neighbours (the eddies the grid cannot hold).
+    let ln = load_in(in_a, OS, normalize(n + bs[0] * d)) + load_in(in_a, OS, normalize(n - bs[0] * d))
+        + load_in(in_a, OS, normalize(n + bs[1] * d)) + load_in(in_a, OS, normalize(n - bs[1] * d));
+    // (At most 0.1: with the carried value read between cells, more would grow a
+    // checkerboard.)
+    let k = min(dt * SIM_NU * 0.6 / (d * d), 0.1);
+    v += k * (ln.xyz - 4.0 * s0.xyz);
+    sst += k * (ln.w - 4.0 * s0.w);
+    // The wind's drag: a few percent of the wind, turned to the right of it in the north,
+    // to the left in the south (along it at the equator, where the spin does not turn it).
+    let ek = -0.7 * smoothstep(0.0, 0.25, abs(n.y)) * sign(n.y);
+    let drift = (w1 * cos(ek) + cross(n, w1) * sin(ek)) * 0.035;
+    // Slow meanders and eddies: a swirling flow that drifts and turns over in weeks, the
+    // stronger where the current runs fast.
+    let tw = stp.t / 24.0;
+    let e = 0.02;
+    let nq = n * 7.0 + u.seed.zxy + vec3f(tw * 0.031, -tw * 0.023, tw * 0.027);
+    let h0 = snoise(nq);
+    let gx = snoise(nq + bs[0] * e * 7.0) - h0;
+    let gy = snoise(nq + bs[1] * e * 7.0) - h0;
+    let swirl = (bs[1] * gx - bs[0] * gy) / e * SEA_VMAX * 0.012;
+    let aim = gyre(n, bs, cd) + drift + swirl * (0.3 + length(s0.xyz) / SEA_VMAX);
+    // Settles towards it in a couple of days.
+    v += (aim - v) * min(dt / 40.0, 1.0);
+    // Nothing flows into the land.
+    let into = -dot(v, cd.xyz);
+    if (into > 0.0) { v += cd.xyz * into * cd.w; }
+    let sp = length(v);
+    if (sp > SEA_VMAX * 1.5) { v *= SEA_VMAX * 1.5 / sp; }
+    vd += (deep_flow(n, bs, cd) - vd) * min(dt / 200.0, 1.0);
+
+    // Upwelling: where the surface waters part, deep water comes up to replace them (and
+    // where the deep flow converges); where they meet, they sink.
+    let div_s = (dot(load_in(in_a, OS, normalize(n + bs[0] * d)).xyz, bs[0]) - dot(load_in(in_a, OS, normalize(n - bs[0] * d)).xyz, bs[0])
+        + dot(load_in(in_a, OS, normalize(n + bs[1] * d)).xyz, bs[1]) - dot(load_in(in_a, OS, normalize(n - bs[1] * d)).xyz, bs[1])) / (2.0 * d);
+    let div_d = (dot(load_in(in_a, OD, normalize(n + bs[0] * d)).xyz, bs[0]) - dot(load_in(in_a, OD, normalize(n - bs[0] * d)).xyz, bs[0])
+        + dot(load_in(in_a, OD, normalize(n + bs[1] * d)).xyz, bs[1]) - dot(load_in(in_a, OD, normalize(n - bs[1] * d)).xyz, bs[1])) / (2.0 * d);
+    let upw = clamp(div_s * 2.5 - div_d * 1.5, 0.0, 1.0 / 30.0);
+    // The sea's warmth: towards what the star gives it, over weeks (the sea stores heat), a
+    // little towards the air above it (cold outbreaks chill it, the heat it gives the storms),
+    // chilled by the deep water welling up and by the storms' winds churning up the cooler
+    // water below (the cold wake a cyclone leaves).
+    sst += (tr - sst) * min(dt / 400.0, 1.0);
+    sst += (air - sst) * min(dt / 300.0, 1.0);
+    let tdeep = deep_temp();
+    sst += (tdeep - sst) * min(dt * upw * 0.5, 1.0);
+    let churn = smoothstep(0.015, 0.04, length(w1));
+    sst += (mix(sst, tdeep, 0.25) - sst) * min(dt * churn / 48.0, 1.0);
+    sst = clamp(sst, min(tdeep, tr) - 0.3, tr + 0.6);
+    out.s = vec4f(v * sea, sst);
+    out.d = vec4f(vd * sea, upw);
+    return out;
+}
+
 // Step, second half: heat, water and pressure, carried by the new winds.
 @compute @workgroup_size(8, 8, 1)
 fn scalar_main(@builtin(global_invocation_id) id: vec3u) {
@@ -389,6 +565,11 @@ fn scalar_main(@builtin(global_invocation_id) id: vec3u) {
     let tr = temp_rad(n, td, sp);
     let sea = textureSampleLevel(material_tex, lin, n, 2.0).r;
     let land = 1.0 - sea;
+    // The sea under the air (its own step, as fast as the spin-up asks), and the warmth it
+    // gives the air: its surface temperature where there is open water.
+    let ocean = sea_step(id, n, bs, d, dt * max(stp.ocean, 1.0), w1, tr, a0.x);
+    let wet = sea_cell(n);
+    let sst = mix(tr, ocean.s.w, wet);
     // Heat spreads between neighbouring columns like the winds and the pressure do (it damps
     // the grid-scale stripes the thermal wind would otherwise grow).
     let te = load_at(in_a, normalize(n + bs[0] * d)).x;
@@ -409,8 +590,9 @@ fn scalar_main(@builtin(global_invocation_id) id: vec3u) {
     let lc = load_at(in_a, normalize(sc + bc[0] * d)).z + load_at(in_a, normalize(sc - bc[0] * d)).z
         + load_at(in_a, normalize(sc + bc[1] * d)).z + load_at(in_a, normalize(sc - bc[1] * d)).z;
     c = max(c + dt * SIM_NU * 1.6 * (lc - 4.0 * c) / (d * d), 0.0);
-    // The star's warmth: land answers within a day or so, the sea in days.
-    temp += dt * (tr - temp) / mix(48.0, 24.0, land);
+    // The star's warmth: land answers within a day or so; over the sea the air takes the
+    // water's temperature, in days (warm over the warm currents, chilled over cold ones).
+    temp += dt * (sst - temp) / mix(48.0, 24.0, land);
     // Rising air cools, sinking air warms.
     temp -= dt * SIM_STABLE * rise;
 
@@ -445,7 +627,7 @@ fn scalar_main(@builtin(global_invocation_id) id: vec3u) {
     // The ground near the air: the land warms by day (most in the early afternoon: the sun of
     // a couple of hours before) and cools by night, the sea hardly.
     let sp_lag = sun_planet(td - 2.5 / 24.0);
-    let tsurf = tr + diurnal_swing(n, sp_lag);
+    let tsurf = mix(tr + diurnal_swing(n, sp_lag), sst, wet);
     let sun = max(dot(n, sp), 0.0);
     // Evaporation: from the surface, at the surface's temperature (the sea's, not the air's:
     // otherwise latent heat would feed on itself without end). Seas most, faster in wind. The
@@ -454,7 +636,7 @@ fn scalar_main(@builtin(global_invocation_id) id: vec3u) {
     // (Air colder than the sea is not brought past saturation by it: it is warmed from below
     // and rises in cumulus instead, the convection below: lake-effect showers, cloud streets
     // over the sea behind cold fronts.)
-    let evap_sea = sea * u.clim2.z * max(0.9 * min(qsat(tr), qsat(temp)) - q, 0.0) / 24.0 * (1.0 + length(w1) * 150.0);
+    let evap_sea = sea * u.clim2.z * max(0.9 * min(qsat(sst), qsat(temp)) - q, 0.0) / 24.0 * (1.0 + length(w1) * 150.0);
     // Land gives back the rain it holds, by day: after a rainy spell the ground steams and the
     // afternoon cumulus boil up; a dry continent gives nothing.
     let veg = vegetation(n);
@@ -468,6 +650,10 @@ fn scalar_main(@builtin(global_invocation_id) id: vec3u) {
     // deeper low, more converging moist air). Air lifted a few kilometres by a front or a
     // low saturates from half humid at the ground: so do the continents' fronts.
     cond += min(q * max(forced, 0.0) * smoothstep(0.3, 0.7, rh0) * dt * 2.0, q - min(cond, q));
+    // Warm moist air over colder water is chilled from below: sea fog and the low decks off
+    // the coasts where cold water wells up.
+    let chill = wet * smoothstep(0.02, 0.12, temp - sst) * smoothstep(0.55, 0.85, rh0);
+    cond += min(q * chill * 0.03 * dt, q - min(cond, q));
 
     // Convection: moist air over a warmer ground rises in cumulus, which grow into showers
     // and storms when the air is humid, warm and lifted. It takes one of: a ground warmer
@@ -476,7 +662,7 @@ fn scalar_main(@builtin(global_invocation_id) id: vec3u) {
     // tropical storm clusters), or air forced up (fronts, lows, the convergence of the trade
     // winds). Elsewhere the sea only raises small trade cumulus, and sinking air none.
     let warm = smoothstep(u.clim2.x + 0.1, u.clim2.x + 0.9, temp);
-    let sst_warm = sea * smoothstep(u.clim2.x + 0.78, u.clim2.x + 0.95, tr);
+    let sst_warm = sea * smoothstep(u.clim2.x + 0.78, u.clim2.x + 0.95, sst);
     let trigger = smoothstep(0.03, 0.25, tsurf - temp)
         + sst_warm * smoothstep(0.45, 0.65, rh0) * 0.7
         + smoothstep(0.004, 0.02, forced) * 0.8
@@ -535,4 +721,6 @@ fn scalar_main(@builtin(global_invocation_id) id: vec3u) {
     p = clamp(p, -90.0, 60.0);
     textureStore(out_a, vec2i(id.xy), i32(id.z), vec4f(temp, max(q, 0.0), max(c, 0.0), p));
     textureStore(out_a, vec2i(id.xy), D + i32(id.z), vec4f(max(cv, 0.0), max(ci, 0.0), soil, vig));
+    textureStore(out_a, vec2i(id.xy), OS + i32(id.z), ocean.s);
+    textureStore(out_a, vec2i(id.xy), OD + i32(id.z), ocean.d);
 }

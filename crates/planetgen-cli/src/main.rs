@@ -107,7 +107,7 @@ struct Args {
     /// Hours the atmosphere runs before the image (diagnostics; default 72, at most 1000).
     #[arg(long)]
     sim_spinup: Option<f64>,
-    /// Climate layer over the globe: vent, temperature, humidite, pression, nuages, pluie.
+    /// Climate layer over the globe: vent, temperature, humidite, pression, nuages, pluie, courants.
     #[arg(long)]
     layer: Option<String>,
     /// Décrit un système stellaire (code SYS-XXXXXXXX, ou fichier JSON) : étoile, zones, corps.
@@ -174,6 +174,7 @@ fn main() -> anyhow::Result<()> {
             Some("pression" | "pressure") => Layer::Pressure,
             Some("nuages" | "clouds") => Layer::Clouds,
             Some("pluie" | "rain") => Layer::Rain,
+            Some("courants" | "currents") => Layer::Currents,
             _ => Layer::Normal,
         },
         layer_opacity: 0.85,
@@ -283,7 +284,7 @@ fn main() -> anyhow::Result<()> {
         eprintln!("{:<24} {:<14} {:>6} ms", preset.name, preset.code, start.elapsed().as_millis());
         if args.sim_stats {
             let cells = renderer.atmosphere_cells(&gpu.device, &gpu.queue)?;
-            let names = ["T", "q", "c", "p", "vent", "jet", "conv", "cirr", "sol", "vig", "hr"];
+            let names = ["T", "q", "c", "p", "vent", "jet", "conv", "cirr", "sol", "vig", "hr", "cour", "sst", "prof", "remo"];
             // Saturation vapour as sim.wgsl has it (qsat, slider_kelvin in common.wgsl).
             let qsat = |t: f32| {
                 let k = if t < 0.0 { 273.15 + 45.0 * t } else if t < 1.0 { 273.15 + 30.0 * t } else if t < 2.0 { 303.15 + 35.0 * (t - 1.0) } else { 338.15 + 150.0 * (t - 2.0) };
@@ -297,6 +298,10 @@ fn main() -> anyhow::Result<()> {
                         5 => (c[8] * c[8] + c[9] * c[9] + c[10] * c[10]).sqrt(),
                         6..=9 => c[k + 6],
                         10 => c[1] / qsat(c[0]),
+                        11 => (c[16] * c[16] + c[17] * c[17] + c[18] * c[18]).sqrt(),
+                        12 => c[19],
+                        13 => (c[20] * c[20] + c[21] * c[21] + c[22] * c[22]).sqrt(),
+                        14 => c[23],
                         _ => c[k],
                     })
                     .collect();

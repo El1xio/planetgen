@@ -18,6 +18,11 @@ struct Step {
     // keyframe the step ends (hours).
     reset: f32,
     since: f32,
+    // (The sea's pace: sim.wgsl.)
+    ocean: f32,
+    pad0: f32,
+    pad1: f32,
+    pad2: f32,
 }
 
 // Layers 0..5: phase 0, 6..11: phase 1.

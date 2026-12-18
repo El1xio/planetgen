@@ -79,7 +79,9 @@ fn blackbody(t_k: f32) -> vec3f {
 @group(0) @binding(10) var weather_next: texture_cube<f32>;
 // The stateful atmosphere (sim.wgsl), as the render layers read it: temperature, relative
 // humidity, cloud water, pressure anomaly (sim_a); wind (radians per hour) and rain (sim_b).
-@group(0) @binding(11) var sim_a: texture_cube<f32>;
+// The air (cube 0: temperature, relative humidity, cloud water, pressure anomaly) and the
+// sea (cube 1: surface current xyz, surface temperature): sim_view.wgsl.
+@group(0) @binding(11) var sim_a: texture_cube_array<f32>;
 @group(0) @binding(12) var sim_b: texture_cube<f32>;
 // Wind of the upper layer (radians per hour).
 @group(0) @binding(13) var sim_c: texture_cube<f32>;
@@ -91,7 +93,7 @@ fn blackbody(t_k: f32) -> vec3f {
 // Rain from the stateful atmosphere at n (cloud water raining out per hour): layer cloud
 // rains out in hours, showers in an hour or two (sim.wgsl).
 fn sim_rain(n: vec3f) -> f32 {
-    let c = textureSampleLevel(sim_a, lin, n, 0.0).z;
+    let c = textureSampleLevel(sim_a, lin, n, 0, 0.0).z;
     let cv = textureSampleLevel(sim_c, lin, n, 0.0).w;
     return c / 6.0 + cv / 1.5 * smoothstep(0.02, 0.15, cv);
 }
@@ -268,7 +270,7 @@ fn weather(n: vec3f, lod: f32) -> vec2f {
 // so the cover grows, frays and breaks up as the simulated water comes and goes, wherever the
 // winds carry it, over sea and land alike.
 fn sim_clouds(n: vec3f, w: vec2f, lod: f32, na: vec3f, nb: vec3f) -> vec2f {
-    let sa = textureSampleLevel(sim_a, lin, n, 0.0);
+    let sa = textureSampleLevel(sim_a, lin, n, 0, 0.0);
     let cv = textureSampleLevel(sim_c, lin, n, 0.0).w;
     let ice = textureSampleLevel(sim_b, lin, n, 0.0).w;
     let rh = clamp(sa.y, 0.0, 1.2);

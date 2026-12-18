@@ -1,7 +1,8 @@
 // The atmosphere's state as the render layers read it (rgba16float, filterable cubes):
 // temperature, relative humidity, cloud water, pressure anomaly; lower wind xyz, rain (cloud
 // water raining out per hour) replaced by the cirrus ice; upper wind xyz, convective cloud
-// water. See sim.wgsl.
+// water; the sea's surface current xyz and temperature (layers 6..11 of the first). See
+// sim.wgsl.
 
 @group(1) @binding(0) var in_a: texture_2d_array<f32>;
 @group(1) @binding(1) var in_b: texture_2d_array<f32>;
@@ -24,4 +25,6 @@ fn view_main(@builtin(global_invocation_id) id: vec3u) {
     let dd = textureLoad(in_a, vec2i(id.xy), 6 + i32(id.z), 0);
     textureStore(view_b, vec2i(id.xy), i32(id.z), vec4f(b.xyz, dd.y));
     textureStore(view_c, vec2i(id.xy), i32(id.z), vec4f(textureLoad(in_c, vec2i(id.xy), i32(id.z), 0).xyz, dd.x));
+    // The sea: surface current, surface temperature (layers 12.. of state A).
+    textureStore(view_a, vec2i(id.xy), 6 + i32(id.z), textureLoad(in_a, vec2i(id.xy), 12 + i32(id.z), 0));
 }

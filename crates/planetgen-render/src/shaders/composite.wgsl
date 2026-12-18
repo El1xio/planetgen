@@ -639,13 +639,21 @@ fn climate_layer(nf: vec3f, fp: f32, px: vec2f) -> vec4f {
     let coast = (1.0 - smoothstep(0.0, dsea, abs(sea - 0.5))) * u.clim2.z;
     var c = vec3f(0.0);
     var a = 0.85;
-    if (mode == 1 || mode == 7) {
-        let high = mode == 7;
-        let vscale = select(40.0, 80.0, high);
+    if (mode == 1 || mode == 7 || mode == 8) {
+        // 0: wind near the ground, 1: aloft, 2: the sea's surface currents.
+        let high = select(select(0, 1, mode == 7), 2, mode == 8);
+        let vscale = select(select(40.0, 80.0, high == 1), 2.0, high == 2);
         // Wind: speed in colour, arrows on a grid of the cube faces, dashes running along
         // them with the flow.
         let w = layer_wind(nf, t, sp, high);
         c = ramp5(length(w) / vscale, 0x0b1d3au, 0x1f6e8cu, 0x47b39du, 0xe9d96du, 0xf26b38u);
+        if (high == 2) {
+            // The sea: its surface temperature in colour (the currents in the arrows and
+            // streaks), the land greyed out.
+            let tc = slider_kelvin(textureSampleLevel(sim_a, lin, nf, 1, 0.0).w) - 273.15;
+            c = ramp5((tc + 2.0) / 32.0, 0x3b1f8eu, 0x2c7bb6u, 0xf7f7f7u, 0xfdae61u, 0xd7191cu);
+            c = mix(vec3f(0.22), c, smoothstep(0.35, 0.65, sea));
+        }
         // Streamlines: fine streaks drawn along the flow, rippling downstream.
         c = mix(c, vec3f(1.0), wind_streaks(nf, fp, t, sp, high) * 0.55);
         // Arrows about 60 pixels apart, at any zoom (the grid halves or doubles).
@@ -661,7 +669,7 @@ fn climate_layer(nf: vec3f, fp: f32, px: vec2f) -> vec4f {
         let shaft = step(abs(along + 0.06), len - 0.06) * (1.0 - smoothstep(0.025, 0.05, across));
         let head = step(len - 0.2, along) * step(along, len) * (1.0 - smoothstep(0.0, 0.03, across - (len - along) * 0.55));
         let dash = 0.45 + 0.55 * fract(along * 2.0 - u.cam.w * (0.8 + spd * 0.06));
-        let arrow = clamp(max(shaft * dash, head), 0.0, 1.0) * step(0.5, spd);
+        let arrow = clamp(max(shaft * dash, head), 0.0, 1.0) * step(vscale * 0.0125, spd);
         c = mix(c, vec3f(1.0), arrow);
     } else if (mode == 2) {
         // Temperature, degrees Celsius, isotherms every 10.
@@ -855,7 +863,7 @@ fn number_badge(b: vec2f, v: i32) -> vec2f {
 // Streamlines of the wind at nf (0..1): a fine noise smeared along the flow over ~55 pixels
 // (line integral convolution), weighted by a saw-tooth that slides upstream with time, so
 // the streaks ripple along with the wind; and fade where the air is calm.
-fn wind_streaks(nf: vec3f, fp: f32, t: f32, sp: vec3f, high: bool) -> f32 {
+fn wind_streaks(nf: vec3f, fp: f32, t: f32, sp: vec3f, high: i32) -> f32 {
     let steps = 14;
     let ds = fp * 4.0;
     let freq = 1.0 / (fp * 6.0);
@@ -867,8 +875,8 @@ fn wind_streaks(nf: vec3f, fp: f32, t: f32, sp: vec3f, high: bool) -> f32 {
     for (var i = 0; i < steps; i++) {
         let w = layer_wind(x, t, sp, high);
         let l = length(w);
-        if (i == 0) { calm = smoothstep(0.3, 2.0, l); }
-        if (l < 1e-3) { break; }
+        if (i == 0) { calm = select(smoothstep(0.3, 2.0, l), smoothstep(0.02, 0.1, l), high == 2); }
+        if (l < 1e-5) { break; }
         let k = fract(f32(i) / f32(steps) - ph);
         acc += max(snoise(x * freq + u.seed.xyz), 0.0) * k;
         ksum += k;
@@ -878,22 +886,24 @@ fn wind_streaks(nf: vec3f, fp: f32, t: f32, sp: vec3f, high: bool) -> f32 {
     return smoothstep(0.12, 0.42, acc / ksum) * calm;
 }
 
-fn layer_wind(n: vec3f, t: f32, sp: vec3f, high: bool) -> vec3f {
+fn layer_wind(n: vec3f, t: f32, sp: vec3f, high: i32) -> vec3f {
     if (u.simu.x > 0.5) {
         var w = textureSampleLevel(sim_b, lin, n, 0.0).xyz;
-        if (high) { w = textureSampleLevel(sim_c, lin, n, 0.0).xyz; }
+        if (high == 1) { w = textureSampleLevel(sim_c, lin, n, 0.0).xyz; }
+        if (high == 2) { w = textureSampleLevel(sim_a, lin, n, 1, 0.0).xyz; }
         return w * u.simu.y * 1000.0 / 3600.0;
     }
+    if (high == 2) { return vec3f(0.0); }
     return wind_at(n, t, sp);
 }
 
 fn layer_temp(n: vec3f, t: f32, sp: vec3f) -> f32 {
-    if (u.simu.x > 0.5) { return textureSampleLevel(sim_a, lin, n, 0.0).x; }
+    if (u.simu.x > 0.5) { return textureSampleLevel(sim_a, lin, n, 0, 0.0).x; }
     return temp_at(n, t, sp).x;
 }
 
 fn layer_humid(n: vec3f, t: f32, sp: vec3f) -> f32 {
-    if (u.simu.x > 0.5) { return clamp(textureSampleLevel(sim_a, lin, n, 0.0).y, 0.0, 1.0); }
+    if (u.simu.x > 0.5) { return clamp(textureSampleLevel(sim_a, lin, n, 0, 0.0).y, 0.0, 1.0); }
     let tp = temp_at(n, t, sp).x;
     return humid_at(n, t, tp, pressure_at(n, t, sp));
 }
@@ -905,9 +915,9 @@ fn layer_press(n: vec3f, t: f32, sp: vec3f) -> f32 {
         if (abs(n.y) > 0.995) { up = vec3f(1.0, 0.0, 0.0); }
         let e1 = normalize(cross(n, up)) * 0.012;
         let e2 = cross(n, e1);
-        let p = textureSampleLevel(sim_a, lin, n, 0.0).w * 2.0
-            + textureSampleLevel(sim_a, lin, normalize(n + e1), 0.0).w + textureSampleLevel(sim_a, lin, normalize(n - e1), 0.0).w
-            + textureSampleLevel(sim_a, lin, normalize(n + e2), 0.0).w + textureSampleLevel(sim_a, lin, normalize(n - e2), 0.0).w;
+        let p = textureSampleLevel(sim_a, lin, n, 0, 0.0).w * 2.0
+            + textureSampleLevel(sim_a, lin, normalize(n + e1), 0, 0.0).w + textureSampleLevel(sim_a, lin, normalize(n - e1), 0, 0.0).w
+            + textureSampleLevel(sim_a, lin, normalize(n + e2), 0, 0.0).w + textureSampleLevel(sim_a, lin, normalize(n - e2), 0, 0.0).w;
         return 1013.0 + p / 6.0;
     }
     return pressure_at(n, t, sp);
