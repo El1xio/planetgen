@@ -871,7 +871,7 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
 
     // Night.
     let core = met.y;
-    var act = mix(0.16, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 1.3 * core) * 2.0;
+    var act = mix(0.16, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 0.55 * core) * 1.6;
     act *= mix(0.8, 1.2, dch.x);
     var glow = 0.3 * (0.55 + 0.7 * dens) * lit * act * (1.0 - tw.foot * (1.0 - tw.cov) * 0.6);
     var warm_acc = glow * clamp(warm - 0.35 * core - 0.5 * met.w, 0.0, 1.0);
@@ -880,10 +880,10 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     warm_acc *= tw.lights;
     glow += tw.tip * 4.0;
     warm_acc += tw.tip * 4.0 * 0.6;
-    let hp = hot_points(d, px, mix(0.04, 0.35, core) * mix(0.3, 1.0, met.x));
+    let hp = hot_points(d, px, mix(0.03, 0.18, core) * mix(0.3, 1.0, met.x)) * 0.7;
     glow += hp;
     warm_acc += hp * 0.35;
-    let gm = mono.x * 2.4 + mono.y * 0.12 + mono.z * 8.0;
+    let gm = mono.x * 4.5 + mono.y * 0.06 + mono.z * 8.0;
     glow += gm;
     warm_acc += gm * 2.0;
     o.warm = clamp(warm_acc / max(glow, 1e-4), 0.0, 2.0);
@@ -1016,7 +1016,7 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     // The metropolitan masses burn bright, their cores brighter still, the sprawl between
     // them a dim red glow, never dark; quarters busier or quieter.
     let core = met.y;
-    var act = mix(0.16, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 1.3 * core) * 2.0;
+    var act = mix(0.16, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 0.55 * core) * 1.6;
     act *= mix(0.8, 1.2, dch.x) * mix(0.55, 1.2, smoothstep(0.08, 0.85, pl.sblock.x));
     // Old quarters burn sodium, new towers cold white; the downtowns whiter.
     let warm_win = clamp(mix(0.45, 1.0, dch.z) + 0.15 * pl.sblock.z - 0.35 * core - 0.5 * met.w, 0.0, 1.0);
@@ -1064,11 +1064,11 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     glow *= act * select(1.0, 0.5, sea > 0.5 && dch.y < 0.3 && !total);
     warm_acc *= act;
     // White-hot points everywhere, crowded in the cores.
-    let hp = hot_points(d, px, mix(0.04, 0.35, core) * mix(0.3, 1.0, met.x));
+    let hp = hot_points(d, px, mix(0.03, 0.18, core) * mix(0.3, 1.0, met.x)) * 0.7;
     glow += hp;
     warm_acc += hp * 0.35;
     // Megastructures in golden light (warmth 2: the monument colour).
-    let gm = mono.x * 2.4 + mono.y * 0.12 + mono.z * 8.0;
+    let gm = mono.x * 4.5 + mono.y * 0.06 + mono.z * 8.0;
     glow += gm;
     warm_acc += gm * 2.0;
     o.warm = clamp(warm_acc / max(glow, 1e-4), 0.0, 2.0);

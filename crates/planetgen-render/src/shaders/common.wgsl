@@ -49,8 +49,11 @@ fn city_tint(warm: f32, g: f32) -> vec3f {
     let deep = base * base / m;
     let hot = mix(base, vec3f(1.0, 0.95, 0.86), 0.75);
     // The megastructures stay golden however bright they burn.
-    let whiten = smoothstep(1.0, 3.0, g) * (1.0 - 0.7 * clamp(warm - 1.0, 0.0, 1.0));
-    return mix(mix(deep, base, smoothstep(0.08, 0.45, g)), hot, whiten);
+    // Thin rings averaged over a texel are dim, but still gold, never reddened.
+    let gold = clamp(warm - 1.0, 0.0, 1.0);
+    let whiten = smoothstep(1.5, 4.0, g) * (1.0 - 0.8 * gold);
+    let low = mix(mix(deep, base, smoothstep(0.08, 0.45, g)), base, gold);
+    return mix(low, hot, whiten);
 }
 
 // Linear RGB of a black body, brightest channel 1, slightly saturated (same fit as

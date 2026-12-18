@@ -551,7 +551,7 @@ fn city_lights(p: &mut Preset, name: &str, r: &mut Rng) {
     p.city.light_cool = jitter_color(Rgb::hex(c), r, hue, 0.05, 0.0);
     // The megastructures' light: a golden version of the warm light.
     let [wr, wg, wb] = p.city.light_warm.0;
-    p.city.light_monument = Rgb([(wr * 0.6 + 0.4).min(1.0), (wg * 0.5 + 0.42).min(1.0), (wb * 0.4 + 0.2).min(1.0)].map(|c| (c * 255.0).round() / 255.0));
+    p.city.light_monument = Rgb([(wr * 0.4 + 0.6).min(1.0), (wg * 0.35 + 0.6).min(1.0), (wb * 0.3 + 0.22).min(1.0)].map(|c| (c * 255.0).round() / 255.0));
 }
 
 fn weighted<'a>(r: &mut Rng, items: &[(&'a str, f32)]) -> &'a str {
