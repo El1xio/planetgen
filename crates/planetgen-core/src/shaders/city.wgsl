@@ -483,11 +483,19 @@ fn hot_points(d: vec3f, px: f32, share: f32) -> f32 {
     let c = floor(p);
     let h = hash33(c + vec3f(4.4, 1.2, 8.8));
     if (h.x > share) { return share * 0.55 * smoothstep(1.5, 0.5, size / px); }
-    let ctr = (c + 0.3 + 0.4 * hash33(c * 1.9)) * size;
+    let ctr = (c + 0.35 + 0.3 * hash33(c * 1.9)) * size;
     let r = length(d - (ctr - g.v[5].xyz * 3.1 * size));
-    let rad = size * mix(0.08, 0.2, h.y);
+    // Core and halo stay inside their cell (only that cell is looked at).
+    let rad = size * mix(0.05, 0.1, h.y);
     let v = smoothstep(0.5, 1.5, size / px);
-    return mix(share * 0.55, disc_cov(r, rad, px) * mix(2.0, 5.0, h.z) + disc_cov(r, rad * 3.0, px) * 0.4, v);
+    // Up close a point is a lit crown of terraces, not a flat disc.
+    var core = disc_cov(r, rad, px);
+    let vc = smoothstep(4.0, 10.0, rad / px);
+    if (vc > 0.0 && r < rad) {
+        let tr = r / rad * 4.0;
+        core *= mix(1.0, 0.3 + 0.7 * line_cov(abs(fract(tr + 0.5) - 0.5) * rad / 4.0, rad * 0.04, px) + (1.0 - smoothstep(0.08, 0.25, r / rad)), vc);
+    }
+    return mix(share * 0.55, core * mix(3.0, 7.0, h.z) + disc_cov(r, rad * 2.8, px) * 0.35, v);
 }
 
 // ---------------------------------------------------------------- megastructures
@@ -594,8 +602,17 @@ fn monument_layer(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, giant:
                 hot = max(hot, disc_cov(rs, rsat * 0.1, px));
             }
         }
-        // The beacon at the centre, and a soft glow over the whole structure.
-        hot = max(hot, disc_cov(r, R * 0.03, px));
+        // The beacon at the centre (up close, a lit dome in rings), and a soft glow over the
+        // whole structure.
+        let rb = R * 0.018;
+        var beacon = disc_cov(r, rb, px);
+        let vb = smoothstep(4.0, 10.0, rb / px);
+        if (vb > 0.0 && r < rb) {
+            let tr = r / rb * 5.0;
+            beacon *= mix(1.0, 0.25 + 0.75 * line_cov(abs(fract(tr + 0.5) - 0.5) * rb / 5.0, rb * 0.03, px)
+                + (1.0 - smoothstep(0.1, 0.35, r / rb)), vb);
+        }
+        hot = max(hot, beacon);
         fill = max(fill, (1.0 - smoothstep(0.0, R, r)) * (0.5 + 0.5 * hk.x));
     }
     return vec3f(line, fill, hot);
@@ -676,6 +693,102 @@ fn pebble_tone(id: vec3f, c_main: vec3f, c_dark: vec3f, c_acc: vec3f) -> vec3f {
     return t * hue * (0.62 + 0.7 * id.y * id.y);
 }
 
+// ---------------------------------------------------------------- mega towers
+//
+// Long, narrow towers standing out of the gravel: slabs turned every way, their walls
+// catching or losing the light, a ridge along the roof, setbacks, a crown of light at one end,
+// a ring of shade at their foot. Rows of windows and a beacon at night.
+
+struct Towers {
+    cov: f32,     // covered by a tower (0..1)
+    roof: f32,    // shading of the roof: ridge and setbacks (about 1)
+    foot: f32,    // shade around the foot (0..1)
+    grad: vec3f,  // slope of the walls, for the normal
+    lights: f32,  // windows at night (mean about 1 where covered)
+    tip: f32,     // the beacon on the crown
+    tone: f32,    // the tower's own tone (0..1)
+    shadow: f32,  // its shadow on the ground (0..1)
+}
+
+fn tower_layer(d: vec3f, px: f32, size: f32, share0: f32, t1: vec3f, t2: vec3f, salt: f32, o: ptr<function, Towers>) {
+    let off = g.v[5].xyz * 0.71 + vec3f(salt * 1.3, salt * 2.1, salt * 0.7);
+    // Towers gather in clusters (business districts), and a quarter's towers share a grid:
+    // all along one direction or across it.
+    let p = d / size + off;
+    let cell = floor(p);
+    for (var k = 0; k < 27; k++) {
+        let c = cell + vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
+        let h = hash33(c + vec3f(salt * 4.7, 2.3, 8.1));
+        // Read at the tower's cell, so a tower is straight and whole.
+        let cl = smoothstep(0.0, 0.35, fbm(c / 9.0 + off.zxy, 3, 2.0, 0.5));
+        if (h.x > share0 * mix(0.15, 1.6, cl)) { continue; }
+        let grid = fbm(c / 14.0 + off.yzx, 2, 2.0, 0.5) * 3.0;
+        let h2 = hash33(c * 1.73 + vec3f(salt, 5.5, 1.1));
+        let v = (p - (c + 0.3 + 0.4 * h2)) * size;
+        // A skyscraper seen a little from the side: its foot on the ground, the tower rising
+        // the same way as all the others, thinning by setbacks into a needle.
+        let ax = normalize(t2 * 0.85 + t1 * 0.53);
+        let ay = cross(d, ax);
+        let x = dot(v, ax);
+        let y = dot(v, ay);
+        let wb = size * mix(0.05, 0.1, h2.z);
+        let hgt = size * mix(0.35, 0.9, h.z) * (0.6 + 0.5 * cl);
+        let vis = smoothstep(0.5, 2.0, wb / px);
+        if (vis <= 0.0) { continue; }
+        let t = clamp(x / hgt, 0.0, 1.0);
+        // Setbacks: a few tiers, each narrower, then the spire.
+        let tiers = 2.0 + floor(h2.y * 3.0);
+        let tier = floor(min(t / 0.82, 0.999) * tiers) / tiers;
+        var hw = wb * mix(1.0, 0.35, tier) * (1.0 - 0.12 * t);
+        hw = select(hw, wb * mix(0.14, 0.04, (t - 0.82) / 0.18), t > 0.82);
+        // Its shadow on the ground, thrown sideways from the foot.
+        let sdir = normalize(ay * 0.9 - ax * 0.45);
+        let xs = dot(v, sdir);
+        let ys = dot(v, cross(d, sdir));
+        let ls = hgt * 1.1;
+        let sw = wb * (1.0 - 0.75 * clamp(xs / ls, 0.0, 1.0));
+        (*o).shadow = max((*o).shadow, vis * clamp((sw - abs(ys)) / px + 0.5, 0.0, 1.0)
+            * clamp(xs / px + 0.5, 0.0, 1.0) * clamp((ls - xs) / px + 0.5, 0.0, 1.0));
+        // A dark plinth where it stands.
+        (*o).foot = max((*o).foot, vis * (1.0 - smoothstep(wb * 0.8, wb * 1.6, length(vec2f(x, y)))));
+        let cov = vis * clamp((hw - abs(y)) / px + 0.5, 0.0, 1.0) * clamp(x / px + 0.5, 0.0, 1.0)
+            * clamp((hgt - x) / px + 0.5, 0.0, 1.0);
+        if (cov <= 0.0) { continue; }
+        // Facades: one in the light, one in shade, a bright edge between; floors across.
+        let fv = smoothstep(2.0, 4.0, wb * 0.25 / px);
+        let floors = line_cov(abs(fract(x / (wb * 0.25) + 0.5) - 0.5) * wb * 0.25, wb * 0.03, px) * fv;
+        let face = select(0.45, 1.35, y > 0.0) * (1.0 + 0.5 * line_cov(y, wb * 0.05, px));
+        (*o).roof = mix((*o).roof, face * (1.0 - 0.25 * floors) * mix(1.0, 1.15, t), cov);
+        (*o).cov = max((*o).cov, cov);
+        (*o).tone = mix((*o).tone, h2.y, cov);
+        // Night: floors of windows, brighter on the lit face, a beacon on the spire.
+        let wp = light_points(vec2f(x, y), wb * 0.22, px, salt + h.z * 50.0);
+        // Seen whole, a tower glows like its quarter; up close its floors and windows show.
+        let lw = 0.3 + 1.8 * floors / max(fv, 1e-3);
+        let st = mix(0.9, lw * wp * select(0.6, 1.3, y > 0.0) * mix(0.5, 1.3, h2.y), fv);
+        (*o).lights = mix((*o).lights, st, cov);
+        (*o).tip = max((*o).tip, disc_cov(length(vec2f(x - hgt, y)), wb * 0.3, px) * vis);
+    }
+}
+
+fn towers_at(d: vec3f, px: f32, t1: vec3f, t2: vec3f, dense: f32) -> Towers {
+    var o: Towers;
+    o.cov = 0.0;
+    o.roof = 1.0;
+    o.foot = 0.0;
+    o.grad = vec3f(0.0);
+    o.lights = 1.0;
+    o.tip = 0.0;
+    o.tone = 0.5;
+    o.shadow = 0.0;
+    let n = g.city[1].x;
+    // Giants seen from orbit, great towers, and the common ones, crowded in the dense masses.
+    tower_layer(d, px, 0.006, (0.07 + 0.15 * dense) * (0.5 + n), t1, t2, 1.0, &o);
+    tower_layer(d, px, 0.0018, (0.14 + 0.3 * dense) * (0.5 + n), t1, t2, 2.0, &o);
+    tower_layer(d, px, 0.0006, (0.15 + 0.35 * dense) * (0.5 + n), t1, t2, 3.0, &o);
+    return o;
+}
+
 fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     var o: CityOut;
     let dist = district_at(d);
@@ -700,9 +813,10 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     var warm = mix(0.6, 1.0, dch.z);
     var grad = vec3f(0.0);
     var first = vec3f(0.5);
-    let sizes = array<f32, 4>(0.006, 0.0021, 0.00075, 0.00027);
-    let weight = array<f32, 4>(0.75, 0.6, 0.5, 0.4);
-    for (var k = 0; k < 4; k++) {
+    // Six sizes, down to what the finest detail patch can hold up close.
+    let sizes = array<f32, 6>(0.006, 0.0021, 0.00075, 0.00027, 0.0001, 0.000037);
+    let weight = array<f32, 6>(0.75, 0.6, 0.5, 0.4, 0.35, 0.3);
+    for (var k = 0; k < 6; k++) {
         let size = sizes[k];
         let v = smoothstep(2.0, 4.5, size / px);
         if (v <= 0.0) { break; }
@@ -715,13 +829,16 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
         col = mix(col, tone, v * weight[k]);
         // Crevices: shade between the pebbles, deeper between the big ones.
         let crev = 1.0 - smoothstep(0.0, 0.16, pb.edge);
-        col *= 1.0 - v * crev * mix(0.55, 0.35, f32(k) / 3.0);
+        col *= 1.0 - v * crev * mix(0.55, 0.3, f32(k) / 5.0);
         // Each pebble a little dome: its slopes catch or lose the light.
         let tall = (0.35 + dens) * 0.08 * (0.4 + pb.id.z);
         grad += (t1 * dot(pb.off, t1) + t2 * dot(pb.off, t2)) * tall * v * (1.0 - crev);
         // Night: some pebbles lit, most dim, the crevices dark (mean kept at 1).
+        // Finer pebbles vary less: multiplied over six sizes, full contrast would leave
+        // a few blinding points on black.
+        let contrast = array<f32, 6>(1.0, 0.85, 0.65, 0.5, 0.4, 0.35)[k];
         let on = select(0.25, 2.4, pb.id.y > 0.7) / 0.895 * (1.0 - garden * 0.9);
-        lit *= mix(1.0, on * (1.0 - crev * 0.8) / 0.92, v);
+        lit *= mix(1.0, on * (1.0 - crev * 0.8) / 0.92, v * contrast);
         warm = mix(warm, mix(0.5, 1.0, pb.id.z), v * 0.3);
     }
 
@@ -738,6 +855,13 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     // The metropolitan masses paler, the sprawl darker; crystalline splashes.
     col *= mix(vec3f(0.72, 0.62, 0.58), vec3f(1.12, 1.05, 0.98), max(met.x, met.z * 0.7));
     col = mix(col, vec3f(0.58, 0.63, 0.76) * (0.75 + 0.4 * first.y), met.w * 0.6);
+    // Mega towers standing out of the gravel: shade at their foot, pale metal and dark glass
+    // roofs with their ridge and setbacks, walls catching the light.
+    let tw = towers_at(d, px, t1, t2, max(met.x, met.y));
+    col *= (1.0 - 0.4 * tw.foot * (1.0 - tw.cov)) * (1.0 - 0.6 * tw.shadow * (1.0 - tw.cov));
+    let roof_c = mix(mix(c_dark, c_main, 0.35) * vec3f(0.92, 0.97, 1.06), mix(c_main, c_acc, 0.25) * 1.08, tw.tone);
+    col = mix(col, roof_c * tw.roof * (0.85 + 0.3 * first.z), tw.cov);
+    grad += tw.grad;
     // Megastructures: gold, bright and polished.
     let gold = mix(c_acc, vec3f(0.95, 0.72, 0.32), 0.5) * 1.45;
     col = mix(col, mix(col, gold, 0.3), mono.y * 0.3);
@@ -747,10 +871,15 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
 
     // Night.
     let core = met.y;
-    var act = mix(0.12, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 1.3 * core) * 2.0;
+    var act = mix(0.16, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 1.3 * core) * 2.0;
     act *= mix(0.8, 1.2, dch.x);
-    var glow = 0.3 * (0.55 + 0.7 * dens) * lit * act;
+    var glow = 0.3 * (0.55 + 0.7 * dens) * lit * act * (1.0 - tw.foot * (1.0 - tw.cov) * 0.6);
     var warm_acc = glow * clamp(warm - 0.35 * core - 0.5 * met.w, 0.0, 1.0);
+    // Towers: cold white windows in rows, lit outlines, a beacon on the crown.
+    glow *= tw.lights;
+    warm_acc *= tw.lights;
+    glow += tw.tip * 4.0;
+    warm_acc += tw.tip * 4.0 * 0.6;
     let hp = hot_points(d, px, mix(0.04, 0.35, core) * mix(0.3, 1.0, met.x));
     glow += hp;
     warm_acc += hp * 0.35;
@@ -887,7 +1016,7 @@ fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     // The metropolitan masses burn bright, their cores brighter still, the sprawl between
     // them a dim red glow, never dark; quarters busier or quieter.
     let core = met.y;
-    var act = mix(0.12, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 1.3 * core) * 2.0;
+    var act = mix(0.16, 1.0, max(met.x, met.z * 0.85)) * (1.0 + 1.3 * core) * 2.0;
     act *= mix(0.8, 1.2, dch.x) * mix(0.55, 1.2, smoothstep(0.08, 0.85, pl.sblock.x));
     // Old quarters burn sodium, new towers cold white; the downtowns whiter.
     let warm_win = clamp(mix(0.45, 1.0, dch.z) + 0.15 * pl.sblock.z - 0.35 * core - 0.5 * met.w, 0.0, 1.0);

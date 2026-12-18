@@ -107,7 +107,10 @@ Une écuménopolis apparaît aussi, rarement, dans la zone habitable d'un systè
 
 Vue d'orbite, la ville est un gravier de constructions sans rues visibles : des cailloux de quatre tailles, chacun
 de sa nuance (rouille, pêche, métal sombre, or, verre pâle), des failles d'ombre entre eux, chacun éclairé à sa
-façon la nuit, sous des voiles de nuances à toutes les échelles. C'est le plan par défaut. Les plans à rues restent
+façon la nuit, sous des voiles de nuances à toutes les échelles. Des gratte-ciel en sortent, groupés en quartiers
+d'affaires : des flèches qui s'affinent en gradins vers le sommet, une façade au soleil et une à l'ombre, des étages,
+une balise à la pointe et leur ombre portée au sol. C'est le plan par défaut. Les mondes-villes sont toujours générés
+au détail maximal (4096 texels par face, 8192 au zoom) ; plus près encore, le gravier est dessiné au pixel. Les plans à rues restent
 disponibles dans l'éditeur : la planète est alors découpée en mégadistricts (cellules de Voronoï sur la sphère), chacun avec son plan :
 anneaux concentriques autour d'une mégastructure en gradins, avenues rayonnantes qui se dédoublent vers l'extérieur ;
 ruche d'îlots hexagonaux autour de tours rondes ; damier de longs îlots, boulevards en diagonale, parc central ;

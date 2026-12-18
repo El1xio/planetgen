@@ -834,6 +834,9 @@ impl App {
                     slider(ui, &mut p.star.direction[k], -1.0..=1.0, name);
                 }
                 slider(ui, &mut self.view.exposure, 0.1..=4.0, "Exposition");
+                if p.is_city_world() {
+                    ui.small("Monde-ville : toujours au détail maximal (4096 par face, 8192 au zoom).");
+                }
                 egui::ComboBox::from_label("Résolution par face")
                     .selected_text(self.resolution.to_string())
                     .show_ui(ui, |ui| {
@@ -877,9 +880,11 @@ impl App {
             self.last_move = now;
         }
         let surface = !self.preset.gas.enabled && !self.preset.stellar.enabled;
-        let full = self.generated_res == self.resolution && !self.dirty;
-        let want = if surface && self.detail_size > 0 {
-            detail_patch(&self.preset, &self.view, self.aspect, self.detail_size, self.resolution)
+        let res = self.preset.generation_resolution(self.resolution);
+        let detail = self.preset.detail_size(self.detail_size);
+        let full = self.generated_res == res && !self.dirty;
+        let want = if surface && detail > 0 {
+            detail_patch(&self.preset, &self.view, self.aspect, detail, res)
         } else {
             None
         };
@@ -1102,8 +1107,10 @@ impl App {
         // ~80 ms and a gigabyte of textures at 2048, which made sliders lag and jump.
         // Full resolution comes back as soon as the drag ends.
         let dragging = ctx.dragged_id().is_some();
-        let target = if dragging { self.resolution.min(PREVIEW_RESOLUTION) } else { self.resolution };
-        if self.dirty || (!dragging && self.generated_res != self.resolution) {
+        // City worlds are always generated at their finest detail.
+        let res = self.preset.generation_resolution(self.resolution);
+        let target = if dragging { res.min(PREVIEW_RESOLUTION) } else { res };
+        if self.dirty || (!dragging && self.generated_res != res) {
             let planet = self.generator.generate(&rs.device, &rs.queue, &self.preset, target);
             self.renderer.set_planet(&rs.device, &planet);
             self.scene_serial += 1;

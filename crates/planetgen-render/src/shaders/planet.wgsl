@@ -51,6 +51,38 @@ fn wave_height(p: vec3f, oct: f32) -> f32 {
     return fbm_f(q, oct, 2.2, 0.5);
 }
 
+// City worlds: gravel finer than any texel, drawn per pixel once the camera is closer than
+// the generated fields hold. x: tone (mean 1), y: lights (mean 1). `tex` is a texel, radians.
+fn city_grain(d: vec3f, footprint: f32, tex: f32) -> vec2f {
+    var out = vec2f(1.0);
+    // The sizes of the generated gravel, and finer: wherever the fields cannot hold one (out
+    // of the detail patch, or closer than it), it is drawn here instead.
+    var size = 0.00027;
+    for (var k = 0; k < 5; k++) {
+        // Only where the fields cannot hold this size and the pixels can.
+        let v = smoothstep(2.0, 4.0, size / footprint) * smoothstep(3.0, 1.5, size / tex);
+        if (v > 0.0) {
+            let p = d / size + vec3f(f32(k) * 17.3);
+            let c0 = floor(p);
+            var f1 = 9.0;
+            var f2 = 9.0;
+            var id = vec3f(0.0);
+            for (var j = 0; j < 27; j++) {
+                let c = c0 + vec3f(f32(j % 3) - 1.0, f32((j / 3) % 3) - 1.0, f32(j / 9) - 1.0);
+                let q = c + cyc_hash(c + vec3f(3.7, f32(k), 1.9));
+                let dd = length(p - q);
+                if (dd < f1) { f2 = f1; f1 = dd; id = cyc_hash(c * 1.31 + vec3f(f32(k) * 5.1)); } else if (dd < f2) { f2 = dd; }
+            }
+            let crev = 1.0 - smoothstep(0.0, 0.16, f2 - f1);
+            let tone = (0.68 + 0.64 * id.y * id.y) * (1.0 - 0.4 * crev) / 0.9;
+            let lit = select(0.25, 2.4, id.x > 0.7) / 0.895 * (1.0 - 0.8 * crev) / 0.92;
+            out *= mix(vec2f(1.0), vec2f(tone, lit), v * vec2f(0.6, mix(0.5, 0.3, f32(k) / 4.0)));
+        }
+        size *= 0.37;
+    }
+    return out;
+}
+
 @fragment
 fn fs_main(in: VOut) -> @location(0) vec4f {
     let d = normalize(in.dir);
@@ -125,6 +157,17 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     let e = u.sun.w * u.sun_color.rgb;
     let v = normalize(u.cam.xyz - in.world);
     var n = normalize(mix(normalize(s.xyz), d, liquid));
+    // City worlds: gravel finer than the fields, per pixel.
+    var grain = vec2f(1.0);
+    if (u.city.w > 0.0 && liquid < 0.5 && m.g > 0.0) {
+        var tex = 1.5708 / f32(textureDimensions(material_tex).x);
+        if (u.patch_t1.w > 0.5) {
+            let pu = patch_uv(d);
+            tex = mix(tex, 2.0 * u.patch_c.w / f32(textureDimensions(patch_material).x), pu.z);
+        }
+        grain = city_grain(d, footprint, tex);
+        albedo *= grain.x;
+    }
 
     var up = vec3f(0.0, 1.0, 0.0);
     if (abs(d.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
@@ -247,7 +290,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
         // white in the towers, each district its own blend.
         let night = 1.0 - smoothstep(-0.1, 0.16, dot(dw, l));
         let lum = u.city.w * night * u.sun.w;
-        col += city_tint(m.a, m.g) * m.g * lum * 0.075;
+        col += city_tint(m.a, m.g * grain.y) * m.g * grain.y * lum * 0.075;
         // Light scattered in the air above the city: a soft halo a few pixels wide, so the
         // lit districts glow instead of looking painted on.
         let texel_rad = 1.5708 / f32(textureDimensions(material_tex).x);

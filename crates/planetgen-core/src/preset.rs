@@ -138,6 +138,11 @@ impl Default for City {
     }
 }
 
+/// City worlds are always generated at the finest detail: fields per cube face, and the
+/// side of the local detail patch when zoomed in.
+pub const CITY_RESOLUTION: u32 = 4096;
+pub const CITY_DETAIL: u32 = 8192;
+
 /// Names of the district plans, by `City::layout`.
 pub const CITY_LAYOUTS: [&str; 6] = ["Mixte", "Anneaux concentriques", "Hexagones", "Damier", "Organique", "Gravier (sans rues)"];
 
@@ -665,6 +670,21 @@ impl Default for Star {
 }
 
 impl Preset {
+    /// A world with cities on it (they glow on its night side and want every texel).
+    pub fn is_city_world(&self) -> bool {
+        self.city.coverage > 0.0 && !self.gas.enabled && !self.stellar.enabled && self.liquid.emission <= 0.0
+    }
+
+    /// Resolution per cube face to generate at: the one asked for, the finest for city worlds.
+    pub fn generation_resolution(&self, asked: u32) -> u32 {
+        if self.is_city_world() { asked.max(CITY_RESOLUTION) } else { asked }
+    }
+
+    /// Side of the detail patch: the one asked for (0: none), the finest for city worlds.
+    pub fn detail_size(&self, asked: u32) -> u32 {
+        if self.is_city_world() && asked > 0 { asked.max(CITY_DETAIL) } else { asked }
+    }
+
     pub fn from_json(s: &str) -> anyhow::Result<Self> {
         Ok(serde_json::from_str(s)?)
     }

@@ -218,11 +218,14 @@ fn main() -> anyhow::Result<()> {
         }
 
         let start = Instant::now();
-        let planet = generator.generate(&gpu.device, &gpu.queue, &preset, args.resolution);
+        // City worlds always at their finest detail.
+        let resolution = preset.generation_resolution(args.resolution);
+        let detail = preset.detail_size(args.detail);
+        let planet = generator.generate(&gpu.device, &gpu.queue, &preset, resolution);
         renderer.set_planet(&gpu.device, &planet);
         let surface = !preset.gas.enabled && !preset.stellar.enabled;
-        let _patch = match planetgen_render::detail_patch(&preset, &view, 1.0, args.detail, args.resolution) {
-            Some(spec) if surface && args.detail > 0 => {
+        let _patch = match planetgen_render::detail_patch(&preset, &view, 1.0, detail, resolution) {
+            Some(spec) if surface && detail > 0 => {
                 let pt = generator.generate_patch(&gpu.device, &gpu.queue, &preset, spec);
                 renderer.set_patch(&gpu.device, Some(&pt));
                 Some(pt)
