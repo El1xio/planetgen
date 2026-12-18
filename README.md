@@ -119,7 +119,8 @@ avec le zoom, filtrés sur le texel : la teinte moyenne le jour et la lumière m
 distance à l'autre. Entre les districts courent des corridors de transport, des canaux entre deux quais éclairés
 ou des ceintures vertes. La nuit, de vastes nappes métropolitaines aux contours fractals brûlent en orange sur un étalement rouge sombre
 jamais noir, semées de points blanc-jaune ; la couleur suit l'intensité (rouge profond, orange, blanc). Par-dessus,
-des mégastructures : anneaux concentriques autour de phares, arcs géants, rayons, petites cibles en grappes,
+des mégastructures en réseau : anneaux concentriques autour de phares, reliés à leurs voisins d'anneau à anneau
+par des liaisons droites, un port à chaque raccord (les grands nœuds en ossature, les petits en maillage), arcs géants,
 dorés le jour, lumineux la nuit. La lumière des villes éclaire le dessous des nuages.
 
 Réglages (section « Ville » de l'éditeur, valable aussi sur une planète ordinaire) : urbanisation des terres,

@@ -515,6 +515,61 @@ fn band_cov(dist: f32, hw: f32, px: f32) -> f32 {
     return c * mix(1.0, max(0.25, max(rails, lane * 0.8)), v);
 }
 
+// A megastructure node in cell `c` of a layer: centre on the sphere (xyz) and outer radius
+// (w), w < 0 if the cell holds none. Only cells the sphere passes through hold one, so no two
+// nodes stand stacked over the same spot.
+fn mono_node(c: vec3f, f: f32, prob: f32, r0: f32, r1: f32, salt: f32, off: vec3f) -> vec4f {
+    let h = hash33(c + vec3f(salt * 3.1, 1.7, 9.2));
+    if (h.x > prob) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    let qo = c + 0.2 + 0.6 * hash33(c * 1.37 + vec3f(salt)) - off;
+    if (abs(length(qo) - f) > 0.5) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    return vec4f(normalize(qo), mix(r0, r1, h.y * h.y));
+}
+
+// The links of a layer's network: each node joined to its neighbours (the cells around its
+// own) by a straight conduit from outer ring to outer ring, a port where it meets each ring.
+// x: lines, y: ports.
+fn monument_links(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, salt: f32) -> vec2f {
+    let off = g.v[5].xyz * 0.29 + vec3f(salt * 5.3, salt * 3.7, salt * 2.9);
+    let cell = floor(d * f + off);
+    var line = 0.0;
+    var port = 0.0;
+    for (var k = 0; k < 27; k++) {
+        let c = cell + vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
+        let a = mono_node(c, f, prob, r0, r1, salt, off);
+        if (a.w < 0.0) { continue; }
+        // The 18 cells sharing a face or an edge with this one.
+        for (var j = 0; j < 27; j++) {
+            let e = vec3f(f32(j % 3) - 1.0, f32((j / 3) % 3) - 1.0, f32(j / 9) - 1.0);
+            let nz = abs(e.x) + abs(e.y) + abs(e.z);
+            if (nz < 0.5 || nz > 2.5) { continue; }
+            let cb = c + e;
+            // Each link exists or not, the same seen from either end; diagonals rarer.
+            let le = hash33(c + cb + vec3f(salt * 0.37, 4.1, 2.6));
+            if (le.x > select(0.8, 0.4, nz > 1.5)) { continue; }
+            let b = mono_node(cb, f, prob, r0, r1, salt, off);
+            if (b.w < 0.0) { continue; }
+            let ab = length(b.xyz - a.xyz);
+            if (length(d - a.xyz) > ab + 0.01) { continue; }
+            let n = normalize(cross(a.xyz, b.xyz));
+            let w = min(a.w, b.w) * mix(0.012, 0.024, le.y);
+            let across = abs(dot(d, n));
+            if (across > w * 3.0 + px) { continue; }
+            let ra = length(d - a.xyz);
+            let rb = length(d - b.xyz);
+            let between = dot(cross(a.xyz, d), n) > 0.0 && dot(cross(d, b.xyz), n) > 0.0;
+            if (between && ra > a.w && rb > b.w) {
+                line = max(line, band_cov(across, w, px));
+            }
+            // The port on this node's outer ring.
+            let toward = normalize(b.xyz - a.xyz * dot(a.xyz, b.xyz));
+            let pp = normalize(a.xyz + toward * a.w);
+            port = max(port, disc_cov(length(d - pp), w * 2.2, px));
+        }
+    }
+    return vec2f(line, port);
+}
+
 // One scale of megastructures: cells `1/f` wide, a structure in a share `prob` of them,
 // outer radius r0..r1 (radians). Giants are a few great arcs only. x: lines, y: soft glow
 // inside the rings, z: beacons.
@@ -527,10 +582,10 @@ fn monument_layer(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, giant:
     var hot = 0.0;
     for (var k = 0; k < 27; k++) {
         let c = cell + vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
-        let h = hash33(c + vec3f(salt * 3.1, 1.7, 9.2));
-        if (h.x > prob) { continue; }
-        let ctr = normalize(c + 0.2 + 0.6 * hash33(c * 1.37 + vec3f(salt)) - off);
-        let R = mix(r0, r1, h.y * h.y);
+        let node = mono_node(c, f, prob, r0, r1, salt, off);
+        if (node.w < 0.0) { continue; }
+        let ctr = node.xyz;
+        let R = node.w;
         let v = d - ctr;
         let r = length(v);
         if (r > R * 2.4) { continue; }
@@ -571,19 +626,6 @@ fn monument_layer(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, giant:
             let ds = abs(fract(a / TAU * ns + hk.x + 0.5) - 0.5) / ns * TAU * r;
             line = max(line, line_cov(ds, w * 0.55, px));
         }
-        // Long straight lines leaving the outer ring.
-        for (var q = 0; q < 3; q++) {
-            let hq = hash33(c + vec3f(f32(q) * 7.7, salt, 3.3));
-            if (hq.x < 0.45) { continue; }
-            let ar = hq.y * TAU;
-            let dir = e1 * cos(ar) + e2 * sin(ar);
-            let along = dot(v, dir);
-            let lmax = R * mix(1.3, 2.3, hq.z);
-            if (along > R * 0.85 && along < lmax) {
-                let across = abs(dot(v, cross(ctr, dir)));
-                line = max(line, line_cov(across, w * 0.45, px) * (1.0 - smoothstep(lmax * 0.8, lmax, along)));
-            }
-        }
         // Small targets set on the rings, each with its own rings and beacon.
         let nsat = floor(hk.y * 4.5);
         for (var q = 0; q < 4; q++) {
@@ -621,10 +663,17 @@ fn monument_layer(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, giant:
 fn monuments(d: vec3f, px: f32) -> vec3f {
     let m = g.city[1].w;
     if (m <= 0.0) { return vec3f(0.0); }
-    let a = monument_layer(d, px, 1.1, 0.3 * m, 0.22, 0.5, true, 1.0);
-    let b = monument_layer(d, px, 2.6, 0.42 * m, 0.04, 0.16, false, 2.0);
-    let c = monument_layer(d, px, 7.5, 0.3 * m, 0.012, 0.04, false, 3.0);
-    return vec3f(max(a.x * 0.75, max(b.x, c.x)), max(b.y, c.y * 0.6), max(b.z, c.z));
+    // Only one node per spot now: the shares are higher than when they stacked up.
+    let a = monument_layer(d, px, 1.1, 0.55 * m, 0.22, 0.5, true, 1.0);
+    let b = monument_layer(d, px, 2.6, 0.75 * m, 0.04, 0.16, false, 2.0);
+    let c = monument_layer(d, px, 7.5, 0.55 * m, 0.012, 0.04, false, 3.0);
+    // The networks: great nodes joined by trunk lines, small ones meshed among themselves.
+    let lb = monument_links(d, px, 2.6, 0.75 * m, 0.04, 0.16, 2.0);
+    let lc = monument_links(d, px, 7.5, 0.55 * m, 0.012, 0.04, 3.0);
+    // The small mesh stops at the great nodes' outer rings instead of crossing them.
+    let outside_b = 1.0 - smoothstep(0.0, 0.02, b.y);
+    let lines = max(a.x * 0.75, max(max(b.x, c.x), max(lb.x, lc.x * 0.85 * outside_b)));
+    return vec3f(lines, max(b.y, c.y * 0.6), max(max(b.z, c.z), max(lb.y, lc.y) * 0.6));
 }
 
 struct CityOut {
