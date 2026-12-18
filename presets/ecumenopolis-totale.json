@@ -1,0 +1,10 @@
+{
+  "name": "Écuménopolis totale",
+  "seed": 11,
+  "terrain": { "frequency": 1.4, "continents": 0.7, "ridged": 0.35 },
+  "liquid": { "level": -0.02, "depth_fade": 0.05 },
+  "palette": { "biomes": 0.4 },
+  "atmosphere": { "haze": 1.1 },
+  "clouds": { "coverage": 0.25 },
+  "city": { "coverage": 1.0, "oceans": 1.0, "layout": 1, "density": 0.8 }
+}

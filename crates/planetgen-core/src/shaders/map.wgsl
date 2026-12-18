@@ -8,7 +8,7 @@ struct MapU {
     b: vec4f,
     // sea level, graticule, Mercator y extent, face resolution
     c: vec4f,
-    // relief shading scale, has sea, -, -
+    // relief shading scale, has sea, lava emission, city world (no plate motion stored)
     d: vec4f,
 }
 
@@ -140,8 +140,8 @@ fn map_main(@builtin(global_invocation_id) id: vec3u) {
                 if (edge) {
                     let conv = textureSampleLevel(material_tex, near, d, 0.0).a;
                     var line = vec3f(1.0, 0.85, 0.2);
-                    if (conv > 0.12) { line = vec3f(1.0, 0.15, 0.1); }
-                    if (conv < -0.12) { line = vec3f(0.15, 0.75, 1.0); }
+                    if (m.d.w < 0.5 && conv > 0.12) { line = vec3f(1.0, 0.15, 0.1); }
+                    if (m.d.w < 0.5 && conv < -0.12) { line = vec3f(0.15, 0.75, 1.0); }
                     col = srgb(line);
                 }
             }

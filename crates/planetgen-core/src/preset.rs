@@ -78,7 +78,60 @@ pub struct Preset {
     pub physical: Physical,
     /// Spin: tilt of the axis, length of the day, orientation at time 0.
     pub rotation: Rotation,
+    /// Cities: from a few megalopolises to an ecumenopolis, a world that is one city.
+    pub city: City,
 }
+
+/// Urbanisation. An ecumenopolis is a world built over: its continents (continental
+/// ecumenopolis) or the whole of it, seas included (total ecumenopolis).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct City {
+    /// Share of the land built over: 0 none, 1 every continent is one city.
+    pub coverage: f32,
+    /// The seas built over too: 0 the city stops at the shore, 1 the whole planet is city
+    /// (a few reservoirs and the canals left). In between, the shallow seas go first.
+    pub oceans: f32,
+    /// Plan of the districts: 0 mixed, 1 concentric rings, 2 hexagons, 3 grid, 4 organic.
+    pub layout: u32,
+    /// Size of the districts (1 normal, larger fewer and bigger districts).
+    pub scale: f32,
+    /// How tall and dense the built mass is: 0 low sprawl, 1 towers everywhere.
+    pub density: f32,
+    /// Parks, green belts and gardens: 0 none, 1 many.
+    pub greenery: f32,
+    /// Strength of the lights on the night side.
+    pub lights: f32,
+    /// Light of the avenues and hubs (sodium), and of the towers (white, cold).
+    pub light_warm: Rgb,
+    pub light_cool: Rgb,
+    /// Roofs: the main tone, the dark metal and glass, the accent.
+    pub color: Rgb,
+    pub color2: Rgb,
+    pub accent: Rgb,
+}
+
+impl Default for City {
+    fn default() -> Self {
+        City {
+            coverage: 0.0,
+            oceans: 0.0,
+            layout: 0,
+            scale: 1.0,
+            density: 0.6,
+            greenery: 0.25,
+            lights: 1.0,
+            light_warm: Rgb::hex(0xffa04a),
+            light_cool: Rgb::hex(0x9cc0ff),
+            color: Rgb::hex(0x9c978e),
+            color2: Rgb::hex(0x474c55),
+            accent: Rgb::hex(0xb8a27e),
+        }
+    }
+}
+
+/// Names of the district plans, by `City::layout`.
+pub const CITY_LAYOUTS: [&str; 5] = ["Mixte", "Anneaux concentriques", "Hexagones", "Damier", "Organique"];
 
 /// How the body turns on its axis. A tidally locked world (climate.tidal) keeps one face
 /// to its star: it does not turn relative to it, whatever the period says.
@@ -387,6 +440,7 @@ impl Default for Preset {
             stellar: Stellar::default(),
             physical: Physical::default(),
             rotation: Rotation::default(),
+            city: City::default(),
         }
     }
 }

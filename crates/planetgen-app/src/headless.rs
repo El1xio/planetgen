@@ -32,6 +32,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     if let (Some(id), Some("planete" | "planet")) = (a.select, a.mode.as_deref()) {
         if let Some(b) = app.system.sys.body(id) {
             app.preset = b.preset.clone();
+            app.code_input = app.preset.exact_code();
             app.editing = Some(id);
             app.year = crate::Year::of(&app.system.sys, id);
             app.view.camera.distance = crate::framing_distance(&app.preset);

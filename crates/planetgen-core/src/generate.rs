@@ -10,7 +10,9 @@ use crate::weather::{MAX_BANDS, MAX_STORMS, Weather, band_count};
 const SHADER: &str = concat!(
     include_str!("shaders/noise.wgsl"),
     "\n",
-    include_str!("shaders/generate.wgsl")
+    include_str!("shaders/generate.wgsl"),
+    "\n",
+    include_str!("shaders/city.wgsl")
 );
 
 /// The data fields of a generated planet: 6-layer textures, one layer per cube face,
@@ -78,6 +80,8 @@ struct GenUniforms {
     storms: [[f32; 4]; MAX_STORMS * 2],
     /// Rocky worlds: tectonic plates (see tectonics.rs).
     plates: [[f32; 4]; MAX_PLATES * 3],
+    /// Cities (see City in preset.rs and the cities section of generate.wgsl).
+    city: [[f32; 4]; 5],
 }
 
 impl GenUniforms {
@@ -110,7 +114,22 @@ impl GenUniforms {
         };
         let weather = Weather::new(p);
         let plates = plates(p);
+        let cy = &p.city;
+        let urban = !p.gas.enabled && !p.stellar.enabled && l.emission <= 0.0 && cy.coverage > 0.0;
+        let city = [
+            [
+                if urban { cy.coverage.clamp(0.0, 1.0) } else { 0.0 },
+                cy.oceans.clamp(0.0, 1.0),
+                cy.layout.min(4) as f32,
+                cy.scale.clamp(0.25, 4.0),
+            ],
+            [cy.density.clamp(0.0, 1.0), cy.greenery.clamp(0.0, 1.0), cy.lights.max(0.0), 0.0],
+            rgb(cy.color),
+            rgb(cy.color2),
+            rgb(cy.accent),
+        ];
         GenUniforms {
+            city,
             bands: weather.bounds,
             storms: weather.storms,
             plates: pack(&plates),
@@ -172,7 +191,7 @@ impl GenUniforms {
                 // xyz: patch axis (patch mode); w: erosion.
                 [0.0, 0.0, 0.0, t.erosion.clamp(0.0, 1.0)],
                 // Bioluminescence: unused xyz, strength (molten worlds glow with heat instead).
-                [0.0, 0.0, 0.0, if l.emission > 0.0 { 0.0 } else { pal.biolum.clamp(0.0, 4.0) }],
+                [0.0, 0.0, 0.0, if l.emission > 0.0 || urban { 0.0 } else { pal.biolum.clamp(0.0, 4.0) }],
             ],
         }
     }

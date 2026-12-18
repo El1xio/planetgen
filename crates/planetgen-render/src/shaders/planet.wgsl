@@ -70,7 +70,11 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     var liquid = m.r;
     var albedo = a.rgb;
     // Seasonal snow on the land and pack ice on the seas, as the simulated weather has them.
-    let cover = seasonal_cover(d, s.w);
+    var cover = seasonal_cover(d, s.w);
+    // Snow settles on the roofs of a city but the streets are cleared: it never buries it.
+    if (u.city.w > 0.0 && m.g > 0.0) {
+        cover.x *= 0.5 * smoothstep(0.08, 0.3, dot(albedo, vec3f(0.333)));
+    }
     if (cover.x + cover.y > 0.0) {
         let snow_col = vec3f(0.82, 0.85, 0.9);
         albedo = mix(albedo, snow_col, cover.x * (1.0 - liquid));
@@ -174,6 +178,11 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     // Faint fill light so the night side is not pure black.
     col += albedo * 0.0015 * u.sun.w;
 
+    // Cities: glass and metal roofs give the built land a broad, soft sheen around the glint.
+    if (u.city.w > 0.0 && liquid < 0.5 && m.g > 0.0) {
+        let spec = ggx_specular(n, v, l, 0.38, 0.04);
+        col += spec * e * ndl * day * shadow * 0.35 * smoothstep(0.0, 0.05, m.g) * (1.0 - liquid);
+    }
     // Giants are flagged liquid (smooth shading) but have no sea to glint.
     if (liquid > 0.0 && u.detail.z > 0.5) {
         let spec = ggx_specular(n, v, l, u.planet.w, 0.02);
@@ -232,6 +241,26 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
             wide = mix(wide, pw, pu.z);
         }
         col += blackbody(u.thermal.x * 0.72) * u.planet.z * wide * wide * 0.3;
+    } else if (u.city.w > 0.0) {
+        // City lights. Off by day (drowned by the sun anyway), they come on through the dusk.
+        // Their colour was baked with the city: sodium along the avenues and corridors, cold
+        // white in the towers, each district its own blend.
+        let night = 1.0 - smoothstep(-0.1, 0.16, dot(dw, l));
+        let lum = u.city.w * night * u.sun.w;
+        let tint = mix(u.city2.rgb, u.city.rgb, clamp(m.a, 0.0, 1.0));
+        col += tint * m.g * lum * 0.075;
+        // Light scattered in the air above the city: a soft halo a few pixels wide, so the
+        // lit districts glow instead of looking painted on.
+        let texel_rad = 1.5708 / f32(textureDimensions(material_tex).x);
+        let glow_mip = clamp(log2(footprint / texel_rad) + 2.5, 1.0, 6.0);
+        var wide = textureSampleLevel(material_tex, lin, d, glow_mip);
+        if (u.patch_t1.w > 0.5) {
+            let pu = patch_uv(d);
+            let ptex = 2.0 * u.patch_c.w / f32(textureDimensions(patch_material).x);
+            let pmip = clamp(log2(footprint / ptex) + 2.5, 0.0, 6.0);
+            wide = mix(wide, textureSampleLevel(patch_material, lin, pu.xy, 0, pmip), pu.z);
+        }
+        col += mix(u.city2.rgb, u.city.rgb, clamp(wide.a, 0.0, 1.0)) * wide.g * lum * 0.035;
     } else if (u.bio.w > 0.0) {
         // Bioluminescence: cold light of life (fungal mats, mycelium, plankton). It is
         // drowned out by daylight, and the organisms light up mostly at night anyway; it

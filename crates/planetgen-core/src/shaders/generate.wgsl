@@ -34,6 +34,9 @@ struct Gen {
     storms: array<vec4f, 96>,
     // Rocky worlds: three vec4 per tectonic plate: centre + weight, spin + crust bias, tilt.
     plates: array<vec4f, 72>,
+    // Cities: 0 coverage, seas built over, layout, district size; 1 density, greenery, lights;
+    // 2, 3, 4: roof colours (main, dark metal, accent; linear rgb).
+    city: array<vec4f, 5>,
 }
 
 @group(0) @binding(0) var<uniform> g: Gen;
@@ -2047,6 +2050,73 @@ fn materials_main(@builtin(global_invocation_id) id: vec3u) {
         }
     }
 
+    // Cities: the built land, the seas built over (shallows first), canals, reservoirs,
+    // offshore arcologies, and the lit sea lanes between the coasts.
+    var warm = 0.0;
+    if (city_on() && liquid_emission <= 0.0) {
+        let sea = select(0.0, 1.0, e < 0.0);
+        let depth = max(-e, 0.0);
+        let ct = city_at(d, texel, sea);
+        var built = 0.0;
+        if (e >= 0.0) {
+            // Megalopolises fray out into suburbs: towards their edges fewer and fewer blocks
+            // are built, fields and woods in between.
+            let um = urban_mask(d, e);
+            built = select(clamp((um * 1.25 - ct.block.z) * 10.0, 0.0, 1.0), 1.0, um >= 0.999);
+        } else if (temp < boiling) {
+            let cov = g.city[0].x;
+            let oc = g.city[0].y;
+            let jit = fbm(d * 7.0 + seed2.yzx, 3, 2.0, 0.5) * 0.03;
+            var pv = 0.0;
+            if (oc >= 0.999) {
+                pv = 1.0;
+            } else if (oc > 0.0) {
+                let lim = oc * oc * 0.6;
+                pv = 1.0 - smoothstep(lim - 0.012, lim + 0.004, depth + jit);
+            }
+            // Some districts keep their sea as a reservoir, walled in by the city.
+            if (ct.district.y < 0.05 + 0.04 * oc && depth > 0.02) { pv = 0.0; }
+            // Reclaimed land along the coasts, block by block, and arcologies offshore.
+            if (cov >= 0.999 && depth > 0.0025 && depth < 0.009 && ct.block.y < 0.55) { pv = 1.0; }
+            if (cov >= 0.999 && ct.block.x < 0.012 && ct.block.z < 0.5 && depth < 0.15) { pv = 1.0; }
+            built = pv;
+        }
+        if (built > 0.0) {
+            // Snow and frost settle on the roofs of the cold cities; the streets are cleared.
+            let frost = smoothstep(freezing + 0.08, freezing - 0.2, temp);
+            var ccol = mix(ct.col, snow * 0.9, frost * 0.5 * (1.0 - ct.canal));
+            let water = mix(deep, shallow, 0.35) * 0.8;
+            ccol = mix(ccol, water, ct.canal);
+            col = mix(col, ccol, built);
+            // The city levels the ground it stands on: only the broad relief still shows.
+            let cn = normalize(select(normalize(mix(nrm, d, 0.7)), d, e < 0.0) - ct.grad);
+            normal = normalize(mix(normal, cn, built));
+            liquid = mix(liquid, ct.canal, built);
+            glow = ct.glow * built;
+            warm = ct.warm;
+            if (e >= 0.0) {
+                // The seafront: promenades and docks lit along the water's edge.
+                let front = (1.0 - smoothstep(0.0, 0.0012, e)) * smoothstep(0.6, 1.0, g.city[0].x);
+                let lamps = smoothstep(0.1, 0.7, snoise(d * 2600.0 + seed2.zxy));
+                glow += front * (0.1 + 0.6 * lamps) * built;
+                warm = mix(warm, 0.85, front * 0.6);
+            }
+            if (e < 0.0) { elev = 0.0; }
+        }
+        if (e < 0.0 && built < 1.0) {
+            // Ships and buoys along the sea lanes, faint dotted lines over the open water.
+            let dots = smoothstep(0.2, 0.7, snoise(d * 900.0 + seed2));
+            var sg = ct.border * dots * 0.25 * g.city[0].x;
+            // Quays and seafronts: the lit edge of the city along every shore, lakes and
+            // rivers included (the city comes down to the water wherever it covers the land).
+            let shore = 1.0 - smoothstep(0.0, 0.0025, depth);
+            let lamps = smoothstep(0.1, 0.7, snoise(d * 2600.0 + seed2.zxy));
+            sg = max(sg, shore * (0.1 + 0.8 * lamps) * 0.6 * smoothstep(0.6, 1.0, g.city[0].x));
+            glow = mix(sg, glow, built);
+            warm = mix(0.8, warm, built);
+        }
+    }
+
     textureStore(surface_out, px, layer, vec4f(normal, elev));
     textureStore(albedo_out, px, layer, vec4f(col, liquid));
     // Material: liquid mask, emission, unused, unused.
@@ -2057,5 +2127,7 @@ fn materials_main(@builtin(global_invocation_id) id: vec3u) {
         let tc = tecto_at(d);
         plate = vec2f(tc.plate, tc.conv);
     }
+    // City worlds keep the colour of their lights where the plate motion would be.
+    if (city_on()) { plate.y = warm; }
     textureStore(material_out, px, layer, vec4f(liquid, glow, plate.x, plate.y));
 }

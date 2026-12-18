@@ -12,7 +12,7 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 use planetgen_core::{
     ARCHETYPES, BodyClass, ColorPart, Generator, MapMaker, MapMode, MapStats, PatchSpec, PatchTextures, PlanetTextures, Preset, Projection, Rgb,
-    apparent_size, body_class, facts, parse_code, styles,
+    CITY_LAYOUTS, apparent_size, body_class, facts, parse_code, styles,
 };
 
 mod headless;
@@ -756,6 +756,32 @@ impl App {
                             color(ui, &mut p.palette.biolum_land, "Lueur sur les terres");
                             color(ui, &mut p.palette.biolum_sea, "Lueur dans les mers");
                         }
+                    }
+                });
+            }
+            // Cities, on any rocky world with air (an ecumenopolis, or megalopolises on an
+            // ordinary planet).
+            if !p.gas.enabled && !p.stellar.enabled && p.liquid.emission <= 0.0 && p.atmosphere.enabled {
+                section(ui, "Ville", |ui| {
+                    slider_pct(ui, &mut p.city.coverage, "Urbanisation des terres");
+                    if p.city.coverage > 0.0 {
+                        slider_pct(ui, &mut p.city.oceans, "Mers bâties");
+                        egui::ComboBox::from_label("Plan des districts")
+                            .selected_text(CITY_LAYOUTS[p.city.layout.min(4) as usize])
+                            .show_ui(ui, |ui| {
+                                for (i, name) in CITY_LAYOUTS.iter().enumerate() {
+                                    ui.selectable_value(&mut p.city.layout, i as u32, *name);
+                                }
+                            });
+                        slider(ui, &mut p.city.scale, 0.4..=3.0, "Taille des districts");
+                        slider(ui, &mut p.city.density, 0.0..=1.0, "Densité des tours");
+                        slider(ui, &mut p.city.greenery, 0.0..=1.0, "Parcs et ceintures vertes");
+                        slider(ui, &mut p.city.lights, 0.0..=3.0, "Lumières la nuit");
+                        color(ui, &mut p.city.color, "Toits");
+                        color(ui, &mut p.city.color2, "Métal et verre");
+                        color(ui, &mut p.city.accent, "Toits (accent)");
+                        color(ui, &mut p.city.light_warm, "Lumière des avenues");
+                        color(ui, &mut p.city.light_cool, "Lumière des tours");
                     }
                 });
             }

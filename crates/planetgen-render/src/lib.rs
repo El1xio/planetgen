@@ -333,6 +333,10 @@ struct Frame {
     /// Stateful atmosphere on, planet radius (km), phase of the cloud trajectories of
     /// keyframe A (sim_lag.wgsl), unused.
     simu: [f32; 4],
+    /// City lights: warm light (sodium, linear rgb) and strength (0: no city); cold light
+    /// (linear rgb), unused.
+    city: [f32; 4],
+    city2: [f32; 4],
 }
 
 impl Frame {
@@ -451,7 +455,7 @@ impl Frame {
             patch_t2: [0.0; 4],
             bio: {
                 let [r, g, b] = p.palette.biolum_land.linear();
-                let on = !p.gas.enabled && !p.stellar.enabled && p.liquid.emission <= 0.0;
+                let on = !p.gas.enabled && !p.stellar.enabled && p.liquid.emission <= 0.0 && p.city.coverage <= 0.0;
                 [r, g, b, if on { p.palette.biolum.clamp(0.0, 4.0) } else { 0.0 }]
             },
             bio2: {
@@ -478,6 +482,15 @@ impl Frame {
                 0.0,
                 0.0,
             ],
+            city: {
+                let [r, g, b] = p.city.light_warm.linear();
+                let on = !p.gas.enabled && !p.stellar.enabled && p.liquid.emission <= 0.0 && p.city.coverage > 0.0;
+                [r, g, b, if on { p.city.lights.clamp(0.0, 4.0) } else { 0.0 }]
+            },
+            city2: {
+                let [r, g, b] = p.city.light_cool.linear();
+                [r, g, b, 0.0]
+            },
         }
     }
 }
@@ -1651,8 +1664,8 @@ mod tests {
 
     #[test]
     fn frame_uniforms_match_wgsl_layout() {
-        // 2 mat4 + 30 vec4
-        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 30 * 16);
+        // 2 mat4 + 32 vec4
+        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 32 * 16);
     }
 
     #[test]

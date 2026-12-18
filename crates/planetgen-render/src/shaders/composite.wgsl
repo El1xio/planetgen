@@ -188,6 +188,16 @@ fn lightning(n: vec3f, w: vec2f) -> f32 {
     return storm * light;
 }
 
+// Light of the cities thrown up onto the cloud base: the orange glow of low cloud over a
+// metropolis at night. The ground's light averaged over a few dozen kilometres, its colour
+// as baked with the city. `n`: planet-fixed direction.
+fn city_glow_on_cloud(n: vec3f) -> vec3f {
+    let gm = textureSampleLevel(material_tex, lin, n, 4.5);
+    if (gm.g <= 0.001) { return vec3f(0.0); }
+    let tint = mix(u.city2.rgb, u.city.rgb, clamp(gm.a, 0.0, 1.0));
+    return tint * gm.g * u.city.w * u.sun.w * 0.14;
+}
+
 fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits_ground: bool) -> vec4f {
     let sh = cloud_shell();
     let H = sh.y - sh.x;
@@ -243,8 +253,13 @@ fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits
             let tms = exp(-od * sigma * 0.2) * 0.3;
             let powder = 1.0 - exp(-sig * dt * 4.0);
             let hh = (length(p) - sh.x) / H;
-            let light = e * ctint * (day * (tl * phase * 4.0 * PI * mix(0.55, 1.0, powder) + tms) / PI)
+            var light = e * ctint * (day * (tl * phase * 4.0 * PI * mix(0.55, 1.0, powder) + tms) / PI)
                 + e * ctint * sky * mix(0.5, 1.0, hh) * day;
+            if (u.city.w > 0.0) {
+                light += city_glow_on_cloud(spin(normalize(p), -rot)) * ctint
+                    * exp(-cumulus(p - normalize(p) * H * 0.3, c, tp, false) * H * 0.3 * thick * sigma * 0.8)
+                    * mix(1.0, 0.35, hh);
+            }
             let a = 1.0 - exp(-sig * dt);
             acc += trans * a * light;
             trans *= 1.0 - a;
@@ -496,8 +511,11 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             let toward = cloud_density(spin(normalize(p + l * u.cloud.w * 3.0), -rot), lod);
             let selfshadow = 1.0 - 0.35 * toward * raw;
             let light = smoothstep(-0.1, 0.25, dot(n, l)) * (0.75 + 0.25 * max(dot(n, l), 0.0)) * selfshadow;
-            let cc = u.cloud_color.rgb / PI * u.sun.w * u.sun_color.rgb * light * 1.15
+            var cc = u.cloud_color.rgb / PI * u.sun.w * u.sun_color.rgb * light * 1.15
                 + u.cloud_color.rgb * 0.0015 * u.sun.w;
+            if (u.city.w > 0.0) {
+                cc += city_glow_on_cloud(spin(n, -rot)) * u.cloud_color.rgb * 0.8;
+            }
             col = mix(col, cc, dens);
             alpha = mix(alpha, 1.0, dens);
             let nf = spin(n, -rot);

@@ -281,6 +281,7 @@ pub fn facts(p: &Preset) -> Facts {
         let water_hint = sea && p.liquid.emission <= 0.0;
         let (cat, base_bar, atm): (&'static str, f32, &[(&'static str, f32)]) = match kind {
             "TER" | "JUN" | "MAR" | "ATO" => ("Planète tellurique tempérée", 1.0, &[("Azote N₂", 77.0), ("Oxygène O₂", 21.0), ("Argon", 0.9), ("Vapeur d'eau", 1.0), ("CO₂", 0.04)]),
+            "ECU" | "ECT" => ("Écuménopolis", 1.1, &[("Azote N₂", 77.0), ("Oxygène O₂", 20.5), ("Argon", 0.9), ("Vapeur d'eau", 1.0), ("CO₂", 0.6)]),
             "OCE" => ("Monde océan", 1.6, &[("Azote N₂", 76.0), ("Oxygène O₂", 20.0), ("Vapeur d'eau", 3.0), ("Argon", 1.0)]),
             "HYC" => ("Monde hycéen", 12.0, &[("Hydrogène H₂", 75.0), ("Hélium", 15.0), ("Vapeur d'eau", 9.0), ("Méthane", 1.0)]),
             "EXO" => ("Monde exotique", 1.3, &[("Azote N₂", 80.0), ("CO₂", 8.0), ("Oxygène O₂", 9.0), ("Argon", 3.0)]),

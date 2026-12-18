@@ -270,7 +270,8 @@ impl MapMaker {
                     (t.displacement * t.bump).clamp(0.01, 0.3),
                     if preset.liquid.level > -0.4 { 1.0 } else { 0.0 },
                     if preset.gas.enabled { 0.0 } else { preset.liquid.emission },
-                    0.0,
+                    // City worlds keep the colour of their lights where the plate motion was.
+                    if preset.city.coverage > 0.0 && !preset.gas.enabled && preset.liquid.emission <= 0.0 { 1.0 } else { 0.0 },
                 ],
             ],
         }

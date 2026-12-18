@@ -7,7 +7,7 @@
 use crate::preset::{Preset, Rgb};
 
 /// The hand-made base archetypes: (code prefix, name, family, preset JSON).
-const BUILTIN: [(&str, &str, &str, &str); 29] = [
+const BUILTIN: [(&str, &str, &str, &str); 31] = [
     ("TER", "Terrestre", "Mondes classiques", include_str!("../../../presets/terrestre.json")),
     ("ATO", "Atoll", "Mondes classiques", include_str!("../../../presets/atoll.json")),
     ("EXO", "Exotique", "Mondes classiques", include_str!("../../../presets/exotique.json")),
@@ -37,6 +37,8 @@ const BUILTIN: [(&str, &str, &str, &str); 29] = [
     ("CHT", "Chthonienne", "Mondes extrêmes", include_str!("../../../presets/chthonienne.json")),
     ("HYC", "Hycéenne", "Mondes classiques", include_str!("../../../presets/hyceenne.json")),
     ("STG", "Étoile G (jaune)", "Étoiles", include_str!("../../../presets/etoile-g.json")),
+    ("ECU", "Écuménopolis continentale", "Mondes artificiels", include_str!("../../../presets/ecumenopolis-continentale.json")),
+    ("ECT", "Écuménopolis totale", "Mondes artificiels", include_str!("../../../presets/ecumenopolis-totale.json")),
 ];
 
 /// The catalogue: many more kinds of worlds, each a base archetype plus the few settings that
@@ -236,6 +238,10 @@ impl Preset {
                 p.palette.biolum *= r.range(0.7, 1.4);
                 glow_palette(&mut p, &mut r);
             }
+        }
+        // City worlds: their plan, their palette and their lights, from a stream of their own.
+        if matches!(arch.kind, "ECU" | "ECT") {
+            urbanize(&mut p, arch, &mut Rng::new(seed, 0xc17e));
         }
         // Real size and density; the framing size follows the real radius.
         crate::physics::draw_physical(&mut p, arch.kind, arch.prefix, &mut Rng::new(seed, 0x9475));
@@ -506,6 +512,100 @@ fn diversify(p: &mut Preset, arch: &Archetype, r: &mut Rng) {
         p.rings.tilt = r.range(-35.0, 35.0);
         p.rings.opacity = r.range(0.4, 0.85);
         ring_palette(p, r);
+    }
+}
+
+/// Roof palettes of the cities: main tone, dark metal and glass, accent.
+const CITY_ROOFS: [(&str, u32, u32, u32); 6] = [
+    ("concrete", 0x9c978e, 0x474c55, 0xb8a27e),
+    ("marble", 0xc9c6bf, 0x6b6f78, 0xd8c9a3),
+    ("sandstone", 0xb49a76, 0x5a4a3c, 0xc98a5a),
+    ("steel", 0x7d848c, 0x34393f, 0x9aa7b0),
+    ("rust", 0x8a7563, 0x3b3430, 0xa0603a),
+    ("jade", 0xa9b3ad, 0x3c4a4a, 0x6fa39a),
+];
+/// Night lights: the avenues' and hubs' warm light, the towers' cold light.
+const CITY_LIGHTS: [(&str, u32, u32); 6] = [
+    ("mixed", 0xffa04a, 0x9cc0ff),
+    ("sodium", 0xff9a3c, 0xffc888),
+    ("led", 0xffe2b8, 0xb8d8ff),
+    ("gold", 0xffb84a, 0xfff0c8),
+    ("neon", 0xff5ab4, 0x4ae0ff),
+    ("mercury", 0xd8ffb0, 0xa8ffe8),
+];
+
+fn city_roofs(p: &mut Preset, name: &str, r: &mut Rng) {
+    let (_, a, b, c) = CITY_ROOFS.iter().copied().find(|x| x.0 == name).unwrap_or(CITY_ROOFS[0]);
+    let hue = r.range(-0.02, 0.02);
+    p.city.color = jitter_color(Rgb::hex(a), r, hue, 0.08, 0.06);
+    p.city.color2 = jitter_color(Rgb::hex(b), r, hue, 0.08, 0.06);
+    p.city.accent = jitter_color(Rgb::hex(c), r, hue, 0.1, 0.06);
+}
+
+fn city_lights(p: &mut Preset, name: &str, r: &mut Rng) {
+    let (_, w, c) = CITY_LIGHTS.iter().copied().find(|x| x.0 == name).unwrap_or(CITY_LIGHTS[0]);
+    let hue = r.range(-0.015, 0.015);
+    p.city.light_warm = jitter_color(Rgb::hex(w), r, hue, 0.05, 0.0);
+    p.city.light_cool = jitter_color(Rgb::hex(c), r, hue, 0.05, 0.0);
+}
+
+fn weighted<'a>(r: &mut Rng, items: &[(&'a str, f32)]) -> &'a str {
+    let total: f32 = items.iter().map(|x| x.1).sum();
+    let mut t = r.unit() * total;
+    for &(k, w) in items {
+        if t < w {
+            return k;
+        }
+        t -= w;
+    }
+    items[items.len() - 1].0
+}
+
+/// An ecumenopolis: plan, scale, density, parks, colours and lights. Catalogue entries keep
+/// the plan and colours that make them what they are, and only vary within them.
+fn urbanize(p: &mut Preset, arch: &Archetype, r: &mut Rng) {
+    let total = arch.kind == "ECT";
+    let c = &mut p.city;
+    c.coverage = c.coverage.clamp(0.0, 1.0);
+    if !arch.curated {
+        // Mixed, rings, hexagons, grid, organic: total ecumenopolises lean to the great rings.
+        let w: [f32; 5] = if total { [0.35, 0.3, 0.15, 0.12, 0.08] } else { [0.45, 0.15, 0.15, 0.15, 0.1] };
+        let mut t = r.unit() * w.iter().sum::<f32>();
+        c.layout = 4;
+        for (i, wi) in w.iter().enumerate() {
+            if t < *wi {
+                c.layout = i as u32;
+                break;
+            }
+            t -= wi;
+        }
+        c.density = if total { r.range(0.6, 1.0) } else { r.range(0.4, 0.9) };
+        c.greenery = r.range(0.05, 0.5);
+        if !total {
+            // Some continental cities have reclaimed their shallow seas.
+            c.oceans = if r.chance(0.2) { r.range(0.15, 0.45) } else { 0.0 };
+        }
+    } else {
+        c.density = (c.density + r.range(-0.1, 0.1)).clamp(0.0, 1.0);
+        c.greenery = (c.greenery * r.range(0.8, 1.25)).clamp(0.0, 1.0);
+    }
+    c.scale = (c.scale * r.range(0.75, 1.4)).clamp(0.4, 3.0);
+    c.lights = (c.lights * r.range(0.8, 1.3)).clamp(0.2, 3.0);
+    if !arch.curated {
+        let roofs = weighted(r, &[("concrete", 3.0), ("marble", 1.5), ("sandstone", 1.5), ("steel", 2.0), ("rust", 0.8), ("jade", 0.7)]);
+        city_roofs(p, roofs, r);
+        let lights = weighted(r, &[("mixed", 3.5), ("sodium", 2.5), ("led", 1.5), ("gold", 1.2), ("neon", 0.8), ("mercury", 0.5)]);
+        city_lights(p, lights, r);
+    }
+    // Nothing natural shows through the city: no fresh craters, no erupting volcanoes, and the
+    // glow on its night side is its own.
+    p.terrain.volcanoes = 0.0;
+    p.terrain.craters = 0.0;
+    p.terrain.canyons = p.terrain.canyons.min(0.3);
+    p.palette.biolum = 0.0;
+    // Haze of a crowded world.
+    if p.atmosphere.enabled {
+        p.atmosphere.haze *= r.range(1.0, 1.5);
     }
 }
 
@@ -918,6 +1018,12 @@ impl Rng {
         (self.next_u64() >> 32) as u32
     }
     /// Uniform in [0, 1), from 24 bits so the f32 is exact.
+    /// An independent sequence derived from this one's state, without advancing it: a rare
+    /// side draw then leaves every other draw where it was.
+    pub(crate) fn fork(&self, salt: u64) -> Rng {
+        Rng(self.0 ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    }
+
     pub(crate) fn unit(&mut self) -> f32 {
         (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
     }
@@ -1023,6 +1129,34 @@ mod tests {
         assert_ne!(a.palette.lowland_wet, base.palette.lowland_wet);
         assert_eq!(a.terrain.frequency, base.terrain.frequency);
         assert_eq!(a.liquid.level, base.liquid.level);
+    }
+
+    #[test]
+    fn ecumenopolises_are_built_over() {
+        for code in ["ECU-00000001", "ECT-00000002", "ECC-00000003", "ECR-00000004"] {
+            let p = Preset::from_code(code).unwrap();
+            assert!(p.city.coverage > 0.99, "{code}");
+            assert_eq!(p.palette.biolum, 0.0, "{code}");
+        }
+        assert_eq!(Preset::from_code("ECT-00000005").unwrap().city.oceans, 1.0);
+        assert!(Preset::from_code("ECM-00000001").unwrap().city.coverage < 0.5);
+        // Other worlds have no city, and their codes are unchanged.
+        assert_eq!(Preset::from_code("TER-00000001").unwrap().city.coverage, 0.0);
+        // The plans vary from one seed to the next.
+        let layouts: std::collections::HashSet<u32> = (0..40).map(|s| Preset::generate(Archetype::by_prefix("ECU").unwrap(), s).city.layout).collect();
+        assert!(layouts.len() >= 4);
+    }
+
+    #[test]
+    fn city_settings_travel_in_exact_codes() {
+        let mut p = Preset::from_code("ECU-0000BEEF").unwrap();
+        p.city.layout = 2;
+        p.city.oceans = 0.4;
+        p.city.light_warm = Rgb::hex(0x123456);
+        let back = Preset::from_code(&p.exact_code()).unwrap();
+        assert_eq!(back.city.layout, 2);
+        assert_eq!(back.city.oceans, 0.4);
+        assert_eq!(back.city.light_warm, Rgb::hex(0x123456));
     }
 
     #[test]
@@ -1176,6 +1310,22 @@ const BANDS: &[Style] = &[
     st("gas:contrast", "Bandes contrastées"),
     st("gas:wild", "Teinte libre"),
 ];
+const CITY: &[Style] = &[
+    st("city:concrete", "Béton"),
+    st("city:marble", "Marbre blanc"),
+    st("city:sandstone", "Grès"),
+    st("city:steel", "Acier sombre"),
+    st("city:rust", "Rouille industrielle"),
+    st("city:jade", "Jade"),
+];
+const LIGHTS: &[Style] = &[
+    st("lights:mixed", "Sodium et LED"),
+    st("lights:sodium", "Sodium"),
+    st("lights:led", "Blanches"),
+    st("lights:gold", "Dorées"),
+    st("lights:neon", "Néons"),
+    st("lights:mercury", "Vapeur de mercure"),
+];
 const STAR: &[Style] = &[
     st("star:O", "O (bleue)"),
     st("star:B", "B (bleu-blanc)"),
@@ -1188,6 +1338,14 @@ const STAR: &[Style] = &[
 
 /// Colour styles offered for this kind of body, by group ("Végétation", "Océan"...).
 pub fn styles(p: &Preset) -> Vec<(&'static str, &'static [Style])> {
+    if p.city.coverage > 0.0 && !p.gas.enabled && !p.stellar.enabled && p.liquid.emission <= 0.0 {
+        let mut v = vec![("Toits de la ville", CITY), ("Lumières", LIGHTS)];
+        if p.city.coverage < 1.0 || p.city.oceans < 1.0 {
+            v.extend([("Végétation", VEGETATION), ("Océans", OCEAN)]);
+        }
+        v.push(("Ciel", SKY));
+        return v;
+    }
     match body_class(p) {
         BodyClass::Temperate => vec![("Végétation", VEGETATION), ("Sols", SOIL), ("Océans", OCEAN), ("Ciel", SKY)],
         BodyClass::Arid => vec![("Sols", SOIL), ("Végétation rare", VEGETATION), ("Ciel", SKY)],
@@ -1208,6 +1366,8 @@ impl Preset {
         let mut r = Rng::new(seed, 0x57e1);
         let (group, name) = id.split_once(':').unwrap_or((id, ""));
         match group {
+            "city" => city_roofs(self, name, &mut r),
+            "lights" => city_lights(self, name, &mut r),
             "veg" => {
                 let v = match name {
                     "green" => 0.15,

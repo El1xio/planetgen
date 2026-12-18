@@ -1,0 +1,648 @@
+// ---------------------------------------------------------------- cities
+//
+// Ecumenopolis: a world built over. The planet is tiled into megadistricts (Voronoi cells on
+// the sphere), each with its own plan, orientation, scale and character:
+//   1 concentric rings around a hub megastructure, radial avenues doubling outwards so the
+//     blocks stay square (the dartboard of a capital world);
+//   2 a hexagonal hive: hexagonal superblocks, a round tower in each, spokes to the corners,
+//     lots on a triangular lattice;
+//   3 a grid of long blocks, avenues every few blocks, diagonal boulevards, a central park;
+//   4 an organic old town: irregular blocks along warped streets.
+// Inside, four levels: the avenues, the streets, the lanes between the lots and the buildings,
+// each fading in as the texels can hold it. Every coverage is box-filtered over a texel, so the
+// mean tone by day and the mean light by night stay the same at any zoom. The borders between
+// districts are transit corridors (spines of light at night) or canals.
+// Appended to generate.wgsl (reads its uniforms and hash33).
+
+const TAU: f32 = 6.2831853;
+
+fn city_on() -> bool { return g.city[0].x > 0.0; }
+
+// Fraction of a texel `px` wide covered by a line of half-width `hw`, `x` away from it.
+fn line_cov(x: f32, hw: f32, px: f32) -> f32 {
+    let a = abs(x);
+    return clamp((min(a + px * 0.5, hw) - max(a - px * 0.5, -hw)) / px, 0.0, 1.0);
+}
+
+// A family of lines `period` apart: sharp where the texels resolve them, their mean coverage
+// where they do not.
+fn lines_cov(dist: f32, hw: f32, period: f32, px: f32) -> f32 {
+    let mean = min(2.0 * hw / period, 1.0);
+    return mix(mean, line_cov(dist, hw, px), smoothstep(2.5, 5.0, period / px));
+}
+
+// Inside a disc of radius `r` (`x` from its centre), box-filtered.
+fn disc_cov(x: f32, r: f32, px: f32) -> f32 {
+    return clamp((r - x) / px + 0.5, 0.0, 1.0);
+}
+
+fn fold(t: f32) -> f32 { return abs(fract(t + 0.5) - 0.5); }
+
+// ---------------------------------------------------------------- megadistricts
+
+struct District {
+    c: vec3f,       // centre on the sphere
+    e1: vec3f,      // its own axes on the tangent plane (each district turned its own way)
+    e2: vec3f,
+    id: vec3f,      // hash of the district
+    pair: f32,      // hash of the nearest border, shared by the two districts it parts
+    border: f32,    // distance to that border (radians)
+    size: f32,      // distance from the centre to the border, roughly (radians)
+}
+
+// Districts per unit of direction.
+fn city_freq() -> f32 { return 4.0 / g.city[0].w; }
+
+fn district_site(c: vec3f) -> vec3f { return c + 0.15 + 0.7 * hash33(c); }
+
+fn district_at(d0: vec3f) -> District {
+    let f = city_freq();
+    let off = g.v[5].xyz * 0.37 + vec3f(11.3, 7.1, 3.7);
+    // The borders bend gently: corridors follow the lie of the land, not ruled lines.
+    let wq = d0 * f * 0.8 + off.zxy;
+    let d = normalize(d0 + vec3f(snoise(wq), snoise(wq + 3.1), snoise(wq + 7.7)) * (0.05 / f));
+    let p = d * f + off;
+    let cell = floor(p);
+    var best = 1e9;
+    var bq = vec3f(0.0);
+    var bc = vec3f(0.0);
+    for (var k = 0; k < 27; k++) {
+        let o = vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
+        let c = cell + o;
+        let q = district_site(c);
+        let dd = dot(p - q, p - q);
+        if (dd < best) { best = dd; bq = q; bc = c; }
+    }
+    // Exact distance to the borders (bisector planes), measured along the surface: a plane
+    // that cuts the sphere at a slant leaves a wider strip on it.
+    var border = 1e9;
+    var pair = 0.0;
+    for (var k = 0; k < 27; k++) {
+        let o = vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
+        let c = bc + o;
+        let q = district_site(c);
+        let dq = q - bq;
+        let l2 = dot(dq, dq);
+        if (l2 < 1e-6) { continue; }
+        let n = dq * inverseSqrt(l2);
+        let pd = dot(bq + dq * 0.5 - p, n);
+        let nt = length(n - d * dot(n, d));
+        let sd = pd / max(nt, 0.3);
+        if (sd < border) {
+            border = sd;
+            pair = hash33(c + bc + vec3f(0.37, 0.11, 0.73)).x;
+        }
+    }
+    var o: District;
+    o.id = hash33(bc * 1.37 + vec3f(5.1, 9.3, 1.7));
+    o.c = normalize(bq - off);
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (abs(o.c.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
+    let a1 = normalize(cross(up, o.c));
+    let a2 = cross(o.c, a1);
+    let ang = o.id.z * TAU;
+    o.e1 = a1 * cos(ang) + a2 * sin(ang);
+    o.e2 = cross(o.c, o.e1);
+    o.border = max(border, 0.0) / f;
+    o.pair = pair;
+    o.size = 0.6 / f;
+    return o;
+}
+
+// Position on the district's tangent plane (gnomonic), in radians near the centre.
+fn district_uv(dist: District, d: vec3f) -> vec2f {
+    let l = d / max(dot(d, dist.c), 0.2);
+    return vec2f(dot(l, dist.e1), dot(l, dist.e2));
+}
+
+// The plan of a district: 1 rings, 2 hive, 3 grid, 4 old town.
+fn district_kind(id: vec3f) -> i32 {
+    let lay = i32(g.city[0].z + 0.5);
+    if (lay > 0) { return lay; }
+    if (id.x < 0.36) { return 1; }
+    if (id.x < 0.56) { return 2; }
+    if (id.x < 0.8) { return 3; }
+    return 4;
+}
+
+// ---------------------------------------------------------------- district plans
+
+struct Plan {
+    d0: f32,       // distance to the nearest avenue (radians)
+    w0: f32,       // width of that avenue (1 normal, more for the great rings)
+    d1: f32,       // to the nearest street (avenues included)
+    d2: f32,       // to the nearest lane between lots (streets included)
+    t0: f32,       // spacing of the avenues, streets and lanes (for their fade-in)
+    t1: f32,
+    t2: f32,
+    q: vec2f,      // position along the lot, for the buildings (radians)
+    block: vec3f,  // hash of the block
+    lot: vec3f,    // hash of the lot
+    sblock: vec3f, // hash of the superblock (between avenues): quarters of their own tone
+    hub: f32,      // 0..1 on a hub megastructure; its tiers in `tier`, radius 0..1 in `hubx`
+    tier: f32,
+    hubx: f32,
+    tower: f32,    // 0..1 on a round tower (hive centres)
+    park: f32,     // the plan itself leaves a park here
+}
+
+fn plan_empty() -> Plan {
+    var o: Plan;
+    o.d0 = 1e3;
+    o.w0 = 1.0;
+    o.d1 = 1e3;
+    o.d2 = 1e3;
+    o.t0 = 1.0;
+    o.t1 = 1.0;
+    o.t2 = 1.0;
+    o.q = vec2f(0.0);
+    o.block = vec3f(0.5);
+    o.lot = vec3f(0.5);
+    o.sblock = vec3f(0.5);
+    o.hub = 0.0;
+    o.tier = 0.0;
+    o.hubx = 1.0;
+    o.tower = 0.0;
+    o.park = 0.0;
+    return o;
+}
+
+// Concentric rings around a hub. Ring spacing breathes (wide boulevards, tighter streets),
+// each ring band has its own number of streets, radial avenues double at every other great
+// ring so the blocks keep their proportions, and some of them are grand avenues.
+fn plan_rings(uv: vec2f, P: f32, h: vec3f, px: f32) -> Plan {
+    var o = plan_empty();
+    let r = length(uv);
+    let a = atan2(uv.y, uv.x);
+    // Monotonic warp of the radius: rings stay circles, their spacing varies.
+    let rw = r + P * 0.18 * sin(r / P * 1.7 + h.x * TAU);
+    let t0 = rw / P;
+    let k0 = floor(t0);
+    let hk = hash33(vec3f(k0, h.y * 37.0, 2.0));
+    let n = 2.0 + floor(hk.x * 4.0);
+    let T1 = P / n;
+    let f0 = fract(t0) * n;
+    let band = floor(log2(max(t0, 1.0)));
+    let N = (6.0 + 2.0 * floor(h.z * 3.0)) * exp2(band);
+    let s = (a / TAU + 0.5) * N + h.x;
+    let arc = TAU * max(r, 1e-6) / N;
+    // Streets between the radial avenues: as many as keep the blocks about square in the ring.
+    let m = max(1.0, round(TAU * (k0 + 0.5) * P / N / T1));
+    let s1 = s * m;
+    let ks = floor(s + 0.5);
+    // Great rings every third ring, grand radial avenues every other (or fourth) spoke.
+    let great_ring = i32(floor(t0 + 0.5)) % 3 == 0;
+    let grand = hash33(vec3f(ks, band, h.z * 11.0)).x < 0.35;
+    let dr0 = fold(t0) * P;
+    let ds0 = fold(s) * arc;
+    o.w0 = select(select(1.0, 1.7, grand), select(1.0, 1.9, great_ring), dr0 < ds0);
+    o.d0 = min(dr0, ds0);
+    o.d1 = min(min(fold(f0) * T1, fold(s1) * arc / m), o.d0);
+    // Lots: across the ring band and along it, counted per block so the lines do not jump.
+    let T2 = T1 / 4.0;
+    let kb = floor(f0);
+    let arc_b = TAU * (k0 * P + (kb + 0.5) * T1) / (N * m);
+    let nl = max(1.0, round(arc_b / T2));
+    let s2 = s1 * nl;
+    let t2 = fract(f0) * 4.0;
+    o.d2 = min(min(fold(t2) * T2, fold(s2) * arc / (m * nl)), o.d1);
+    o.t0 = P;
+    o.t1 = T1;
+    o.t2 = T2;
+    o.q = vec2f(fract(t2) * T2, fract(s2) * arc / (m * nl));
+    o.sblock = hash33(vec3f(k0, floor(s), h.x * 71.0 + 5.0));
+    o.block = hash33(vec3f(k0 * 8.0 + kb, floor(s1), h.y * 91.0 + 0.5));
+    o.lot = hash33(vec3f(floor(t2) + kb * 4.0 + k0 * 32.0, floor(s2), h.z * 57.0 + 3.0));
+    // The hub: a round megastructure in tiers (an outer terrace of glass, a stone ring, a
+    // central dome with its spire), ribbed, ringed by the first great ring.
+    let rh = P * (0.5 + 0.35 * h.y);
+    if (r < rh + P * 0.1) {
+        let x = r / rh;
+        o.d0 = abs(r - rh);
+        o.w0 = 1.6;
+        o.d1 = min(o.d0, min(abs(x - 0.66), abs(x - 0.36)) * rh);
+        let ribs = 12.0 + 12.0 * floor(h.x * 2.0);
+        o.d2 = min(o.d1, select(1e3, fold((a / TAU + 0.5) * ribs) * TAU * r / ribs, x > 0.36));
+        o.t1 = rh * 0.3;
+        o.t2 = TAU * rh * 0.5 / ribs;
+        o.hub = disc_cov(r, rh, px);
+        o.hubx = x;
+        o.tier = select(select(1.0, 2.0, x < 0.66), 3.0, x < 0.36);
+        o.block = hash33(vec3f(o.tier, 7.0, h.x * 13.0));
+        o.lot = hash33(vec3f(floor((a / TAU + 0.5) * ribs), o.tier, h.y * 7.0));
+        o.sblock = vec3f(0.5);
+    }
+    return o;
+}
+
+// Pointy hexagonal tiling: offset from the nearest centre (xy) and that centre (zw).
+// Centres one unit apart; the hexagon's inradius is 0.5.
+fn hex_cell(p: vec2f) -> vec4f {
+    let s = vec2f(1.0, 1.7320508);
+    let a = p - s * floor(p / s) - s * 0.5;
+    let pb = p - s * 0.5;
+    let b = pb - s * floor(pb / s) - s * 0.5;
+    let gv = select(b, a, dot(a, a) < dot(b, b));
+    return vec4f(gv, p - gv);
+}
+
+// A hive: hexagonal superblocks, each with a round tower in a ring road, spokes to the
+// corners, a hexagonal inner street, lots on a triangular lattice parallel to the sides.
+fn plan_hex(uv: vec2f, P: f32, h: vec3f, px: f32) -> Plan {
+    var o = plan_empty();
+    let S = P * 1.15;
+    let hc = hex_cell(uv / S);
+    let gv = hc.xy;
+    let n1 = vec2f(1.0, 0.0);
+    let n2 = vec2f(0.5, 0.8660254);
+    let n3 = vec2f(-0.5, 0.8660254);
+    let k = vec3f(dot(gv, n1), dot(gv, n2), dot(gv, n3));
+    let hx = max(abs(k.x), max(abs(k.y), abs(k.z)));
+    let rr = length(gv);
+    let hh = hash33(vec3f(hc.zw * 3.7, h.x * 17.0));
+    // The district's central hive is a hub: a great tower, no inner streets.
+    let central = length(hc.zw) < 0.1;
+    let rt = select(0.13 + 0.07 * hh.x, 0.3, central);
+    o.d0 = (0.5 - hx) * S;
+    o.w0 = 1.0;
+    let spokes = min(abs(k.x), min(abs(k.y), abs(k.z)));
+    var d1 = min(abs(hx - 0.34), abs(rr - rt * 1.3));
+    d1 = min(d1, select(1e3, spokes, rr > rt * 1.3));
+    o.d1 = min(d1 * S, o.d0);
+    let lat = 14.0;
+    let kl = k * lat;
+    o.d2 = min(min(fold(kl.x), min(fold(kl.y), fold(kl.z))) * S / lat, o.d1);
+    o.t0 = S;
+    o.t1 = S * 0.3;
+    o.t2 = S / lat;
+    o.q = vec2f(fract(kl.x), fract(kl.y)) * S / lat;
+    let sector = floor((atan2(gv.y, gv.x) / TAU + 0.5) * 6.0 + 0.5);
+    o.block = hash33(vec3f(hc.zw * 5.3 + sector * 0.71, select(0.0, 1.0, hx > 0.34) + h.y * 23.0));
+    o.lot = hash33(floor(kl) + vec3f(hc.zw * 31.0, 0.0).xyz + h.z * 7.0);
+    o.tower = disc_cov(rr * S, rt * S, px);
+    o.d2 = select(o.d2, o.d1, rr < rt);
+    o.hubx = rr / rt;
+    o.sblock = hh;
+    if (central) {
+        o.hub = disc_cov(rr * S, 0.46 * S, px);
+        o.hubx = rr / 0.46;
+        o.tier = select(select(1.0, 2.0, o.hubx < 0.66), 3.0, o.hubx < 0.36);
+        o.d1 = min(o.d0, min(abs(rr - 0.3), abs(rr - 0.38)) * S);
+        o.d2 = o.d1;
+    }
+    return o;
+}
+
+// A grid of long blocks (avenues every few of them, a diagonal boulevard across some
+// districts, a park held in the middle of others).
+fn plan_grid(uv: vec2f, P: f32, h: vec3f, px: f32) -> Plan {
+    var o = plan_empty();
+    let bx = P / (3.0 + floor(h.y * 2.0));
+    let by = bx * (1.7 + 1.5 * h.z);
+    let mx = 4.0 + floor(h.x * 3.0);
+    let my = 2.0 + floor(h.z * 2.0);
+    let gx = uv.x / bx;
+    let gy = uv.y / by;
+    var d0 = min(fold(gx / mx) * bx * mx, fold(gy / my) * by * my);
+    if (h.x > 0.45) {
+        let nd = normalize(vec2f(1.0, 0.6 + h.y));
+        d0 = min(d0, abs(dot(uv, nd)));
+    }
+    o.d0 = d0;
+    o.w0 = 1.0;
+    o.d1 = min(min(fold(gx) * bx, fold(gy) * by), d0);
+    // Lots: three across the block, more along it.
+    let ly = max(2.0, round(by / bx * 3.0));
+    let lx = gx * 3.0;
+    let lyy = gy * ly;
+    o.d2 = min(min(fold(lx) * bx / 3.0, fold(lyy) * by / ly), o.d1);
+    o.t0 = bx * mx;
+    o.t1 = bx;
+    o.t2 = bx / 3.0;
+    o.q = vec2f(fract(lx) * bx / 3.0, fract(lyy) * by / ly);
+    o.block = hash33(vec3f(floor(gx), floor(gy), h.y * 41.0 + 1.0));
+    o.sblock = hash33(vec3f(floor(gx / mx), floor(gy / my), h.x * 43.0 + 6.0));
+    o.lot = hash33(vec3f(floor(lx), floor(lyy), h.z * 29.0 + 2.0));
+    // A central park in some districts: a few blocks of green with their own paths.
+    if (h.y < 0.4 && abs(floor(gx) + 0.5) < 1.6 && abs(floor(gy) + 0.5) < 0.6 + floor(h.z * 2.0)) {
+        o.park = 1.0;
+    }
+    return o;
+}
+
+// 2D Voronoi: distance to the nearest border (x) and the hash of the nearest cell (yzw).
+fn vor2(p: vec2f, salt: f32) -> vec4f {
+    let cell = floor(p);
+    var best = 1e9;
+    var bq = vec2f(0.0);
+    var bc = vec2f(0.0);
+    for (var k = 0; k < 9; k++) {
+        let c = cell + vec2f(f32(k % 3) - 1.0, f32(k / 3) - 1.0);
+        let q = c + 0.1 + 0.8 * hash33(vec3f(c, salt)).xy;
+        let dd = dot(p - q, p - q);
+        if (dd < best) { best = dd; bq = q; bc = c; }
+    }
+    var border = 1e9;
+    for (var k = 0; k < 25; k++) {
+        let c = bc + vec2f(f32(k % 5) - 2.0, f32(k / 5) - 2.0);
+        let q = c + 0.1 + 0.8 * hash33(vec3f(c, salt)).xy;
+        let dq = q - bq;
+        let l2 = dot(dq, dq);
+        if (l2 < 1e-6) { continue; }
+        border = min(border, dot(bq + dq * 0.5 - p, dq * inverseSqrt(l2)));
+    }
+    return vec4f(border, hash33(vec3f(bc, salt + 3.0)));
+}
+
+// An old town: irregular blocks along bent streets, quarters parted by older main roads.
+fn plan_organic(uv: vec2f, P: f32, h: vec3f, px: f32) -> Plan {
+    var o = plan_empty();
+    let wq = uv / P;
+    // A gentle bend only: a stronger warp folds the plane over and the streets turn to marble.
+    let w = vec2f(snoise(vec3f(wq * 0.6, h.x * 10.0)), snoise(vec3f(wq * 0.6 + 5.2, h.y * 10.0))) * 0.12
+        + vec2f(snoise(vec3f(wq * 1.8, h.z * 10.0)), snoise(vec3f(wq * 1.8 + 1.7, h.x * 10.0))) * 0.025;
+    let q = uv + w * P;
+    let T1 = P / 3.4;
+    let v1 = vor2(q / T1, h.x * 50.0);
+    let v0 = vor2(q / (P * 1.25), h.y * 50.0 + 9.0);
+    o.d0 = v0.x * P * 1.25;
+    o.w0 = 0.8;
+    o.d1 = min(v1.x * T1, o.d0);
+    // Lots: a small grid turned each block's own way.
+    let ang = v1.y * TAU;
+    let rq = vec2f(q.x * cos(ang) + q.y * sin(ang), -q.x * sin(ang) + q.y * cos(ang));
+    let T2 = T1 / 3.5;
+    let lq = rq / vec2f(T2, T2 * (1.0 + v1.z));
+    o.d2 = min(min(fold(lq.x) * T2, fold(lq.y) * T2 * (1.0 + v1.z)), o.d1);
+    o.t0 = P * 1.25;
+    o.t1 = T1;
+    o.t2 = T2;
+    o.q = fract(lq) * T2;
+    o.block = v1.yzw;
+    o.sblock = v0.yzw;
+    o.lot = hash33(vec3f(floor(lq), v1.y * 77.0));
+    return o;
+}
+
+// Avenue and corridor sizes, as fractions of the district's avenue spacing P.
+fn district_scale(dist: District) -> f32 {
+    return 0.11 / city_freq() * (0.75 + 0.5 * dist.id.y);
+}
+
+fn plan_at(dist: District, uv: vec2f, px: f32) -> Plan {
+    let P = district_scale(dist);
+    let h = dist.id;
+    switch district_kind(h) {
+        case 1: { return plan_rings(uv, P, h, px); }
+        case 2: { return plan_hex(uv, P, h, px); }
+        case 3: { return plan_grid(uv, P, h, px); }
+        default: { return plan_organic(uv, P, h, px); }
+    }
+}
+
+// ---------------------------------------------------------------- built mass
+
+// Coverage by the streets of each level: avenues (x), streets (y), lanes (z).
+fn street_cov(pl: Plan, P: f32, px: f32) -> vec3f {
+    let c0 = lines_cov(pl.d0, P * 0.022 * pl.w0, pl.t0, px);
+    let c1 = lines_cov(pl.d1, pl.t1 * 0.04, pl.t1, px);
+    let c2 = lines_cov(pl.d2, pl.t2 * 0.05, pl.t2, px);
+    return vec3f(c0, c1, c2);
+}
+
+fn is_park(pl: Plan) -> f32 {
+    let green = g.city[1].y;
+    return max(pl.park, select(0.0, 1.0, pl.block.x < green * 0.2)) * (1.0 - pl.hub);
+}
+
+// Points of light `size` apart (one per cell, jittered, each its own brightness): mean 1, so
+// they stand in for their average where the texels cannot hold them.
+fn light_points(p: vec2f, size: f32, px: f32, salt: f32) -> f32 {
+    let v = smoothstep(1.5, 4.0, size / px);
+    if (v <= 0.0) { return 1.0; }
+    let c = floor(p / size);
+    let h = hash33(vec3f(c, salt));
+    let ctr = (c + 0.25 + 0.5 * h.xy) * size;
+    let rad = size * 0.36;
+    let cov = disc_cov(length(p - ctr), rad, px);
+    // What disc_cov covers in all, its soft rim included: dividing by it keeps the mean at 1
+    // while the points are only a pixel or two across.
+    let a0 = max(rad - px * 0.5, 0.0);
+    let b0 = rad + px * 0.5;
+    let rim = (b0 * b0 * b0 / 6.0 - (b0 * a0 * a0 * 0.5 - a0 * a0 * a0 / 3.0)) * TAU / px;
+    let area = (3.14159265 * a0 * a0 + rim) / (size * size);
+    let b = select(0.55, 2.2, h.z > 0.75) / 0.9625;
+    return mix(1.0, 0.3 + 0.7 * cov / area * b, v);
+}
+
+// Height of the built mass (0 the street, about 1 a common block, more for towers and hubs).
+fn built_height(pl: Plan, P: f32, px: f32) -> f32 {
+    let sc = street_cov(pl, P, px);
+    let open = max(max(sc.x, sc.y), sc.z * 0.75);
+    let dens = g.city[1].x;
+    var lvl = mix(0.3, 1.0, pl.lot.y * pl.lot.y) * (0.55 + 0.45 * pl.block.z) * (0.75 + 0.5 * pl.sblock.x);
+    // Now and then a skyscraper, more of them in the dense cities.
+    lvl *= 1.0 + 1.6 * smoothstep(0.93 - 0.12 * dens, 1.0, pl.lot.x);
+    lvl = mix(lvl, 0.06, is_park(pl));
+    lvl = mix(lvl, 2.2, pl.tower);
+    lvl = mix(lvl, 0.6 + 0.8 * pl.tier + 2.0 * (1.0 - smoothstep(0.0, 0.08, pl.hubx)), pl.hub);
+    return lvl * (1.0 - open) * mix(0.45, 1.0, dens);
+}
+
+struct CityOut {
+    col: vec3f,
+    glow: f32,
+    warm: f32,    // colour of that light, 0 cold white to 1 sodium
+    canal: f32,   // water of the canals
+    grad: vec3f,  // gradient of the built mass on the sphere (for the shading normal)
+    block: vec3f, // hash of the block the texel is on (islands, reclaimed land)
+    district: vec3f,
+    border: f32,  // coverage by the district border (sea lanes where the sea is open)
+}
+
+// The city at `d`. `px` is a texel, in radians. `sea` is 1 over a built-over sea, where the
+// city stands on platforms: darker metal decks, more canals.
+fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
+    var o: CityOut;
+    let dist = district_at(d);
+    let uv = district_uv(dist, d);
+    let P = district_scale(dist);
+    let pl = plan_at(dist, uv, px);
+    let sc = street_cov(pl, P, px);
+    let dens = g.city[1].x;
+    let green = g.city[1].y;
+    let seed2 = g.v[5].xyz;
+    let dch = dist.id;
+
+    // District borders: transit corridors and their tracks, canals between lit quays, or
+    // green belts.
+    let hwb = P * 0.05;
+    let border = line_cov(dist.border, hwb, px);
+    let canal_share = mix(0.1, 0.35, sea);
+    let belt_share = canal_share + 0.25 * green * (1.0 - sea);
+    let is_canal = select(0.0, 1.0, dist.pair < canal_share);
+    let is_belt = select(0.0, 1.0, dist.pair >= canal_share && dist.pair < belt_share);
+    let canal = line_cov(dist.border, hwb * 0.62, px) * is_canal;
+    let belt = line_cov(dist.border, hwb * 1.8, px) * is_belt;
+    let corridor = border * (1.0 - is_canal) * (1.0 - is_belt);
+    let tv = smoothstep(2.0, 4.0, hwb * 0.3 / px);
+    let tr = max(line_cov(dist.border - hwb * 0.3, hwb * 0.08, px), line_cov(dist.border - hwb * 0.72, hwb * 0.08, px));
+    let tracks = mix(0.32, tr, tv);
+
+    let park = max(is_park(pl), belt);
+    let industry = select(0.0, 1.0, pl.block.y < 0.08 + 0.08 * sea) * (1.0 - pl.hub) * (1.0 - park);
+
+    // ---- day: roofs, streets, parks
+    let c_main = g.city[2].rgb;
+    let c_dark = g.city[3].rgb;
+    let c_acc = g.city[4].rgb;
+    // Quarters (between the avenues) have a character: their own mix of the three tones,
+    // their own brightness; districts too.
+    let dark_share = clamp(mix(0.04, 0.4, pl.sblock.y * 0.65 + dch.y * 0.35) + 0.15 * sea, 0.0, 0.7);
+    let acc_share = mix(0.03, 0.2, pl.sblock.z * 0.5 + dch.z * 0.5);
+    let pick = pl.lot.z;
+    var roof = c_main;
+    if (pick < dark_share) {
+        roof = mix(c_dark, c_main, 0.3);
+    } else if (pick > 1.0 - acc_share) {
+        roof = c_acc;
+    }
+    roof *= 0.82 + 0.3 * pl.lot.x * pl.lot.y + 0.1 * (pl.block.x - 0.5);
+    roof *= (0.74 + 0.52 * pl.sblock.x) * mix(0.85, 1.15, dch.x);
+    roof *= mix(vec3f(1.05, 1.0, 0.93), vec3f(0.95, 0.99, 1.06), pl.sblock.z);
+    // Districts lean to one of the tones (marble, sandstone, dark metal), a patchwork from orbit.
+    let lean = select(select(c_main * 1.12, c_acc, dch.y > 0.66), c_dark * 1.6, dch.y < 0.25);
+    roof = mix(roof, roof * lean / max(luma(c_main), 0.02) * 0.5 + roof * 0.5, 0.5);
+    // Buildings: roof equipment and light wells, as the texels allow.
+    let t3 = pl.t2 * 0.3;
+    let v3 = smoothstep(2.5, 5.0, t3 / px);
+    if (v3 > 0.0) {
+        let bq = floor(pl.q / t3);
+        let hb = hash33(vec3f(bq, pl.lot.x * 101.0));
+        let gaps = max(line_cov(fold(pl.q.x / t3) * t3, t3 * 0.1, px), line_cov(fold(pl.q.y / t3) * t3, t3 * 0.1, px));
+        roof *= mix(1.0, (0.8 + 0.4 * hb.x) * (1.0 - 0.4 * gaps), v3);
+    }
+    // Each lot's building stands back from the lanes, the foot of its walls in shade; some
+    // are built round a courtyard.
+    let v2 = smoothstep(2.5, 5.0, pl.t2 / px);
+    let ao = mix(0.84, 0.55 + 0.45 * smoothstep(0.0, pl.t2 * 0.16, pl.d2), v2);
+    let court = select(0.0, 1.0, pl.lot.y < 0.3) * smoothstep(pl.t2 * 0.3, pl.t2 * 0.34, pl.d2);
+    roof *= ao * mix(1.0, mix(0.97, 0.45, court), v2);
+    // Industry: rust, soot and tanks.
+    let rust = mix(c_dark, g.v[8].rgb * 0.7, 0.45);
+    roof = mix(roof, rust * (0.7 + 0.5 * pl.lot.y), industry * 0.85);
+    // Parks: lawns and groves.
+    let lawn = mix(g.v[10].rgb, g.v[9].rgb, 0.2 + 0.3 * pl.lot.x) * (0.7 + 0.35 * pl.lot.y);
+    roof = mix(roof, lawn, park);
+    // Hubs: a dark glass terrace, a pale stone ring, a bright dome shaded towards its rim.
+    let x = pl.hubx;
+    var hubc = mix(c_dark, c_main, 0.45) * vec3f(0.9, 0.96, 1.06);
+    hubc = mix(hubc, mix(c_main, c_acc, 0.5) * 1.1, step(pl.tier, 2.5) * step(1.5, pl.tier));
+    hubc = mix(hubc, mix(c_acc, vec3f(0.85), 0.6) * (1.15 - 0.35 * x / 0.36), step(2.5, pl.tier));
+    roof = mix(roof, hubc, pl.hub);
+    // Hive towers: dark glass.
+    let crown = smoothstep(0.72, 0.85, pl.hubx);
+    var glass = mix(c_dark, c_main, 0.35) * vec3f(0.9, 0.97, 1.08) * (0.75 + 0.4 * (1.0 - pl.hubx * pl.hubx));
+    // A ring of terraces near the top and the spire's base.
+    glass = mix(glass, mix(c_main, c_acc, 0.4), (1.0 - smoothstep(0.02, 0.06, abs(pl.hubx - 0.42))) * 0.6);
+    glass = mix(glass, mix(glass, c_main * 1.05, 0.55), crown);
+    roof = mix(roof, glass, pl.tower * (1.0 - pl.hub));
+    // Platforms over the sea: blue-grey decks.
+    roof = mix(roof, roof * vec3f(0.84, 0.92, 1.03), sea * 0.6);
+    // Streets: asphalt canyons; avenues wider and paler; corridors are pale decks with tracks.
+    let street = c_dark * 0.75;
+    let avenue = mix(c_dark, c_main, 0.3) * 0.8;
+    let deck = mix(mix(c_main, vec3f(0.7), 0.3) * 0.85, c_dark * 0.55, tracks);
+    var col = roof;
+    col = mix(col, street, max(sc.y, sc.z * 0.8) * (1.0 - park * 0.7));
+    col = mix(col, avenue, sc.x);
+    col = mix(col, deck, corridor);
+    // Broad tonal swells: age, dust and grime over whole quarters.
+    let swell = fbm(d * 6.0 + seed2.zyx, 4, 2.0, 0.5);
+    col *= 0.9 + 0.22 * smoothstep(-0.4, 0.5, swell);
+    o.col = col;
+
+    // ---- night: avenues of sodium light, cold windows, blazing hubs
+    // Activity: metropolitan regions and quieter belts; every district brightest at its
+    // heart and fading out towards its edges; quarters busier or quieter.
+    let act_n = fbm(d * 2.3 + seed2.yxz, 4, 2.0, 0.5) * 0.7 + fbm(d * 8.0 + seed2, 3, 2.0, 0.5) * 0.3;
+    var act = 0.45 + 0.8 * smoothstep(-0.35, 0.45, act_n);
+    let rc = length(uv) / max(dist.size, 1e-4);
+    let core = exp(-rc * rc * 2.5);
+    act *= (0.3 + 1.6 * core) * mix(0.55, 1.35, dch.x) * mix(0.3, 1.3, smoothstep(0.08, 0.85, pl.sblock.x));
+    // Old quarters burn sodium, new towers cold white; the downtowns whiter.
+    let warm_win = clamp(mix(0.45, 1.0, dch.z) + 0.15 * pl.sblock.z - 0.45 * core, 0.0, 1.0);
+    // Windows: each lot lit its own way, some dark; once the buildings are resolved, some
+    // lit, some dark, their windows points of light.
+    var win = (0.04 + 0.25 * pl.lot.y * pl.lot.y + 0.06 * pl.block.x) * (0.5 + 0.8 * dens);
+    win *= select(1.0, 0.25, pl.lot.x < 0.05);
+    if (v3 > 0.0) {
+        let hw = hash33(vec3f(floor(pl.q / t3), pl.lot.y * 59.0 + 4.0));
+        let lit = select(0.12, 0.5 + 1.4 * hw.z, hw.y > 0.4) / 0.78;
+        win *= mix(1.0, lit, v3);
+    }
+    win *= light_points(uv, t3 * 0.5, px, 11.0);
+    let blocks = 1.0 - max(max(sc.x, sc.y), max(sc.z, max(corridor, canal)));
+    var glow = win * blocks * (1.0 - park) * (1.0 - industry * 0.8);
+    var warm_acc = glow * warm_win;
+    // Parks: a few lamps along the paths.
+    let lamps = park * blocks * 0.05 * light_points(uv, pl.t2 * 0.35, px, 61.0);
+    // Industry: few windows, but furnaces and flares here and there.
+    let flare = industry * blocks * (0.06 + 0.5 * smoothstep(0.7, 0.95, pl.lot.z)) * light_points(uv, pl.t2 * 0.45, px, 53.0);
+    glow += lamps + flare;
+    warm_acc += lamps * 0.8 + flare;
+    // Streets: lines of lamps, brightest along the avenues; each street lit its own way.
+    let gl_l = sc.z * (1.0 - sc.y) * 0.12 * (1.0 - park * 0.7) * light_points(uv, pl.t2 * 0.2, px, 41.0);
+    let gl_s = (sc.y - sc.x) * (0.25 + 0.3 * pl.block.y) * light_points(uv, pl.t1 * 0.12, px, 37.0);
+    let gl_a = sc.x * (0.75 + 0.3 * pl.w0) * light_points(uv, P * 0.05, px, 31.0);
+    // Corridors: cold white tracks, a dimmer deck.
+    let gl_c = corridor * (0.15 + 1.6 * tracks) * light_points(uv, hwb * 0.4, px, 47.0);
+    glow += gl_l + gl_s + gl_a + gl_c;
+    warm_acc += gl_l * 0.6 + gl_s * 0.8 + gl_a * 0.95 + gl_c * 0.1;
+    // Canal quays: the light along both banks, and its reflection on the water.
+    let quay = (border - canal) * is_canal;
+    glow += quay * 0.9 + canal * 0.06;
+    warm_acc += (quay * 0.9 + canal * 0.06) * 0.9;
+    // Hubs blaze: lit tiers and ribs, a beacon at the spire; hive towers wear a crown.
+    let rib = max(sc.y, sc.z);
+    let hub_l = pl.hub * (mix(0.3, 0.6, step(1.5, pl.tier)) * light_points(uv, pl.t2 * 0.15, px, 67.0)
+        + rib * 2.2 + 6.0 * (1.0 - smoothstep(0.02, 0.06, x)));
+    let tower_on = select(0.3, 1.0, pl.block.z > 0.25);
+    let tower_l = pl.tower * (1.0 - pl.hub) * tower_on * (0.2 * light_points(uv, pl.t2 * 0.12, px, 71.0)
+        + 1.8 * smoothstep(0.8, 0.88, pl.hubx) * (1.0 - smoothstep(0.92, 0.98, pl.hubx))
+        + 1.2 * (1.0 - smoothstep(0.38, 0.4, abs(pl.hubx - 0.42) + 0.38)) + 3.0 * (1.0 - smoothstep(0.03, 0.08, pl.hubx)));
+    glow += hub_l + tower_l;
+    warm_acc += hub_l * 0.4 + tower_l * 0.15;
+    o.warm = clamp(warm_acc / max(glow, 1e-4), 0.0, 1.0);
+    o.glow = glow * act * select(1.0, 0.5, sea > 0.5 && dch.y < 0.3);
+    o.canal = canal;
+    o.block = pl.block;
+    o.district = dch;
+    o.border = line_cov(dist.border, hwb * 0.35, px);
+
+    // ---- relief of the built mass, for the shading: its gradient on the district's plane.
+    let e = max(px, 1e-6);
+    let h0 = built_height(pl, P, px);
+    let hx = built_height(plan_at(dist, uv + vec2f(e, 0.0), px), P, px);
+    let hy = built_height(plan_at(dist, uv + vec2f(0.0, e), px), P, px);
+    // Buildings stand about a twentieth of a block tall: walls catch the light up close,
+    // a soft texture from afar.
+    let tall = P * 0.0045 * (0.4 + dens);
+    let gr = vec2f(hx - h0, hy - h0) / e * tall * (1.0 - canal) * (1.0 - belt);
+    o.grad = dist.e1 * gr.x + dist.e2 * gr.y;
+    return o;
+}
+
+// How much of the land at `d` the city covers (coverage below 1: megalopolises along the
+// coasts and in the lowlands, sprawling out into suburbs; 1: all of it).
+fn urban_mask(d: vec3f, e: f32) -> f32 {
+    let cov = g.city[0].x;
+    if (cov >= 0.999) { return 1.0; }
+    let s2 = g.v[5].xyz;
+    let n = fbm(d * 2.6 + s2.zxy + vec3f(3.1, 0.7, 5.3), 5, 2.0, 0.5)
+        + fbm(d * 11.0 + s2, 4, 2.0, 0.5) * 0.25
+        + (1.0 - smoothstep(0.0, 0.04, e)) * 0.18
+        - smoothstep(0.05, 0.3, e) * 0.35;
+    let th = mix(0.7, -0.75, sqrt(cov));
+    return smoothstep(th - 0.08, th + 0.3, n);
+}

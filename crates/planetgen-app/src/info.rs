@@ -261,6 +261,8 @@ fn kind_text(kind: &str, prefix: &str) -> &'static str {
         "CAR" => "Planète carbonée : plus riche en carbone qu'en oxygène. Sols de graphite, mers de goudron, et peut-être des couches de diamant en profondeur.",
         "CHT" => "Planète chthonienne : le noyau mis à nu d'une ancienne géante gazeuse, dont l'étoile trop proche a soufflé toute l'atmosphère. Il reste une boule de fer et de roche brûlante.",
         "HYC" => "Monde hycéen : un océan planétaire sous une épaisse atmosphère d'hydrogène, plus grand que la Terre. Un candidat sérieux pour la vie microbienne.",
+        "ECU" => "Écuménopolis continentale : une civilisation a bâti chaque continent d'un rivage à l'autre. Plus une forêt, plus une plaine : des districts aux plans tracés, des avenues, des tours, et des mers restées libres entre les terres. La nuit, les continents s'allument.",
+        "ECT" => "Écuménopolis totale : la planète entière n'est plus qu'une ville. Les mers ont été bâties sur pilotis et plates-formes, il n'en reste que des réservoirs et des canaux ; le relief d'origine ne se devine plus qu'aux ondulations de la ville qui le recouvre. Sa face nocturne ne connaît jamais l'obscurité.",
         "STG" => "Étoile de type G, comme le Soleil : jaune, stable pendant une dizaine de milliards d'années.",
         _ => "Un corps du catalogue de planetgen.",
     }
@@ -293,6 +295,25 @@ pub fn about(ui: &mut egui::Ui, p: &Preset, stats: Option<&MapStats>) {
     }
     if p.palette.biolum > 0.0 && p.liquid.emission <= 0.0 && !p.gas.enabled && !p.stellar.enabled {
         more.push("Sa vie est bioluminescente : la nuit, tapis fongiques, réseaux de mycélium et efflorescences de plancton côtier s'illuminent d'une lumière froide qui pulse lentement.".into());
+    }
+    if p.city.coverage > 0.0 && !p.gas.enabled && !p.stellar.enabled && p.liquid.emission <= 0.0 {
+        let plan = match p.city.layout {
+            1 => "dessinent des anneaux concentriques autour de mégastructures, coupés d'avenues rayonnantes",
+            2 => "sont des ruches d'îlots hexagonaux, une tour ronde au cœur de chacun",
+            3 => "sont des damiers de longs îlots, traversés de boulevards en diagonale",
+            4 => "sont de vieilles villes aux rues irrégulières",
+            _ => "mêlent anneaux concentriques autour de mégastructures, ruches hexagonales, damiers et vieilles villes",
+        };
+        let extent = if p.city.coverage >= 0.999 && p.city.oceans >= 0.999 {
+            "La ville couvre toute la planète, mers comprises".to_string()
+        } else if p.city.coverage >= 0.999 && p.city.oceans > 0.0 {
+            "La ville couvre toutes les terres et a gagné les mers peu profondes".to_string()
+        } else if p.city.coverage >= 0.999 {
+            "La ville couvre toutes les terres".to_string()
+        } else {
+            format!("De grandes métropoles couvrent environ {} % des terres, surtout le long des côtes et dans les plaines", num(p.city.coverage as f64 * 100.0, 0))
+        };
+        more.push(format!("{extent}. Ses districts {plan} ; des corridors de transport, des canaux et des ceintures vertes les séparent. La nuit, ses avenues et ses tours s'allument."));
     }
     if p.gas.enabled && p.gas.glow > 0.0 {
         more.push(format!("Sa chaleur interne la fait rougeoyer, vers {} K dans les couches profondes.", num(p.gas.glow_temperature as f64, 0)));

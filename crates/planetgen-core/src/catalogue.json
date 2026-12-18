@@ -2987,5 +2987,167 @@
     "brightness": 1.5
    }
   }
+ },
+ {
+  "prefix": "ECC",
+  "name": "Capitale galactique",
+  "family": "Mondes artificiels",
+  "base": "ECT",
+  "patch": {
+   "city": {
+    "layout": 1,
+    "density": 1.0,
+    "greenery": 0.12,
+    "lights": 1.25,
+    "scale": 1.3,
+    "color": "#c9c6bf",
+    "color2": "#5e636c",
+    "accent": "#d8c49a",
+    "light_warm": "#ffb84a",
+    "light_cool": "#fff0d0"
+   },
+   "atmosphere": {
+    "haze": 1.2
+   },
+   "clouds": {
+    "coverage": 0.22
+   }
+  }
+ },
+ {
+  "prefix": "ECR",
+  "name": "Ruche",
+  "family": "Mondes artificiels",
+  "base": "ECT",
+  "patch": {
+   "city": {
+    "layout": 2,
+    "density": 0.9,
+    "greenery": 0.08,
+    "lights": 1.1,
+    "color": "#7d848c",
+    "color2": "#34393f",
+    "accent": "#b39a62",
+    "light_warm": "#ffb050",
+    "light_cool": "#b8d8ff"
+   }
+  }
+ },
+ {
+  "prefix": "ECI",
+  "name": "Forge industrielle",
+  "family": "Mondes artificiels",
+  "base": "ECT",
+  "patch": {
+   "city": {
+    "layout": 3,
+    "density": 0.85,
+    "greenery": 0.0,
+    "lights": 1.3,
+    "color": "#8a7563",
+    "color2": "#3b3430",
+    "accent": "#a0603a",
+    "light_warm": "#ff8a30",
+    "light_cool": "#ffc070"
+   },
+   "atmosphere": {
+    "haze": 2.4,
+    "density": 1.3,
+    "scattering": [
+     0.45,
+     0.42,
+     0.5
+    ]
+   },
+   "clouds": {
+    "coverage": 0.35,
+    "color": "#c8c0b4"
+   }
+  }
+ },
+ {
+  "prefix": "ECN",
+  "name": "Néons",
+  "family": "Mondes artificiels",
+  "base": "ECT",
+  "patch": {
+   "city": {
+    "layout": 3,
+    "density": 0.95,
+    "greenery": 0.05,
+    "lights": 1.4,
+    "color": "#5f646d",
+    "color2": "#262a31",
+    "accent": "#6c7a8c",
+    "light_warm": "#ff5ab4",
+    "light_cool": "#4ae0ff"
+   },
+   "clouds": {
+    "coverage": 0.3
+   }
+  }
+ },
+ {
+  "prefix": "ECJ",
+  "name": "Cité-jardin",
+  "family": "Mondes artificiels",
+  "base": "ECU",
+  "patch": {
+   "city": {
+    "layout": 4,
+    "density": 0.35,
+    "greenery": 0.85,
+    "lights": 0.8,
+    "color": "#c4b69c",
+    "color2": "#5c5448",
+    "accent": "#b88a5c",
+    "light_warm": "#ffb060",
+    "light_cool": "#ffe0b0"
+   },
+   "atmosphere": {
+    "haze": 0.6
+   }
+  }
+ },
+ {
+  "prefix": "ECG",
+  "name": "Cité des glaces",
+  "family": "Mondes artificiels",
+  "base": "ECU",
+  "patch": {
+   "climate": {
+    "equator_temperature": 0.5,
+    "pole_temperature": -0.7
+   },
+   "city": {
+    "layout": 2,
+    "density": 0.7,
+    "greenery": 0.05,
+    "lights": 1.2,
+    "color": "#a6adb5",
+    "color2": "#3e4652",
+    "accent": "#8fb3c8",
+    "light_warm": "#ffc070",
+    "light_cool": "#a8d4ff"
+   }
+  }
+ },
+ {
+  "prefix": "ECM",
+  "name": "Mégalopoles",
+  "family": "Mondes artificiels",
+  "base": "ECU",
+  "patch": {
+   "city": {
+    "coverage": 0.35,
+    "layout": 0,
+    "density": 0.6,
+    "greenery": 0.3,
+    "lights": 1.1
+   },
+   "palette": {
+    "biomes": 0.8
+   }
+  }
  }
 ]

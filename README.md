@@ -32,6 +32,7 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 | 🌍 **Biomes** | climat et biomes déduits de la température et de l'humidité, calottes glaciaires |
 | ☁️ **Atmosphère** | diffusion Rayleigh + Mie, brume, nuages avec ombres portées |
 | 🪐 **Géantes** | bandes animées, tempêtes, anneaux avec ombres croisées |
+| 🏙️ **Écuménopolis** | mondes-villes : continents ou planète entière bâtis, districts en anneaux concentriques, ruches hexagonales, damiers ou vieilles villes, canaux, réservoirs, lumières la nuit jusque sous les nuages |
 | 🌌 **Systèmes stellaires** | étoile, planètes, lunes, ceintures et nuage de comètes, placés par la physique : zone habitable, ligne des glaces, orbites stables, verrouillage de marée |
 | ⭐ **Catalogue** | des dizaines de types : telluriques, océans, déserts, mondes de lave, lunes glacées, géantes, naines brunes, étoiles… avec leurs données physiques |
 | 🗺️ **Cartes** | export en Mercator ou équirectangulaire : satellite, relief ou plaques |
@@ -94,6 +95,27 @@ planetgen --system SYS-STG-0000B99A --system-json > systeme.json
 planetgen-app --system SYS-STM-00000002 --mode complet --screenshot systeme.png --size 1920x1080
 planetgen-app --zoom 0:5 --screenshot tailles.png   # une tranche de la planche zoomée (0 tailles, 1 distances, 2 mondes)
 ```
+
+## Écuménopolis
+
+![Écuménopolis : face nocturne, districts au soleil, capitale au terminateur](docs/images/ecumenopolis.png)
+
+Deux types de mondes-villes, `ECU` (écuménopolis continentale : chaque continent est bâti, les mers restent libres)
+et `ECT` (écuménopolis totale : les mers aussi, il n'en reste que des réservoirs et des canaux), et leurs variantes
+du catalogue : capitale galactique, ruche, forge industrielle, néons, cité-jardin, cité des glaces, mégalopoles.
+Une écuménopolis apparaît aussi, rarement, dans la zone habitable d'un système.
+
+La planète est découpée en mégadistricts (cellules de Voronoï sur la sphère), chacun avec son plan :
+anneaux concentriques autour d'une mégastructure en gradins, avenues rayonnantes qui se dédoublent vers l'extérieur ;
+ruche d'îlots hexagonaux autour de tours rondes ; damier de longs îlots, boulevards en diagonale, parc central ;
+vieille ville aux îlots irréguliers. Quatre niveaux (avenues, rues, ruelles entre les lots, bâtiments) apparaissent
+avec le zoom, filtrés sur le texel : la teinte moyenne le jour et la lumière moyenne la nuit ne changent pas d'une
+distance à l'autre. Entre les districts courent des corridors de transport, des canaux entre deux quais éclairés
+ou des ceintures vertes. La nuit, avenues au sodium, tours en blanc froid, centres plus lumineux que les périphéries,
+hubs qui flamboient ; la lumière des villes éclaire le dessous des nuages.
+
+Réglages (section « Ville » de l'éditeur, valable aussi sur une planète ordinaire) : urbanisation des terres,
+mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, couleurs des toits et des lumières.
 
 ## Codes planète
 
@@ -177,7 +199,7 @@ suivante au lieu de revenir à leur place. La carte « Vent » trace des lignes 
 
 ## Presets
 
-`presets/` contient 29 planètes prêtes à rendre : terrestre, atoll, jungle, océan, désert, glace, lave, fournaise,
+`presets/` contient 31 planètes prêtes à rendre : terrestre, écuménopolis continentale et totale, atoll, jungle, océan, désert, glace, lave, fournaise,
 rouille, toxique, vénusienne, brumeuse, carbone, chthonienne, hycéenne, verrouillée, lune, lune glacée, astéroïde,
 naine glacée, jovienne, géante gazeuse, géante de glace, géante chaude, étoile G… Les champs absents prennent leur valeur par défaut.
 

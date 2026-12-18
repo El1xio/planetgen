@@ -1252,7 +1252,13 @@ impl StarSystem {
             Zone::InnerEdge => pick(r, INNER_EDGE),
             Zone::Habitable if locked => pick(r, if x < 0.3 { LOCKED_WARM } else if x < 0.7 { LOCKED_MID } else { LOCKED_COLD }),
             Zone::Habitable if x < 0.3 => pick(r, HZ_WARM),
-            Zone::Habitable if x < 0.7 => pick(r, HZ_MID),
+            Zone::Habitable if x < 0.7 => {
+                let k = pick(r, HZ_MID);
+                // Now and then a world was built over: an ecumenopolis. Drawn aside, so the
+                // rest of the system stays as it was.
+                let mut c = r.fork(0xc17e);
+                if c.chance(0.03) { if c.chance(0.65) { "ECU" } else { "ECT" } } else { k }
+            }
             Zone::Habitable => pick(r, HZ_COLD),
             Zone::Cold => pick(r, COLD),
             Zone::Icy | Zone::Deep => pick(r, ICY),

@@ -35,6 +35,8 @@ struct Frame {
     clim: vec4f,         // climate: equator and pole temperatures, cooling with altitude, moisture frequency
     clim2: vec4f,        // freezing, boiling, water available (0..1), length of the day (hours)
     simu: vec4f,         // stateful atmosphere on (1), planet radius (km), unused x2
+    city: vec4f,         // city lights: warm light (linear rgb), strength (0: no city)
+    city2: vec4f,        // cold light of the towers (linear rgb), unused
 }
 
 // Linear RGB of a black body, brightest channel 1, slightly saturated (same fit as
