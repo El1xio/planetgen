@@ -1112,6 +1112,32 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
         // brings, the mean shade of its crevices, the mean of its lights. So the city looks
         // the same from orbit as up close, where each pebble is drawn: the fine gravel's
         // look all the way out, only sharper as the texels shrink.
+        if (g.v[35].y > 0.5) {
+            // Big pebbles: the two sizes every texture holds make the look, each in its
+            // own colour; the finer ones only vary around the tone they lie on, their mean
+            // kept, so that zooming in adds detail without changing the look.
+            if (v <= 0.0) { continue; }
+            let pb = pebble(d / size + off * f32(k + 1), f32(k) * 17.0 + 3.0);
+            if (k == 0) { first = pb.id; }
+            var t = pebble_tone(pb.id, c_main, c_dark, c_acc);
+            let garden = select(0.0, 1.0, !total_city() && fract(pb.id.x * 7.3 + pb.id.z) < g.city[1].y * 0.35);
+            t = mix(t, mix(g.v[10].rgb, g.v[9].rgb, 0.3 * pb.id.z) * (0.7 + 0.4 * pb.id.y), garden);
+            let cr = 1.0 - smoothstep(0.0, 0.16, pb.edge);
+            if (k < 2) {
+                col = mix(col, t, v * weight[k]);
+                col *= 1.0 - v * cr * deep;
+            } else {
+                col *= mix(vec3f(1.0), t / tone_mean, v * weight[k] * 0.8);
+                col *= mix(1.0, (1.0 - cr * deep) / (1.0 - CREVICE_MEAN * deep), v);
+            }
+            let tall = (0.35 + dens) * 0.08 * (0.4 + pb.id.z);
+            grad += (t1 * dot(pb.off, t1) + t2 * dot(pb.off, t2)) * tall * v * (1.0 - cr);
+            let on = select(0.25, 2.4, pb.id.y > 0.7) / 0.895 * (1.0 - garden * 0.9);
+            let ln = select(1.0 - CREVICE_MEAN * 0.8, 0.92, k < 2);
+            lit *= mix(1.0, on * (1.0 - cr * 0.8) / ln, v * contrast);
+            warm = mix(warm, mix(0.5, 1.0, pb.id.z), v * 0.3);
+            continue;
+        }
         var tone = tone_mean;
         var crev = CREVICE_MEAN;
         // (Lights: 0.92 for the two sizes every texture holds, as the night was tuned with;

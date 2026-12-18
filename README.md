@@ -112,7 +112,8 @@ d'affaires : des flèches qui s'affinent en gradins vers le sommet, une façade 
 une balise à la pointe et leur ombre portée au sol. C'est le plan par défaut. Les mondes-villes sont toujours générés
 au détail maximal (4096 texels par face, 8192 au zoom) ; plus près encore, le gravier est dessiné au pixel. Les tailles de galets trop
 fines pour les texels comptent par leur moyenne (teinte, crevasses, lumières) : la ville a de loin l'aspect du gravier fin
-vu de près, zoomer ne fait que l'affiner.
+vu de près, zoomer ne fait que l'affiner. L'option « Gros galets colorés » donne à la place un gravier de gros galets contrastés,
+chacun de sa couleur, lui aussi identique de l'orbite au sol.
 Le patch de détail se calcule par bandes, quelques lignes par image, puis apparaît en fondu : la vue ne se fige jamais. Les plans à rues restent
 disponibles dans l'éditeur : la planète est alors découpée en mégadistricts (cellules de Voronoï sur la sphère), chacun avec son plan :
 anneaux concentriques autour d'une mégastructure en gradins, avenues rayonnantes qui se dédoublent vers l'extérieur ;

@@ -121,6 +121,9 @@ pub struct City {
     pub hex_grid: u32,
     /// Thickness of the tiling's walls (1 normal).
     pub hex_width: f32,
+    /// Gravel plan: big pebbles of contrasted colours, seen the same from orbit to the
+    /// ground, instead of the fine, even gravel the close-up views show.
+    pub coarse_pebbles: bool,
     /// Their light at night.
     pub light_monument: Rgb,
 }
@@ -144,6 +147,7 @@ impl Default for City {
             mega_shape: 0,
             hex_grid: 0,
             hex_width: 1.0,
+            coarse_pebbles: false,
             light_monument: Rgb::hex(0xffc860),
         }
     }

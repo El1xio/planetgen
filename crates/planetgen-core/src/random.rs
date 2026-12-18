@@ -1168,6 +1168,7 @@ mod tests {
         p.city.mega_shape = 3;
         p.city.hex_grid = 17;
         p.city.hex_width = 2.5;
+        p.city.coarse_pebbles = true;
         let back = Preset::from_code(&p.exact_code()).unwrap();
         assert_eq!(back.city.layout, 2);
         assert_eq!(back.city.oceans, 0.4);
@@ -1175,6 +1176,7 @@ mod tests {
         assert_eq!(back.city.mega_shape, 3);
         assert_eq!(back.city.hex_grid, 17);
         assert_eq!(back.city.hex_width, 2.5);
+        assert!(back.city.coarse_pebbles);
     }
 
     #[test]

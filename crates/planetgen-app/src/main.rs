@@ -785,6 +785,10 @@ impl App {
                                     ui.selectable_value(&mut p.city.layout, i as u32, *name);
                                 }
                             });
+                        if p.city.layout == 5 {
+                            ui.checkbox(&mut p.city.coarse_pebbles, "Gros galets colorés")
+                                .on_hover_text("Gravier de gros galets contrastés, chacun de sa couleur, au lieu du gravier fin et régulier. Même aspect de l'orbite au sol.");
+                        }
                         slider(ui, &mut p.city.scale, 0.4..=3.0, "Taille des districts");
                         slider(ui, &mut p.city.density, 0.0..=1.0, "Densité des tours");
                         slider(ui, &mut p.city.greenery, 0.0..=1.0, "Parcs et ceintures vertes");

@@ -203,7 +203,7 @@ impl GenUniforms {
                 // xyz: patch axis (patch mode); w: erosion.
                 [0.0, 0.0, 0.0, t.erosion.clamp(0.0, 1.0)],
                 // Bioluminescence: unused xyz, strength (molten worlds glow with heat instead).
-                [0.0, 0.0, 0.0, if l.emission > 0.0 || urban { 0.0 } else { pal.biolum.clamp(0.0, 4.0) }],
+                [0.0, if p.city.coarse_pebbles { 1.0 } else { 0.0 }, 0.0, if l.emission > 0.0 || urban { 0.0 } else { pal.biolum.clamp(0.0, 4.0) }],
             ],
         }
     }
