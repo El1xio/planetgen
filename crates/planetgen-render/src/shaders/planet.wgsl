@@ -290,10 +290,11 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
         }
         col += blackbody(u.thermal.x * 0.72) * u.planet.z * wide * wide * 0.3;
     } else if (u.city.w > 0.0) {
-        // City lights. Off by day (drowned by the sun anyway), they come on through the dusk.
-        // Their colour was baked with the city: sodium along the avenues and corridors, cold
-        // white in the towers, each district its own blend.
-        let night = 1.0 - smoothstep(-0.1, 0.16, dot(dw, l));
+        // City lights. Off by day (drowned by the sun anyway), they come on through the dusk;
+        // or the neons stay on by day, as strong as the setting asks (city2.w, a share of
+        // the night's). Their colour was baked with the city: sodium along the avenues and
+        // corridors, cold white in the towers, each district its own blend.
+        let night = max(1.0 - smoothstep(-0.1, 0.16, dot(dw, l)), u.city2.w);
         let lum = u.city.w * night * u.sun.w;
         col += city_tint(m.a, m.g * grain.y) * m.g * grain.y * lum * 0.075;
         // Light scattered in the air above the city: a soft halo a few pixels wide, so the

@@ -103,6 +103,9 @@ pub struct City {
     pub greenery: f32,
     /// Strength of the lights on the night side.
     pub lights: f32,
+    /// Neons left on by day: their strength on the day side, as a share of the night's
+    /// (0 off by day, 1 as bright as at night).
+    pub day_lights: f32,
     /// Light of the avenues and hubs (sodium), and of the towers (white, cold).
     pub light_warm: Rgb,
     pub light_cool: Rgb,
@@ -141,6 +144,7 @@ impl Default for City {
             density: 0.6,
             greenery: 0.25,
             lights: 1.0,
+            day_lights: 0.0,
             light_warm: Rgb::hex(0xffa04a),
             light_cool: Rgb::hex(0x9cc0ff),
             color: Rgb::hex(0x9c978e),

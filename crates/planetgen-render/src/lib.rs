@@ -334,7 +334,7 @@ struct Frame {
     /// keyframe A (sim_lag.wgsl), unused.
     simu: [f32; 4],
     /// City lights: warm light (sodium, linear rgb) and strength (0: no city); cold light
-    /// (linear rgb), unused.
+    /// (linear rgb) and their strength by day (share of the night's).
     city: [f32; 4],
     city2: [f32; 4],
     /// Light of the megastructures (linear rgb), unused.
@@ -491,7 +491,7 @@ impl Frame {
             },
             city2: {
                 let [r, g, b] = p.city.light_cool.linear();
-                [r, g, b, 0.0]
+                [r, g, b, p.city.day_lights.clamp(0.0, 3.0)]
             },
             city3: {
                 let [r, g, b] = p.city.light_monument.linear();

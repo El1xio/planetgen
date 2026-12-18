@@ -794,6 +794,7 @@ impl App {
                         slider(ui, &mut p.city.greenery, 0.0..=1.0, "Parcs et ceintures vertes");
                         slider(ui, &mut p.city.glass, 0.0..=1.0, "Dômes de verre (taches pâles)");
                         slider(ui, &mut p.city.lights, 0.0..=3.0, "Lumières la nuit");
+                        slider(ui, &mut p.city.day_lights, 0.0..=3.0, "Néons allumés le jour");
                         slider(ui, &mut p.city.monuments, 0.0..=1.0, "Mégastructures");
                         if p.city.monuments > 0.0 {
                             egui::ComboBox::from_label("Forme des mégastructures")

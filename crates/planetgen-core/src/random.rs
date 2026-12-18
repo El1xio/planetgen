@@ -1170,6 +1170,7 @@ mod tests {
         p.city.hex_width = 2.5;
         p.city.coarse_pebbles = true;
         p.city.glass = 0.5;
+        p.city.day_lights = 0.75;
         let back = Preset::from_code(&p.exact_code()).unwrap();
         assert_eq!(back.city.layout, 2);
         assert_eq!(back.city.oceans, 0.4);
@@ -1179,6 +1180,7 @@ mod tests {
         assert_eq!(back.city.hex_width, 2.5);
         assert!(back.city.coarse_pebbles);
         assert_eq!(back.city.glass, 0.5);
+        assert_eq!(back.city.day_lights, 0.75);
     }
 
     #[test]

@@ -36,7 +36,7 @@ struct Frame {
     clim2: vec4f,        // freezing, boiling, water available (0..1), length of the day (hours)
     simu: vec4f,         // stateful atmosphere on (1), planet radius (km), unused x2
     city: vec4f,         // city lights: warm light (linear rgb), strength (0: no city)
-    city2: vec4f,        // cold light of the towers (linear rgb), unused
+    city2: vec4f,        // cold light of the towers (linear rgb), lights left on by day
     city3: vec4f,        // light of the megastructures (linear rgb), unused
 }
 
