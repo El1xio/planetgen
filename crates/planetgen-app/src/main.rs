@@ -190,8 +190,12 @@ enum Mode {
 /// Farthest the editor's camera goes, in planet radii.
 const MAX_DISTANCE: f32 = 20.0;
 
-/// The system shown at start.
-const DEFAULT_SYSTEM: &str = "SYS-STG-0000B99A";
+/// A seed of its own for each launch: the system shown at start is a new one every time.
+fn launch_seed() -> u32 {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let x = t ^ (std::process::id() as u64).rotate_left(32);
+    (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
+}
 
 #[derive(PartialEq)]
 struct RenderKey {
@@ -232,7 +236,7 @@ impl App {
             .system
             .as_deref()
             .and_then(|c| planetgen_core::StarSystem::from_code(c).ok())
-            .unwrap_or_else(|| planetgen_core::StarSystem::from_code(DEFAULT_SYSTEM).expect("default system"));
+            .unwrap_or_else(|| planetgen_core::StarSystem::generate(launch_seed(), None));
         let systems_dir = presets_dir.parent().map_or_else(|| PathBuf::from("systemes"), |p| p.join("systemes"));
         let mut system = system_view::SystemUi::new(&rs.device, sys, systems_dir);
         system.selected = a.select;
