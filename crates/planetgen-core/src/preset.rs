@@ -113,6 +113,12 @@ pub struct City {
     /// Megastructures laid over the city (nested rings, giant arcs, spokes, beacons), as on a
     /// capital world: 0 none, 1 many.
     pub monuments: f32,
+    /// Shape of the megastructure nodes: 0 circles, 1 triangles, 2 squares, 3 hexagons,
+    /// 4 a mix of all four.
+    pub mega_shape: u32,
+    /// A tiling of the whole sphere into hexagons (and the 12 pentagons a sphere needs),
+    /// walled in gold: the subdivision of the icosahedron, 0 none. n gives 10 n² + 2 cells.
+    pub hex_grid: u32,
     /// Their light at night.
     pub light_monument: Rgb,
 }
@@ -133,6 +139,8 @@ impl Default for City {
             color2: Rgb::hex(0x474c55),
             accent: Rgb::hex(0xb8a27e),
             monuments: 0.0,
+            mega_shape: 0,
+            hex_grid: 0,
             light_monument: Rgb::hex(0xffc860),
         }
     }
@@ -144,6 +152,17 @@ pub const CITY_RESOLUTION: u32 = 4096;
 pub const CITY_DETAIL: u32 = 8192;
 
 /// Names of the district plans, by `City::layout`.
+/// Names of the megastructure node shapes, by `City::mega_shape`.
+pub const MEGA_SHAPES: [&str; 5] = ["Cercles", "Triangles", "Carrés", "Hexagones", "Mélange"];
+
+/// Most subdivisions of the hexagonal tiling (10 n² + 2 cells).
+pub const HEX_GRID_MAX: u32 = 60;
+
+/// Number of cells of the hexagonal tiling of subdivision `n` (12 of them pentagons).
+pub fn hex_grid_cells(n: u32) -> u32 {
+    if n == 0 { 0 } else { 10 * n * n + 2 }
+}
+
 pub const CITY_LAYOUTS: [&str; 6] = ["Mixte", "Anneaux concentriques", "Hexagones", "Damier", "Organique", "Gravier (sans rues)"];
 
 /// How the body turns on its axis. A tidally locked world (climate.tidal) keeps one face

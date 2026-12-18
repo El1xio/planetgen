@@ -124,8 +124,16 @@ impl GenUniforms {
                 cy.scale.clamp(0.25, 4.0),
             ],
             [cy.density.clamp(0.0, 1.0), cy.greenery.clamp(0.0, 1.0), cy.lights.max(0.0), cy.monuments.clamp(0.0, 1.0)],
-            rgb(cy.color),
-            rgb(cy.color2),
+            {
+                let mut c = rgb(cy.color);
+                c[3] = cy.mega_shape.min(4) as f32;
+                c
+            },
+            {
+                let mut c = rgb(cy.color2);
+                c[3] = cy.hex_grid.min(crate::preset::HEX_GRID_MAX) as f32;
+                c
+            },
             rgb(cy.accent),
         ];
         GenUniforms {

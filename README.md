@@ -32,7 +32,7 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 | 🌍 **Biomes** | climat et biomes déduits de la température et de l'humidité, calottes glaciaires |
 | ☁️ **Atmosphère** | diffusion Rayleigh + Mie, brume, nuages avec ombres portées |
 | 🪐 **Géantes** | bandes animées, tempêtes, anneaux avec ombres croisées |
-| 🏙️ **Écuménopolis** | mondes-villes : continents ou planète entière bâtis, nappes de lumière fractales, mégastructures en anneaux dorés, districts en anneaux, ruches hexagonales, damiers ou vieilles villes, lumières la nuit jusque sous les nuages |
+| 🏙️ **Écuménopolis** | mondes-villes : continents ou planète entière bâtis, nappes de lumière fractales, mégastructures dorées en réseau (anneaux, triangles, carrés, hexagones), pavage hexagonal de la sphère, districts en anneaux, ruches hexagonales, damiers ou vieilles villes, lumières la nuit jusque sous les nuages |
 | 🌌 **Systèmes stellaires** | étoile, planètes, lunes, ceintures et nuage de comètes, placés par la physique : zone habitable, ligne des glaces, orbites stables, verrouillage de marée |
 | ⭐ **Catalogue** | des dizaines de types : telluriques, océans, déserts, mondes de lave, lunes glacées, géantes, naines brunes, étoiles… avec leurs données physiques |
 | 🗺️ **Cartes** | export en Mercator ou équirectangulaire : satellite, relief ou plaques |
@@ -121,10 +121,15 @@ ou des ceintures vertes. La nuit, de vastes nappes métropolitaines aux contours
 jamais noir, semées de points blanc-jaune ; la couleur suit l'intensité (rouge profond, orange, blanc). Par-dessus,
 des mégastructures en réseau : anneaux concentriques autour de phares, reliés à leurs voisins d'anneau à anneau
 par des liaisons droites, un port à chaque raccord (les grands nœuds en ossature, les petits en maillage), arcs géants,
-dorés le jour, lumineux la nuit. La lumière des villes éclaire le dessous des nuages.
+dorés le jour, lumineux la nuit. Les nœuds peuvent aussi être des triangles, des carrés ou des hexagones emboîtés
+(ou un mélange) : leurs liaisons partent alors de leurs sommets, et leurs satellites se posent sur leurs coins.
+Un pavage hexagonal peut découper toute la planète : les cellules d'un icosaèdre subdivisé (10 n² + 2, dont les
+douze pentagones qu'exige une sphère, un à chaque pôle), murées d'or, une tour à chaque jonction et un phare au
+centre de chaque cellule. La lumière des villes éclaire le dessous des nuages.
 
 Réglages (section « Ville » de l'éditeur, valable aussi sur une planète ordinaire) : urbanisation des terres,
-mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, couleurs des toits et des lumières.
+mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, mégastructures et leur
+forme, nombre de cellules du pavage hexagonal, couleurs des toits et des lumières.
 
 ## Codes planète
 

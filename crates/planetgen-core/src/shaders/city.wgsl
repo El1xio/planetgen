@@ -500,9 +500,10 @@ fn hot_points(d: vec3f, px: f32, share: f32) -> f32 {
 
 // ---------------------------------------------------------------- megastructures
 //
-// Sigils of a capital world, laid over the city: nested rings around a beacon, arcs of
-// giant circles crossing whole regions, spokes, long straight lines leaving the outer ring,
-// clusters of small targets on the rings. Lines of gold by day, of golden light by night.
+// Sigils of a capital world, laid over the city: nested rings (or triangles, squares,
+// hexagons) around a beacon, giant arcs crossing whole regions, spokes, small targets on the
+// rings, all joined in a network; and a tiling of the whole sphere into hexagons. Lines of
+// gold by day, of golden light by night.
 
 // A band `hw` wide: the whole band from afar; up close, two bright rails along its edges
 // and a centre line over a dimmer deck.
@@ -515,8 +516,8 @@ fn band_cov(dist: f32, hw: f32, px: f32) -> f32 {
     return c * mix(1.0, max(0.25, max(rails, lane * 0.8)), v);
 }
 
-// A megastructure node in cell `c` of a layer: centre on the sphere (xyz) and outer radius
-// (w), w < 0 if the cell holds none. Only cells the sphere passes through hold one, so no two
+// A megastructure node in cell `c` of a layer: centre on the sphere (xyz) and size (w),
+// w < 0 if the cell holds none. Only cells the sphere passes through hold one, so no two
 // nodes stand stacked over the same spot.
 fn mono_node(c: vec3f, f: f32, prob: f32, r0: f32, r1: f32, salt: f32, off: vec3f) -> vec4f {
     let h = hash33(c + vec3f(salt * 3.1, 1.7, 9.2));
@@ -526,9 +527,63 @@ fn mono_node(c: vec3f, f: f32, prob: f32, r0: f32, r1: f32, salt: f32, off: vec3
     return vec4f(normalize(qo), mix(r0, r1, h.y * h.y));
 }
 
+// The shape of a node: x its sides (0 a circle, 3 a triangle, 4 a square, 6 a hexagon), y its
+// turn, z its circumradius and w its apothem for a size of 1. Polygons reach a little past
+// the circle so that they cover about as much ground.
+fn node_shape(c: vec3f, salt: f32) -> vec4f {
+    let h = hash33(c * 3.17 + vec3f(salt * 1.9, 7.7, 0.4));
+    var k = g.city[2].w;
+    if (k > 3.5) { k = floor(h.x * 3.999); }
+    if (k > 2.5) { return vec4f(6.0, h.y * TAU, 1.04, 1.04 * 0.8660254); }
+    if (k > 1.5) { return vec4f(4.0, h.y * TAU, 1.12, 1.12 * 0.7071068); }
+    if (k > 0.5) { return vec4f(3.0, h.y * TAU, 1.3, 1.3 * 0.5); }
+    return vec4f(0.0, 0.0, 1.0, 1.0);
+}
+
+// A tangent frame at `ctr` on the sphere.
+fn node_e1(ctr: vec3f) -> vec3f {
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (abs(ctr.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
+    return normalize(cross(up, ctr));
+}
+
+// The distance from the centre of a regular polygon measured along the normal of its
+// nearest side (so its sides are the lines metric = apothem, and bands around them keep an
+// even width), r itself for a circle. x: metric, y: angle to that side's normal, z: the side.
+fn poly_metric(r: f32, a: f32, sh: vec4f) -> vec3f {
+    if (sh.x < 0.5) { return vec3f(r, 0.0, 0.0); }
+    let sec = TAU / sh.x;
+    let t = (a - sh.y) / sec;
+    let k = round(t);
+    let phi = (t - k) * sec;
+    return vec3f(r * cos(phi), phi, k - sh.x * floor(k / sh.x));
+}
+
+// Where a link leaves a node toward the direction `at` (an angle in the node's frame): on
+// the ring of a circle, from the nearest corner of a polygon.
+fn node_port(ctr: vec3f, R: f32, sh: vec4f, at: f32) -> vec3f {
+    let e1 = node_e1(ctr);
+    let e2 = cross(ctr, e1);
+    var ac = at;
+    if (sh.x > 0.5) {
+        let sec = TAU / sh.x;
+        ac = sh.y + sec * (round((at - sh.y) / sec - 0.5) + 0.5);
+    }
+    let rc = R * sh.z;
+    return normalize(ctr * cos(rc) + (e1 * cos(ac) + e2 * sin(ac)) * sin(rc));
+}
+
+// The metric of `d` around a node (r for a circle; see poly_metric).
+fn node_metric(d: vec3f, ctr: vec3f, sh: vec4f) -> f32 {
+    let e1 = node_e1(ctr);
+    let e2 = cross(ctr, e1);
+    let v = d - ctr;
+    return poly_metric(length(v), atan2(dot(v, e2), dot(v, e1)), sh).x;
+}
+
 // The links of a layer's network: each node joined to its neighbours (the cells around its
-// own) by a straight conduit from outer ring to outer ring, a port where it meets each ring.
-// x: lines, y: ports.
+// own) by a straight conduit, from ring to ring between circles, from corner to corner
+// between polygons, a port where it meets each one. x: lines, y: ports.
 fn monument_links(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, salt: f32) -> vec2f {
     let off = g.v[5].xyz * 0.29 + vec3f(salt * 5.3, salt * 3.7, salt * 2.9);
     let cell = floor(d * f + off);
@@ -538,6 +593,9 @@ fn monument_links(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, salt: 
         let c = cell + vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
         let a = mono_node(c, f, prob, r0, r1, salt, off);
         if (a.w < 0.0) { continue; }
+        let sa = node_shape(c, salt);
+        let ea1 = node_e1(a.xyz);
+        let ea2 = cross(a.xyz, ea1);
         // The 18 cells sharing a face or an edge with this one.
         for (var j = 0; j < 27; j++) {
             let e = vec3f(f32(j % 3) - 1.0, f32((j / 3) % 3) - 1.0, f32(j / 9) - 1.0);
@@ -551,28 +609,34 @@ fn monument_links(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, salt: 
             if (b.w < 0.0) { continue; }
             let ab = length(b.xyz - a.xyz);
             if (length(d - a.xyz) > ab + 0.01) { continue; }
-            let n = normalize(cross(a.xyz, b.xyz));
             let w = min(a.w, b.w) * mix(0.012, 0.024, le.y);
+            // The two ends: each node's port facing the other.
+            let ta = b.xyz - a.xyz * dot(a.xyz, b.xyz);
+            let pa = node_port(a.xyz, a.w, sa, atan2(dot(ta, ea2), dot(ta, ea1)));
+            let sb = node_shape(cb, salt);
+            let eb1 = node_e1(b.xyz);
+            let eb2 = cross(b.xyz, eb1);
+            let tb = a.xyz - b.xyz * dot(a.xyz, b.xyz);
+            let pb = node_port(b.xyz, b.w, sb, atan2(dot(tb, eb2), dot(tb, eb1)));
+            // The port on this node.
+            port = max(port, disc_cov(length(d - pa), w * select(2.2, 2.8, sa.x > 0.5), px));
+            let n = normalize(cross(pa, pb));
             let across = abs(dot(d, n));
             if (across > w * 3.0 + px) { continue; }
-            let ra = length(d - a.xyz);
-            let rb = length(d - b.xyz);
-            let between = dot(cross(a.xyz, d), n) > 0.0 && dot(cross(d, b.xyz), n) > 0.0;
-            if (between && ra > a.w && rb > b.w) {
+            let between = dot(cross(pa, d), n) > 0.0 && dot(cross(d, pb), n) > 0.0;
+            if (!between) { continue; }
+            // Outside both nodes: the conduit stops at their outer rings.
+            if (node_metric(d, a.xyz, sa) > a.w * sa.w && node_metric(d, b.xyz, sb) > b.w * sb.w) {
                 line = max(line, band_cov(across, w, px));
             }
-            // The port on this node's outer ring.
-            let toward = normalize(b.xyz - a.xyz * dot(a.xyz, b.xyz));
-            let pp = normalize(a.xyz + toward * a.w);
-            port = max(port, disc_cov(length(d - pp), w * 2.2, px));
         }
     }
     return vec2f(line, port);
 }
 
 // One scale of megastructures: cells `1/f` wide, a structure in a share `prob` of them,
-// outer radius r0..r1 (radians). Giants are a few great arcs only. x: lines, y: soft glow
-// inside the rings, z: beacons.
+// size r0..r1 (radians). Circles, triangles, squares or hexagons, nested. Giants are a few
+// great arcs (or sides) only. x: lines, y: soft glow inside the rings, z: beacons.
 fn monument_layer(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, giant: bool, salt: f32) -> vec3f {
     let off = g.v[5].xyz * 0.29 + vec3f(salt * 5.3, salt * 3.7, salt * 2.9);
     let p = d * f + off;
@@ -585,20 +649,23 @@ fn monument_layer(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, giant:
         let node = mono_node(c, f, prob, r0, r1, salt, off);
         if (node.w < 0.0) { continue; }
         let ctr = node.xyz;
-        let R = node.w;
+        let sh = node_shape(c, salt);
+        let poly = sh.x > 0.5;
+        // R: the apothem of the outer ring (its radius for a circle).
+        let R = node.w * sh.w;
         let v = d - ctr;
         let r = length(v);
-        if (r > R * 2.4) { continue; }
-        var up = vec3f(0.0, 1.0, 0.0);
-        if (abs(ctr.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
-        let e1 = normalize(cross(up, ctr));
+        if (r > node.w * sh.z * 2.4) { continue; }
+        let e1 = node_e1(ctr);
         let e2 = cross(ctr, e1);
         let a = atan2(dot(v, e2), dot(v, e1));
+        let pm = poly_metric(r, a, sh);
+        let m = pm.x;
         let hk = hash33(c * 2.11 + vec3f(salt * 5.0, 0.3, 0.9));
-        let w = R * select(mix(0.005, 0.012, hk.x), mix(0.0025, 0.005, hk.x), giant);
-        // Rings, unevenly spaced; some full, some arcs, some ticked.
+        let w = node.w * select(mix(0.005, 0.012, hk.x), mix(0.0025, 0.005, hk.x), giant);
+        // Rings, unevenly spaced; some full, some arcs (some sides only), some ticked.
         let n = select(3.0 + floor(hk.y * 7.0), 1.0 + floor(hk.y * 2.5), giant);
-        let t = r / R * n;
+        let t = m / R * n;
         for (var j = -1; j <= 1; j++) {
             let kk = round(t) + f32(j);
             if (kk < 1.0 || kk > n) { continue; }
@@ -606,63 +673,220 @@ fn monument_layer(d: vec3f, px: f32, f: f32, prob: f32, r0: f32, r1: f32, giant:
             let rad = (kk + select(0.35, 0.0, kk >= n) * (hr.x - 0.5)) / n * R;
             var arc = 1.0;
             if (hr.y > select(0.5, 0.15, giant)) {
-                let a0 = hr.z * TAU;
-                let span = select(mix(0.7, 2.7, hr.x), mix(0.4, 1.2, hr.x), giant);
-                let da = abs(fract((a - a0) / TAU + 0.5) - 0.5) * TAU;
-                arc = 1.0 - smoothstep(span - 0.03, span, da);
+                if (poly) {
+                    // A polygon drops whole sides; the outer one keeps most of them.
+                    let hs = hash33(vec3f(pm.z, kk + salt, c.x - c.y));
+                    arc = step(select(0.4, 0.25, kk >= n), hs.x);
+                } else {
+                    let a0 = hr.z * TAU;
+                    let span = select(mix(0.7, 2.7, hr.x), mix(0.4, 1.2, hr.x), giant);
+                    let da = abs(fract((a - a0) / TAU + 0.5) - 0.5) * TAU;
+                    arc = 1.0 - smoothstep(span - 0.03, span, da);
+                }
             }
             if (!giant && hr.y < 0.14) {
-                // Ticked ring: a graduation all round it.
-                let ticks = 36.0 + floor(hr.z * 3.0) * 24.0;
-                let dt = abs(fract(a / TAU * ticks + 0.5) - 0.5) / ticks * TAU * rad;
-                arc *= line_cov(dt, TAU * rad / ticks * 0.18, px) * 0.8 + 0.2;
+                // Ticked ring: a graduation all round it (along the sides of a polygon).
+                if (poly) {
+                    let side = 2.0 * rad * tan(3.1415927 / sh.x);
+                    let sp = side / (6.0 + floor(hr.z * 3.0) * 4.0);
+                    let dt = abs(fract(r * sin(pm.y) / sp + 0.5) - 0.5) * sp;
+                    arc *= line_cov(dt, sp * 0.18, px) * 0.8 + 0.2;
+                } else {
+                    let ticks = 36.0 + floor(hr.z * 3.0) * 24.0;
+                    let dt = abs(fract(a / TAU * ticks + 0.5) - 0.5) / ticks * TAU * rad;
+                    arc *= line_cov(dt, TAU * rad / ticks * 0.18, px) * 0.8 + 0.2;
+                }
             }
-            line = max(line, band_cov(r - rad, w * mix(0.6, 1.7, hr.z), px) * arc);
+            line = max(line, band_cov(m - rad, w * mix(0.6, 1.7, hr.z), px) * arc);
         }
         if (giant) { continue; }
-        // Spokes between the inner and outer rings.
-        let ns = select(0.0, 3.0 + floor(hk.z * 3.0) * 2.0, hk.z > 0.3);
-        if (ns > 0.0 && r > R * 0.22 && r < R * 1.02) {
-            let ds = abs(fract(a / TAU * ns + hk.x + 0.5) - 0.5) / ns * TAU * r;
+        // Spokes between the inner and outer rings: to the corners (and the middle of the
+        // sides) of a polygon.
+        var ns = select(0.0, 3.0 + floor(hk.z * 3.0) * 2.0, hk.z > 0.3);
+        var phase = hk.x;
+        if (poly) {
+            ns = select(sh.x, sh.x * 2.0, hk.z > 0.65);
+            phase = -sh.y / TAU * ns - 0.5 * ns / sh.x;
+        }
+        if (ns > 0.0 && m > R * 0.22 && m < R * 1.02) {
+            let ds = abs(fract(a / TAU * ns + phase + 0.5) - 0.5) / ns * TAU * r;
             line = max(line, line_cov(ds, w * 0.55, px));
         }
-        // Small targets set on the rings, each with its own rings and beacon.
-        let nsat = floor(hk.y * 4.5);
-        for (var q = 0; q < 4; q++) {
+        // Small targets: set on the rings of a circle, on the corners of a polygon (all of
+        // them), each with its own rings and beacon, in the node's shape.
+        let nsat = select(floor(hk.y * 4.5), select(0.0, sh.x, hk.y > 0.35), poly);
+        let ring = R * mix(0.55, 0.85, hk.z);
+        for (var q = 0; q < 6; q++) {
             if (f32(q) >= nsat) { break; }
             let hq = hash33(c + vec3f(f32(q) * 3.3, 11.0, salt));
-            let ar = hq.x * TAU;
-            let rr = R * mix(0.45, 1.0, hq.y);
+            var ar = hq.x * TAU;
+            var rr = R * mix(0.45, 1.0, hq.y);
+            var rsat = R * mix(0.09, 0.2, hq.z);
+            if (poly) {
+                ar = sh.y + TAU / sh.x * (f32(q) + 0.5);
+                rr = ring * sh.z / sh.w;
+                rsat = R * mix(0.1, 0.16, hk.x);
+            }
             let sc = ctr * cos(rr) + (e1 * cos(ar) + e2 * sin(ar)) * sin(rr);
-            let rs = length(d - sc);
-            let rsat = R * mix(0.09, 0.2, hq.z);
-            if (rs < rsat * 1.05) {
+            let vs = d - sc;
+            let rs = length(vs);
+            if (rs < rsat * 1.6) {
+                let ms = poly_metric(rs, atan2(dot(vs, e2), dot(vs, e1)), sh).x;
                 let nr = 2.0 + floor(hq.z * 3.0);
-                let ts = rs / rsat * nr;
+                let ts = ms / rsat * nr;
                 let kd = abs(fract(ts + 0.5) - 0.5) * rsat / nr;
-                line = max(line, line_cov(kd, w * 0.5, px) * step(0.5, ts));
-                hot = max(hot, disc_cov(rs, rsat * 0.1, px));
+                line = max(line, line_cov(kd, w * 0.5, px) * step(0.5, ts) * step(ts, nr + 0.5));
+                hot = max(hot, disc_cov(ms, rsat * 0.1, px));
             }
         }
-        // The beacon at the centre (up close, a lit dome in rings), and a soft glow over the
-        // whole structure.
+        // The beacon at the centre (up close, a lit dome in rings, in the node's shape), and
+        // a soft glow over the whole structure.
         let rb = R * 0.018;
-        var beacon = disc_cov(r, rb, px);
+        var beacon = disc_cov(m, rb, px);
         let vb = smoothstep(4.0, 10.0, rb / px);
-        if (vb > 0.0 && r < rb) {
-            let tr = r / rb * 5.0;
+        if (vb > 0.0 && m < rb) {
+            let tr = m / rb * 5.0;
             beacon *= mix(1.0, 0.25 + 0.75 * line_cov(abs(fract(tr + 0.5) - 0.5) * rb / 5.0, rb * 0.03, px)
-                + (1.0 - smoothstep(0.1, 0.35, r / rb)), vb);
+                + (1.0 - smoothstep(0.1, 0.35, m / rb)), vb);
         }
         hot = max(hot, beacon);
-        fill = max(fill, (1.0 - smoothstep(0.0, R, r)) * (0.5 + 0.5 * hk.x));
+        fill = max(fill, (1.0 - smoothstep(0.0, R, m)) * (0.5 + 0.5 * hk.x));
     }
     return vec3f(line, fill, hot);
 }
 
+// ---------------------------------------------------------------- hexagonal tiling
+//
+// The whole sphere cut into hexagons, exactly: the cells of a subdivided icosahedron (a
+// Goldberg polyhedron), 10 n² + 2 of them, twelve pentagons among them as a sphere needs, one
+// on each pole. Walls of gold along every border, a tower at every junction, a beacon at
+// every centre; some cells hold a second, smaller hexagon.
+
+const PHI: f32 = 1.618034;
+
+fn hex_grid(d: vec3f, px: f32) -> vec3f {
+    let n = g.city[3].w;
+    if (n < 0.5) { return vec3f(0.0); }
+    var V = array<vec3f, 12>(
+        vec3f(-1.0, PHI, 0.0), vec3f(1.0, PHI, 0.0), vec3f(-1.0, -PHI, 0.0), vec3f(1.0, -PHI, 0.0),
+        vec3f(0.0, -1.0, PHI), vec3f(0.0, 1.0, PHI), vec3f(0.0, -1.0, -PHI), vec3f(0.0, 1.0, -PHI),
+        vec3f(PHI, 0.0, -1.0), vec3f(PHI, 0.0, 1.0), vec3f(-PHI, 0.0, -1.0), vec3f(-PHI, 0.0, 1.0));
+    var F = array<vec3u, 20>(
+        vec3u(0u, 11u, 5u), vec3u(0u, 5u, 1u), vec3u(0u, 1u, 7u), vec3u(0u, 7u, 10u), vec3u(0u, 10u, 11u),
+        vec3u(1u, 5u, 9u), vec3u(5u, 11u, 4u), vec3u(11u, 10u, 2u), vec3u(10u, 7u, 6u), vec3u(7u, 1u, 8u),
+        vec3u(3u, 9u, 4u), vec3u(3u, 4u, 2u), vec3u(3u, 2u, 6u), vec3u(3u, 6u, 8u), vec3u(3u, 8u, 9u),
+        vec3u(4u, 9u, 5u), vec3u(2u, 4u, 11u), vec3u(6u, 2u, 10u), vec3u(8u, 6u, 7u), vec3u(9u, 8u, 1u));
+    // Into the icosahedron's frame: turned by the seed about the axis, then a vertex (a
+    // pentagon) brought onto each pole.
+    let yaw = fract(g.v[5].x * 0.137 + g.v[5].z * 0.071) * TAU;
+    let cy = cos(yaw);
+    let sy = sin(yaw);
+    let q1 = vec3f(cy * d.x - sy * d.z, d.y, sy * d.x + cy * d.z);
+    let tl = atan(PHI);
+    let ct = cos(tl);
+    let st = sin(tl);
+    let q = vec3f(q1.x, ct * q1.y - st * q1.z, st * q1.y + ct * q1.z);
+    // The face of the icosahedron `q` is over.
+    var best = -2.0;
+    var fi = 0;
+    for (var i = 0; i < 20; i++) {
+        let fc = V[F[i].x] + V[F[i].y] + V[F[i].z];
+        let s = dot(q, fc);
+        if (s > best) { best = s; fi = i; }
+    }
+    let A = normalize(V[F[fi].x]);
+    let B = normalize(V[F[fi].y]);
+    let C = normalize(V[F[fi].z]);
+    let eb = B - A;
+    let ec = C - A;
+    // On the face's plane, in lattice coordinates.
+    let pn = normalize(cross(eb, ec));
+    let pp = q * (dot(A, pn) / dot(q, pn));
+    let w0 = pp - A;
+    let d00 = dot(eb, eb);
+    let d01 = dot(eb, ec);
+    let d11 = dot(ec, ec);
+    let d20 = dot(w0, eb);
+    let d21 = dot(w0, ec);
+    let den = d00 * d11 - d01 * d01;
+    let fu = (d11 * d20 - d01 * d21) / den * n;
+    let fv = (d00 * d21 - d01 * d20) / den * n;
+    let i0 = floor(fu);
+    let j0 = floor(fv);
+    // The nearest lattice point: the centre of the cell.
+    var cand = array<vec3f, 16>();
+    var ok = array<bool, 16>();
+    var top = -2.0;
+    var ci = vec2f(0.0);
+    var c1 = vec3f(0.0);
+    for (var k = 0; k < 16; k++) {
+        let ij = vec2f(i0 + f32(k % 4) - 1.0, j0 + f32(k / 4) - 1.0);
+        ok[k] = ij.x >= 0.0 && ij.y >= 0.0 && ij.x + ij.y <= n;
+        if (!ok[k]) { continue; }
+        let P = normalize(A + eb * (ij.x / n) + ec * (ij.y / n));
+        cand[k] = P;
+        let s = dot(q, P);
+        if (s > top) { top = s; c1 = P; ci = ij; }
+    }
+    // The border: the nearest of the bisectors between that centre and its neighbours.
+    var b = 1.0;
+    for (var k = 0; k < 16; k++) {
+        if (!ok[k]) { continue; }
+        let dv = c1 - cand[k];
+        let l = length(dv);
+        if (l < 1e-6) { continue; }
+        b = min(b, dot(q, dv) / l);
+    }
+    // The junctions: the circumcentres of the lattice triangles around the centre.
+    var jd = 1.0;
+    var nb = array<vec2f, 6>(vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 0.0), vec2f(0.0, -1.0), vec2f(1.0, -1.0));
+    for (var k = 0; k < 6; k++) {
+        let p1 = ci + nb[k];
+        let p2 = ci + nb[(k + 1) % 6];
+        if (min(min(p1.x, p1.y), min(p2.x, p2.y)) < 0.0 || p1.x + p1.y > n || p2.x + p2.y > n) { continue; }
+        let P1 = normalize(A + eb * (p1.x / n) + ec * (p1.y / n));
+        let P2 = normalize(A + ec * (p2.y / n) + eb * (p2.x / n));
+        var cc = normalize(cross(P1 - c1, P2 - c1));
+        if (dot(cc, c1) < 0.0) { cc = -cc; }
+        jd = min(jd, length(q - cc));
+    }
+    // Spacing of the centres, and the width of the walls.
+    let s = 1.1071487 / n;
+    let w = max(s * 0.012, 0.0003);
+    let h = hash33(round(c1 * 997.0) + vec3f(0.31, 7.3, 2.9));
+    let rc = length(q - c1);
+    // The outer wall, and a thin line set inside it.
+    var line = band_cov(b, w, px);
+    line = max(line, line_cov(b - s * 0.045, w * 0.35, px) * 0.8);
+    // Some cells: a second hexagon halfway in, joined to the walls by spokes at its corners.
+    var hot = 0.0;
+    if (h.x < 0.4) {
+        let inner = s * mix(0.16, 0.24, h.y);
+        line = max(line, band_cov(b - inner, w * 0.6, px));
+    }
+    if (h.x > 0.75) {
+        // Others: three concentric rings round a beacon.
+        let rr = s * 0.32;
+        let t = rc / rr * 3.0;
+        let kd = abs(fract(t + 0.5) - 0.5) * rr / 3.0;
+        line = max(line, line_cov(kd, w * 0.4, px) * step(0.5, t) * step(t, 3.5));
+    }
+    // A tower at every junction, a beacon at every centre.
+    // (up close, a tower in a ring that the walls run into)
+    hot = max(hot, disc_cov(jd, w * 1.3, px));
+    line = max(line, line_cov(jd - w * 2.8, w * 0.35, px));
+    hot = max(hot, disc_cov(rc, s * mix(0.012, 0.022, h.z), px) * 0.7);
+    let fill = (1.0 - smoothstep(0.0, s * 0.5, rc)) * 0.15 * h.y;
+    // The finer the tiling, the more of the ground its walls cover: they dim so that the city
+    // still shows between them.
+    let dim = mix(1.0, 0.5, smoothstep(6.0, 30.0, n));
+    return vec3f(line * dim, fill, hot * dim);
+}
+
 fn monuments(d: vec3f, px: f32) -> vec3f {
+    let hx = hex_grid(d, px);
     let m = g.city[1].w;
-    if (m <= 0.0) { return vec3f(0.0); }
+    if (m <= 0.0) { return hx; }
     // Only one node per spot now: the shares are higher than when they stacked up.
     let a = monument_layer(d, px, 1.1, 0.55 * m, 0.22, 0.5, true, 1.0);
     let b = monument_layer(d, px, 2.6, 0.75 * m, 0.04, 0.16, false, 2.0);
@@ -673,8 +897,10 @@ fn monuments(d: vec3f, px: f32) -> vec3f {
     // The small mesh stops at the great nodes' outer rings instead of crossing them.
     let outside_b = 1.0 - smoothstep(0.0, 0.02, b.y);
     let lines = max(a.x * 0.75, max(max(b.x, c.x), max(lb.x, lc.x * 0.85 * outside_b)));
-    return vec3f(lines, max(b.y, c.y * 0.6), max(max(b.z, c.z), max(lb.y, lc.y) * 0.6));
+    let mono = vec3f(lines, max(b.y, c.y * 0.6), max(max(b.z, c.z), max(lb.y, lc.y) * 0.6));
+    return max(mono, hx);
 }
+
 
 struct CityOut {
     col: vec3f,

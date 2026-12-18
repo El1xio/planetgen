@@ -3,7 +3,7 @@
 use eframe::egui;
 use planetgen_core::{
     EARTH_MASS_KG, EARTH_RADIUS_KM, JUPITER_MASS_KG, JUPITER_RADIUS_KM, MapStats, Preset, SUN_MASS_KG, SUN_RADIUS_KM,
-    facts, parse_code,
+    facts, hex_grid_cells, parse_code,
 };
 
 /// A number the French way: decimal comma, thin spaces between thousands.
@@ -316,7 +316,17 @@ pub fn about(ui: &mut egui::Ui, p: &Preset, stats: Option<&MapStats>) {
         };
         more.push(format!("{extent}. Ses districts {plan} ; des corridors de transport les séparent. La nuit, ses avenues et ses tours s'allument."));
         if p.city.monuments > 0.0 {
-            more.push("Des mégastructures s'y superposent : anneaux concentriques autour de phares, arcs géants qui traversent des régions entières, rayons et longues lignes droites, dorés le jour, lumineux la nuit.".into());
+            let shape = match p.city.mega_shape {
+                1 => "triangles emboîtés autour de phares, des tours à leurs sommets",
+                2 => "carrés emboîtés autour de phares",
+                3 => "hexagones emboîtés autour de phares",
+                4 => "cercles, triangles, carrés et hexagones emboîtés autour de phares",
+                _ => "anneaux concentriques autour de phares",
+            };
+            more.push(format!("Des mégastructures s'y superposent : {shape}, arcs géants qui traversent des régions entières, tous reliés en réseau par de longues liaisons droites, dorés le jour, lumineux la nuit."));
+        }
+        if p.city.hex_grid > 0 {
+            more.push(format!("Toute la planète est découpée en {} cellules hexagonales murées d'or, une tour à chaque jonction ; douze d'entre elles, dont celles des pôles, sont des pentagones, comme l'exige la sphère.", hex_grid_cells(p.city.hex_grid)));
         }
     }
     if p.gas.enabled && p.gas.glow > 0.0 {

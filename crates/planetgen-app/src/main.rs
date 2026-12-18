@@ -12,7 +12,7 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 use planetgen_core::{
     ARCHETYPES, BodyClass, ColorPart, Generator, MapMaker, MapMode, MapStats, PatchSpec, PatchTextures, PlanetTextures, Preset, Projection, Rgb,
-    CITY_LAYOUTS, apparent_size, body_class, facts, parse_code, styles,
+    CITY_LAYOUTS, HEX_GRID_MAX, MEGA_SHAPES, hex_grid_cells, apparent_size, body_class, facts, parse_code, styles,
 };
 
 mod headless;
@@ -777,13 +777,31 @@ impl App {
                         slider(ui, &mut p.city.density, 0.0..=1.0, "Densité des tours");
                         slider(ui, &mut p.city.greenery, 0.0..=1.0, "Parcs et ceintures vertes");
                         slider(ui, &mut p.city.lights, 0.0..=3.0, "Lumières la nuit");
-                        slider(ui, &mut p.city.monuments, 0.0..=1.0, "Mégastructures en anneaux");
+                        slider(ui, &mut p.city.monuments, 0.0..=1.0, "Mégastructures");
+                        if p.city.monuments > 0.0 {
+                            egui::ComboBox::from_label("Forme des mégastructures")
+                                .selected_text(MEGA_SHAPES[p.city.mega_shape.min(4) as usize])
+                                .show_ui(ui, |ui| {
+                                    for (i, name) in MEGA_SHAPES.iter().enumerate() {
+                                        ui.selectable_value(&mut p.city.mega_shape, i as u32, *name);
+                                    }
+                                });
+                        }
+                        ui.add(
+                            egui::Slider::new(&mut p.city.hex_grid, 0..=HEX_GRID_MAX)
+                                .custom_formatter(|v, _| {
+                                    let n = v as u32;
+                                    if n == 0 { "aucun".into() } else { format!("{} cellules", hex_grid_cells(n)) }
+                                })
+                                .text("Pavage hexagonal"),
+                        )
+                        .on_hover_text("Découpe toute la planète en hexagones murés d'or. Une sphère ne se pave pas d'hexagones seuls : douze pentagones s'y glissent, dont un à chaque pôle.");
                         color(ui, &mut p.city.color, "Toits");
                         color(ui, &mut p.city.color2, "Métal et verre");
                         color(ui, &mut p.city.accent, "Toits (accent)");
                         color(ui, &mut p.city.light_warm, "Lumière des avenues");
                         color(ui, &mut p.city.light_cool, "Lumière des tours");
-                        if p.city.monuments > 0.0 {
+                        if p.city.monuments > 0.0 || p.city.hex_grid > 0 {
                             color(ui, &mut p.city.light_monument, "Lumière des mégastructures");
                         }
                     }

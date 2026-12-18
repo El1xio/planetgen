@@ -589,6 +589,12 @@ fn urbanize(p: &mut Preset, arch: &Archetype, r: &mut Rng) {
     // Megastructures: the mark of the capital worlds, rarer on continental ones.
     if !arch.curated {
         c.monuments = if total { r.range(0.65, 1.0) } else if r.chance(0.6) { r.range(0.15, 0.6) } else { 0.0 };
+        // Their shape, and on some capital worlds a tiling of the whole sphere (drawn apart,
+        // so that the rest of a world's code keeps what it gave before).
+        let mut rs = r.fork(0x4e9a);
+        let shape = weighted(&mut rs, &[("0", 4.5), ("1", 1.5), ("2", 1.5), ("3", 1.0), ("4", 1.5)]);
+        c.mega_shape = shape.parse().unwrap_or(0);
+        c.hex_grid = if rs.chance(if total { 0.3 } else { 0.1 }) { rs.range(3.0, 26.0) as u32 } else { 0 };
     }
     if total {
         // Nothing left of nature: no parks.
@@ -1159,10 +1165,14 @@ mod tests {
         p.city.layout = 2;
         p.city.oceans = 0.4;
         p.city.light_warm = Rgb::hex(0x123456);
+        p.city.mega_shape = 3;
+        p.city.hex_grid = 17;
         let back = Preset::from_code(&p.exact_code()).unwrap();
         assert_eq!(back.city.layout, 2);
         assert_eq!(back.city.oceans, 0.4);
         assert_eq!(back.city.light_warm, Rgb::hex(0x123456));
+        assert_eq!(back.city.mega_shape, 3);
+        assert_eq!(back.city.hex_grid, 17);
     }
 
     #[test]
