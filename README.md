@@ -64,6 +64,15 @@ onglets-dossiers : tailles à l'échelle, distances à l'étoile, mondes et leur
 faire glisser sur l'axe des distances (une fiche montre sa température, sa zone, son année), on renomme un corps, on
 retouche son orbite ; Ctrl+Z défait le dernier changement.
 
+Clic droit sur un corps (ou « Éditer ») l'ouvre dans l'éditeur de planète **sans le sortir de son système** :
+l'éditeur suit l'horloge du système (la lecture fait avancer orbites et lunes, jusqu'à ×3 000 000, un mois par
+seconde). La saison vient de la position sur l'orbite et la lumière de la distance à l'étoile ; l'étoile, les autres
+mondes et les lunes sont dans le ciel à leur vraie place, éclairés avec leur phase. Leurs ombres tombent : une lune
+qui passe devant l'étoile projette la sienne sur la planète (sol, nuages, air, anneaux), une lune entre dans l'ombre
+de la planète. « Prochaine éclipse » avance l'horloge jusqu'à la suivante ; le système complet tourne en médaillon
+dans un coin, sur la même horloge. « Appliquer au système » remet le corps tel qu'il est, avec sa saison et sa
+lumière propres : ouvrir puis appliquer sans retouche ne change pas son code.
+
 Un code comme `SYS-STG-0000B99A` (ou `SYS-0000B99A` pour une étoile tirée au hasard)
 recrée tout le système, et chaque changement s'ajoute au code : `SYS-STG-0000B99A~+0BADCAFE~r3+00000007~x5`
 ajoute une planète, tire à nouveau le corps 3, retire le corps 5.
@@ -115,6 +124,8 @@ planetgen --system SYS-STG-0000B99A            # étoile, zones, et chaque corps
 planetgen --system SYS-STG-0000B99A --system-json > systeme.json
 planetgen-app --system SYS-STM-00000002 --mode complet --screenshot systeme.png --size 1920x1080
 planetgen-app --zoom 0:5 --screenshot tailles.png   # une tranche de la planche zoomée (0 tailles, 1 distances, 2 mondes)
+planetgen-app --system CODE --mode planete --select 7 --eclipse --cap -0.95 --hauteur 0.28 --screenshot eclipse.png
+                                                    # le corps 7 dans son système, à sa prochaine éclipse (--jour D : à ce jour)
 ```
 
 ## Écuménopolis

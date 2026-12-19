@@ -30,17 +30,29 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     let mut app = App::create(&ctx, &rs)?;
     // `--mode planete --select ID`: that body of the system opened in the planet editor.
     if let (Some(id), Some("planete" | "planet")) = (a.select, a.mode.as_deref()) {
-        if let Some(b) = app.system.sys.body(id) {
-            app.preset = b.preset.clone();
-            app.code_input = app.preset.exact_code();
-            app.editing = Some(id);
-            app.year = crate::Year::of(&app.system.sys, id);
-            app.view.camera.distance = crate::framing_distance(&app.preset);
-            app.dirty = true;
-        }
+        app.open_body(id);
     }
     if let Some(d) = a.distance {
         app.view.camera.distance = d.max(1.01);
+    }
+    if a.eclipse {
+        app.jump_to_eclipse();
+        eprintln!("{}", app.status);
+    }
+    if std::env::var("PG_SKY").is_ok() {
+        if let Some(b) = app.editing.and_then(|id| app.system.sys.body(id)) {
+            eprintln!("corps intact à l'application : {}", b.preset.exact_code() == app.body_preset().exact_code());
+        }
+        for b in app.sky.iter().flat_map(|s| s.bodies.iter()) {
+            let d = b.pos.normalize();
+            eprintln!("{} {}: cap {:.3}, hauteur {:.3}, à {:.0} rayons, rayon {:.3}", b.id, b.name, d.x.atan2(d.z), d.y.asin(), b.pos.length(), b.radius);
+        }
+    }
+    if let Some(y) = a.yaw {
+        app.view.camera.yaw = y;
+    }
+    if let Some(p) = a.pitch {
+        app.view.camera.pitch = p;
     }
     if let Some(v) = a.play {
         app.playing = true;

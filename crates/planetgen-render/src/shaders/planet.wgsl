@@ -270,7 +270,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     let detail_on = u.detail.z;
 
     let l = normalize(u.sun.xyz);
-    let e = u.sun.w * u.sun_color.rgb;
+    let e = u.sun.w * u.sun_color.rgb * eclipse(in.world);
     let v = normalize(u.cam.xyz - in.world);
     var n = normalize(mix(normalize(s.xyz), d, liquid));
     // In a trench: the walls stand up, grey concrete in storeys; deep down, less of the sky.

@@ -220,7 +220,7 @@ fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits
     let steps = march_steps(40);
     let dt = (t_out - t_in) / f32(steps);
     let sigma = 10.0 / H * u.haze.w;
-    let e = u.sun.w * u.sun_color.rgb;
+    let e = u.sun.w * u.sun_color.rgb * ecl_view;
     let mu = dot(rd, l);
     let phase = 0.7 * hg(mu, 0.6) + 0.3 * hg(mu, -0.2);
     // Sky light from above, tinted by the atmosphere.
@@ -285,7 +285,7 @@ fn march_giant(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32) -> vec4f {
     let dt = (t_out - t_in) / f32(steps);
     // Extinction per unit length at density 1: about 8 optical depths across the shell.
     let sigma = 8.0 / H * u.haze.w;
-    let e = u.sun.w * u.sun_color.rgb;
+    let e = u.sun.w * u.sun_color.rgb * ecl_view;
     let mu = dot(rd, l);
     let phase = 0.65 * hg(mu, 0.55) + 0.35 * hg(mu, -0.25);
     let ambient = 0.03;
@@ -433,7 +433,7 @@ fn atmosphere(ro: vec3f, rd: vec3f, t_limit: f32, l: vec3f) -> Scatter {
     let phase_m = 3.0 / (8.0 * PI) * ((1.0 - g * g) * (1.0 + mu * mu))
         / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
 
-    let e = u.sun.w * u.sun_color.rgb;
+    let e = u.sun.w * u.sun_color.rgb * ecl_view;
     out.inscatter = (sum_r * beta_r * phase_r + sum_m * beta_m * phase_m) * e;
     out.transmittance = exp(-(beta_r * od_r + beta_m * 1.1 * od_m));
     return out;
@@ -448,6 +448,10 @@ fn aces(x: vec3f) -> vec3f {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3f(0.0), vec3f(1.0));
 }
 
+// The starlight left by eclipses where this pixel's ray meets the planet (or passes
+// closest to it, at the limb): clouds, haze and air are lit by it. 1 with no eclipse.
+var<private> ecl_view: f32 = 1.0;
+
 @fragment
 fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let px = vec2i(frag.xy);
@@ -458,6 +462,11 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let ro_w = u.cam.xyz;
     let rd_w = normalize(far.xyz / far.w - ro_w);
     let l_w = normalize(u.sun.xyz);
+    if (u.occl_n.x > 0.5) {
+        let th = ray_sphere(ro_w, rd_w, u.planet.x);
+        let t_e = select(max(-dot(ro_w, rd_w), 0.0), th.x, th.x > 0.0);
+        ecl_view = eclipse(ro_w + rd_w * t_e);
+    }
     // The planet's axis frame (spin axis along y, before the tilt): clouds, atmosphere and
     // the flattening of giants are worked out there. Stars and rings stay in world space.
     let ro = tilt_inv(ro_w);
@@ -510,7 +519,7 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             let toward = cloud_density(spin(normalize(p + l * u.cloud.w * 3.0), -rot), lod);
             let selfshadow = 1.0 - 0.35 * toward * raw;
             let light = smoothstep(-0.1, 0.25, dot(n, l)) * (0.75 + 0.25 * max(dot(n, l), 0.0)) * selfshadow;
-            var cc = u.cloud_color.rgb / PI * u.sun.w * u.sun_color.rgb * light * 1.15
+            var cc = u.cloud_color.rgb / PI * u.sun.w * u.sun_color.rgb * light * 1.15 * ecl_view
                 + u.cloud_color.rgb * 0.0015 * u.sun.w;
             if (u.city.w > 0.0) {
                 cc += city_glow_on_cloud(spin(n, -rot)) * u.cloud_color.rgb * 0.8;
@@ -552,7 +561,7 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             let dn = spin(n, -rot);
             let dt = fbm(vec3f(dn.x * 3.0, dn.y * 8.0, dn.z * 3.0) + u.seed.zxy + vec3f(2.2), 4, 2.0, 0.5);
             let deck_col = mix(u.cloud_color.rgb, u.deck2.rgb, smoothstep(-0.25, 0.35, dt));
-            let dc = deck_col / PI * u.sun.w * u.sun_color.rgb * light * 1.1
+            let dc = deck_col / PI * u.sun.w * u.sun_color.rgb * light * 1.1 * ecl_view
                 + deck_col * 0.0015 * u.sun.w;
             col = mix(col, dc, raw * 0.8);
         }
@@ -568,7 +577,7 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
                 let light = smoothstep(-0.15, 0.3, ndl) * (0.5 + 0.5 * max(ndl, 0.0));
                 // Thicker along grazing paths: a soft bright rim, and a veil near the limb.
                 let a = 1.0 - exp(-u.screen.w * path / 0.02 * 0.3);
-                let hc = u.haze.rgb * 0.9 / PI * u.sun.w * u.sun_color.rgb * light;
+                let hc = u.haze.rgb * 0.9 / PI * u.sun.w * u.sun_color.rgb * light * ecl_view;
                 col = mix(col, hc, a * 0.75);
             }
         }
@@ -599,6 +608,7 @@ fn fs_composite(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         let dens = ring_density(rh.y);
         var lit = 1.0;
         if (ray_sphere(p, l_w, u.planet.x).x > 0.0) { lit = 0.03; }
+        lit *= eclipse(p);
         let facing = 0.35 + 0.65 * abs(dot(u.ring_normal.xyz, l_w));
         let rc = u.ring_color.rgb / PI * u.sun.w * u.sun_color.rgb * lit * facing;
         col = mix(col, rc, dens);

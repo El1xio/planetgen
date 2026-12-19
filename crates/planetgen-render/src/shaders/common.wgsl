@@ -38,6 +38,34 @@ struct Frame {
     city: vec4f,         // city lights: warm light (linear rgb), strength (0: no city)
     city2: vec4f,        // cold light of the towers (linear rgb), lights left on by day
     city3: vec4f,        // light of the megastructures (linear rgb), depth of their trenches
+    occl: array<vec4f, 4>, // eclipses: bodies of the system, centre xyz (world, planet radii), radius
+    occl_n: vec4f,       // how many of them, angular radius of the star (radians), unused x2
+}
+
+// Eclipses: the share of the star's disc still seen from `p` (world space) past the bodies
+// of the system that stand in front of it. 1 exactly when there are none.
+fn eclipse(p: vec3f) -> f32 {
+    let n = i32(u.occl_n.x);
+    if (n == 0) { return 1.0; }
+    let l = normalize(u.sun.xyz);
+    let rs = u.occl_n.y;
+    var lit = 1.0;
+    for (var k = 0; k < 4; k++) {
+        if (k >= n) { break; }
+        let o = u.occl[k];
+        let d = o.xyz - p;
+        let dist = length(d);
+        if (dist <= o.w || dot(d, l) <= 0.0) { continue; }
+        let dn = d / dist;
+        let ro = asin(clamp(o.w / dist, 0.0, 1.0));
+        // Angle between the body and the star (atan2: precise for tiny angles).
+        let sep = atan2(length(cross(dn, l)), dot(dn, l));
+        // Total when the body's disc holds the star's, nothing once they part, smooth
+        // between; a body smaller than the star leaves a ring (annular eclipse).
+        let full = min(ro * ro / (rs * rs), 1.0);
+        lit *= 1.0 - full * (1.0 - smoothstep(abs(ro - rs), ro + rs, sep));
+    }
+    return lit;
 }
 
 // Colour of the city's light from its baked warmth (0 cold white, 1 sodium, 2 the

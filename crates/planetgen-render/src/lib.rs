@@ -90,6 +90,19 @@ pub struct View {
     /// No starry background: space is left transparent (alpha 0, premultiplied), so the
     /// body can be laid over a page; its glow and atmosphere still add light around it.
     pub transparent: bool,
+    /// Bodies of the system between the planet and its star: their shadows (eclipses).
+    pub eclipse: Eclipse,
+}
+
+/// Eclipses: up to four bodies that may hide part of the star's disc from the planet, and
+/// the size of that disc. None by default: a planet alone is lit as it always was.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Eclipse {
+    /// Centre (world space, planet radii) and radius of each body.
+    pub bodies: [[f32; 4]; 4],
+    pub count: u32,
+    /// Angular radius of the star seen from the planet, radians.
+    pub star_radius: f32,
 }
 
 /// Display layers: the simulated climate drawn over the planet.
@@ -281,6 +294,7 @@ impl Default for View {
             layer: Layer::Normal,
             layer_opacity: 0.85,
             transparent: false,
+            eclipse: Eclipse::default(),
         }
     }
 }
@@ -339,6 +353,10 @@ struct Frame {
     city2: [f32; 4],
     /// Light of the megastructures (linear rgb), depth of their trenches (radians).
     city3: [f32; 4],
+    /// Eclipses: the bodies (centre xyz, radius), then their count and the star's angular
+    /// radius, unused x2.
+    occl: [[f32; 4]; 4],
+    occl_n: [f32; 4],
 }
 
 impl Frame {
@@ -499,6 +517,8 @@ impl Frame {
                 let dug = p.city.monuments > 0.0 || p.city.hex_grid > 0;
                 [r, g, b, if dug { p.city.pits.clamp(0.0, 1.0) * TRENCH_DEPTH } else { 0.0 }]
             },
+            occl: view.eclipse.bodies,
+            occl_n: [view.eclipse.count.min(4) as f32, view.eclipse.star_radius.max(1e-5), 0.0, 0.0],
         }
     }
 }
@@ -1693,8 +1713,8 @@ mod tests {
 
     #[test]
     fn frame_uniforms_match_wgsl_layout() {
-        // 2 mat4 + 33 vec4
-        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 33 * 16);
+        // 2 mat4 + 38 vec4
+        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 38 * 16);
     }
 
     #[test]

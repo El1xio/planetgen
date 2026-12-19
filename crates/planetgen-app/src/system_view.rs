@@ -67,12 +67,12 @@ fn rgb(c: [f32; 3]) -> Color32 {
     Color32::from_rgb((c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-fn alpha(c: Color32, a: f32) -> Color32 {
+pub(crate) fn alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
 /// An average colour of a body, for dots too small for a picture.
-fn body_color(p: &Preset) -> Color32 {
+pub(crate) fn body_color(p: &Preset) -> Color32 {
     if p.stellar.enabled {
         return rgb(planetgen_core::blackbody(p.stellar.temperature).map(|v| v.powf(0.45)));
     }
@@ -88,7 +88,7 @@ fn body_color(p: &Preset) -> Color32 {
 }
 
 /// Star light colour for the plates: its black body, softened towards cream.
-fn star_tint(sys: &StarSystem) -> Color32 {
+pub(crate) fn star_tint(sys: &StarSystem) -> Color32 {
     let c = sys.star.color.map(|v| v.powf(0.45));
     rgb([0, 1, 2].map(|k| c[k] * 0.55 + [0.97, 0.9, 0.72][k] * 0.45))
 }
@@ -210,7 +210,14 @@ pub struct Thumbs {
     pending: Vec<(u32, String)>,
     /// Bodies drawn larger than their pictures: a sharper one is rendered next.
     wanted_hi: std::cell::RefCell<Vec<u32>>,
+    /// Pictures of the face turned to the star (seen from it), for the sky of the planet
+    /// editor, which shades them with their phase; and the bodies waiting for one.
+    lit: HashMap<u32, Thumb>,
+    wanted_lit: std::cell::RefCell<Vec<u32>>,
 }
+
+/// Size of the pictures of lit faces.
+const LIT_LEVEL: u32 = 512;
 
 /// Size of the sharp picture rendered when a body is zoomed in on.
 const HI_LEVEL: u32 = 1280;
@@ -233,6 +240,8 @@ impl Thumbs {
             map: HashMap::new(),
             pending: Vec::new(),
             wanted_hi: Default::default(),
+            lit: HashMap::new(),
+            wanted_lit: Default::default(),
         }
     }
 
@@ -281,7 +290,67 @@ impl Thumbs {
             if let Some(b) = want.into_iter().find_map(|id| sys.body(id)) {
                 self.render_hi(rs, generator, b);
             }
+            let want = std::mem::take(&mut *self.wanted_lit.borrow_mut());
+            if let Some(b) = want.into_iter().find_map(|id| sys.body(id)) {
+                self.render_lit(rs, generator, b);
+            }
         }
+    }
+
+    /// The face of a body turned to its star, seen from the star.
+    fn render_lit(&mut self, rs: &egui_wgpu::RenderState, generator: &Generator, b: &Body) {
+        let p = &b.preset;
+        let key = p.to_json();
+        if self.lit.get(&b.id).is_some_and(|t| t.key == key) {
+            return;
+        }
+        let res = if p.gas.enabled { 256 } else { 512 };
+        let planet = generator.generate(&rs.device, &rs.queue, p, res);
+        self.renderer.set_planet(&rs.device, &planet);
+        let fill = fill_for(p);
+        let distance = 1.0 / (fill * 16f32.to_radians().tan()).atan().sin();
+        let s = glam::Vec3::from(p.star.direction).normalize_or(glam::Vec3::Z);
+        let camera = Camera { yaw: s.x.atan2(s.z), pitch: s.y.clamp(-0.99, 0.99).asin(), distance, ..Default::default() };
+        let view = View { camera, transparent: true, ..Default::default() };
+        let tex = rs.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("lit face"),
+            size: wgpu::Extent3d { width: LIT_LEVEL, height: LIT_LEVEL, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let tv = tex.create_view(&Default::default());
+        let mut enc = rs.device.create_command_encoder(&Default::default());
+        self.renderer.render(&rs.device, &rs.queue, &mut enc, &tv, LIT_LEVEL, LIT_LEVEL, p, &view);
+        rs.queue.submit([enc.finish()]);
+        let mut er = rs.renderer.write();
+        let id = match self.lit.remove(&b.id).and_then(|o| o.levels.into_iter().next()) {
+            Some((_, id, _)) => {
+                er.update_egui_texture_from_wgpu_texture(&rs.device, &tv, wgpu::FilterMode::Linear, id);
+                id
+            }
+            None => er.register_native_texture(&rs.device, &tv, wgpu::FilterMode::Linear),
+        };
+        self.lit.insert(b.id, Thumb { key, levels: vec![(LIT_LEVEL, id, tex)], fill });
+    }
+
+    /// The picture of a body's lit face for a disc `diameter` physical pixels wide, and the
+    /// share of its half-size the disc fills; asked for when missing (or out of date).
+    pub fn lit(&self, id: u32, diameter: f32) -> Option<(egui::TextureId, f32)> {
+        if diameter < 10.0 {
+            return None;
+        }
+        let stale = self.lit.get(&id).is_none_or(|t| self.map.get(&id).is_some_and(|m| m.key != t.key));
+        if stale {
+            let mut w = self.wanted_lit.borrow_mut();
+            if !w.contains(&id) {
+                w.push(id);
+            }
+        }
+        self.lit.get(&id).map(|t| (t.levels[0].1, t.fill))
     }
 
     fn render_hi(&mut self, rs: &egui_wgpu::RenderState, generator: &Generator, b: &Body) {
@@ -318,7 +387,7 @@ impl Thumbs {
 
     /// Whether sharper pictures are waiting to be rendered.
     pub fn wants_more(&self) -> bool {
-        !self.wanted_hi.borrow().is_empty()
+        !self.wanted_hi.borrow().is_empty() || !self.wanted_lit.borrow().is_empty()
     }
 
     fn render(&mut self, rs: &egui_wgpu::RenderState, generator: &Generator, b: &Body, key: String) {
@@ -413,8 +482,8 @@ pub struct SystemUi {
     pitch: f32,
     zoom: f32,
     log: bool,
-    days: f64,
-    playing: bool,
+    pub days: f64,
+    pub playing: bool,
     speed: f64,
     focus: Option<u32>,
     belt_dots: Vec<(BeltKind, Vec<Dot>)>,
@@ -1854,7 +1923,6 @@ impl SystemUi {
     // ------------------------------------------------------------ the whole system
 
     fn full(&mut self, ui: &mut egui::Ui) -> Option<Action> {
-        let ppp = ui.ctx().pixels_per_point();
         let mut action = None;
         ui.horizontal(|ui| {
             if ui.button(if self.playing { "Pause" } else { "Lecture" }).clicked() {
@@ -1874,12 +1942,29 @@ impl SystemUi {
             ui.small("glisser : tourner · molette : zoom · double-clic : suivre un corps");
         });
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
-        let rect = resp.rect;
         if self.playing {
             let dt = ui.input(|i| i.stable_dt).min(0.1) as f64;
             self.days += dt * self.speed;
             ui.ctx().request_repaint();
         }
+        if let Some(a) = self.full_scene(ui, &resp, &painter, false) {
+            action = Some(a);
+        }
+        action
+    }
+
+    /// The whole system in a corner of the planet editor, on the editor's clock: drag to
+    /// turn it, scroll to zoom, right click on a body to edit that one instead.
+    pub fn inset(&mut self, ui: &mut egui::Ui, size: Vec2) -> Option<Action> {
+        let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
+        self.full_scene(ui, &resp, &painter, true)
+    }
+
+    /// The system in motion, painted in `resp`'s rectangle; `compact`: small, in a corner.
+    fn full_scene(&mut self, ui: &egui::Ui, resp: &egui::Response, painter: &Painter, compact: bool) -> Option<Action> {
+        let ppp = ui.ctx().pixels_per_point();
+        let mut action = None;
+        let rect = resp.rect;
         if resp.dragged() {
             let d = resp.drag_delta();
             self.yaw += d.x * 0.006;
@@ -2060,7 +2145,8 @@ impl SystemUi {
             }
         }
         // Scale bar.
-        if !log {
+        if compact {
+        } else if !log {
             let au_px = scale as f32;
             let mut len = 1.0f64;
             while (len * au_px as f64) < 60.0 {

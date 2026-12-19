@@ -17,6 +17,7 @@ use planetgen_core::{
 
 mod headless;
 mod info;
+mod sky;
 mod system_view;
 mod variants;
 use planetgen_render::{Layer, Legend, Renderer, View, axis_tilt, detail_patch, spin_angle};
@@ -47,6 +48,13 @@ struct Args {
     /// `--onglet K` or `--onglet K:DEPUIS:P`: the band of the plate in front (0 sizes,
     /// 1 distances, 2 worlds), caught partway (P, 0 to 1) through the swap from another.
     tab: Option<(usize, Option<(usize, f32)>)>,
+    /// `--cap Y` and `--hauteur P`: the editor's camera turned to that yaw and pitch (radians).
+    yaw: Option<f32>,
+    pitch: Option<f32>,
+    /// `--eclipse`: the editor's clock moved on to the next eclipse.
+    eclipse: bool,
+    /// `--jour D`: the system's clock at day D (the editor of a system body starts there).
+    day: Option<f64>,
     /// `--drag X0,Y0,X1,Y1`: the mouse pressed at one point and moved to the other, still
     /// held at the screenshot; `--drop` lets it go first.
     drag: Option<[f32; 4]>,
@@ -68,6 +76,14 @@ fn args() -> Args {
             "--frames" => a.frames = next.and_then(|x| x.parse().ok()),
             "--distance" => a.distance = next.and_then(|x| x.parse().ok()),
             "--lecture" | "--play" => a.play = next.and_then(|x| x.parse().ok()),
+            "--jour" | "--day" => a.day = next.and_then(|x| x.parse().ok()),
+            "--cap" | "--yaw" => a.yaw = next.and_then(|x| x.parse().ok()),
+            "--eclipse" => {
+                a.eclipse = true;
+                i += 1;
+                continue;
+            }
+            "--hauteur" | "--pitch" => a.pitch = next.and_then(|x| x.parse().ok()),
             "--onglet" | "--tab" => {
                 a.tab = next.and_then(|x| {
                     let mut it = x.split(':');
@@ -192,6 +208,22 @@ struct App {
     /// Scrolling out past the farthest camera distance, accumulated: enough of it leaves
     /// the editor for the system.
     zoom_out: f32,
+    /// A system body in the editor lives in its system: the system's day when the editor's
+    /// clock (`View::sim_hours`) was at 0, so both run together.
+    days0: f64,
+    /// Its sky at the current moment: the star, worlds and moons, season, light, eclipses.
+    sky: Option<sky::Sky>,
+    /// The body's own season and the light's share of its mean value in use, so that
+    /// applying it to the system writes the body back as it was, not the moment's sky.
+    edit_season: f32,
+    light_scale: f32,
+    /// The light at the mean distance (the body's own value, or the user's), and the value
+    /// last given to the preset from it: a different one there is the user's change.
+    base_intensity: f32,
+    set_intensity: f32,
+    /// Names of the bodies in the sky; the system shown in a corner.
+    sky_names: bool,
+    sky_inset: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -213,7 +245,7 @@ fn launch_seed() -> u32 {
 #[derive(PartialEq)]
 struct RenderKey {
     preset: String,
-    view: [f32; 10],
+    view: [f32; 12],
     interactive: bool,
     size: [u32; 2],
     scene: u64,
@@ -253,6 +285,9 @@ impl App {
         let systems_dir = presets_dir.parent().map_or_else(|| PathBuf::from("systemes"), |p| p.join("systemes"));
         let mut system = system_view::SystemUi::new(&rs.device, sys, systems_dir);
         system.selected = a.select;
+        if let Some(d) = a.day {
+            system.days = d;
+        }
         if let Some((k, z)) = a.zoom {
             system.set_band_zoom(k, z);
         }
@@ -272,6 +307,14 @@ impl App {
             system,
             editing: None,
             zoom_out: 0.0,
+            days0: 0.0,
+            sky: None,
+            edit_season: 0.0,
+            light_scale: 1.0,
+            base_intensity: 0.0,
+            set_intensity: f32::NAN,
+            sky_names: true,
+            sky_inset: true,
             generator: Generator::new(&rs.device),
             renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
             preset,
@@ -331,7 +374,7 @@ impl App {
                 self.playing = !self.playing;
             }
             ui.add(
-                egui::Slider::new(&mut self.sim_speed, 0.25..=10000.0)
+                egui::Slider::new(&mut self.sim_speed, 0.25..=3_000_000.0)
                     .logarithmic(true)
                     .custom_formatter(|v, _| {
                         if v < 1.0 {
@@ -339,15 +382,21 @@ impl App {
                         } else if v < 20.0 {
                             format!("×{v:.1}")
                         } else {
-                            // Thousands grouped: ×10 000.
+                            // Thousands grouped: ×10 000, ×1 000 000.
                             let n = v.round() as u64;
-                            if n >= 1000 { format!("×{} {:03}", n / 1000, n % 1000) } else { format!("×{n}") }
+                            if n >= 1_000_000 {
+                                format!("×{} {:03} {:03}", n / 1_000_000, n / 1000 % 1000, n % 1000)
+                            } else if n >= 1000 {
+                                format!("×{} {:03}", n / 1000, n % 1000)
+                            } else {
+                                format!("×{n}")
+                            }
                         }
                     })
                     .custom_parser(|t| t.trim().trim_start_matches(['×', 'x']).replace([' ', '\u{a0}'], "").replace(',', ".").parse().ok()),
             )
             .on_hover_text(
-                "Vitesse de la simulation. ×1 : temps réel. ×3 600 : une heure par seconde (une Terre tourne en 24 s). ×10 000 : près de 3 h par seconde",
+                "Vitesse de la simulation. ×1 : temps réel. ×3 600 : une heure par seconde (une Terre tourne en 24 s). ×86 400 : un jour par seconde. ×3 000 000 : un mois par seconde, pour voir les lunes et les saisons tourner",
             );
         });
         // Display layers: the simulated climate drawn over the globe.
@@ -375,6 +424,15 @@ impl App {
         if let Some(lg) = self.view.layer.legend() {
             legend(ui, &lg);
         }
+        if self.editing.is_some() {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.sky_names, "Noms des astres").on_hover_text("Le nom de l'étoile, des mondes et des lunes visibles dans le ciel");
+                ui.checkbox(&mut self.sky_inset, "Système en médaillon").on_hover_text("Le système complet dans un coin de la vue, sur la même horloge");
+            });
+            if ui.button("Prochaine éclipse").on_hover_text("Avance l'horloge du système jusqu'à la prochaine ombre d'une lune sur la planète, ou de la planète sur une lune (dans les deux ans)").clicked() {
+                self.jump_to_eclipse();
+            }
+        }
         let secs = (self.view.sim_hours.max(0.0) as f64 * 3600.0) as u64;
         ui.horizontal(|ui| {
             ui.small(format!(
@@ -385,6 +443,10 @@ impl App {
                 secs % 60
             ))
             .on_hover_text("Temps simulé depuis le début");
+            if self.editing.is_some() {
+                ui.small(format!("· jour {} du système", info::num(self.days0 + self.view.sim_hours as f64 / 24.0, 1)))
+                    .on_hover_text("L'horloge du système : orbites, lunes et saisons avancent avec la simulation");
+            }
             if ui.small_button("Remettre à 0").on_hover_text("Revenir au temps 0 de la simulation").clicked() {
                 self.view.sim_hours = 0.0;
                 self.view.time = 0.0;
@@ -585,8 +647,13 @@ impl App {
                         .on_hover_text("Période de rotation sur l'axe (Terre : 24 h, Jupiter : 10 h, Soleil : environ 600 h)");
                     ui.add(egui::Slider::new(&mut p.rotation.phase, 0.0..=360.0).text("Orientation (°)"))
                         .on_hover_text("Longitude tournée vers l'étoile au temps 0");
-                    ui.add(egui::Slider::new(&mut p.rotation.season, 0.0..=360.0).text("Saison (°)"))
-                        .on_hover_text("Position sur l'orbite : 0 = été de l'hémisphère nord (l'axe penche vers l'étoile), 90 et 270 = équinoxes, 180 = hiver nord");
+                    if self.editing.is_some() {
+                        ui.add_enabled(false, egui::Slider::new(&mut p.rotation.season, 0.0..=360.0).text("Saison (°)"))
+                            .on_disabled_hover_text("Dans son système, la saison vient de la position sur l'orbite : elle avance avec l'horloge (Lecture)");
+                    } else {
+                        ui.add(egui::Slider::new(&mut p.rotation.season, 0.0..=360.0).text("Saison (°)"))
+                            .on_hover_text("Position sur l'orbite : 0 = été de l'hémisphère nord (l'axe penche vers l'étoile), 90 et 270 = équinoxes, 180 = hiver nord");
+                    }
                 }
             });
             // Colour styles of this kind of body: each click draws new shades of that style.
@@ -1165,7 +1232,8 @@ impl App {
         if self.mode == Mode::System {
             self.system.thumbs.busy() || self.system.thumbs.wants_more()
         } else {
-            self.dirty || self.patch_job.is_some() || self.patch_fade_start.is_some()
+            let sky = self.editing.is_some() && (self.system.thumbs.busy() || self.system.thumbs.wants_more());
+            self.dirty || self.patch_job.is_some() || self.patch_fade_start.is_some() || sky
         }
     }
 
@@ -1175,6 +1243,10 @@ impl App {
         self.mode_bar(root);
         if self.mode == Mode::System {
             self.system_ui(root, &rs);
+            // The edited body keeps to the system's clock while the system is shown.
+            if self.editing.is_some() {
+                self.days0 = self.system.days - self.view.sim_hours as f64 / 24.0;
+            }
             return;
         }
 
@@ -1184,6 +1256,14 @@ impl App {
             self.playing = !self.playing;
         }
 
+        if self.editing.is_some() {
+            // Pictures of the bodies in the sky (and the medallion) keep coming.
+            let s = &mut self.system;
+            s.thumbs.update(&rs, &self.generator, &s.sys, std::time::Duration::from_millis(20));
+            if s.thumbs.busy() || s.thumbs.wants_more() {
+                ctx.request_repaint();
+            }
+        }
         egui::Panel::left("controls").resizable(true).default_size(320.0).show(root, |ui| self.controls(ui));
         egui::Panel::right("infos").resizable(true).default_size(300.0).show(root, |ui| {
             // The view panel at the bottom, the planet's data sheet above it.
@@ -1230,7 +1310,6 @@ impl App {
             let ppp = ctx.pixels_per_point();
             let size = [((avail.x * ppp) as u32).max(16), ((avail.y * ppp) as u32).max(16)];
             self.ensure_viewport(&rs, size);
-            let vp = self.viewport.as_ref().expect("viewport");
             self.aspect = size[0] as f32 / size[1].max(1) as f32;
 
             if self.playing {
@@ -1240,9 +1319,12 @@ impl App {
                 let hours = dt * self.sim_speed / 3600.0;
                 self.view.sim_hours += hours;
                 self.view.time += dt;
-                advance_year(&mut self.preset, self.year, hours);
+                if self.editing.is_none() {
+                    advance_year(&mut self.preset, self.year, hours);
+                }
                 ctx.request_repaint();
             }
+            self.update_sky();
             // While the view moves, lighter ray marches keep the frame rate up; the full
             // quality frame follows as soon as it has been still for a moment.
             let now = ctx.input(|i| i.time);
@@ -1265,11 +1347,14 @@ impl App {
                     self.view.time,
                     self.view.layer as u32 as f32,
                     self.view.layer_opacity,
+                    self.view.eclipse.count as f32,
+                    self.view.eclipse.bodies.iter().flatten().sum::<f32>(),
                 ],
                 interactive: moving,
                 size,
                 scene: self.scene_serial,
             };
+            let vp = self.viewport.as_ref().expect("viewport");
             if self.last_render.as_ref() != Some(&key) {
                 let mut encoder = rs.device.create_command_encoder(&Default::default());
                 self.renderer.render(&rs.device, &rs.queue, &mut encoder, &vp.view, size[0], size[1], &self.preset, &self.view);
@@ -1278,6 +1363,16 @@ impl App {
             }
 
             let response = ui.add(egui::Image::new((vp.id, avail)).sense(egui::Sense::drag()));
+            if let Some(sky) = &self.sky {
+                let hovered = sky.paint(ui.painter(), response.rect, &self.view.camera, &self.system.thumbs, self.sky_names, ppp, response.hover_pos());
+                if let Some(b) = hovered.and_then(|id| self.system.sys.body(id)) {
+                    let km = self.sky_distance_km(b.id);
+                    response.clone().on_hover_text(format!("{} · {}", b.name, system_view::km_text(km)));
+                }
+            }
+            if self.sky.is_some() && self.sky_inset {
+                self.inset(&ctx, response.rect);
+            }
             let cam = &mut self.view.camera;
             if response.dragged() {
                 let d = response.drag_delta();
@@ -1385,20 +1480,20 @@ impl App {
                     let name = self.system.sys.body(id).map(|b| b.name.clone()).unwrap_or_default();
                     ui.label(format!("Retouche de « {name} »"));
                     if ui.button("✔ Appliquer au système").on_hover_text("Remplace ce corps du système par la planète telle qu'elle est dans l'éditeur").clicked() {
-                        let code = self.preset.exact_code();
+                        let code = self.body_preset().exact_code();
                         match self.system.sys.set_code(id, &code) {
                             Ok(()) => {
                                 self.system.status = format!("{name} mis à jour");
                                 self.system.selected = Some(id);
                                 self.system.changed();
-                                self.editing = None;
+                                self.close_body();
                                 self.mode = Mode::System;
                             }
                             Err(e) => self.status = format!("Impossible d'appliquer : {e}"),
                         }
                     }
                     if ui.button("Abandonner").clicked() {
-                        self.editing = None;
+                        self.close_body();
                         self.mode = Mode::System;
                     }
                 }
@@ -1431,15 +1526,139 @@ impl App {
             }
         });
         if let Some(system_view::Action::Edit(id)) = action {
-            if let Some(b) = self.system.sys.body(id) {
-                self.preset = b.preset.clone();
-                self.code_input = self.preset.exact_code();
-                self.dirty = true;
-                self.editing = Some(id);
-                self.year = Year::of(&self.system.sys, id);
-                self.mode = Mode::Planet;
-                self.view.camera.distance = framing_distance(&self.preset);
-                self.status = format!("Retouche de {} : « Appliquer au système » pour le remettre", b.name);
+            self.open_body(id);
+        }
+    }
+
+    /// A body of the system into the editor, in its system: on the system's clock, under
+    /// its star, among its moons and the other worlds.
+    pub(crate) fn open_body(&mut self, id: u32) {
+        let Some(b) = self.system.sys.body(id) else { return };
+        self.preset = b.preset.clone();
+        self.code_input = self.preset.exact_code();
+        self.dirty = true;
+        self.editing = Some(id);
+        self.year = Year::of(&self.system.sys, id);
+        self.mode = Mode::Planet;
+        self.view.camera.distance = framing_distance(&self.preset);
+        self.status = format!("Retouche de {} : « Appliquer au système » pour le remettre", b.name);
+        self.system.selected = Some(id);
+        self.days0 = self.system.days - self.view.sim_hours as f64 / 24.0;
+        self.edit_season = self.preset.rotation.season;
+        self.light_scale = 1.0;
+        self.base_intensity = self.preset.star.intensity;
+        self.set_intensity = self.preset.star.intensity;
+        self.sky = None;
+        self.update_sky();
+    }
+
+    /// The body as it is in the editor, without the moment's sky: its own season, and the
+    /// light at its mean distance.
+    pub(crate) fn body_preset(&self) -> Preset {
+        let mut p = self.preset.clone();
+        if self.editing.is_some() {
+            p.rotation.season = self.edit_season;
+            p.star.intensity = self.base_intensity;
+        }
+        p
+    }
+
+    /// Leaves the edited body: the editor stands alone again, the system keeps the day.
+    fn close_body(&mut self) {
+        if self.editing.is_some() {
+            self.preset = self.body_preset();
+            self.code_input = self.preset.exact_code();
+        }
+        self.editing = None;
+        self.sky = None;
+        self.light_scale = 1.0;
+        self.view.eclipse = Default::default();
+    }
+
+    /// The edited body's sky at the editor's moment: its season and light follow its orbit,
+    /// the other bodies stand where the system's clock puts them, their shadows fall.
+    fn update_sky(&mut self) {
+        let Some(id) = self.editing else {
+            self.sky = None;
+            self.view.eclipse = Default::default();
+            return;
+        };
+        let days = self.days0 + self.view.sim_hours as f64 / 24.0;
+        self.system.days = days;
+        self.sky = sky::Sky::compute(&self.system.sys, id, days, &self.preset);
+        match &self.sky {
+            Some(s) => {
+                self.preset.rotation.season = s.season;
+                if self.preset.star.intensity != self.set_intensity {
+                    // Changed in the editor (slider, code, style): that is the new light.
+                    self.base_intensity = self.preset.star.intensity / self.light_scale.max(1e-6);
+                }
+                self.preset.star.intensity = self.base_intensity * s.light;
+                self.set_intensity = self.preset.star.intensity;
+                self.light_scale = s.light;
+                self.view.eclipse = s.eclipse;
+            }
+            None => self.view.eclipse = Default::default(),
+        }
+    }
+
+    /// Moves the system's clock on to the next eclipse.
+    pub(crate) fn jump_to_eclipse(&mut self) {
+        let Some(id) = self.editing else { return };
+        let now = self.days0 + self.view.sim_hours as f64 / 24.0;
+        match sky::Sky::next_eclipse(&self.system.sys, id, now, 730.0, &self.preset) {
+            Some((day, what)) => {
+                self.view.sim_hours = ((day - self.days0) * 24.0) as f32;
+                self.status = format!("Jour {} : {what}", info::num(day, 2));
+                self.update_sky();
+            }
+            None => self.status = "Pas d'éclipse dans les deux ans".into(),
+        }
+    }
+
+    /// How far a body of the system is from the edited one now, km.
+    fn sky_distance_km(&self, id: u32) -> f64 {
+        let Some(me) = self.editing else { return 0.0 };
+        let days = self.days0 + self.view.sim_hours as f64 / 24.0;
+        let (a, b) = (self.system.sys.position(me, days), self.system.sys.position(id, days));
+        let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() * planetgen_core::AU_KM
+    }
+
+    /// The whole system in the bottom-left corner of the view, on the editor's clock.
+    fn inset(&mut self, ctx: &egui::Context, view: egui::Rect) {
+        let size = egui::vec2((view.width() * 0.28).clamp(220.0, 380.0), (view.height() * 0.3).clamp(160.0, 280.0));
+        let mut action = None;
+        egui::Area::new(egui::Id::unique("system_inset"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(egui::pos2(view.left() + 10.0, view.bottom() - 10.0))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgba_unmultiplied(8, 11, 19, 235))
+                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(60, 64, 78)))
+                    .corner_radius(4.0)
+                    .inner_margin(4.0)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.small(format!("Système · jour {}", info::num(self.system.days, 1)));
+                            if ui.small_button("Agrandir").on_hover_text("Le système complet en grand (Appliquer ou Abandonner restent en haut)").clicked() {
+                                self.mode = Mode::System;
+                                self.system.mode = system_view::SysMode::Full;
+                            }
+                        });
+                        action = self.system.inset(ui, size);
+                    });
+            });
+        if let Some(system_view::Action::Edit(id)) = action {
+            if Some(id) != self.editing {
+                let changed = self.editing.and_then(|e| self.system.sys.body(e)).is_some_and(|b| b.preset.exact_code() != self.body_preset().exact_code());
+                if changed {
+                    self.status = "Appliquez ou abandonnez d'abord la retouche en cours".into();
+                } else {
+                    self.close_body();
+                    self.open_body(id);
+                }
             }
         }
     }
