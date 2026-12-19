@@ -139,7 +139,7 @@ impl GenUniforms {
                 c[3] = cy.hex_width.clamp(*crate::preset::HEX_WIDTH_RANGE.start(), *crate::preset::HEX_WIDTH_RANGE.end());
                 c
             },
-            [cy.relief.clamp(0.0, 3.0), cy.pits.clamp(0.0, 1.0), 0.0, 0.0],
+            [cy.relief.clamp(0.0, 3.0), cy.pits.clamp(0.0, 1.0), cy.block_size.clamp(0.2, 3.0), 0.0],
         ];
         GenUniforms {
             city,

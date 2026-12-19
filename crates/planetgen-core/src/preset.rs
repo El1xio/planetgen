@@ -136,6 +136,8 @@ pub struct City {
     /// The megastructures are shafts down to the inner levels: their insides step down in
     /// terraces into the dark, a rim of higher levels frames them. 0 none, 1 deep.
     pub pits: f32,
+    /// Size of the blocks of the levels (1 normal, smaller finer).
+    pub block_size: f32,
     /// Their light at night.
     pub light_monument: Rgb,
 }
@@ -164,6 +166,7 @@ impl Default for City {
             glass: 0.0,
             relief: 1.0,
             pits: 0.7,
+            block_size: 1.0,
             light_monument: Rgb::hex(0xffc860),
         }
     }
@@ -171,7 +174,7 @@ impl Default for City {
 
 /// City worlds are always generated at the finest detail: fields per cube face, and the
 /// side of the local detail patch when zoomed in.
-pub const CITY_RESOLUTION: u32 = 4096;
+pub const CITY_RESOLUTION: u32 = 5120;
 pub const CITY_DETAIL: u32 = 8192;
 
 /// Names of the district plans, by `City::layout`.

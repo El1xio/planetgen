@@ -927,7 +927,7 @@ fn city_levels(d: vec3f, px: f32, dist: District) -> Levels {
     let hk = hash33(dist.id * 13.1 + vec3f(1.7, 1.3, 2.9));
     // Lots of a district's own grid, turned its own way, each cut in two again and again at
     // random places, across its longer side: blocks of every size, never in rows.
-    let S0 = 0.024 * mix(0.75, 1.35, hk.y);
+    let S0 = 0.024 * mix(0.75, 1.35, hk.y) * g.city[5].z;
     // The lots' lines wander a little, so that no street runs dead straight for long.
     let wq = uv / S0 * 0.35 + hk.zx * 9.0;
     let wp = vec2f(snoise(vec3f(wq, 1.3)), snoise(vec3f(wq, 7.9))) * 0.06;
@@ -998,14 +998,18 @@ fn city_levels(d: vec3f, px: f32, dist: District) -> Levels {
     return o;
 }
 
-// The megastructures as shafts: inside the outer ring the levels step down in terraces
-// towards the centre (x: depth 0..1), a rim of higher levels frames them (y); the slope of
-// the ground, down into the shaft and off the rim, is added to `grad`.
-fn mono_pit(d: vec3f, f: f32, prob: f32, r0: f32, r1: f32, salt: f32, grad: ptr<function, vec3f>) -> vec2f {
+// The megastructures as shafts down to the inner levels: inside the outer ring the city
+// steps down in terraces, one per ring, the centre deepest; each ring is the lip of a
+// terrace, a wall drops from it to the next one down. The deeper, the darker by day; light
+// rises from the bottom by night. A rim of higher levels frames the shaft.
+// x: depth (0 at the surface, 1 at the bottom), y: rim, z: shade at the foot of the walls.
+// The slope of the walls (facing the centre) and of the rim is added to `grad`.
+fn mono_pit(d: vec3f, f: f32, prob: f32, r0: f32, r1: f32, salt: f32, grad: ptr<function, vec3f>) -> vec3f {
     let off = g.v[5].xyz * 0.29 + vec3f(salt * 5.3, salt * 3.7, salt * 2.9);
     let cell = floor(d * f + off);
     var pit = 0.0;
     var rim = 0.0;
+    var foot = 0.0;
     for (var k = 0; k < 27; k++) {
         let c = cell + vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
         let node = mono_node(c, f, prob, r0, r1, salt, off);
@@ -1023,14 +1027,23 @@ fn mono_pit(d: vec3f, f: f32, prob: f32, r0: f32, r1: f32, salt: f32, grad: ptr<
         let n = 3.0 + floor(hk.y * 7.0);
         let out = normalize(v - ctr * dot(v, ctr) + vec3f(1e-7));
         if (m < R) {
-            // Terraces, one per ring, the centre deepest.
+            // The lips are the rings themselves, spaced as monument_layer draws them.
             let tq = m / R * n;
-            let step_in = floor(tq) + smoothstep(0.85, 1.0, fract(tq));
-            let depth = 1.0 - step_in / n;
+            var i = floor(tq);
+            let r_next = pit_lip(i + 1.0, n, R, c, salt);
+            if (m >= r_next) { i += 1.0; }
+            if (i >= 1.0 && m < pit_lip(i, n, R, c, salt)) { i -= 1.0; }
+            // Terrace i lies between lip i and lip i + 1.
+            let outer = pit_lip(i + 1.0, n, R, c, salt);
+            let width = R / n;
+            let depth = 1.0 - i / n;
             pit = max(pit, depth);
-            // The ground slopes down into the shaft: the side facing the light lit, the
-            // other in shade.
-            *grad += out * 0.35 * (1.0 - smoothstep(0.85, 1.0, m / R));
+            // The wall below lip i + 1, facing the centre, then the shade at its foot.
+            let to_lip = outer - m;
+            let ww = width * 0.2;
+            let wall = 1.0 - smoothstep(0.0, ww, to_lip);
+            *grad += out * 1.3 * wall;
+            foot = max(foot, (1.0 - smoothstep(ww, ww * 3.5, to_lip)) * (1.0 - wall) * depth);
         } else {
             // The rim: the levels rise around the shaft, then fall back to the city.
             let x = (m - R) / (R * 0.4);
@@ -1039,7 +1052,15 @@ fn mono_pit(d: vec3f, f: f32, prob: f32, r0: f32, r1: f32, salt: f32, grad: ptr<
             *grad -= out * 0.12 * rr * step(0.15, x);
         }
     }
-    return vec2f(pit, rim);
+    return vec3f(pit, rim, foot);
+}
+
+// Radius of lip `kk` (1..n) of a node's shaft: its ring, as monument_layer draws it.
+fn pit_lip(kk: f32, n: f32, R: f32, c: vec3f, salt: f32) -> f32 {
+    if (kk <= 0.0) { return 0.0; }
+    if (kk >= n) { return R; }
+    let hr = hash33(vec3f(kk, c.x + c.z * 1.3, c.y + salt));
+    return (kk + 0.35 * (hr.x - 0.5)) / n * R;
 }
 
 struct CityOut {
@@ -1339,15 +1360,16 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     }
     // The megastructures' shafts: terraces stepping down into the dark, framed by a rim.
     let pits = g.city[5].y * step(0.0, g.city[1].w - 1e-4);
-    var pit = vec2f(0.0);
+    var pit = vec3f(0.0);
     if (pits > 0.0) {
         var pg = vec3f(0.0);
         let m = g.city[1].w;
         let pb = mono_pit(d, 2.6, 0.75 * m, 0.04, 0.16, 2.0, &pg);
         let pc = mono_pit(d, 7.5, 0.55 * m, 0.012, 0.04, 3.0, &pg);
-        pit = vec2f(max(pb.x, pc.x * 0.8), max(pb.y, pc.y * 0.8));
-        col *= (1.0 - 0.85 * pits * pit.x) * (1.0 + 0.2 * pits * pit.y);
-        grad += pg * pits * 0.5;
+        pit = max(pb, pc);
+        // Deeper, darker: the bottom lies in the shade of the shaft.
+        col *= (1.0 - 0.88 * pits * pow(pit.x, 0.7)) * (1.0 - 0.5 * pits * pit.z) * (1.0 + 0.2 * pits * pit.y);
+        grad += pg * pits;
     }
     let tw = towers_at(d, px, t1, t2, max(met.x, met.y));
     col *= (1.0 - 0.4 * tw.foot * (1.0 - tw.cov)) * (1.0 - 0.6 * tw.shadow * (1.0 - tw.cov));
@@ -1355,7 +1377,8 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     col = mix(col, roof_c * tw.roof * (0.85 + 0.3 * first.z), tw.cov);
     grad += tw.grad;
     // Megastructures: gold, bright and polished.
-    let gold = mix(c_acc, vec3f(0.95, 0.72, 0.32), 0.5) * 1.45;
+    // (Down a shaft the rings lie in its shade: only the lip at the surface shines.)
+    let gold = mix(c_acc, vec3f(0.95, 0.72, 0.32), 0.5) * 1.45 * (1.0 - 0.75 * pits * pit.x);
     col = mix(col, mix(col, gold, 0.3), mono.y * 0.3);
     col = mix(col, gold, min(mono.x, 1.0) * 0.9);
     col = mix(col, vec3f(1.0, 0.95, 0.85), mono.z);
@@ -1370,7 +1393,11 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     // Towers: cold white windows in rows, lit outlines, a beacon on the crown.
     glow *= tw.lights;
     // The lights follow the streets and facades of the levels; the shafts are darker.
-    glow *= mix(1.0, lv.lights, min(relief, 1.0)) * (1.0 - 0.55 * pits * pit.x);
+    // Down the shafts the walls are dark and the light rises from the bottom: the deep
+    // levels shine brighter, the upper terraces dimmer.
+    let pd = pit.x;
+    glow *= mix(1.0, lv.lights, min(relief, 1.0)) * max(1.0 + pits * (2.6 * pd * pd * pd - 0.7 * pd), 0.2)
+        * (1.0 - 0.6 * pits * pit.z);
     warm_acc *= tw.lights;
     glow += tw.tip * 4.0;
     warm_acc += tw.tip * 4.0 * 0.6;

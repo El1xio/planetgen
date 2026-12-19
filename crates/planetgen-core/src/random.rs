@@ -1173,6 +1173,7 @@ mod tests {
         p.city.day_lights = 0.75;
         p.city.relief = 1.5;
         p.city.pits = 0.25;
+        p.city.block_size = 0.5;
         let back = Preset::from_code(&p.exact_code()).unwrap();
         assert_eq!(back.city.layout, 2);
         assert_eq!(back.city.oceans, 0.4);
@@ -1185,6 +1186,7 @@ mod tests {
         assert_eq!(back.city.day_lights, 0.75);
         assert_eq!(back.city.relief, 1.5);
         assert_eq!(back.city.pits, 0.25);
+        assert_eq!(back.city.block_size, 0.5);
     }
 
     #[test]

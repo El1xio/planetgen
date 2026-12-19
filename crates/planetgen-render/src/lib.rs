@@ -973,6 +973,15 @@ impl Renderer {
         self.atmos.read(device, queue)
     }
 
+    /// Lets the planet's fields and patch go (their textures are freed once nothing holds
+    /// them), before generating fine new ones; nothing is drawn until set_planet.
+    pub fn release_fields(&mut self) {
+        self.planet_views = None;
+        self.patch_views = None;
+        self.weather_patch = None;
+        self.planet_bg = None;
+    }
+
     /// How much the detail patch shows over the cube (0..1), to fade a new one in.
     pub fn set_patch_fade(&mut self, fade: f32) {
         self.patch_fade = fade;

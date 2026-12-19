@@ -794,6 +794,9 @@ impl App {
                         slider(ui, &mut p.city.greenery, 0.0..=1.0, "Parcs et ceintures vertes");
                         slider(ui, &mut p.city.glass, 0.0..=1.0, "Dômes de verre (taches pâles)");
                         slider(ui, &mut p.city.relief, 0.0..=3.0, "Relief des niveaux");
+                        if p.city.relief > 0.0 {
+                            slider(ui, &mut p.city.block_size, 0.2..=3.0, "Taille des blocs");
+                        }
                         slider(ui, &mut p.city.lights, 0.0..=3.0, "Lumières la nuit");
                         slider(ui, &mut p.city.day_lights, 0.0..=3.0, "Néons allumés le jour");
                         slider(ui, &mut p.city.monuments, 0.0..=1.0, "Mégastructures");
@@ -1194,6 +1197,14 @@ impl App {
         let res = self.preset.generation_resolution(self.resolution);
         let target = if dragging { res.min(PREVIEW_RESOLUTION) } else { res };
         if self.dirty || (!dragging && self.generated_res != res) {
+            if target >= 4096 {
+                // Fine fields take gigabytes: let the old ones go first rather than hold
+                // both at once.
+                self.renderer.release_fields();
+                self.planet = None;
+                self.patch = None;
+                self.patch_job = None;
+            }
             let planet = self.generator.generate(&rs.device, &rs.queue, &self.preset, target);
             self.renderer.set_planet(&rs.device, &planet);
             self.scene_serial += 1;

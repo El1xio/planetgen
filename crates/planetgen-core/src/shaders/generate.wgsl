@@ -39,7 +39,7 @@ struct Gen {
     // Cities: 0 coverage, seas built over, layout, district size; 1 density, greenery, lights,
     // megastructures; 2, 3, 4: roof colours (main, dark metal, accent; linear rgb), and in
     // w the megastructures' shape, the hexagonal tiling's cells and its walls' thickness;
-    // 5: relief of the levels, depth of the megastructures' shafts.
+    // 5: relief of the levels, depth of the megastructures' shafts, size of the blocks.
     city: array<vec4f, 6>,
 }
 
