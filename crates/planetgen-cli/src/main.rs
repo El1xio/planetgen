@@ -179,6 +179,7 @@ fn main() -> anyhow::Result<()> {
         },
         layer_opacity: 0.85,
         transparent: false,
+        eclipse: Default::default(),
     };
 
     let mut items = args.presets.clone();
