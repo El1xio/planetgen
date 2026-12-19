@@ -2061,6 +2061,7 @@ fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
     // Cities: the built land, the seas built over (shallows first), canals, reservoirs,
     // offshore arcologies, and the lit sea lanes between the coasts.
     var warm = 0.0;
+    var trench = 0.0;
     if (city_on() && liquid_emission <= 0.0) {
         let sea = select(0.0, 1.0, e < 0.0);
         let depth = max(-e, 0.0);
@@ -2105,6 +2106,7 @@ fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
             normal = normalize(mix(normal, cn, built));
             liquid = mix(liquid, ct.canal, built);
             glow = ct.glow * built;
+            trench = ct.trench * built;
             warm = ct.warm;
             if (e >= 0.0) {
                 // The seafront: promenades and docks lit along the water's edge.
@@ -2130,7 +2132,9 @@ fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
     }
 
     textureStore(surface_out, px, layer, vec4f(normal, elev));
-    textureStore(albedo_out, px, layer, vec4f(col, liquid));
+    // Albedo alpha: the depth of the cities' trenches (0..1; the liquid mask is in the
+    // material).
+    textureStore(albedo_out, px, layer, vec4f(col, trench));
     // Material: liquid mask, emission, unused, unused.
     // Material: liquid mask, emission, tectonic plate index and relative motion at it
     // (read by the map's plate view).

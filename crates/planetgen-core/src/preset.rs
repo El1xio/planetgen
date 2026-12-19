@@ -133,8 +133,9 @@ pub struct City {
     /// Levels of the built mass seen from afar: blocks stacked storey on storey, their walls
     /// catching or losing the light, low courts dark and high roofs pale. 0 flat, 1 normal.
     pub relief: f32,
-    /// The megastructures are shafts down to the inner levels: their insides step down in
-    /// terraces into the dark, a rim of higher levels frames them. 0 none, 1 deep.
+    /// The megastructures (rings, links, hexagonal tiling) are trenches cut deep into the
+    /// city, vertical walls down to the gold on their floor, seen at a slant: their depth,
+    /// 0 none, 1 deepest.
     pub pits: f32,
     /// Size of the blocks of the levels (1 normal, smaller finer).
     pub block_size: f32,

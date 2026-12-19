@@ -88,9 +88,120 @@ fn city_grain(d: vec3f, footprint: f32, tex: f32) -> vec2f {
     return out;
 }
 
+// ---------------------------------------------------------------- trenches
+//
+// City worlds: the megastructures (rings, their links, the hexagonal tiling) are trenches
+// cut deep into the city, vertical walls down to a floor where the gold lies. The fields hold
+// their depth (albedo alpha, 0..1 of u.city3.w); the view ray goes down into them, so that
+// seen from above the floor shows, and seen at a slant the walls do, one lit by the sun and
+// the other in shade, their storeys lit at night, the floor in the shadow of the wall.
+
+struct TrenchHit {
+    d: vec3f,     // where the ray meets the city (on the floor, a wall or the top)
+    n: vec3f,     // the shading normal there
+    wall: f32,    // 1 on a wall
+    z: f32,       // depth there, 0..1
+    lit: f32,     // 1 in the sun, less in the shadow of a wall
+    on: f32,      // the windows of the wall's storeys lit at night
+}
+
+fn trench_at(p: vec3f) -> f32 {
+    var t = textureSampleLevel(albedo_tex, lin, p, 0.0).a;
+    if (u.patch_t1.w > 0.5) {
+        let pu = patch_uv(p);
+        if (pu.z > 0.0) { t = mix(t, textureSampleLevel(patch_albedo, lin, pu.xy, 0, 0.0).a, pu.z); }
+    }
+    return t;
+}
+
+fn trench_march(d0: vec3f, world: vec3f) -> TrenchHit {
+    var h: TrenchHit;
+    h.d = d0;
+    h.n = d0;
+    h.wall = 0.0;
+    h.z = 0.0;
+    h.lit = 1.0;
+    h.on = 0.0;
+    let D = u.city3.w;
+    // The view ray, into the surface, in the planet's frame.
+    let rd = to_planet(normalize(world - u.cam.xyz));
+    let cosv = max(-dot(rd, d0), 0.08);
+    let tang = rd + d0 * cosv;
+    let reach = D / cosv * length(tang);
+    // Nothing to do where no trench lies within the ray's reach.
+    let texel = 1.5708 / f32(textureDimensions(albedo_tex).x);
+    let lod = clamp(log2(max(reach, texel) / texel) + 1.0, 0.0, 12.0);
+    if (textureSampleLevel(albedo_tex, lin, d0, lod).a < 0.0005 && trench_at(d0) < 0.0005) { return h; }
+    // Down along the ray until it meets the city: the top, a wall or the floor.
+    let N = 40;
+    var lo = 0.0;
+    var hi = D;
+    for (var i = 0; i <= N; i++) {
+        let z = D * f32(i) / f32(N);
+        let p = normalize(d0 + tang * (z / cosv));
+        if (z >= D * trench_at(p)) { hi = z; break; }
+        lo = z;
+    }
+    for (var k = 0; k < 6; k++) {
+        let mid = 0.5 * (lo + hi);
+        let p = normalize(d0 + tang * (mid / cosv));
+        if (mid >= D * trench_at(p)) { hi = mid; } else { lo = mid; }
+    }
+    let z = hi;
+    let ph = normalize(d0 + tang * (z / cosv));
+    h.d = ph;
+    h.z = z / D;
+    if (z <= D * 0.002) { return h; }
+    // The normal of the dug surface: walls face the middle of their trench.
+    var tx = texel;
+    if (u.patch_t1.w > 0.5) {
+        let pu = patch_uv(ph);
+        tx = mix(tx, 2.0 * u.patch_c.w / f32(textureDimensions(patch_albedo).x), pu.z);
+    }
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (abs(ph.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
+    let t1 = normalize(cross(up, ph));
+    let t2 = cross(ph, t1);
+    let eps = tx * 1.5;
+    let H0 = D * trench_at(ph);
+    let gx = (D * trench_at(normalize(ph + t1 * eps)) - D * trench_at(normalize(ph - t1 * eps))) / (2.0 * eps);
+    let gy = (D * trench_at(normalize(ph + t2 * eps)) - D * trench_at(normalize(ph - t2 * eps))) / (2.0 * eps);
+    h.n = normalize(ph + t1 * gx + t2 * gy);
+    h.wall = smoothstep(0.15, 0.55, 1.0 - dot(h.n, ph));
+    // The shadow of the walls: up towards the sun, through the solid city?
+    let lp = to_planet(normalize(u.sun.xyz));
+    let cosl = dot(lp, ph);
+    if (cosl > 0.01) {
+        let tl = z / cosl;
+        var blocked = 0.0;
+        for (var j = 1; j <= 16; j++) {
+            let t = tl * f32(j) / 16.0;
+            let pt = normalize(ph + lp * t);
+            let zt = z - cosl * t;
+            if (zt > D * trench_at(pt) + D * 0.03) { blocked = 1.0; break; }
+        }
+        h.lit = 1.0 - 0.65 * blocked;
+    }
+    // Storeys down the walls, their windows lit here and there at night.
+    let fl = z / (D / 16.0);
+    let row = 1.0 - smoothstep(0.12, 0.3, abs(fract(fl) - 0.5));
+    let win = cyc_hash(floor(ph * (0.35 / max(tx, 1e-7))) + vec3f(floor(fl) * 3.1, 7.0, 1.0)).x;
+    h.on = h.wall * row * step(0.55, win) * (0.5 + win);
+    return h;
+}
+
 @fragment
 fn fs_main(in: VOut) -> @location(0) vec4f {
-    let d = normalize(in.dir);
+    var d = normalize(in.dir);
+    // City worlds: the view ray goes down into the megastructures' trenches.
+    var th: TrenchHit;
+    th.d = d;
+    th.n = d;
+    th.lit = 1.0;
+    if (u.city.w > 0.0 && u.city3.w > 0.0) {
+        th = trench_march(d, in.world);
+        d = th.d;
+    }
     var s = textureSample(surface_tex, lin, d);
     var a = textureSample(albedo_tex, lin, d);
     var m = textureSample(material_tex, lin, d);
@@ -162,6 +273,14 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     let e = u.sun.w * u.sun_color.rgb;
     let v = normalize(u.cam.xyz - in.world);
     var n = normalize(mix(normalize(s.xyz), d, liquid));
+    // In a trench: the walls stand up, grey concrete in storeys; deep down, less of the sky.
+    if (th.z > 0.0) {
+        let storey = 0.8 + 0.2 * step(0.2, fract(th.z * 16.0));
+        let concrete = vec3f(dot(albedo, vec3f(0.333))) * vec3f(0.8, 0.76, 0.72) * 0.75 * storey;
+        albedo = mix(albedo, concrete, th.wall);
+        albedo *= mix(1.0, 0.85, th.z);
+        n = normalize(mix(n, th.n, th.wall));
+    }
     // City worlds: gravel finer than the fields, per pixel.
     var grain = vec2f(1.0);
     if (u.city.w > 0.0 && liquid < 0.5 && m.g > 0.0) {
@@ -220,6 +339,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     if (rh.x > 0.0) {
         shadow *= 1.0 - ring_density(rh.y);
     }
+    shadow *= th.lit;
     let ndl = max(dot(n, l), 0.0);
 
     var col = albedo / PI * e * ndl * day * shadow;
@@ -297,6 +417,8 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
         let night = max(1.0 - smoothstep(-0.1, 0.16, dot(dw, l)), u.city2.w);
         let lum = u.city.w * night * u.sun.w;
         col += city_tint(m.a, m.g * grain.y) * m.g * grain.y * lum * 0.075;
+        // The storeys of the trenches' walls.
+        col += city_tint(m.a, 1.0) * th.on * lum * 0.075 * 1.2;
         // Light scattered in the air above the city: a soft halo a few pixels wide, so the
         // lit districts glow instead of looking painted on.
         let texel_rad = 1.5708 / f32(textureDimensions(material_tex).x);

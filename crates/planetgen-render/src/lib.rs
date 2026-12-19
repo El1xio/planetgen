@@ -337,7 +337,7 @@ struct Frame {
     /// (linear rgb) and their strength by day (share of the night's).
     city: [f32; 4],
     city2: [f32; 4],
-    /// Light of the megastructures (linear rgb), unused.
+    /// Light of the megastructures (linear rgb), depth of their trenches (radians).
     city3: [f32; 4],
 }
 
@@ -494,12 +494,18 @@ impl Frame {
                 [r, g, b, p.city.day_lights.clamp(0.0, 3.0)]
             },
             city3: {
+                // Depth of the megastructures' trenches (radians), as the city sets it.
                 let [r, g, b] = p.city.light_monument.linear();
-                [r, g, b, 0.0]
+                let dug = p.city.monuments > 0.0 || p.city.hex_grid > 0;
+                [r, g, b, if dug { p.city.pits.clamp(0.0, 1.0) * TRENCH_DEPTH } else { 0.0 }]
             },
         }
     }
 }
+
+/// Depth of the megastructures' trenches at full setting, radians of the sphere (stylised:
+/// some 20 km on an Earth-sized world, so that they read from orbit).
+const TRENCH_DEPTH: f32 = 0.003;
 
 /// The weather field baked at one keyframe (k x WEATHER_KEY_DAYS), possibly in progress:
 /// a keyframe ahead is baked one strip per frame while the weather runs.

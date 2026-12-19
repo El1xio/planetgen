@@ -171,8 +171,9 @@ Entre les districts courent des corridors de transport, des canaux entre deux qu
 Réglages (section « Ville » de l'éditeur, valable aussi sur une planète ordinaire) : urbanisation des terres,
 mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, gros galets colorés,
 mégastructures et leur forme, nombre de cellules du pavage hexagonal et épaisseur de ses murs, dômes de verre (taches bleu pâle, aucune par défaut), néons allumés le jour (part de l'intensité de nuit, éteints par défaut), relief des niveaux (îlots découpés en blocs de toutes tailles, murs, cours sombres et toits clairs,
-lumières le long des rues et des façades), taille des blocs, gouffres des mégastructures (chaque anneau est la lèvre d'une terrasse ; des
-murs descendent vers les niveaux intérieurs, de plus en plus sombres le jour, la lumière monte du fond la nuit), couleurs des toits et des lumières.
+lumières le long des rues et des façades), taille des blocs, profondeur des tranchées (les mégastructures — anneaux, liaisons, pavage
+hexagonal — sont des tranchées à murs verticaux, l'or au fond ; le rendu y fait descendre le regard, si bien
+qu'en vue rasante on voit leurs parois, l'une au soleil, l'autre à l'ombre, leurs étages allumés la nuit), couleurs des toits et des lumières.
 
 ## Météo et océans
 

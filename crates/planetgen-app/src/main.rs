@@ -800,8 +800,10 @@ impl App {
                         slider(ui, &mut p.city.lights, 0.0..=3.0, "Lumières la nuit");
                         slider(ui, &mut p.city.day_lights, 0.0..=3.0, "Néons allumés le jour");
                         slider(ui, &mut p.city.monuments, 0.0..=1.0, "Mégastructures");
+                        if p.city.monuments > 0.0 || p.city.hex_grid > 0 {
+                            slider(ui, &mut p.city.pits, 0.0..=1.0, "Profondeur des tranchées");
+                        }
                         if p.city.monuments > 0.0 {
-                            slider(ui, &mut p.city.pits, 0.0..=1.0, "Gouffres des mégastructures");
                             egui::ComboBox::from_label("Forme des mégastructures")
                                 .selected_text(MEGA_SHAPES[p.city.mega_shape.min(4) as usize])
                                 .show_ui(ui, |ui| {

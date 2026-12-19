@@ -96,7 +96,8 @@ fn map_main(@builtin(global_invocation_id) id: vec3u) {
     var hs = height_at(normalize(d - north * eps));
     let mode = i32(m.b.w);
     let alb = textureSampleLevel(albedo_tex, lin, d, 0.0);
-    let liquid = alb.a;
+    // (The liquid mask is the material's red; the albedo's alpha holds the cities' trenches.)
+    let liquid = textureSampleLevel(material_tex, lin, d, 0.0).r;
     if (mode != 1 && has_sea) {
         // Satellite and plates: the water surface is flat.
         he = max(he, level);
@@ -174,6 +175,7 @@ fn stats_main(@builtin(global_invocation_id) id: vec3u) {
     let mx = max(c.r, max(c.g, c.b));
     let mn = min(c.r, min(c.g, c.b));
     let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-    let ice = select(0.0, 1.0, lum > 0.45 && (mx - mn) < 0.18 * mx && alb.a < 0.5);
-    textureStore(out_img, vec2i(id.xy), vec4f(alb.a, ice, height_at(d), 1.0));
+    let wet = textureSampleLevel(material_tex, lin, d, 0.0).r;
+    let ice = select(0.0, 1.0, lum > 0.45 && (mx - mn) < 0.18 * mx && wet < 0.5);
+    textureStore(out_img, vec2i(id.xy), vec4f(wet, ice, height_at(d), 1.0));
 }

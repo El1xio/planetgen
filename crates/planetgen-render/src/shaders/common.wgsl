@@ -37,7 +37,7 @@ struct Frame {
     simu: vec4f,         // stateful atmosphere on (1), planet radius (km), unused x2
     city: vec4f,         // city lights: warm light (linear rgb), strength (0: no city)
     city2: vec4f,        // cold light of the towers (linear rgb), lights left on by day
-    city3: vec4f,        // light of the megastructures (linear rgb), unused
+    city3: vec4f,        // light of the megastructures (linear rgb), depth of their trenches
 }
 
 // Colour of the city's light from its baked warmth (0 cold white, 1 sodium, 2 the
