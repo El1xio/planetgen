@@ -906,6 +906,142 @@ fn monuments(d: vec3f, px: f32) -> vec3f {
 }
 
 
+// ---------------------------------------------------------------- levels
+//
+// The built mass seen from afar: blocks stacked storey on storey, in six sizes, each district
+// its own grid turned its own way. Their walls catch or lose the light (the shading normal),
+// the low courts lie in shade and the high roofs are pale (the tone), and the lights crowd
+// along the streets between them and the lit facades (the lights). So the city has depth and
+// teems, instead of lying flat.
+
+struct Levels {
+    grad: vec3f,  // slope of the walls, for the normal
+    tone: f32,    // shade of the level (mean about 1)
+    lights: f32,  // lights along the streets and facades (mean about 1)
+}
+
+fn city_levels(d: vec3f, px: f32, dist: District) -> Levels {
+    var o: Levels;
+    o.grad = vec3f(0.0);
+    let uv = district_uv(dist, d);
+    let hk = hash33(dist.id * 13.1 + vec3f(1.7, 1.3, 2.9));
+    // Lots of a district's own grid, turned its own way, each cut in two again and again at
+    // random places, across its longer side: blocks of every size, never in rows.
+    let S0 = 0.024 * mix(0.75, 1.35, hk.y);
+    // The lots' lines wander a little, so that no street runs dead straight for long.
+    let wq = uv / S0 * 0.35 + hk.zx * 9.0;
+    let wp = vec2f(snoise(vec3f(wq, 1.3)), snoise(vec3f(wq, 7.9))) * 0.06;
+    let q = uv / S0 + hk.xz * 17.0 + wp;
+    let cell = floor(q);
+    let f = q - cell;
+    var lo = vec2f(0.0);
+    var hi = vec2f(1.0);
+    var id = hash33(vec3f(cell, dist.id.x * 31.0 + 5.0));
+    let weight = array<f32, 9>(0.0, 0.34, 0.32, 0.28, 0.24, 0.2, 0.17, 0.14, 0.12);
+    var h = 0.0;
+    var hmean = 0.0;
+    var lane = 0.0;
+    for (var j = 0; j < 9; j++) {
+        let w = (hi - lo) * S0;
+        // The lots themselves are only where the cutting starts: neither streets nor
+        // walls along them, or their grid would show.
+        let lot = j == 0;
+        let size = min(w.x, w.y);
+        // A block counts once it spans a few texels.
+        let v = smoothstep(1.5, 4.0, size / px);
+        if (v <= 0.0) { break; }
+        hmean += select(weight[j] * v * 0.7 * (2.0 / 3.0) * 0.85, 0.0, lot);
+        // The nearest edge of the block, and the way in from it.
+        let a0 = (f - lo) * S0;
+        let a1 = (hi - f) * S0;
+        var e = a0.x;
+        var dir = dist.e1;
+        if (a1.x < e) { e = a1.x; dir = -dist.e1; }
+        if (a0.y < e) { e = a0.y; dir = dist.e2; }
+        if (a1.y < e) { e = a1.y; dir = -dist.e2; }
+        // A street round the block, then the wall up to its roof.
+        let street = select(size * 0.04, 0.0, lot);
+        let b = max(size * 0.06, px * 1.2);
+        let t = clamp((e - street) / b, 0.0, 1.0);
+        let ramp = t * t * (3.0 - 2.0 * t);
+        if (j >= 1) {
+            lane = max(lane, v * (1.0 - smoothstep(0.0, max(street, px), e)));
+        }
+        // Most blocks rise one to three storeys over the one they stand on.
+        if (id.x < 0.7 && !lot) {
+            let lvl = (1.0 + floor(id.y * 3.0)) / 3.0;
+            h += weight[j] * v * lvl * ramp;
+            // Walls about a twenty-fifth as high as the block is wide: levels felt, not cliffs.
+            let slope = 6.0 * t * (1.0 - t) / b;
+            o.grad += dir * (size * 0.04 * lvl * v * slope);
+            if (j >= 1) { lane = max(lane, v * slope * b / 1.5 * 0.7); }
+        }
+        // Some blocks stay whole: big ones stand among small ones.
+        if (j >= 2 && fract(id.y * 5.17 + id.z) < 0.22) { break; }
+        // Cut it in two across its longer side (either way when it is about square).
+        let sp = mix(0.2, 0.8, id.z);
+        var across_x = w.x > w.y;
+        if (max(w.x, w.y) < min(w.x, w.y) * 1.3) { across_x = fract(id.x * 7.31) < 0.5; }
+        var side = 0.0;
+        if (across_x) {
+            let m = mix(lo.x, hi.x, sp);
+            if (f.x < m) { hi.x = m; } else { lo.x = m; side = 1.0; }
+        } else {
+            let m = mix(lo.y, hi.y, sp);
+            if (f.y < m) { hi.y = m; } else { lo.y = m; side = 1.0; }
+        }
+        id = hash33(id * 1.31 + vec3f(side * 3.7 + 1.0, f32(j) + 2.0, 0.37));
+    }
+    // Low courts in shade, high roofs pale; the streets and facades lit at night.
+    o.tone = clamp(1.0 + 0.85 * (h - hmean), 0.55, 1.4);
+    o.lights = 0.8 + 1.1 * lane;
+    return o;
+}
+
+// The megastructures as shafts: inside the outer ring the levels step down in terraces
+// towards the centre (x: depth 0..1), a rim of higher levels frames them (y); the slope of
+// the ground, down into the shaft and off the rim, is added to `grad`.
+fn mono_pit(d: vec3f, f: f32, prob: f32, r0: f32, r1: f32, salt: f32, grad: ptr<function, vec3f>) -> vec2f {
+    let off = g.v[5].xyz * 0.29 + vec3f(salt * 5.3, salt * 3.7, salt * 2.9);
+    let cell = floor(d * f + off);
+    var pit = 0.0;
+    var rim = 0.0;
+    for (var k = 0; k < 27; k++) {
+        let c = cell + vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
+        let node = mono_node(c, f, prob, r0, r1, salt, off);
+        if (node.w < 0.0) { continue; }
+        let ctr = node.xyz;
+        let sh = node_shape(c, salt);
+        let R = node.w * sh.w;
+        let v = d - ctr;
+        let r = length(v);
+        if (r > node.w * sh.z * 1.6) { continue; }
+        let e1 = node_e1(ctr);
+        let e2 = cross(ctr, e1);
+        let m = poly_metric(r, atan2(dot(v, e2), dot(v, e1)), sh).x;
+        let hk = hash33(c * 2.11 + vec3f(salt * 5.0, 0.3, 0.9));
+        let n = 3.0 + floor(hk.y * 7.0);
+        let out = normalize(v - ctr * dot(v, ctr) + vec3f(1e-7));
+        if (m < R) {
+            // Terraces, one per ring, the centre deepest.
+            let tq = m / R * n;
+            let step_in = floor(tq) + smoothstep(0.85, 1.0, fract(tq));
+            let depth = 1.0 - step_in / n;
+            pit = max(pit, depth);
+            // The ground slopes down into the shaft: the side facing the light lit, the
+            // other in shade.
+            *grad += out * 0.35 * (1.0 - smoothstep(0.85, 1.0, m / R));
+        } else {
+            // The rim: the levels rise around the shaft, then fall back to the city.
+            let x = (m - R) / (R * 0.4);
+            let rr = 1.0 - smoothstep(0.0, 1.0, x);
+            rim = max(rim, rr);
+            *grad -= out * 0.12 * rr * step(0.15, x);
+        }
+    }
+    return vec2f(pit, rim);
+}
+
 struct CityOut {
     col: vec3f,
     glow: f32,
@@ -1189,6 +1325,30 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     col = mix(col, vec3f(0.58, 0.63, 0.76) * (0.75 + 0.4 * first.y), met.w * 0.6);
     // Mega towers standing out of the gravel: shade at their foot, pale metal and dark glass
     // roofs with their ridge and setbacks, walls catching the light.
+    // Levels: blocks stacked storey on storey, their walls and courts.
+    let relief = g.city[5].x;
+    var lv: Levels;
+    lv.tone = 1.0;
+    lv.lights = 1.0;
+    lv.grad = vec3f(0.0);
+    if (relief > 0.0) {
+        lv = city_levels(d, px, dist);
+        // (Past 1, the setting deepens the shade of the courts too, not only the walls.)
+        col *= max(mix(1.0, lv.tone, relief), 0.3);
+        grad += lv.grad * relief;
+    }
+    // The megastructures' shafts: terraces stepping down into the dark, framed by a rim.
+    let pits = g.city[5].y * step(0.0, g.city[1].w - 1e-4);
+    var pit = vec2f(0.0);
+    if (pits > 0.0) {
+        var pg = vec3f(0.0);
+        let m = g.city[1].w;
+        let pb = mono_pit(d, 2.6, 0.75 * m, 0.04, 0.16, 2.0, &pg);
+        let pc = mono_pit(d, 7.5, 0.55 * m, 0.012, 0.04, 3.0, &pg);
+        pit = vec2f(max(pb.x, pc.x * 0.8), max(pb.y, pc.y * 0.8));
+        col *= (1.0 - 0.85 * pits * pit.x) * (1.0 + 0.2 * pits * pit.y);
+        grad += pg * pits * 0.5;
+    }
     let tw = towers_at(d, px, t1, t2, max(met.x, met.y));
     col *= (1.0 - 0.4 * tw.foot * (1.0 - tw.cov)) * (1.0 - 0.6 * tw.shadow * (1.0 - tw.cov));
     let roof_c = mix(mix(c_dark, c_main, 0.35) * vec3f(0.92, 0.97, 1.06), mix(c_main, c_acc, 0.25) * 1.08, tw.tone);
@@ -1209,6 +1369,8 @@ fn gravel_city(d: vec3f, px: f32, sea: f32) -> CityOut {
     var warm_acc = glow * clamp(warm - 0.35 * core - 0.5 * met.w, 0.0, 1.0);
     // Towers: cold white windows in rows, lit outlines, a beacon on the crown.
     glow *= tw.lights;
+    // The lights follow the streets and facades of the levels; the shafts are darker.
+    glow *= mix(1.0, lv.lights, min(relief, 1.0)) * (1.0 - 0.55 * pits * pit.x);
     warm_acc *= tw.lights;
     glow += tw.tip * 4.0;
     warm_acc += tw.tip * 4.0 * 0.6;

@@ -793,10 +793,12 @@ impl App {
                         slider(ui, &mut p.city.density, 0.0..=1.0, "Densité des tours");
                         slider(ui, &mut p.city.greenery, 0.0..=1.0, "Parcs et ceintures vertes");
                         slider(ui, &mut p.city.glass, 0.0..=1.0, "Dômes de verre (taches pâles)");
+                        slider(ui, &mut p.city.relief, 0.0..=3.0, "Relief des niveaux");
                         slider(ui, &mut p.city.lights, 0.0..=3.0, "Lumières la nuit");
                         slider(ui, &mut p.city.day_lights, 0.0..=3.0, "Néons allumés le jour");
                         slider(ui, &mut p.city.monuments, 0.0..=1.0, "Mégastructures");
                         if p.city.monuments > 0.0 {
+                            slider(ui, &mut p.city.pits, 0.0..=1.0, "Gouffres des mégastructures");
                             egui::ComboBox::from_label("Forme des mégastructures")
                                 .selected_text(MEGA_SHAPES[p.city.mega_shape.min(4) as usize])
                                 .show_ui(ui, |ui| {

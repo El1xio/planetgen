@@ -36,9 +36,11 @@ struct Gen {
     storms: array<vec4f, 96>,
     // Rocky worlds: three vec4 per tectonic plate: centre + weight, spin + crust bias, tilt.
     plates: array<vec4f, 72>,
-    // Cities: 0 coverage, seas built over, layout, district size; 1 density, greenery, lights;
-    // 2, 3, 4: roof colours (main, dark metal, accent; linear rgb).
-    city: array<vec4f, 5>,
+    // Cities: 0 coverage, seas built over, layout, district size; 1 density, greenery, lights,
+    // megastructures; 2, 3, 4: roof colours (main, dark metal, accent; linear rgb), and in
+    // w the megastructures' shape, the hexagonal tiling's cells and its walls' thickness;
+    // 5: relief of the levels, depth of the megastructures' shafts.
+    city: array<vec4f, 6>,
 }
 
 @group(0) @binding(0) var<uniform> g: Gen;

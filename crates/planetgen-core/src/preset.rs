@@ -130,6 +130,12 @@ pub struct City {
     /// Glass and metal domes: pale blue-white splashes scattered over the city by day,
     /// white lights by night. 0 none, 1 many.
     pub glass: f32,
+    /// Levels of the built mass seen from afar: blocks stacked storey on storey, their walls
+    /// catching or losing the light, low courts dark and high roofs pale. 0 flat, 1 normal.
+    pub relief: f32,
+    /// The megastructures are shafts down to the inner levels: their insides step down in
+    /// terraces into the dark, a rim of higher levels frames them. 0 none, 1 deep.
+    pub pits: f32,
     /// Their light at night.
     pub light_monument: Rgb,
 }
@@ -156,6 +162,8 @@ impl Default for City {
             hex_width: 1.0,
             coarse_pebbles: false,
             glass: 0.0,
+            relief: 1.0,
+            pits: 0.7,
             light_monument: Rgb::hex(0xffc860),
         }
     }

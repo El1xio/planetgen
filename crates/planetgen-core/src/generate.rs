@@ -81,7 +81,7 @@ struct GenUniforms {
     /// Rocky worlds: tectonic plates (see tectonics.rs).
     plates: [[f32; 4]; MAX_PLATES * 3],
     /// Cities (see City in preset.rs and the cities section of generate.wgsl).
-    city: [[f32; 4]; 5],
+    city: [[f32; 4]; 6],
 }
 
 impl GenUniforms {
@@ -139,6 +139,7 @@ impl GenUniforms {
                 c[3] = cy.hex_width.clamp(*crate::preset::HEX_WIDTH_RANGE.start(), *crate::preset::HEX_WIDTH_RANGE.end());
                 c
             },
+            [cy.relief.clamp(0.0, 3.0), cy.pits.clamp(0.0, 1.0), 0.0, 0.0],
         ];
         GenUniforms {
             city,
