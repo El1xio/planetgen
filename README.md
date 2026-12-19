@@ -137,7 +137,7 @@ de toutes tailles, chacun de sa nuance (rouille, pêche, métal sombre, or, verr
 chacun éclairé à sa façon la nuit. Des gratte-ciel en sortent, groupés en quartiers d'affaires : des flèches qui
 s'affinent en gradins, une façade au soleil et une à l'ombre, une balise à la pointe et leur ombre portée au sol.
 
-- **Même aspect à toutes les distances** : les mondes-villes sont générés au détail maximal (4096 texels par face,
+- **Même aspect à toutes les distances** : les mondes-villes sont générés au détail maximal (5120 texels par face,
   8192 au zoom), et plus près encore le gravier est dessiné au pixel. Les galets trop fins pour les texels comptent
   par leur moyenne (teinte, crevasses, lumières) : de loin la ville a déjà l'aspect du gravier fin vu de près,
   zoomer ne fait que l'affiner.
@@ -171,8 +171,8 @@ Entre les districts courent des corridors de transport, des canaux entre deux qu
 Réglages (section « Ville » de l'éditeur, valable aussi sur une planète ordinaire) : urbanisation des terres,
 mers bâties, plan des districts, taille des districts, densité des tours, parcs, lumières, gros galets colorés,
 mégastructures et leur forme, nombre de cellules du pavage hexagonal et épaisseur de ses murs, dômes de verre (taches bleu pâle, aucune par défaut), néons allumés le jour (part de l'intensité de nuit, éteints par défaut), relief des niveaux (îlots découpés en blocs de toutes tailles, murs, cours sombres et toits clairs,
-lumières le long des rues et des façades), gouffres des mégastructures (terrasses qui descendent vers les niveaux
-intérieurs, encadrées d'un rebord), couleurs des toits et des lumières.
+lumières le long des rues et des façades), taille des blocs, gouffres des mégastructures (chaque anneau est la lèvre d'une terrasse ; des
+murs descendent vers les niveaux intérieurs, de plus en plus sombres le jour, la lumière monte du fond la nuit), couleurs des toits et des lumières.
 
 ## Météo et océans
 
