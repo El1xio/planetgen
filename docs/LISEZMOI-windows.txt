@@ -26,6 +26,9 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - Le code suit chaque réglage : une fois des sliders bougés, il s'allonge
     (ex. GAZ-00001234.AQUAAIA_...) et recrée la planète avec ces réglages exacts.
   - "Nouvelle variante de…" tire une planète d'un type choisi.
+  - "Relief simulé (HD)" : érosion calculée sur toute la planète. Coché pour les nouvelles
+    planètes ; les anciennes restent identiques tant qu'on ne le coche pas.
+    Pour tout un système : bouton "Passer en HD" de la vue relative.
   - Glisser pour tourner autour, molette pour zoomer.
   - "Lecture" fait tourner la planète, la météo et les saisons ; le menu Affichage montre
     les calques du climat (vent, température, humidité, pression, nuages, pluie, courants marins).
@@ -36,6 +39,7 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
 planetgen.exe : rendu en PNG sans fenêtre, depuis une invite de commandes.
   planetgen.exe TER-2C4D2C02 -o rendu.png --size 2048
   planetgen.exe presets\atoll.json -o atoll.png
+  planetgen.exe ROU-00000003 --hd -o rouille.png       (relief simulé)
   planetgen.exe --random 9 --grid -o planches.png --size 640
   planetgen.exe --system SYS-STG-0000B99A          (décrit un système : étoile, zones, corps)
   planetgen-app.exe --system SYS-STG-0000B99A --screenshot planche.png --size 1920x1080

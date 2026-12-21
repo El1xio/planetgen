@@ -1,8 +1,10 @@
 //! GPU generation of the planet's data fields on a cube-sphere.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::geology::{self, Geology};
 use crate::preset::{Preset, seed_offset};
+use crate::random::{BodyClass, body_class};
 use crate::rivers;
 use crate::tectonics::{MAX_PLATES, pack, plates};
 use crate::weather::{MAX_BANDS, MAX_STORMS, Weather, band_count};
@@ -13,6 +15,18 @@ const SHADER: &str = concat!(
     include_str!("shaders/generate.wgsl"),
     "\n",
     include_str!("shaders/city.wgsl")
+);
+
+/// The passes of worlds with a simulated relief: a module of their own, so the others keep the
+/// very shaders they were made with.
+const SHADER_HD: &str = concat!(
+    include_str!("shaders/noise.wgsl"),
+    "\n",
+    include_str!("shaders/generate.wgsl"),
+    "\n",
+    include_str!("shaders/no_city.wgsl"),
+    "\n",
+    include_str!("shaders/geology.wgsl")
 );
 
 /// The data fields of a generated planet: 6-layer textures, one layer per cube face,
@@ -82,6 +96,8 @@ struct GenUniforms {
     plates: [[f32; 4]; MAX_PLATES * 3],
     /// Cities (see City in preset.rs and the cities section of generate.wgsl).
     city: [[f32; 4]; 6],
+    /// Simulated relief: strength, texels per face of the simulation, 1 with a sea.
+    hd: [f32; 4],
 }
 
 impl GenUniforms {
@@ -142,6 +158,7 @@ impl GenUniforms {
             [cy.relief.clamp(0.0, 3.0), cy.pits.clamp(0.0, 1.0), cy.block_size.clamp(0.2, 3.0), 0.0],
         ];
         GenUniforms {
+            hd: [p.simulation(), geology::grid(resolution) as f32, if l.level > -0.4 { 1.0 } else { 0.0 }, if body_class(p) == BodyClass::Temperate { 1.0 } else { 0.0 }],
             city,
             bands: weather.bounds,
             storms: weather.storms,
@@ -150,7 +167,8 @@ impl GenUniforms {
                 [s0[0], s0[1], s0[2], resolution as f32],
                 [t.frequency, t.octaves.clamp(1, 16) as f32, t.lacunarity, t.gain],
                 [t.warp, t.ridged, t.continents, t.displacement],
-                [l.level, l.depth_fade.max(1e-4), c.moisture_frequency, t.bump],
+                // The finer relief of a simulated world stands out more in its shading.
+                [l.level, l.depth_fade.max(1e-4), c.moisture_frequency, t.bump * (1.0 + p.simulation())],
                 [c.equator_temperature, c.pole_temperature, c.lapse_rate, c.freezing],
                 [s1[0], s1[1], s1[2], t.craters],
                 rgb(l.shallow),
@@ -223,6 +241,95 @@ pub struct Generator {
     downsample: wgpu::ComputePipeline,
     uniforms: wgpu::Buffer,
     nearest: wgpu::Sampler,
+    /// Worlds with a simulated relief: compiled when the first one comes.
+    hd: Arc<OnceLock<Hd>>,
+    /// The simulation of the last such planet, its key and textures.
+    simulated: Mutex<Option<(String, geology::SimTextures)>>,
+}
+
+/// Passes of the worlds with a simulated relief (geology.wgsl).
+struct Hd {
+    geology: Geology,
+    /// The relief before erosion.
+    base: wgpu::ComputePipeline,
+    relief: wgpu::ComputePipeline,
+    materials: wgpu::ComputePipeline,
+}
+
+impl Hd {
+    fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("planetgen geology"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_HD.into()),
+        });
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
+        let uniform = || wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+        let tex = |filterable, view_dimension| wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable },
+            view_dimension,
+            multisampled: false,
+        };
+        let out = |format| wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format,
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+        };
+        let cube = || tex(true, wgpu::TextureViewDimension::Cube);
+        let filtering = || wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let pipeline = |name: &str, entries: &[wgpu::BindGroupLayoutEntry]| {
+            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(name), entries });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(name),
+                bind_group_layouts: &[Some(&bgl)],
+                ..Default::default()
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(name),
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some(name),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        // Each takes seconds to compile the first time: all at once, on as many threads.
+        std::thread::scope(|s| {
+            let geology = s.spawn(|| Geology::new(device));
+            let base = s.spawn(|| pipeline("base_hd", &[
+                entry(0, uniform()),
+                entry(7, cube()),
+                entry(8, filtering()),
+                entry(9, cube()),
+                entry(12, out(wgpu::TextureFormat::Rg32Float)),
+            ]));
+            let relief = s.spawn(|| pipeline("relief_hd", &[
+                entry(0, uniform()),
+                entry(1, out(wgpu::TextureFormat::R32Float)),
+                entry(7, cube()),
+                entry(8, filtering()),
+                entry(9, cube()),
+                entry(10, cube()),
+                entry(11, cube()),
+            ]));
+            let materials = pipeline("materials_hd", &[
+                entry(0, uniform()),
+                entry(2, tex(false, wgpu::TextureViewDimension::D2Array)),
+                entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering)),
+                entry(4, out(wgpu::TextureFormat::Rgba16Float)),
+                entry(5, out(wgpu::TextureFormat::Rgba16Float)),
+                entry(6, out(wgpu::TextureFormat::Rgba16Float)),
+                entry(8, filtering()),
+                entry(10, cube()),
+                entry(11, cube()),
+            ]);
+            Hd {
+                geology: geology.join().expect("erosion pipelines"),
+                base: base.join().expect("base pipeline"),
+                relief: relief.join().expect("relief pipeline"),
+                materials,
+            }
+        })
+    }
 }
 
 impl Generator {
@@ -382,7 +489,82 @@ impl Generator {
             materials: pipeline("materials_main", Some(&materials_layout)),
             uniforms,
             nearest,
+            hd: Arc::new(OnceLock::new()),
+            simulated: Mutex::new(None),
         }
+    }
+
+    /// Compiles the passes of the simulated worlds in the background, so that the first one
+    /// does not have to wait for them (seconds, the first time on a machine).
+    pub fn prepare(&self, device: &wgpu::Device) {
+        let (hd, device) = (self.hd.clone(), device.clone());
+        std::thread::spawn(move || {
+            hd.get_or_init(|| Hd::new(&device));
+        });
+    }
+
+    fn hd(&self, device: &wgpu::Device) -> &Hd {
+        self.hd.get_or_init(|| Hd::new(device))
+    }
+
+    /// The simulated relief of `preset` (None: it has none), cached: detail patches, colours
+    /// and resolutions of the same relief reuse it.
+    fn simulation(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, grid: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView), river_on: f32) -> Option<geology::SimTextures> {
+        if preset.simulation() <= 0.0 {
+            return None;
+        }
+        let key = geology::key(preset, grid);
+        let mut cache = self.simulated.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, s)) = cache.as_ref() {
+            if *k == key {
+                return Some(s.clone());
+            }
+        }
+        // Let the old one go before the new one takes its place in memory.
+        *cache = None;
+        let hd = self.hd(device);
+        // The relief before erosion, on each of the simulation's grids.
+        let relief = |view: &wgpu::TextureView, n: u32| {
+            let mut u = GenUniforms::new(preset, n, None);
+            u.v[26][3] = river_on;
+            queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("relief to erode"),
+                layout: &hd.base.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(rivers.0) },
+                    wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.linear) },
+                    wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(rivers.1) },
+                    wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(view) },
+                ],
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("relief to erode") });
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("relief to erode"), timestamp_writes: None });
+                pass.set_pipeline(&hd.base);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.dispatch_workgroups(n.div_ceil(8), n.div_ceil(8), 6);
+            }
+            queue.submit([enc.finish()]);
+        };
+        let s = hd.geology.run(device, queue, preset, grid, relief);
+        *cache = Some((key, s.clone()));
+        Some(s)
+    }
+
+    fn relief_bindings(&self, device: &wgpu::Device, height: &wgpu::TextureView, rivers: (&wgpu::TextureView, &wgpu::TextureView)) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("relief"),
+            layout: &self.relief_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(height) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(rivers.0) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.linear) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(rivers.1) },
+            ],
+        })
     }
 
     /// Generates all fields at `resolution` texels per cube face and submits the work.
@@ -397,7 +579,8 @@ impl Generator {
         let (rv, on) = self.river_network(device, queue, preset);
         let mut u = GenUniforms::new(preset, resolution, None);
         u.v[26][3] = if on { 1.0 } else { 0.0 };
-        let f = self.build(device, queue, u, resolution, 6, (&rv.0, &rv.1));
+        let sim = self.simulation(device, queue, preset, geology::grid(resolution), (&rv.0, &rv.1), u.v[26][3]);
+        let f = self.build(device, queue, u, resolution, 6, (&rv.0, &rv.1), sim.as_ref());
         let cube = |t: &wgpu::Texture| {
             t.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::Cube),
@@ -434,7 +617,10 @@ impl Generator {
         let (rv, on) = self.river_network(device, queue, preset);
         let mut u = GenUniforms::new(preset, spec.size, Some(&spec));
         u.v[26][3] = if on { 1.0 } else { 0.0 };
-        PatchJob { spec, job: self.begin(device, u, spec.size, 1, (&rv.0, &rv.1)) }
+        // The grid of the planet around it, whatever the patch's own size.
+        u.hd[1] = geology::RESOLUTION as f32;
+        let sim = self.simulation(device, queue, preset, geology::RESOLUTION, (&rv.0, &rv.1), u.v[26][3]);
+        PatchJob { spec, job: self.begin(device, u, spec.size, 1, (&rv.0, &rv.1), sim.as_ref()) }
     }
 
     /// Generates up to `rows` more rows of the patch (the cheap relief eight times as many),
@@ -558,14 +744,14 @@ impl Generator {
     }
 
     /// Runs the relief, materials and mip passes over `layers` square layers of `size` texels.
-    fn build(&self, device: &wgpu::Device, queue: &wgpu::Queue, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView)) -> Fields {
-        let mut job = self.begin(device, uniforms, size, layers, rivers);
+    fn build(&self, device: &wgpu::Device, queue: &wgpu::Queue, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView), sim: Option<&geology::SimTextures>) -> Fields {
+        let mut job = self.begin(device, uniforms, size, layers, rivers, sim);
         while !self.advance(device, queue, &mut job, u32::MAX) {}
         job.fields
     }
 
     /// Allocates the fields of a generation and its bindings; nothing is computed yet.
-    fn begin(&self, device: &wgpu::Device, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView)) -> Job {
+    fn begin(&self, device: &wgpu::Device, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView), sim: Option<&geology::SimTextures>) -> Job {
         let mips = size.ilog2() + 1;
         let field = |label: &str, format: wgpu::TextureFormat, mip_level_count: u32| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -595,34 +781,54 @@ impl Generator {
                 ..Default::default()
             })
         };
-        let relief_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("relief"),
-            layout: &self.relief_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&level(&height, 0)) },
-                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(rivers.0) },
+        let view = |v| wgpu::BindingResource::TextureView(v);
+        let (h, su, al, ma) = (level(&height, 0), level(&surface, 0), level(&albedo, 0), level(&material, 0));
+        let mut mat_entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: view(&h) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.nearest) },
+            wgpu::BindGroupEntry { binding: 4, resource: view(&su) },
+            wgpu::BindGroupEntry { binding: 5, resource: view(&al) },
+            wgpu::BindGroupEntry { binding: 6, resource: view(&ma) },
+        ];
+        let (relief, materials, relief_bg);
+        if let Some(sim) = sim {
+            let hd = self.hd(device);
+            (relief, materials) = (hd.relief.clone(), hd.materials.clone());
+            relief_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("relief hd"),
+                layout: &relief.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: view(&h) },
+                    wgpu::BindGroupEntry { binding: 7, resource: view(rivers.0) },
+                    wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.linear) },
+                    wgpu::BindGroupEntry { binding: 9, resource: view(rivers.1) },
+                    wgpu::BindGroupEntry { binding: 10, resource: view(&sim.sim) },
+                    wgpu::BindGroupEntry { binding: 11, resource: view(&sim.slope) },
+                ],
+            });
+            mat_entries.extend([
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.linear) },
-                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(rivers.1) },
-            ],
-        });
+                wgpu::BindGroupEntry { binding: 10, resource: view(&sim.sim) },
+                wgpu::BindGroupEntry { binding: 11, resource: view(&sim.slope) },
+            ]);
+        } else {
+            (relief, materials) = (self.relief.clone(), self.materials.clone());
+            relief_bg = self.relief_bindings(device, &h, rivers);
+        }
         let materials_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("materials"),
-            layout: &self.materials.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&level(&height, 0)) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.nearest) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&level(&surface, 0)) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&level(&albedo, 0)) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&level(&material, 0)) },
-            ],
+            layout: &materials.get_bind_group_layout(0),
+            entries: &mat_entries,
         });
 
         Job {
             uniforms,
             size,
             layers,
+            relief,
+            materials,
             relief_bg,
             materials_bg,
             relief_done: 0,
@@ -653,13 +859,13 @@ impl Generator {
             write(0);
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("relief"), timestamp_writes: None });
-                pass.set_pipeline(&self.relief);
+                pass.set_pipeline(&job.relief);
                 pass.set_bind_group(0, &job.relief_bg, &[]);
                 pass.dispatch_workgroups(groups, groups, layers);
             }
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("materials"), timestamp_writes: None });
-                pass.set_pipeline(&self.materials);
+                pass.set_pipeline(&job.materials);
                 pass.set_bind_group(0, &job.materials_bg, &[]);
                 pass.dispatch_workgroups(groups, groups, layers);
             }
@@ -670,7 +876,7 @@ impl Generator {
             write(job.relief_done);
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("relief"), timestamp_writes: None });
-                pass.set_pipeline(&self.relief);
+                pass.set_pipeline(&job.relief);
                 pass.set_bind_group(0, &job.relief_bg, &[]);
                 pass.dispatch_workgroups(groups, n.div_ceil(8), layers);
             }
@@ -682,7 +888,7 @@ impl Generator {
             write(job.materials_done);
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("materials"), timestamp_writes: None });
-                pass.set_pipeline(&self.materials);
+                pass.set_pipeline(&job.materials);
                 pass.set_bind_group(0, &job.materials_bg, &[]);
                 pass.dispatch_workgroups(groups, n.div_ceil(8), layers);
             }
@@ -731,6 +937,8 @@ struct Job {
     uniforms: GenUniforms,
     size: u32,
     layers: u32,
+    relief: wgpu::ComputePipeline,
+    materials: wgpu::ComputePipeline,
     relief_bg: wgpu::BindGroup,
     materials_bg: wgpu::BindGroup,
     relief_done: u32,
@@ -800,7 +1008,7 @@ mod tests {
             return;
         }
         let g = Generator::new(&gpu.device);
-        let p = Preset::from_code("ECT-00000005").unwrap();
+        for p in [Preset::from_code("ECT-00000005").unwrap(), Preset::from_code("DES-00000005").unwrap().simulated()] {
         let spec = PatchSpec { center: [0.3, 0.5, 0.81], half_tan: 0.05, size: 256 };
         let whole = g.generate_patch(&gpu.device, &gpu.queue, &p, spec);
         let mut job = g.start_patch(&gpu.device, &gpu.queue, &p, spec);
@@ -810,7 +1018,8 @@ mod tests {
             }
         };
         for (a, b) in [(&whole.surface, &banded.surface), (&whole.albedo, &banded.albedo), (&whole.material, &banded.material)] {
-            assert!(read(&gpu, a, 256) == read(&gpu, b, 256));
+            assert!(read(&gpu, a, 256) == read(&gpu, b, 256), "{}", p.code);
+        }
         }
     }
 }

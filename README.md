@@ -38,6 +38,20 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 | 🌊 **Océans** | courants marins de surface et profonds couplés à l'atmosphère, remontées d'eau froide ; calque « Courants marins » |
 | ☀️ **Saisons** | lumière de l'étoile selon la distance, saisons qui défilent au rythme de l'orbite, neige et banquise saisonnières |
 
+## Relief simulé (HD)
+
+![Relief simulé : Rouille, lune glacée, désert et volcanique](docs/images/hd.png)
+
+Les nouveaux mondes solides créés dans l'appli ont un relief **simulé** : une érosion calculée sur toute la
+planète (écoulement de l'eau, creusement, éboulis, sédiments, couches de roche dures et tendres). Vallées,
+crêtes, strates et plaines de poussière en découlent, ainsi que les couleurs du sol.
+
+- **Les anciennes planètes ne changent pas** : un code ou un preset d'avant redonne exactement la même image.
+- Pour en améliorer une : case « Relief simulé (HD) » de l'éditeur, « Passer en HD » pour un système entier,
+  ou `--hd` en ligne de commande. Côtes et fleuves restent en place ; le code retient le choix.
+- La simulation tourne une fois par planète, sur le GPU (environ 0,3 s sur une RTX 4080 SUPER) ; ensuite
+  l'affichage ne coûte rien de plus.
+
 ## Ce qu'il fait
 
 | | |
@@ -246,6 +260,7 @@ cargo run --release -p planetgen-cli -- --print-default
 `--map DOSSIER`, `--map-width`, `--projection` (`mercator` ou `equirect`), `--map-mode` (`satellite`, `relief`, `plates`),
 `--graticule`, `--facts` (données physiques), `--detail` (patch de détail local),
 `--bench N` (mesure le temps GPU moyen de N images de la vue à `--size`, sans écrire d'image),
+`--hd [K]` (relief simulé, force K de 0 à 1, 1 par défaut),
 `--interactive` (qualité allégée de l'appli pendant que la vue bouge), `--hours` (temps simulé en
 heures : rotation, nuages, éruptions), `--anim` (horloge d'animation en secondes, nécessaire aux
 éclairs), `--tilt` (remplace l'inclinaison de l'axe du preset, degrés), `--play` (avec `--bench` :
@@ -265,6 +280,11 @@ Le workflow `.github/workflows/windows.yml` compile et teste à chaque push.
 
 Les données de la planète sont des textures à 6 couches (une par face d'une cube-sphère), lisibles comme `texture_cube`.
 Les couches de rendu ne font que les lire : on peut ajouter un module de génération sans toucher au rendu.
+
+Le relief simulé (`geology.rs`, `erode.wgsl`, `geology.wgsl`) part du relief d'origine et l'érode sur des grilles
+de 128 à 1024 cellules par face, chacune partant du résultat de la précédente ; les miniatures s'arrêtent à 512.
+Il rend l'écart de hauteur, le drainage et les sédiments, que le relief fin et les matériaux relisent à toutes
+les échelles. Ses shaders forment un module à part : ceux des anciennes planètes restent les mêmes.
 
 L'atmosphère des mondes solides est une simulation à état (`crates/planetgen-render/src/shaders/sim.wgsl`) :
 une grille de 6 × 128 × 128 cellules avancée sur le GPU, à deux couches d'air (sol et altitude) :
@@ -294,7 +314,7 @@ naine glacée, jovienne, géante gazeuse, géante de glace, géante chaude, éto
 ## Feuille de route
 
 - **J1** : graphe de modules (trait `PlanetModule`), cache incrémental, presets validés par schéma.
-- **J2** : érosion hydraulique et thermique, cratères, fissures de lave, récifs.
+- **J2** : érosion hydraulique et thermique (faite : relief simulé), cratères, fissures de lave, récifs.
 - **J3** : nuages volumétriques, atmosphère précalculée, bandes animées.
 - **J4** : LOD jusqu'au sol, éditeur de nœuds, exports PNG/EXR/glTF, API C, build WebAssembly.
 

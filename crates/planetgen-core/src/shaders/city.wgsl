@@ -14,6 +14,9 @@
 // districts are transit corridors (spines of light at night) or canals.
 // Appended to generate.wgsl (reads its uniforms and hash33).
 
+// Not the module of the simulated worlds (see no_city.wgsl).
+const HD: bool = false;
+
 const TAU: f32 = 6.2831853;
 
 fn city_on() -> bool { return g.city[0].x > 0.0; }

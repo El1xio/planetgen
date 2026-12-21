@@ -823,7 +823,7 @@ impl SystemUi {
         });
         ui.horizontal(|ui| {
             if ui.button("🎲 Nouveau système").on_hover_text("Tire un système complet : étoile, planètes, lunes, ceintures").clicked() {
-                self.set_system(StarSystem::generate(fresh, self.star_class));
+                self.set_system(StarSystem::generate(fresh, self.star_class).simulated());
                 self.status.clear();
             }
             egui::ComboBox::from_id_salt("star_class")
@@ -838,6 +838,13 @@ impl SystemUi {
                 .on_hover_text("Type d'étoile des prochains systèmes tirés");
         });
         ui.horizontal(|ui| {
+            if !self.sys.is_simulated()
+                && ui.button("⛰ Passer en HD").on_hover_text("Simule le relief de tous les mondes du système (érosion, sédiments, couches de roche). Ils restent les mêmes ; Annuler y revient").clicked()
+            {
+                self.sys = self.sys.clone().simulated();
+                self.status = "Relief simulé sur tous les mondes".into();
+                self.changed();
+            }
             if ui.button("📋 Copier le code").clicked() {
                 ui.ctx().copy_text(self.sys.code());
                 self.status = "Code copié".into();

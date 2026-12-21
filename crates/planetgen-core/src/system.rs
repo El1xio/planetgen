@@ -784,6 +784,9 @@ impl StarSystem {
         if op == "x*" {
             self.bodies.truncate(1);
             self.belts.clear();
+        } else if op == "h" {
+            // Nothing to draw: every world is dressed with its relief simulated (see dress).
+            anyhow::ensure!(!self.is_simulated(), "relief déjà simulé");
         } else if let Some(s) = op.strip_prefix('+') {
             self.add_planet_inner(hex(s)?).ok_or_else(|| anyhow::anyhow!("plus de place stable pour une planète"))?;
         } else if let Some(rest) = op.strip_prefix('m') {
@@ -832,6 +835,21 @@ impl StarSystem {
             }
         }
         Ok(())
+    }
+
+    /// Whether its worlds have a simulated relief (Terrain::simulation). Codes without that
+    /// change keep the look they were shared with.
+    pub fn is_simulated(&self) -> bool {
+        self.ops.iter().any(|o| o == "h")
+    }
+
+    /// The same system with the relief of its worlds simulated (those edited by hand keep
+    /// their own setting).
+    pub fn simulated(mut self) -> StarSystem {
+        if !self.is_simulated() {
+            self.apply_op("h").expect("a change that always applies");
+        }
+        self
     }
 
     /// Adds a planet on a stable orbit left free, drawn from `seed`. Its id, or none when
@@ -1527,6 +1545,9 @@ impl StarSystem {
     /// A body as it is in this system: lit by its star; sized, spun and warmed by its orbit.
     fn dress(&self, b: &Body, host: Option<(BodyInfo, bool, Role)>) -> (Preset, BodyInfo) {
         let mut p = Preset::from_code(&b.code).unwrap_or_default();
+        if !b.edited && self.is_simulated() {
+            p = p.simulated();
+        }
         let st = &self.star;
         // The star's colour, softened as an eye (or a camera) adapts to it: red dwarfs light
         // their worlds orange, not blood red.
@@ -1794,6 +1815,21 @@ mod tests {
         let before = s.undo().unwrap();
         assert_eq!(before.ops.len(), 1);
         assert!(before.body(p).unwrap().name != "Nouvelle Terre");
+    }
+
+    #[test]
+    fn simulated_systems_keep_their_worlds() {
+        let old = StarSystem::generate(0x2c4d2c02, None);
+        assert!(old.bodies.iter().all(|b| b.preset.terrain.simulation == 0.0));
+        let mut new = old.clone().simulated();
+        for (a, b) in old.bodies.iter().zip(&new.bodies) {
+            let mut p = b.preset.clone();
+            assert_eq!(p.terrain.simulation > 0.0, p.can_simulate());
+            p.terrain.simulation = 0.0;
+            assert_eq!(p.to_json(), a.preset.to_json());
+        }
+        new.add_planet(0xcafe);
+        same(&StarSystem::from_code(&new.code()).unwrap().to_json(), &new.to_json());
     }
 
     #[test]

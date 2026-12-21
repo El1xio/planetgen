@@ -5,6 +5,7 @@
 
 mod code;
 mod generate;
+mod geology;
 mod gpu;
 mod preset;
 mod physics;

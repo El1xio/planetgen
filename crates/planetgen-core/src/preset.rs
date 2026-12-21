@@ -293,6 +293,10 @@ pub struct Terrain {
     /// Erosion of the mountains by running water: 0 raw fractal ranges, 1 deeply carved
     /// into branching gullies and spurs.
     pub erosion: f32,
+    /// Relief simulated on the GPU (water gathering, cutting valleys, leaving sediment) and
+    /// ground coloured by its geology: 0 off, 1 full. Off for every code and preset made
+    /// before it existed, which keep their exact look until it is turned on.
+    pub simulation: f32,
     /// Departure from a sphere: 0 round, 1 a potato-shaped asteroid.
     pub shape: f32,
     /// Long crisscrossing fractures (icy moons) or glowing fissures (molten worlds): 0..1.
@@ -526,6 +530,7 @@ impl Default for Terrain {
             volcanoes: 0.0,
             canyons: 0.0,
             erosion: 0.7,
+            simulation: 0.0,
             shape: 0.0,
             fractures: 0.0,
             tectonics: 0.0,
@@ -727,6 +732,25 @@ impl Preset {
     /// Resolution per cube face to generate at: the one asked for, the finest for city worlds.
     pub fn generation_resolution(&self, asked: u32) -> u32 {
         if self.is_city_world() { asked.max(CITY_RESOLUTION) } else { asked }
+    }
+
+    /// Whether the relief of this kind of world can be simulated: solid ground, not a city.
+    pub fn can_simulate(&self) -> bool {
+        !self.gas.enabled && !self.stellar.enabled && !self.is_city_world()
+    }
+
+    /// Strength of the simulated relief (0 where there is none).
+    pub fn simulation(&self) -> f32 {
+        if self.can_simulate() { self.terrain.simulation.clamp(0.0, 1.0) } else { 0.0 }
+    }
+
+    /// The same world with its relief simulated, where it can be. Its code grows by that one
+    /// setting: the short code still gives the world as it was.
+    pub fn simulated(mut self) -> Self {
+        if self.can_simulate() {
+            self.terrain.simulation = 1.0;
+        }
+        self
     }
 
     /// Side of the detail patch: the one asked for (0: none), the finest for city worlds.

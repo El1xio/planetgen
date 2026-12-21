@@ -120,6 +120,8 @@ impl Preset {
         anyhow::ensure!(version == VERSION || version == LEGACY, "code d'une version plus récente de planetgen");
         let mut value = serde_json::to_value(&*self)?;
         let paths: Vec<(String, Value)> = leaves(&value);
+        // Settings younger than version 3 have no rank there.
+        let ranked: Vec<&(String, Value)> = paths.iter().filter(|(p, _)| p != "/terrain/simulation").collect();
         let take = |at: &mut usize, n: usize| -> anyhow::Result<Vec<u8>> {
             let s = bytes.get(*at..*at + n).ok_or_else(|| anyhow::anyhow!("code tronqué"))?;
             *at += n;
@@ -143,7 +145,7 @@ impl Preset {
             if version == LEGACY {
                 // By rank among the settings of the version that made the code.
                 let i = read_varint(&bytes, &mut at).ok_or_else(|| anyhow::anyhow!("code tronqué"))? as usize;
-                let (path, old) = paths.get(i).ok_or_else(|| anyhow::anyhow!("code invalide : réglage inconnu"))?;
+                let (path, old) = ranked.get(i).ok_or_else(|| anyhow::anyhow!("code invalide : réglage inconnu"))?;
                 let n = match old {
                     Value::Number(_) => 4,
                     Value::Bool(_) => 1,
@@ -277,6 +279,17 @@ mod tests {
         bytes.extend(5.0f32.to_le_bytes());
         let q = Preset::from_code(&format!("{}.{}", p.code, base64url(&bytes))).unwrap();
         assert_eq!(q.terrain.octaves, 5);
+    }
+
+    #[test]
+    fn codes_only_simulate_the_relief_when_they_say_so() {
+        for arch in ARCHETYPES.iter() {
+            let p = Preset::generate(arch, 0x1234);
+            assert_eq!(p.simulation(), 0.0, "{}", p.code);
+            let q = p.clone().simulated();
+            assert_eq!(q.exact_code() == p.code, !p.can_simulate());
+            assert_eq!(Preset::from_code(&q.exact_code()).unwrap().simulation(), q.simulation());
+        }
     }
 
     #[test]

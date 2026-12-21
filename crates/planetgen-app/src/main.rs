@@ -273,7 +273,7 @@ impl App {
     fn create(ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> anyhow::Result<Self> {
         let presets_dir = find_presets_dir();
         let presets = list_presets(&presets_dir);
-        let preset = Preset::generate(&ARCHETYPES[0], 0x2c4d2c02);
+        let preset = Preset::generate(&ARCHETYPES[0], 0x2c4d2c02).simulated();
         let code_input = preset.exact_code();
         system_view::install_fonts(ctx);
         let a = args();
@@ -281,7 +281,7 @@ impl App {
             .system
             .as_deref()
             .and_then(|c| planetgen_core::StarSystem::from_code(c).ok())
-            .unwrap_or_else(|| planetgen_core::StarSystem::generate(launch_seed(), None));
+            .unwrap_or_else(|| planetgen_core::StarSystem::generate(launch_seed(), None).simulated());
         let systems_dir = presets_dir.parent().map_or_else(|| PathBuf::from("systemes"), |p| p.join("systemes"));
         let mut system = system_view::SystemUi::new(&rs.device, sys, systems_dir);
         system.selected = a.select;
@@ -302,6 +302,8 @@ impl App {
             }
             _ => Mode::System,
         };
+        let generator = Generator::new(&rs.device);
+        generator.prepare(&rs.device);
         Ok(App {
             mode,
             system,
@@ -315,7 +317,7 @@ impl App {
             set_intensity: f32::NAN,
             sky_names: true,
             sky_inset: true,
-            generator: Generator::new(&rs.device),
+            generator,
             renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
             preset,
             view: View::default(),
@@ -534,7 +536,7 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Planète au hasard").clicked() {
-                let p = Preset::random(fresh_seed(ui));
+                let p = Preset::random(fresh_seed(ui)).simulated();
                 self.set_from_code(p);
             }
             // Same kind of planet, new seed: the type is read from the current planet's code.
@@ -551,7 +553,7 @@ impl App {
             };
             if button.clicked() {
                 if let Some(a) = current {
-                    let p = Preset::generate(a, fresh_seed(ui));
+                    let p = Preset::generate(a, fresh_seed(ui)).simulated();
                     self.set_from_code(p);
                 }
             }
@@ -578,7 +580,7 @@ impl App {
                 }
             });
             if let Some(a) = pick {
-                let p = Preset::generate(a, fresh_seed(ui));
+                let p = Preset::generate(a, fresh_seed(ui)).simulated();
                 self.set_from_code(p);
             }
         });
@@ -612,6 +614,16 @@ impl App {
             .clicked()
         {
             self.preset.reroll_colors(ColorPart::All, fresh_seed(ui));
+        }
+        if self.preset.can_simulate() {
+            let mut on = self.preset.terrain.simulation > 0.0;
+            if ui
+                .checkbox(&mut on, "⛰ Relief simulé (HD)")
+                .on_hover_text("Érosion calculée sur toute la planète : vallées, crêtes, sédiments, couches de roche. Les côtes et les fleuves ne bougent pas. Une ancienne planète garde son aspect tant que la case n'est pas cochée ; le code retient le choix.")
+                .changed()
+            {
+                self.preset.terrain.simulation = if on { 1.0 } else { 0.0 };
+            }
         }
         if ui.button("Enregistrer le preset").clicked() {
             self.status = save(&self.presets_dir, &self.preset);
@@ -739,6 +751,9 @@ impl App {
                     slider(ui, &mut p.terrain.craters, 0.0..=1.0, "Cratères");
                     slider(ui, &mut p.terrain.canyons, 0.0..=1.0, "Canyons");
                     slider(ui, &mut p.terrain.erosion, 0.0..=1.0, "Érosion");
+                    if p.terrain.simulation > 0.0 {
+                        slider(ui, &mut p.terrain.simulation, 0.05..=1.0, "Force du relief simulé");
+                    }
                     match class {
                         BodyClass::Temperate | BodyClass::Arid | BodyClass::Glacial | BodyClass::Shrouded => {
                             slider(ui, &mut p.terrain.volcanoes, 0.0..=1.0, "Volcans");

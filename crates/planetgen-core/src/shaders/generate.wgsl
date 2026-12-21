@@ -41,6 +41,9 @@ struct Gen {
     // w the megastructures' shape, the hexagonal tiling's cells and its walls' thickness;
     // 5: relief of the levels, depth of the megastructures' shafts, size of the blocks.
     city: array<vec4f, 6>,
+    // Simulated relief (geology.wgsl, 0 on every planet made before it): strength, texels per
+    // face of the simulation, 1 if the world has a sea for the rivers to reach.
+    hd: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> g: Gen;
@@ -1630,34 +1633,51 @@ fn fairy_rings(p: vec3f, width: f32) -> f32 {
     return c;
 }
 
+// The three fields of a texel (see the end of materials_at for what each channel holds).
+struct Mat {
+    surface: vec4f,
+    albedo: vec4f,
+    material: vec4f,
+}
+
+// With HD (the module of the worlds with a simulated relief, geology.wgsl), what the ground
+// needs of the climate is left in these.
+var<private> hd_land: f32 = 0.0;
+var<private> hd_snow: f32 = 0.0;
+var<private> hd_temp: f32 = 0.0;
+var<private> hd_rain: f32 = 0.0;
+// Fractures of an ice shell (margin, ridge, centre), drawn again over the simulated ground.
+var<private> hd_line: vec3f;
+var<private> hd_alt: f32 = 0.0;
+
 @compute @workgroup_size(8, 8, 1)
 fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
     // Fields can be generated in bands of rows, 35.x the first row of this one.
     let id = vec3u(id0.x, id0.y + u32(g.v[35].x), id0.z);
     let n = field_size();
     if (id.x >= n || id.y >= n) { return; }
+    let m = materials_at(id, n);
+    textureStore(surface_out, vec2i(id.xy), i32(id.z), m.surface);
+    textureStore(albedo_out, vec2i(id.xy), i32(id.z), m.albedo);
+    textureStore(material_out, vec2i(id.xy), i32(id.z), m.material);
+}
+
+fn materials_at(id: vec3u, n: u32) -> Mat {
     let uv = (vec2f(id.xy) + 0.5) / f32(n);
     let d = field_dir(id.z, uv);
     // Texel size in tangent units (the equivalent cube resolution with a patch).
     let res = g.v[0].w;
-    let px = vec2i(id.xy);
-    let layer = i32(id.z);
 
     // A star: brightness pattern of the photosphere (its colour comes from the temperature,
     // applied when rendering).
-    if (g.v[25].y > 0.5) {
-        textureStore(surface_out, px, layer, vec4f(d, 0.0));
-        textureStore(albedo_out, px, layer, vec4f(vec3f(photosphere(d)), 1.0));
-        textureStore(material_out, px, layer, vec4f(1.0, 1.0, 0.0, 0.0));
-        return;
+    if (!HD && g.v[25].y > 0.5) {
+        return Mat(vec4f(d, 0.0), vec4f(vec3f(photosphere(d)), 1.0), vec4f(1.0, 1.0, 0.0, 0.0));
     }
 
-    if (g.v[14].z > 0.5) {
-        textureStore(surface_out, px, layer, vec4f(d, 0.0));
-        textureStore(albedo_out, px, layer, vec4f(gas_color(d), 1.0));
+    if (!HD && g.v[14].z > 0.5) {
+        let gc = gas_color(d);
         // A gas giant is smooth and glows evenly when hot; b, a: its weather map.
-        textureStore(material_out, px, layer, vec4f(1.0, g.v[19].y, gas_top, gas_cov));
-        return;
+        return Mat(vec4f(d, 0.0), vec4f(gc, 1.0), vec4f(1.0, g.v[19].y, gas_top, gas_cov));
     }
 
     // Normal from central differences, one texel apart. Sampling through the cube view
@@ -1834,7 +1854,8 @@ fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
         // Sparse light patches (dry pans, sand, frost) break up the biomes like on real worlds.
         base = mix(base, mix(beach, snow, 0.3), smoothstep(0.6, 0.9, mottle + patches * 0.3 + grain * 0.4) * 0.25);
         // Plains are flattened, so the beach is a thin rim.
-        base = mix(beach, base, smoothstep(0.0, 0.0015 + 0.0025 * (mottle * 0.5 + 0.5), e));
+        let rim = select(0.0015 + 0.0025 * (mottle * 0.5 + 0.5), 0.0004 + 0.0008 * (mottle * 0.5 + 0.5), HD);
+        base = mix(beach, base, smoothstep(0.0, rim, e));
         base = mix(base, highland, smoothstep(0.04, 0.18, alt + mottle * 0.03));
         // Canyons: dark bare-rock floors and layered walls, so they read as valleys from orbit.
         let canyons = g.v[19].z;
@@ -1970,6 +1991,15 @@ fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
         base = mix(base, mix(highland, low_dry, 0.3), smoothstep(0.05, 0.6, curv) * 0.55 * smoothstep(0.0, 0.02, e));
         base = mix(base, low_wet, smoothstep(-0.05, -0.5, curv) * 0.4 * smoothstep(0.42, 0.6, moist));
         base *= 1.0 + 0.18 * curv;
+        if (HD) {
+            hd_land = 1.0;
+            hd_snow = max(snowc, tongue * 0.85);
+            hd_temp = temp;
+            hd_rain = rb;
+            hd_alt = alt;
+            // The simulated relief brings its own colours (strata, dust, scree): the climate
+            // gives the tint, without the drawn patches.
+        }
         // Broad, soft tonal variation; almost no per-texel grain (it reads as noise).
         col = base * (0.82 + 0.28 * (mottle * 0.5 + 0.5) + 0.06 * grain);
 
@@ -2019,7 +2049,7 @@ fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
                 heat = max(heat, rf.x * 0.95 + rf.y * 0.15);
             }
             glow = heat * molten;
-        } else if (fr_amt > 0.0) {
+        } else if (fr_amt > 0.0 && !(HD && g.v[4].x > freezing + 0.15 && fr_amt <= 0.5)) {
             // Fractured ice: striated plains, chaos regions, then the lineae over them.
             col *= 0.94 + 0.12 * ridged_plains(d);
             let s2c = g.v[5].xyz;
@@ -2033,6 +2063,8 @@ fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
                 col = mix(col, mix(g.v[20].rgb, rock, 0.4) * 0.8, matrix * chaos * 0.8);
             }
             let li = ice_lineae(d, fr_amt, texel);
+            // Few fractures on a warm world: a desert, drawn without them. Many: an ice shell.
+            if (HD) { hd_line = vec3f(li.margin, li.ridge, li.centre) * select(1.0, smoothstep(0.5, 0.75, fr_amt), g.v[4].x > freezing + 0.15); }
             let fade = 1.0;
             // Reddish salts seep out along the margins; ridge crests catch frost; the groove
             // and young bands are bright.
@@ -2131,10 +2163,11 @@ fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
         }
     }
 
-    textureStore(surface_out, px, layer, vec4f(normal, elev));
+    var out: Mat;
+    out.surface = vec4f(normal, elev);
     // Albedo alpha: the depth of the cities' trenches (0..1; the liquid mask is in the
     // material).
-    textureStore(albedo_out, px, layer, vec4f(col, trench));
+    out.albedo = vec4f(col, trench);
     // Material: liquid mask, emission, unused, unused.
     // Material: liquid mask, emission, tectonic plate index and relative motion at it
     // (read by the map's plate view).
@@ -2145,5 +2178,6 @@ fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
     }
     // City worlds keep the colour of their lights where the plate motion would be.
     if (city_on()) { plate.y = warm; }
-    textureStore(material_out, px, layer, vec4f(liquid, glow, plate.x, plate.y));
+    out.material = vec4f(liquid, glow, plate.x, plate.y);
+    return out;
 }

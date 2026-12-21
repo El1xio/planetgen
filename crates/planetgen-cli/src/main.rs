@@ -80,6 +80,10 @@ struct Args {
     /// Render at the app's interactive quality (lighter ray marches, as while the view moves).
     #[arg(long)]
     interactive: bool,
+    /// Simulate the relief (erosion, sediments, strata), 0 to 1: brings an older code or
+    /// preset up to date. Without it, a planet keeps the look its code gives.
+    #[arg(long, num_args = 0..=1, default_missing_value = "1.0")]
+    hd: Option<f32>,
     /// Override the preset's axial tilt, degrees (0..180).
     #[arg(long)]
     tilt: Option<f32>,
@@ -202,6 +206,9 @@ fn main() -> anyhow::Result<()> {
         };
         if let Some(seed) = args.seed {
             preset.seed = seed;
+        }
+        if let Some(k) = args.hd {
+            preset.terrain.simulation = k.clamp(0.0, 1.0);
         }
         if let Some(t) = args.tilt {
             preset.rotation.tilt = t.clamp(0.0, 180.0);
