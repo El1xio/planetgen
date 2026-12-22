@@ -40,6 +40,9 @@ struct Frame {
     city3: vec4f,        // light of the megastructures (linear rgb), depth of their trenches
     occl: array<vec4f, 4>, // eclipses: bodies of the system, centre xyz (world, planet radii), radius
     occl_n: vec4f,       // how many of them, angular radius of the star (radians), unused x2
+    star_dir: vec4f,     // the star in the sky: direction from the camera, angular radius (0: not drawn)
+    star_color: vec4f,   // linear rgb, glare (1: the Sun from the Earth)
+    star_view: vec4f,    // share of the disc in view, temperature (K), lens effects, share left by the planet alone
 }
 
 // Eclipses: the share of the star's disc still seen from `p` (world space) past the bodies

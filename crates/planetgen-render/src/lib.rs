@@ -92,6 +92,28 @@ pub struct View {
     pub transparent: bool,
     /// Bodies of the system between the planet and its star: their shadows (eclipses).
     pub eclipse: Eclipse,
+    /// The star itself, seen in the sky behind the planet. None by default.
+    pub star: Option<StarView>,
+}
+
+/// The star as the camera sees it: its disc at its true angular size, the glare it makes in
+/// the eye or the lens, and the lens's reflections.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StarView {
+    /// Direction from the camera (world space, unit) and angular radius (radians).
+    pub direction: [f32; 3],
+    pub radius: f32,
+    /// Linear colour of its light (brightest channel 1), surface temperature (K).
+    pub color: [f32; 3],
+    pub temperature: f32,
+    /// Strength of the glare: 1 for the Sun seen from the Earth.
+    pub glare: f32,
+    /// Share of the disc not hidden by the planet or another body.
+    pub visible: f32,
+    /// Share of it above the planet's limb, whatever the other bodies hide.
+    pub above_limb: f32,
+    /// Lens effects: diffraction spikes and ghosts.
+    pub flares: bool,
 }
 
 /// Eclipses: up to four bodies that may hide part of the star's disc from the planet, and
@@ -295,6 +317,7 @@ impl Default for View {
             layer_opacity: 0.85,
             transparent: false,
             eclipse: Eclipse::default(),
+            star: None,
         }
     }
 }
@@ -357,6 +380,12 @@ struct Frame {
     /// radius, unused x2.
     occl: [[f32; 4]; 4],
     occl_n: [f32; 4],
+    /// The star in the sky: direction from the camera, angular radius (0: not drawn); its
+    /// colour and glare; share of it in view, temperature (K), lens effects, share left
+    /// by the planet alone.
+    star_dir: [f32; 4],
+    star_color: [f32; 4],
+    star_view: [f32; 4],
 }
 
 impl Frame {
@@ -519,6 +548,9 @@ impl Frame {
             },
             occl: view.eclipse.bodies,
             occl_n: [view.eclipse.count.min(4) as f32, view.eclipse.star_radius.max(1e-5), 0.0, 0.0],
+            star_dir: view.star.map_or([0.0; 4], |s| [s.direction[0], s.direction[1], s.direction[2], s.radius.max(1e-7)]),
+            star_color: view.star.map_or([0.0; 4], |s| [s.color[0], s.color[1], s.color[2], s.glare]),
+            star_view: view.star.map_or([0.0; 4], |s| [s.visible, s.temperature, if s.flares { 1.0 } else { 0.0 }, s.above_limb]),
         }
     }
 }
@@ -1713,8 +1745,8 @@ mod tests {
 
     #[test]
     fn frame_uniforms_match_wgsl_layout() {
-        // 2 mat4 + 38 vec4
-        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 38 * 16);
+        // 2 mat4 + 41 vec4
+        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 41 * 16);
     }
 
     #[test]

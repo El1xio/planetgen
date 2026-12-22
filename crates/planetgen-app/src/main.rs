@@ -224,6 +224,8 @@ struct App {
     /// Names of the bodies in the sky; the system shown in a corner.
     sky_names: bool,
     sky_inset: bool,
+    /// Lens effects around the star: spikes and ghosts.
+    lens_flares: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -249,6 +251,7 @@ struct RenderKey {
     interactive: bool,
     size: [u32; 2],
     scene: u64,
+    star: Option<planetgen_render::StarView>,
 }
 
 /// The world map window: options, preview and export.
@@ -317,6 +320,7 @@ impl App {
             set_intensity: f32::NAN,
             sky_names: true,
             sky_inset: true,
+            lens_flares: true,
             generator,
             renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
             preset,
@@ -431,6 +435,7 @@ impl App {
                 ui.checkbox(&mut self.sky_names, "Noms des astres").on_hover_text("Le nom de l'étoile, des mondes et des lunes visibles dans le ciel");
                 ui.checkbox(&mut self.sky_inset, "Système en médaillon").on_hover_text("Le système complet dans un coin de la vue, sur la même horloge");
             });
+            ui.checkbox(&mut self.lens_flares, "Effets de flare").on_hover_text("Aigrettes de diffraction et reflets d'objectif quand l'étoile est dans le champ ; son éclat suit toujours sa luminosité et sa distance");
             if ui.button("Prochaine éclipse").on_hover_text("Avance l'horloge du système jusqu'à la prochaine ombre d'une lune sur la planète, ou de la planète sur une lune (dans les deux ans)").clicked() {
                 self.jump_to_eclipse();
             }
@@ -1348,6 +1353,7 @@ impl App {
             if moving && !self.playing {
                 ctx.request_repaint_after(std::time::Duration::from_millis(160));
             }
+            self.view.star = self.sky.as_ref().and_then(|s| s.star_view(&self.view.camera, self.preset.star.intensity, self.lens_flares));
             let c = &self.view.camera;
             let key = RenderKey {
                 preset: self.preset.to_json(),
@@ -1365,6 +1371,7 @@ impl App {
                     self.view.eclipse.count as f32,
                     self.view.eclipse.bodies.iter().flatten().sum::<f32>(),
                 ],
+                star: self.view.star,
                 interactive: moving,
                 size,
                 scene: self.scene_serial,
@@ -1588,6 +1595,7 @@ impl App {
         self.sky = None;
         self.light_scale = 1.0;
         self.view.eclipse = Default::default();
+        self.view.star = None;
     }
 
     /// The edited body's sky at the editor's moment: its season and light follow its orbit,

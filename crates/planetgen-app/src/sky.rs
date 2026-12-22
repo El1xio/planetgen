@@ -12,7 +12,7 @@
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use glam::{DQuat, DVec3, Vec3};
 use planetgen_core::{AU_KM, Preset, Role, StarSystem};
-use planetgen_render::{Camera, Eclipse};
+use planetgen_render::{Camera, Eclipse, StarView};
 
 use crate::system_view::{Thumbs, alpha, body_color, star_tint};
 
@@ -40,6 +40,11 @@ pub struct Sky {
     /// The light over its value at the mean distance (an eccentric orbit swells and fades it).
     pub light: f32,
     pub eclipse: Eclipse,
+    /// Linear colour of the star's light, its temperature (K).
+    star_color: [f32; 3],
+    star_kelvin: f32,
+    /// Starlight received now (Earth = 1).
+    pub insolation: f64,
 }
 
 fn to_render(p: [f64; 3]) -> DVec3 {
@@ -135,6 +140,9 @@ impl Sky {
             season: (-azimuth(to_star)).to_degrees().rem_euclid(360.0) as f32,
             light,
             eclipse,
+            star_color: sys.star.color,
+            star_kelvin: sys.star.temperature as f32,
+            insolation: sys.star.luminosity / (dist_star * r_km / AU_KM).powi(2).max(1e-12),
         })
     }
 
@@ -209,8 +217,44 @@ impl Sky {
         lit
     }
 
-    /// Draws the sky over the planet's image: the star, the worlds and the moons, lit from
-    /// the star, in the planet's shadow when they pass into it. Returns the body under the
+    /// The star for the renderer, as this camera sees it. `intensity` is the light the planet
+    /// receives in the editor: the glare follows it, and through it the star's luminosity and
+    /// distance (softened as `star_intensity` does, but without its floor: from afar the star
+    /// is only a bright point).
+    pub fn star_view(&self, cam: &Camera, intensity: f32, flares: bool) -> Option<StarView> {
+        let star = self.bodies.iter().find(|b| b.star)?;
+        let eye = cam.eye().as_dvec3();
+        let to = star.pos - eye;
+        let dist = to.length();
+        let dir = to / dist;
+        let radius = (star.radius / dist).clamp(0.0, 1.0).asin();
+        let past = |c: DVec3, r: f64| {
+            let d = c - eye;
+            let len = d.length();
+            if len <= r || len >= dist || d.dot(dir) <= 0.0 {
+                return 1.0;
+            }
+            let dn = d / len;
+            uncovered(radius, (r / len).asin(), dn.cross(dir).length().atan2(dn.dot(dir)))
+        };
+        let above_limb = past(DVec3::ZERO, 1.0);
+        let visible = self.bodies.iter().filter(|b| !b.star).fold(above_limb, |v, b| v * past(b.pos, b.radius));
+        // What the user changed of the light, over what the distance gives.
+        let own = intensity / planetgen_core::star_intensity(self.insolation);
+        Some(StarView {
+            direction: dir.as_vec3().to_array(),
+            radius: radius as f32,
+            color: self.star_color,
+            temperature: self.star_kelvin,
+            glare: self.insolation.powf(0.35).min(12.0) as f32 * own,
+            visible: visible as f32,
+            above_limb: above_limb as f32,
+            flares,
+        })
+    }
+
+    /// Draws the sky over the planet's image (which has the star, `star_view`): the worlds
+    /// and the moons, lit from the star, in the planet's shadow when they pass into it. Returns the body under the
     /// pointer, if any.
     pub fn paint(&self, painter: &Painter, rect: Rect, cam: &Camera, thumbs: &Thumbs, names: bool, ppp: f32, hover: Option<Pos2>) -> Option<u32> {
         let eye = cam.eye().as_dvec3();
@@ -258,7 +302,7 @@ impl Sky {
                 continue;
             }
             if b.star {
-                paint_star(&clip, s, px.max(2.5), b.color);
+                // Already in the picture.
             } else if px < 1.6 {
                 // A point of light: its lit share, as a phase.
                 let to_eye = (eye - b.pos).normalize();
@@ -280,7 +324,8 @@ impl Sky {
             if show {
                 let color = if b.star { Color32::from_rgb(240, 225, 190) } else { Color32::from_rgb(200, 204, 214) };
                 let size = clip.layout_no_wrap(b.name.clone(), font.clone(), color).size();
-                let off = px.max(3.0) + 4.0;
+                // The star's name stands clear of its glare.
+                let off = px.max(3.0) + if b.star { 4.0 + 42.0 * (self.insolation.powf(0.175) as f32).min(2.0) } else { 4.0 };
                 let at = Rect::from_min_size(pos2(s.x + off, s.y - off * 0.5 - size.y), size);
                 if !labels.iter().any(|l| l.expand(2.0).intersects(at)) {
                     clip.text(at.min, Align2::LEFT_TOP, &b.name, font.clone(), alpha(color, 0.85));
@@ -346,12 +391,4 @@ impl Sky {
         painter.add(Shape::mesh(mesh));
         painter.circle_stroke(s, px, Stroke::new(0.6, alpha(Color32::BLACK, 0.35)));
     }
-}
-
-/// The star: a white-hot disc in a soft glow, the glow large however small the disc.
-fn paint_star(painter: &Painter, s: Pos2, px: f32, tint: Color32) {
-    for (k, a) in [(14.0, 0.035), (7.0, 0.07), (3.2, 0.14), (1.7, 0.3)] {
-        painter.circle_filled(s, px * k + 4.0, alpha(tint, a));
-    }
-    painter.circle_filled(s, px, Color32::from_rgb(255, 250, 238));
 }
