@@ -1728,12 +1728,16 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
     let t_lat = mix(g.v[4].x, g.v[4].y, pow(lat, 1.4));
     let sub_star = dot(d, g.v[24].xyz);
     let t_tidal = mix(g.v[4].y, g.v[4].x, pow(clamp(sub_star * 0.5 + 0.5, 0.0, 1.0), 1.6));
-    let temp = mix(t_lat, t_tidal, g.v[24].w) - g.v[4].z * max(alt, 0.0) + tnoise;
+    let temp_n = mix(t_lat, t_tidal, g.v[24].w) - g.v[4].z * max(alt, 0.0) + tnoise;
+    // Living worlds: their own climate (biomes.wgsl).
+    let own_air = living_air(d, temp_n, tnoise);
+    let temp = select(temp_n, own_air.x, LIVING);
     let boiling = g.v[25].x;
     let freezing = g.v[4].w;
     // Heat dries the land out towards the boiling point.
-    let moist = clamp(fbm(d * g.v[3].z + seed2.zxy, 5, 2.0, 0.5) * 1.6 + 0.5 + patches * 0.5 + mottle * 0.25, 0.0, 1.0)
+    let moist_n = clamp(fbm(d * g.v[3].z + seed2.zxy, 5, 2.0, 0.5) * 1.6 + 0.5 + patches * 0.5 + mottle * 0.25, 0.0, 1.0)
         * (1.0 - smoothstep(boiling - 0.7, boiling, temp));
+    let moist = select(moist_n, own_air.y, LIVING);
 
     let shallow = g.v[6].rgb;
     let deep = g.v[7].rgb;
@@ -1911,12 +1915,12 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
         // with dunes, stony desert pavements and white salt pans in the hollows; tundra
         // riddled with thaw ponds; coastal marshes. Fine patterns appear as the detail
         // allows, their mean tone stands in for them before that.
-        let bd = g.v[29].w * smoothstep(0.0, 0.004, e);
+        let bd = select(g.v[29].w * smoothstep(0.0, 0.004, e), 0.0, LIVING);
         let flat_g = 1.0 - smoothstep(0.004, 0.03, slope);
         let thaw = smoothstep(freezing - 0.02, freezing + 0.1, temp);
         let tree = smoothstep(freezing + 0.1, freezing + 0.3, temp);
         let edge = fbm_f(d * 40.0 + seed2.yxz, octaves_for(40.0, mf, 2.2, 7.0), 2.2, 0.6);
-        let forest = smoothstep(0.55, 0.6, rb + edge * 0.35 + valley * 0.25) * tree * (1.0 - rock_mask) * bd;
+        var forest = smoothstep(0.55, 0.6, rb + edge * 0.35 + valley * 0.25) * tree * (1.0 - rock_mask) * bd;
         if (bd > 0.0) {
             // Forest: a darker, richer canopy; open country around it paler and drier.
             let open_land = (1.0 - forest / max(bd, 1e-3)) * smoothstep(0.28, 0.5, rb) * tree * bd;
@@ -1978,6 +1982,13 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
             }
             base = mix(base, mix(deep, shallow, 0.3) * 0.8, pond);
         }
+        if (LIVING) {
+            let lg = living_ground(d, nrm, t1, t2, e, alt, temp, slope, curv);
+            base = lg.col;
+            normal = lg.normal;
+            pond = lg.pond;
+            forest = lg.forest;
+        }
         let st = temp + snow_n - 0.12 * valley + 0.05 * smoothstep(0.05, 0.6, curv);
         var snowc = smoothstep(freezing + 0.08, freezing - 0.08, st);
         let sheet = smoothstep(freezing - 0.12, freezing - 0.4, st);
@@ -2007,9 +2018,11 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
         // The ice sheet smooths the relief it buries.
         normal = normalize(mix(normal, d, sheet * 0.8 * (1.0 - shed)));
         // Crests dry out to bare ground, creases keep the wet biome.
-        base = mix(base, mix(highland, low_dry, 0.3), smoothstep(0.05, 0.6, curv) * 0.55 * smoothstep(0.0, 0.02, e));
-        base = mix(base, low_wet, smoothstep(-0.05, -0.5, curv) * 0.4 * smoothstep(0.42, 0.6, moist));
-        base *= 1.0 + 0.18 * curv;
+        if (!LIVING) {
+            base = mix(base, mix(highland, low_dry, 0.3), smoothstep(0.05, 0.6, curv) * 0.55 * smoothstep(0.0, 0.02, e));
+            base = mix(base, low_wet, smoothstep(-0.05, -0.5, curv) * 0.4 * smoothstep(0.42, 0.6, moist));
+            base *= 1.0 + 0.18 * curv;
+        }
         if (HD) {
             hd_land = 1.0;
             hd_snow = max(snowc, tongue * 0.85);

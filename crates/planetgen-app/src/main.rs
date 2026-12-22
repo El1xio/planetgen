@@ -883,7 +883,10 @@ impl App {
                     if life {
                         slider(ui, &mut p.climate.lapse_rate, 0.0..=6.0, "Refroid. altitude");
                         slider(ui, &mut p.climate.freezing, -2.0..=1.0, "Gel");
-                        slider(ui, &mut p.climate.moisture_frequency, 0.5..=8.0, "Fréq. humidité");
+                        // Living worlds get their rain from the winds, not from a noise.
+                        if !p.is_living() {
+                            slider(ui, &mut p.climate.moisture_frequency, 0.5..=8.0, "Fréq. humidité");
+                        }
                         slider(ui, &mut p.climate.boiling, 0.5..=9.0, "Ébullition");
                     } else if class == BodyClass::IcyBody {
                         slider(ui, &mut p.climate.freezing, -2.0..=1.0, "Seuil du givre");
@@ -904,7 +907,9 @@ impl App {
                         color(ui, &mut p.palette.tropical, "Forêt tropicale");
                         color(ui, &mut p.palette.desert, "Désert chaud");
                         color(ui, &mut p.palette.tundra, "Toundra");
-                        slider(ui, &mut p.palette.biome_detail, 0.0..=1.0, "Structure des biomes");
+                        if !p.is_living() {
+                            slider(ui, &mut p.palette.biome_detail, 0.0..=1.0, "Structure des biomes");
+                        }
                     }
                     slider(ui, &mut p.palette.regional, 0.0..=1.0, "Variété régionale");
                     if life {

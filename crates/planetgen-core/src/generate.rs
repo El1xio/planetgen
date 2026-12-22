@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::climate;
 use crate::geology::{self, Geology};
 use crate::preset::{Preset, seed_offset};
 use crate::random::{BodyClass, body_class};
@@ -16,7 +17,9 @@ const SHADER: &str = concat!(
     "\n",
     include_str!("shaders/faults.wgsl"),
     "\n",
-    include_str!("shaders/city.wgsl")
+    include_str!("shaders/city.wgsl"),
+    "\n",
+    include_str!("shaders/no_life.wgsl")
 );
 
 /// The passes of worlds with a simulated relief: a module of their own, so the others keep the
@@ -30,7 +33,24 @@ const SHADER_HD: &str = concat!(
     "\n",
     include_str!("shaders/no_city.wgsl"),
     "\n",
-    include_str!("shaders/geology.wgsl")
+    include_str!("shaders/geology.wgsl"),
+    "\n",
+    include_str!("shaders/no_life.wgsl")
+);
+
+/// The materials of the living worlds, simulated relief or not: a module of their own too.
+const SHADER_LIVING: &str = concat!(
+    include_str!("shaders/noise.wgsl"),
+    "\n",
+    include_str!("shaders/generate.wgsl"),
+    "\n",
+    include_str!("shaders/faults.wgsl"),
+    "\n",
+    include_str!("shaders/no_city.wgsl"),
+    "\n",
+    include_str!("shaders/geology.wgsl"),
+    "\n",
+    include_str!("shaders/biomes.wgsl")
 );
 
 /// The data fields of a generated planet: 6-layer textures, one layer per cube face,
@@ -264,6 +284,10 @@ pub struct Generator {
     nearest: wgpu::Sampler,
     /// Worlds with a simulated relief: compiled when the first one comes.
     hd: Arc<OnceLock<Hd>>,
+    /// Materials of the living worlds: compiled when the first one comes.
+    living: Arc<OnceLock<wgpu::ComputePipeline>>,
+    /// Climate of the last one, its key and texture.
+    climate: Mutex<Option<(String, wgpu::TextureView)>>,
     /// The simulation of the last such planet, its key and textures.
     simulated: Mutex<Option<(String, geology::SimTextures)>>,
 }
@@ -511,6 +535,8 @@ impl Generator {
             uniforms,
             nearest,
             hd: Arc::new(OnceLock::new()),
+            living: Arc::new(OnceLock::new()),
+            climate: Mutex::new(None),
             simulated: Mutex::new(None),
         }
     }
@@ -518,9 +544,13 @@ impl Generator {
     /// Compiles the passes of the simulated worlds in the background, so that the first one
     /// does not have to wait for them (seconds, the first time on a machine).
     pub fn prepare(&self, device: &wgpu::Device) {
-        let (hd, device) = (self.hd.clone(), device.clone());
+        let (hd, dev) = (self.hd.clone(), device.clone());
         std::thread::spawn(move || {
-            hd.get_or_init(|| Hd::new(&device));
+            hd.get_or_init(|| Hd::new(&dev));
+        });
+        let (living, dev) = (self.living.clone(), device.clone());
+        std::thread::spawn(move || {
+            living.get_or_init(|| living_pipeline(&dev));
         });
     }
 
@@ -574,6 +604,24 @@ impl Generator {
         Some(s)
     }
 
+    /// The climate of `preset` (None: not a living world), cached like its rivers.
+    fn climate(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> Option<wgpu::TextureView> {
+        if !preset.is_living() {
+            return None;
+        }
+        let key = climate::key(preset);
+        let mut cache = self.climate.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, v)) = cache.as_ref() {
+            if *k == key {
+                return Some(v.clone());
+            }
+        }
+        let heights = self.coarse_heights(device, queue, preset)?;
+        let view = upload_cube(device, queue, &climate::climate_field(preset, &heights), climate::RES);
+        *cache = Some((key, view.clone()));
+        Some(view)
+    }
+
     fn relief_bindings(&self, device: &wgpu::Device, height: &wgpu::TextureView, rivers: (&wgpu::TextureView, &wgpu::TextureView)) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("relief"),
@@ -601,7 +649,8 @@ impl Generator {
         let mut u = GenUniforms::new(preset, resolution, None);
         u.v[26][3] = if on { 1.0 } else { 0.0 };
         let sim = self.simulation(device, queue, preset, geology::grid(resolution), (&rv.0, &rv.1), u.v[26][3]);
-        let f = self.build(device, queue, u, resolution, 6, (&rv.0, &rv.1), sim.as_ref());
+        let air = self.climate(device, queue, preset);
+        let f = self.build(device, queue, u, resolution, 6, (&rv.0, &rv.1), sim.as_ref(), air.as_ref());
         let cube = |t: &wgpu::Texture| {
             t.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::Cube),
@@ -641,7 +690,8 @@ impl Generator {
         // The grid of the planet around it, whatever the patch's own size.
         u.hd[1] = geology::RESOLUTION as f32;
         let sim = self.simulation(device, queue, preset, geology::RESOLUTION, (&rv.0, &rv.1), u.v[26][3]);
-        PatchJob { spec, job: self.begin(device, u, spec.size, 1, (&rv.0, &rv.1), sim.as_ref()) }
+        let air = self.climate(device, queue, preset);
+        PatchJob { spec, job: self.begin(device, u, spec.size, 1, (&rv.0, &rv.1), sim.as_ref(), air.as_ref()) }
     }
 
     /// Generates up to `rows` more rows of the patch (the cheap relief eight times as many),
@@ -685,20 +735,10 @@ impl Generator {
                 };
             }
         }
-        let upload = |data: &[u16], size: u32| {
-            let tex = river_texture(device, size);
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                bytemuck::cast_slice(data),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size * 8), rows_per_image: Some(size) },
-                wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 6 },
-            );
-            tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::Cube), ..Default::default() })
-        };
         let views = self
             .coarse_heights(device, queue, preset)
             .and_then(|h| rivers::river_field(preset, &h))
-            .map(|m| (upload(&m.rivers, rivers::FINE), upload(&m.lakes, rivers::LAKE_RES)));
+            .map(|m| (upload_cube(device, queue, &m.rivers, rivers::FINE), upload_cube(device, queue, &m.lakes, rivers::LAKE_RES)));
         *cache = Some((key, views.clone()));
         match views {
             Some(v) => (v, true),
@@ -765,14 +805,14 @@ impl Generator {
     }
 
     /// Runs the relief, materials and mip passes over `layers` square layers of `size` texels.
-    fn build(&self, device: &wgpu::Device, queue: &wgpu::Queue, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView), sim: Option<&geology::SimTextures>) -> Fields {
-        let mut job = self.begin(device, uniforms, size, layers, rivers, sim);
+    fn build(&self, device: &wgpu::Device, queue: &wgpu::Queue, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView), sim: Option<&geology::SimTextures>, air: Option<&wgpu::TextureView>) -> Fields {
+        let mut job = self.begin(device, uniforms, size, layers, rivers, sim, air);
         while !self.advance(device, queue, &mut job, u32::MAX) {}
         job.fields
     }
 
     /// Allocates the fields of a generation and its bindings; nothing is computed yet.
-    fn begin(&self, device: &wgpu::Device, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView), sim: Option<&geology::SimTextures>) -> Job {
+    fn begin(&self, device: &wgpu::Device, uniforms: GenUniforms, size: u32, layers: u32, rivers: (&wgpu::TextureView, &wgpu::TextureView), sim: Option<&geology::SimTextures>, air: Option<&wgpu::TextureView>) -> Job {
         let mips = size.ilog2() + 1;
         let field = |label: &str, format: wgpu::TextureFormat, mip_level_count: u32| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -812,7 +852,7 @@ impl Generator {
             wgpu::BindGroupEntry { binding: 5, resource: view(&al) },
             wgpu::BindGroupEntry { binding: 6, resource: view(&ma) },
         ];
-        let (relief, materials, relief_bg);
+        let (relief, mut materials, relief_bg);
         if let Some(sim) = sim {
             let hd = self.hd(device);
             (relief, materials) = (hd.relief.clone(), hd.materials.clone());
@@ -837,6 +877,20 @@ impl Generator {
         } else {
             (relief, materials) = (self.relief.clone(), self.materials.clone());
             relief_bg = self.relief_bindings(device, &h, rivers);
+        }
+        if let Some(air) = air {
+            materials = self.living.get_or_init(|| living_pipeline(device)).clone();
+            mat_entries.truncate(6);
+            // Without a simulated relief its texture reads as nothing.
+            let (s, g) = sim.map_or((&self.no_rivers, &self.no_rivers), |s| (&s.sim, &s.slope));
+            mat_entries.extend([
+                wgpu::BindGroupEntry { binding: 7, resource: view(rivers.0) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.linear) },
+                wgpu::BindGroupEntry { binding: 9, resource: view(rivers.1) },
+                wgpu::BindGroupEntry { binding: 10, resource: view(s) },
+                wgpu::BindGroupEntry { binding: 11, resource: view(g) },
+                wgpu::BindGroupEntry { binding: 13, resource: view(air) },
+            ]);
         }
         let materials_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("materials"),
@@ -978,6 +1032,64 @@ struct Fields {
     surface: wgpu::Texture,
     albedo: wgpu::Texture,
     material: wgpu::Texture,
+}
+
+/// A cube texture holding rgba f16 data (6 layers of size x size).
+fn upload_cube(device: &wgpu::Device, queue: &wgpu::Queue, data: &[u16], size: u32) -> wgpu::TextureView {
+    let tex = river_texture(device, size);
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        bytemuck::cast_slice(data),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size * 8), rows_per_image: Some(size) },
+        wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 6 },
+    );
+    tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::Cube), ..Default::default() })
+}
+
+/// The materials pass of the living worlds (biomes.wgsl).
+fn living_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("planetgen living"),
+        source: wgpu::ShaderSource::Wgsl(SHADER_LIVING.into()),
+    });
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
+    let tex = |filterable, view_dimension| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension, multisampled: false };
+    let cube = || tex(true, wgpu::TextureViewDimension::Cube);
+    let out = || wgpu::BindingType::StorageTexture {
+        access: wgpu::StorageTextureAccess::WriteOnly,
+        format: wgpu::TextureFormat::Rgba16Float,
+        view_dimension: wgpu::TextureViewDimension::D2Array,
+    };
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("materials living"),
+        entries: &[
+            entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+            entry(2, tex(false, wgpu::TextureViewDimension::D2Array)),
+            entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering)),
+            entry(4, out()),
+            entry(5, out()),
+            entry(6, out()),
+            entry(7, cube()),
+            entry(8, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            entry(9, cube()),
+            entry(10, cube()),
+            entry(11, cube()),
+            entry(13, cube()),
+        ],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("materials living"),
+        bind_group_layouts: &[Some(&bgl)],
+        ..Default::default()
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("materials living"),
+        layout: Some(&layout),
+        module: &module,
+        entry_point: Some("materials_living"),
+        compilation_options: Default::default(),
+        cache: None,
+    })
 }
 
 /// A 6-layer rgba16float texture for the river network.

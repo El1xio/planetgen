@@ -54,7 +54,7 @@ fn dot(a: V3, b: V3) -> f32 {
 
 /// Direction of the point (a, b) of a face, a and b in -1..1 (the shaders' `face_dir`);
 /// also valid a little beyond the face, which is how neighbours across edges are found.
-fn face_point(face: usize, a: f32, b: f32) -> V3 {
+pub(crate) fn face_point(face: usize, a: f32, b: f32) -> V3 {
     let d = match face {
         0 => [1.0, -b, -a],
         1 => [-1.0, -b, a],
@@ -67,7 +67,7 @@ fn face_point(face: usize, a: f32, b: f32) -> V3 {
 }
 
 /// Face and (a, b) of a direction (the shaders' `field_uv`).
-fn face_of(d: V3) -> (usize, f32, f32) {
+pub(crate) fn face_of(d: V3) -> (usize, f32, f32) {
     let (ax, ay, az) = (d[0].abs(), d[1].abs(), d[2].abs());
     if ax >= ay && ax >= az {
         if d[0] > 0.0 { (0, -d[2] / ax, -d[1] / ax) } else { (1, d[2] / ax, -d[1] / ax) }
@@ -80,14 +80,14 @@ fn face_of(d: V3) -> (usize, f32, f32) {
     }
 }
 
-fn cell_of(d: V3, n: u32) -> usize {
+pub(crate) fn cell_of(d: V3, n: u32) -> usize {
     let (f, a, b) = face_of(d);
     let i = (((a * 0.5 + 0.5) * n as f32) as i64).clamp(0, n as i64 - 1) as usize;
     let j = (((b * 0.5 + 0.5) * n as f32) as i64).clamp(0, n as i64 - 1) as usize;
     f * (n * n) as usize + j * n as usize + i
 }
 
-fn cell_dir(c: usize, n: u32) -> V3 {
+pub(crate) fn cell_dir(c: usize, n: u32) -> V3 {
     let nn = (n * n) as usize;
     let f = c / nn;
     let r = c % nn;
@@ -489,7 +489,7 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
 }
 
 /// f32 to IEEE half (round to nearest; values here are small and positive).
-fn f16_bits(x: f32) -> u16 {
+pub(crate) fn f16_bits(x: f32) -> u16 {
     let b = x.to_bits();
     let sign = ((b >> 16) & 0x8000) as u16;
     let exp = ((b >> 23) & 0xff) as i32 - 127 + 15;

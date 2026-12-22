@@ -3,6 +3,7 @@
 //! A [`Preset`] fully describes a planet. A [`Generator`] turns it into data fields on a
 //! cube-sphere ([`PlanetTextures`]) that render layers, exporters or other apps can consume.
 
+mod climate;
 mod code;
 mod generate;
 mod geology;

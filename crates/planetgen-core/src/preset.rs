@@ -758,6 +758,21 @@ impl Preset {
         self
     }
 
+    /// A living world: air, liquid water and no city over it. Its ground is coloured by its
+    /// climate (climate.rs, biomes.wgsl), whatever version made its code.
+    pub fn is_living(&self) -> bool {
+        let c = &self.climate;
+        let warmest = c.equator_temperature - c.freezing;
+        // Hand-made presets have no code to say what they are: a sky redder than blue is that of
+        // a toxic or sooty air.
+        let clear = !self.code.is_empty() || self.atmosphere.scattering[2] >= self.atmosphere.scattering[0];
+        crate::random::body_class(self) == crate::random::BodyClass::Temperate
+            && !self.is_city_world()
+            && self.liquid.emission <= 0.0
+            && (0.35..3.0).contains(&warmest)
+            && clear
+    }
+
     /// Whether its fractures and canyons are cut into the relief.
     pub fn faults(&self) -> bool {
         self.terrain.faults && self.can_simulate()

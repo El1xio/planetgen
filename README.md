@@ -55,11 +55,26 @@ Les nouveaux mondes solides créés dans l'appli ont un relief **simulé** : une
 planète (écoulement de l'eau, creusement, éboulis, sédiments, couches de roche dures et tendres). Vallées,
 crêtes, strates et plaines de poussière en découlent, ainsi que les couleurs du sol.
 
-- **Les anciennes planètes ne changent pas** : un code ou un preset d'avant redonne exactement la même image.
+- **Les anciennes planètes gardent leur relief** : un code ou un preset d'avant redonne la même image. Seule exception,
+  le sol des [mondes habitables](#biomes-des-mondes-habitables), mis à jour pour tous.
 - Pour en améliorer une : case « Relief simulé (HD) » de l'éditeur, « Passer en HD » pour un système entier,
   ou `--hd` en ligne de commande. Côtes et fleuves restent en place ; le code retient le choix.
 - La simulation tourne une fois par planète, sur le GPU (environ 0,3 s sur une RTX 4080 SUPER) ; ensuite
   l'affichage ne coûte rien de plus.
+
+## Biomes des mondes habitables
+
+Sur les mondes habitables, la végétation suit le climat au lieu d'un bruit aléatoire :
+
+- **La pluie vient des vents** : alizés, vents d'ouest et vents polaires prennent l'eau des mers et la perdent en
+  montant sur les reliefs. Versants au vent boisés, déserts derrière les chaînes et au cœur des continents.
+- **Les saisons comptent** : là où la pluie s'arrête une partie de l'année, la forêt cède la place à la savane.
+- **Le terrain partage l'eau** : berges, fonds de vallée et versants à l'ombre sont plus verts que les crêtes.
+- **Une douzaine de milieux** : forêts tropicale, tempérée et boréale, savane, prairie, steppe, toundra, tourbières,
+  marais et mangroves, déserts de sable et de pierre, salines, roche nue. Leurs couleurs viennent de la palette du monde.
+
+Les planètes habitables déjà créées en profitent aussi : continents, côtes et fleuves restent en place, le sol change
+d'aspect. Les autres mondes (déserts, glaces, mondes toxiques, villes, lunes, géantes...) restent identiques.
 
 ## Failles et canyons creusés
 
@@ -81,7 +96,7 @@ canyons creusés » de l'éditeur, « Creuser les failles » pour un système en
 | 🏔️ **Relief** | fBm, crêtes, torsion de domaine, plaques tectoniques, rivières et lacs, détail local jusqu'à 4096 texels |
 | 🌊 **Liquides** | océans et leurs courants, mers intérieures, lave émissive, atolls |
 | 🌦️ **Climat vivant** | atmosphère simulée à deux couches : vents, courants-jets, dépressions, cyclones, nuages, pluie, éclairs, saisons |
-| 🌍 **Biomes** | climat et biomes déduits de la température et de l'humidité, calottes glaciaires, neige et banquise saisonnières |
+| 🌍 **Biomes** | climat et biomes déduits des vents, des pluies et du relief, calottes glaciaires, neige et banquise saisonnières |
 | ☁️ **Atmosphère** | diffusion Rayleigh + Mie, brume, nuages avec ombres portées |
 | 🪐 **Géantes** | bandes animées, tempêtes, anneaux avec ombres croisées |
 | 🏙️ **Écuménopolis** | mondes-villes bâtis sur les continents ou sur toute la planète, mégastructures dorées, pavage hexagonal, lumières la nuit jusque sous les nuages |
@@ -322,6 +337,10 @@ Le relief simulé (`geology.rs`, `erode.wgsl`, `geology.wgsl`) part du relief d'
 de 128 à 1024 cellules par face, chacune partant du résultat de la précédente ; les miniatures s'arrêtent à 512.
 Il rend l'écart de hauteur, le drainage et les sédiments, que le relief fin et les matériaux relisent à toutes
 les échelles. Ses shaders forment un module à part : ceux des anciennes planètes restent les mêmes.
+
+Le climat des mondes habitables (`climate.rs`) est calculé sur 6 × 128 × 128 cellules : l'air transporte l'eau des mers
+sur deux saisons. `biomes.wgsl` compare cette pluie à l'évaporation pour savoir ce qui pousse ; c'est aussi un module à
+part (`no_life.wgsl` le remplace ailleurs).
 
 L'atmosphère des mondes solides est une simulation à état (`crates/planetgen-render/src/shaders/sim.wgsl`) :
 une grille de 6 × 128 × 128 cellules avancée sur le GPU, à deux couches d'air (sol et altitude) :
