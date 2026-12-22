@@ -635,7 +635,7 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     // Transparent background: no stars, and coverage kept in alpha (premultiplied colour,
     // so the glow around the body adds light to what lies under it).
     let transparent = u.view2.z > 0.5;
-    var col = select(select(stars(rd_w), vec3f(0.0), transparent), hdr.rgb, on_planet);
+    var col = select(select(stars(yrot_cs(rd_w, u.lean.z, -u.lean.w)), vec3f(0.0), transparent), hdr.rgb, on_planet);
     if (u.star_dir.w > 0.0 && !on_planet) { col = star_disc(rd_w, col); }
     var alpha = select(0.0, 1.0, on_planet);
 

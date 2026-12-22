@@ -185,6 +185,7 @@ fn main() -> anyhow::Result<()> {
         transparent: false,
         eclipse: Default::default(),
         star: None,
+        sky_turn: 0.0,
     };
 
     let mut items = args.presets.clone();

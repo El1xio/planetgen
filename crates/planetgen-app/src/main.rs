@@ -226,6 +226,14 @@ struct App {
     sky_inset: bool,
     /// Lens effects around the star: spikes and ghosts.
     lens_flares: bool,
+    /// The movement round the star is shown: the orbit, the dust going by, and the camera at
+    /// rest in space while it plays, so the star goes round and the light with it.
+    orbit_motion: bool,
+    motion: Option<sky::Motion>,
+    /// How the sky was turned at the last frame (none: do not follow from there), and the
+    /// dust gone past.
+    sky_yaw: Option<f64>,
+    dust: glam::DVec3,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -247,7 +255,7 @@ fn launch_seed() -> u32 {
 #[derive(PartialEq)]
 struct RenderKey {
     preset: String,
-    view: [f32; 12],
+    view: [f32; 13],
     interactive: bool,
     size: [u32; 2],
     scene: u64,
@@ -321,6 +329,10 @@ impl App {
             sky_names: true,
             sky_inset: true,
             lens_flares: true,
+            orbit_motion: true,
+            motion: None,
+            sky_yaw: None,
+            dust: glam::DVec3::ZERO,
             generator,
             renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
             preset,
@@ -431,8 +443,19 @@ impl App {
             legend(ui, &lg);
         }
         if self.editing.is_some() {
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.sky_names, "Noms des astres").on_hover_text("Le nom de l'étoile, des mondes et des lunes visibles dans le ciel");
+            ui.checkbox(&mut self.orbit_motion, "Mouvement autour de l'étoile").on_hover_text("L'orbite de la planète, la poussière qu'elle traverse et, pendant la lecture, une caméra immobile dans l'espace : l'étoile et la lumière font le tour de la planète au fil de l'année");
+            if let Some(m) = self.motion.as_ref().filter(|_| self.orbit_motion) {
+                let (km_s, year) = (m.km_s, m.year);
+                ui.horizontal(|ui| {
+                    if ui.button("Suivre l'orbite").on_hover_text("Lance la lecture à la vitesse où une année dure trois minutes").clicked() {
+                        self.sim_speed = ((year * 86400.0 / 180.0) as f32).clamp(1.0, 3_000_000.0);
+                        self.playing = true;
+                    }
+                    ui.small(format!("{} km/s", info::num(km_s, 1))).on_hover_text("Vitesse de la planète sur son orbite autour de l'étoile");
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.sky_names, "Repères et noms").on_hover_text("Un point et un nom sur l'étoile, les autres planètes et les lunes ; ceux hors du champ sont indiqués au bord de la vue");
                 ui.checkbox(&mut self.sky_inset, "Système en médaillon").on_hover_text("Le système complet dans un coin de la vue, sur la même horloge");
             });
             ui.checkbox(&mut self.lens_flares, "Effets de flare").on_hover_text("Aigrettes de diffraction et reflets d'objectif quand l'étoile est dans le champ ; son éclat suit toujours sa luminosité et sa distance");
@@ -457,6 +480,7 @@ impl App {
             if ui.small_button("Remettre à 0").on_hover_text("Revenir au temps 0 de la simulation").clicked() {
                 self.view.sim_hours = 0.0;
                 self.view.time = 0.0;
+                self.sky_yaw = None;
             }
         });
         ui.add_space(4.0);
@@ -1345,6 +1369,7 @@ impl App {
                 ctx.request_repaint();
             }
             self.update_sky();
+            self.update_motion(ctx.input(|i| i.stable_dt).min(0.1));
             // While the view moves, lighter ray marches keep the frame rate up; the full
             // quality frame follows as soon as it has been still for a moment.
             let now = ctx.input(|i| i.time);
@@ -1370,6 +1395,7 @@ impl App {
                     self.view.layer_opacity,
                     self.view.eclipse.count as f32,
                     self.view.eclipse.bodies.iter().flatten().sum::<f32>(),
+                    self.view.sky_turn,
                 ],
                 star: self.view.star,
                 interactive: moving,
@@ -1386,7 +1412,15 @@ impl App {
 
             let response = ui.add(egui::Image::new((vp.id, avail)).sense(egui::Sense::drag()));
             if let Some(sky) = &self.sky {
-                let hovered = sky.paint(ui.painter(), response.rect, &self.view.camera, &self.system.thumbs, self.sky_names, ppp, response.hover_pos());
+                if let Some(m) = self.motion.as_ref().filter(|_| self.orbit_motion) {
+                    let rate = if self.playing { sky.dust_step(m, self.sim_speed as f64, self.view.camera.distance as f64, 0.0).0 } else { 0.0 };
+                    sky.paint_motion(ui.painter(), response.rect, &self.view.camera, m, self.dust, rate);
+                }
+                let medallion = self.sky_inset.then(|| {
+                    let size = inset_size(response.rect) + egui::vec2(12.0, 40.0);
+                    egui::Rect::from_min_size(response.rect.left_bottom() + egui::vec2(10.0, -10.0 - size.y), size)
+                });
+                let hovered = sky.paint(ui.painter(), response.rect, &self.view.camera, &self.system.thumbs, self.sky_names, ppp, response.hover_pos(), medallion);
                 if let Some(b) = hovered.and_then(|id| self.system.sys.body(id)) {
                     let km = self.sky_distance_km(b.id);
                     response.clone().on_hover_text(format!("{} · {}", b.name, system_view::km_text(km)));
@@ -1571,6 +1605,7 @@ impl App {
         self.base_intensity = self.preset.star.intensity;
         self.set_intensity = self.preset.star.intensity;
         self.sky = None;
+        self.sky_yaw = None;
         self.update_sky();
     }
 
@@ -1596,6 +1631,34 @@ impl App {
         self.light_scale = 1.0;
         self.view.eclipse = Default::default();
         self.view.star = None;
+        self.view.sky_turn = 0.0;
+        self.motion = None;
+        self.sky_yaw = None;
+    }
+
+    /// The movement round the star, after `update_sky`. The renderer keeps the star in one
+    /// direction and the system turns about the planet: the starry background turns with it,
+    /// and so does the camera while it plays, which leaves it at rest in space.
+    fn update_motion(&mut self, dt: f32) {
+        let (Some(id), Some(sky)) = (self.editing, &self.sky) else {
+            self.motion = None;
+            self.sky_yaw = None;
+            self.view.sky_turn = 0.0;
+            return;
+        };
+        self.motion = sky.motion(&self.system.sys, id, self.system.days);
+        if self.playing && self.orbit_motion {
+            if let Some(from) = self.sky_yaw {
+                use std::f64::consts::{PI, TAU};
+                let turn = (sky.yaw - from + PI).rem_euclid(TAU) - PI;
+                self.view.camera.yaw = (self.view.camera.yaw - turn as f32).rem_euclid(std::f32::consts::TAU);
+            }
+            if let Some(m) = &self.motion {
+                self.dust += sky.dust_step(m, self.sim_speed as f64, self.view.camera.distance as f64, dt as f64).1;
+            }
+        }
+        self.sky_yaw = Some(sky.yaw);
+        self.view.sky_turn = sky.yaw.rem_euclid(std::f64::consts::TAU) as f32;
     }
 
     /// The edited body's sky at the editor's moment: its season and light follow its orbit,
@@ -1632,6 +1695,7 @@ impl App {
         match sky::Sky::next_eclipse(&self.system.sys, id, now, 730.0, &self.preset) {
             Some((day, what)) => {
                 self.view.sim_hours = ((day - self.days0) * 24.0) as f32;
+                self.sky_yaw = None;
                 self.status = format!("Jour {} : {what}", info::num(day, 2));
                 self.update_sky();
             }
@@ -1650,7 +1714,7 @@ impl App {
 
     /// The whole system in the bottom-left corner of the view, on the editor's clock.
     fn inset(&mut self, ctx: &egui::Context, view: egui::Rect) {
-        let size = egui::vec2((view.width() * 0.28).clamp(220.0, 380.0), (view.height() * 0.3).clamp(160.0, 280.0));
+        let size = inset_size(view);
         let mut action = None;
         egui::Area::new(egui::Id::unique("system_inset"))
             .order(egui::Order::Foreground)
@@ -1686,6 +1750,11 @@ impl App {
         }
     }
 
+}
+
+/// Size of the system's medallion in a view.
+fn inset_size(view: egui::Rect) -> egui::Vec2 {
+    egui::vec2((view.width() * 0.28).clamp(220.0, 380.0), (view.height() * 0.3).clamp(160.0, 280.0))
 }
 
 /// Whether a patch already shows the wanted region at least about as finely.

@@ -87,6 +87,11 @@ de la planète. « Prochaine éclipse » avance l'horloge jusqu'à la suivante ;
 dans un coin, sur la même horloge. « Appliquer au système » remet le corps tel qu'il est, avec sa saison et sa
 lumière propres : ouvrir puis appliquer sans retouche ne change pas son code.
 
+« Mouvement autour de l'étoile » fait sentir le voyage : l'orbite est tracée (le chemin parcouru plus clair), la planète
+traverse une fine poussière et, pendant la lecture, la caméra reste immobile dans l'espace, si bien que l'étoile et la
+lumière font le tour de la planète en une année. « Suivre l'orbite » règle la vitesse pour qu'une année dure trois
+minutes. « Repères et noms » pose un point et un nom sur les autres planètes, au bord de la vue si elles en sortent.
+
 Un code comme `SYS-STG-0000B99A` (ou `SYS-0000B99A` pour une étoile tirée au hasard)
 recrée tout le système, et chaque changement s'ajoute au code : `SYS-STG-0000B99A~+0BADCAFE~r3+00000007~x5`
 ajoute une planète, tire à nouveau le corps 3, retire le corps 5.

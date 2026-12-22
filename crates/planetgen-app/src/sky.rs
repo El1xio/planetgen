@@ -26,6 +26,9 @@ pub struct SkyBody {
     pub radius: f64,
     pub color: Color32,
     pub star: bool,
+    /// Pointed out by a dot and its name however small it looks: the star, the worlds, the
+    /// edited body's own moons (another world's moons would only crowd it).
+    pub mark: bool,
 }
 
 /// Where everything stands at one moment of the system's clock.
@@ -45,6 +48,67 @@ pub struct Sky {
     star_kelvin: f32,
     /// Starlight received now (Earth = 1).
     pub insolation: f64,
+    /// How the system is turned to stand in the render frame: about y (radians), then nudged.
+    pub yaw: f64,
+    nudge: DQuat,
+    /// Radius of the edited body, km.
+    r_km: f64,
+}
+
+/// The edited body's way round its star, at one moment.
+pub struct Motion {
+    /// Where it is heading (render frame, unit).
+    pub dir: DVec3,
+    /// Speed on the orbit, km/s, and in radii of the edited body per second.
+    pub km_s: f64,
+    pub radii_s: f64,
+    /// Length of the year, days.
+    pub year: f64,
+    /// The orbit behind and ahead: points (render frame, radii) and share of the year away.
+    behind: Vec<(DVec3, f32)>,
+    ahead: Vec<(DVec3, f32)>,
+}
+
+/// The camera's projection onto the view.
+struct Lens {
+    eye: DVec3,
+    fwd: DVec3,
+    right: DVec3,
+    up: DVec3,
+    tan_half: f64,
+    rect: Rect,
+}
+
+impl Lens {
+    fn new(cam: &Camera, rect: Rect) -> Lens {
+        let eye = cam.eye().as_dvec3();
+        let fwd = (-eye).normalize();
+        let right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
+        Lens { eye, fwd, right, up: right.cross(fwd), tan_half: (cam.fov_y as f64 * 0.5).tan(), rect }
+    }
+
+    fn project(&self, p: DVec3) -> Option<Pos2> {
+        let d = p - self.eye;
+        let z = d.dot(self.fwd);
+        if z <= 1e-3 {
+            return None;
+        }
+        let k = self.rect.height() as f64 * 0.5 / (z * self.tan_half);
+        let c = self.rect.center();
+        Some(pos2(c.x + (d.dot(self.right) * k) as f32, c.y - (d.dot(self.up) * k) as f32))
+    }
+
+    /// Hidden behind the planet (its air included), or inside it?
+    fn hidden(&self, p: DVec3) -> bool {
+        let d = p - self.eye;
+        let len = d.length();
+        let b = self.eye.dot(d / len);
+        let h = b * b - (self.eye.length_squared() - 1.02 * 1.02);
+        h > 0.0 && {
+            let t = -b - h.sqrt();
+            t > 0.0 && t < len
+        }
+    }
 }
 
 fn to_render(p: [f64; 3]) -> DVec3 {
@@ -113,6 +177,7 @@ impl Sky {
                 radius: b.info.radius_km / r_km,
                 color,
                 star: is_star,
+                mark: b.role != Role::Moon || b.parent == Some(id) || (me.role == Role::Moon && b.parent == me.parent),
             });
         }
 
@@ -143,7 +208,102 @@ impl Sky {
             star_color: sys.star.color,
             star_kelvin: sys.star.temperature as f32,
             insolation: sys.star.luminosity / (dist_star * r_km / AU_KM).powi(2).max(1e-12),
+            yaw,
+            nudge,
+            r_km,
         })
+    }
+
+    /// The way of body `id` round its star after `days` (a moon goes with its planet).
+    pub fn motion(&self, sys: &StarSystem, id: u32, days: f64) -> Option<Motion> {
+        let me = sys.body(id)?;
+        let around = me.parent.and_then(|h| sys.body(h)).filter(|_| me.role == Role::Moon).unwrap_or(me);
+        let year = around.info.period_days.max(1e-6);
+        let at = |d: f64| DVec3::from(around.orbit.position(year, d)) * AU_KM;
+        let turn = |v: DVec3| self.nudge * yrot(to_render(v.to_array()), self.yaw);
+        let here = at(days);
+        let h = year * 1e-6;
+        let v = (at(days + h) - at(days - h)) / (2.0 * h * 86400.0);
+        let km_s = v.length();
+        if km_s < 1e-9 {
+            return None;
+        }
+        // Points close together near the body, where the line passes by the camera, then
+        // evenly along the orbit.
+        let way = |sign: f64| {
+            let mut pts = Vec::new();
+            let mut t = 1.03 * self.r_km / km_s / 86400.0;
+            while t < year * 0.5 {
+                pts.push((turn(at(days + sign * t) - here) / self.r_km, (t / year) as f32));
+                t += (t * 0.06).min(year / 240.0);
+            }
+            pts.push((turn(at(days + sign * year * 0.5) - here) / self.r_km, 0.5));
+            pts
+        };
+        Some(Motion { dir: turn(v).normalize(), km_s, radii_s: km_s / self.r_km, year, behind: way(-1.0), ahead: way(1.0) })
+    }
+
+    /// The body's movement round its star, over the planet's image: its orbit, the part just
+    /// travelled brighter, and fine dust at rest in space that it goes through. `flow` is how
+    /// far the dust has gone past (`dust_step`), `rate` its speed (radii per second).
+    pub fn paint_motion(&self, painter: &Painter, rect: Rect, cam: &Camera, m: &Motion, flow: DVec3, rate: f64) {
+        let lens = Lens::new(cam, rect);
+        let clip = painter.with_clip_rect(rect);
+        let near = rect.expand(rect.width());
+        let tint = Color32::from_rgb(150, 185, 235);
+        for (pts, strength) in [(&m.behind, 0.55f32), (&m.ahead, 0.2)] {
+            for w in pts.windows(2) {
+                let ((a, _), (b, share)) = (w[0], w[1]);
+                let (Some(pa), Some(pb)) = (lens.project(a), lens.project(b)) else { continue };
+                if !near.contains(pa) || !near.contains(pb) || lens.hidden(a) || lens.hidden(b) {
+                    continue;
+                }
+                clip.line_segment([pa, pb], Stroke::new(1.2, alpha(tint, strength * (1.0 - 1.5 * share).max(0.15))));
+            }
+        }
+        // An arrowhead on the way ahead.
+        let side = m.dir.cross(lens.eye).normalize_or(DVec3::Y) * 0.05;
+        let (tip, tail) = (m.dir * 1.5, m.dir * 1.4);
+        if !lens.hidden(tip) {
+            for s in [side, -side] {
+                if let (Some(a), Some(b)) = (lens.project(tip), lens.project(tail + s)) {
+                    clip.line_segment([a, b], Stroke::new(1.4, alpha(tint, 0.6)));
+                }
+            }
+        }
+        if rate <= 0.0 {
+            return;
+        }
+        // The dust: a box of grains round the planet, repeated as it goes by.
+        let half = cam.distance as f64 * 1.3;
+        let wrap = |x: f64| (x + 0.5).rem_euclid(1.0) - 0.5;
+        let streak = m.dir * (rate * 0.09).max(half * 0.002);
+        let show = (rate / (half * 0.05)).min(1.0) as f32;
+        for i in 1..=170u32 {
+            // Evenly spread without a pattern (R3 sequence).
+            let k = i as f64;
+            let g = DVec3::new(k * 0.819_172_513_4, k * 0.671_043_606_7, k * 0.549_700_477_9) - flow / (2.0 * half);
+            let u = DVec3::new(wrap(g.x), wrap(g.y), wrap(g.z));
+            let p = yrot(u * 2.0 * half, self.yaw);
+            let dist = (p - lens.eye).length();
+            // Gone before the box's faces, and before it comes too near the eye.
+            let edge = (1.0 - 2.0 * u.abs().max_element()) * 5.0;
+            let a = edge.min((dist / half - 0.12) * 6.0).clamp(0.0, 1.0) as f32 * show * (0.2 + 0.3 * (k * 0.618_034).fract() as f32);
+            let q = p + streak;
+            if a < 0.01 || p.length() < 1.05 || lens.hidden(p) || lens.hidden(q) {
+                continue;
+            }
+            let (Some(pa), Some(pb)) = (lens.project(p), lens.project(q)) else { continue };
+            clip.line_segment([pa, pb], Stroke::new(1.0, alpha(Color32::from_rgb(205, 215, 235), a)));
+        }
+    }
+
+    /// The dust's speed past the planet (radii per second) at `sim_speed`: the true one while
+    /// the eye can follow it, then levelling off; and its step over `dt` seconds.
+    pub fn dust_step(&self, m: &Motion, sim_speed: f64, distance: f64, dt: f64) -> (f64, DVec3) {
+        let most = distance * 0.7;
+        let rate = most * (1.0 - (-m.radii_s * sim_speed / most).exp());
+        (rate, yrot(m.dir, -self.yaw) * rate * dt)
     }
 
     /// The next moment, after `from` (days), when a body's shadow falls on the edited one or
@@ -253,52 +413,35 @@ impl Sky {
         })
     }
 
+    /// `names`: a dot and a name on every world, those out of the frame on its edge (clear of
+    /// `avoid`, the medallion).
+    ///
     /// Draws the sky over the planet's image (which has the star, `star_view`): the worlds
     /// and the moons, lit from the star, in the planet's shadow when they pass into it. Returns the body under the
     /// pointer, if any.
-    pub fn paint(&self, painter: &Painter, rect: Rect, cam: &Camera, thumbs: &Thumbs, names: bool, ppp: f32, hover: Option<Pos2>) -> Option<u32> {
-        let eye = cam.eye().as_dvec3();
-        let fwd = (-eye).normalize();
-        let right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
-        let up = right.cross(fwd);
-        let tan_half = (cam.fov_y as f64 * 0.5).tan();
-        let aspect = rect.width() as f64 / rect.height().max(1.0) as f64;
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint(&self, painter: &Painter, rect: Rect, cam: &Camera, thumbs: &Thumbs, names: bool, ppp: f32, hover: Option<Pos2>, avoid: Option<Rect>) -> Option<u32> {
+        let lens = Lens::new(cam, rect);
+        let Lens { eye, right, up, tan_half, .. } = lens;
         let half_h = rect.height() as f64 * 0.5;
-        let project = |p: DVec3| -> Option<(Pos2, f64)> {
-            let d = p - eye;
-            let z = d.dot(fwd);
-            if z <= 1e-9 {
-                return None;
-            }
-            let x = d.dot(right) / (z * tan_half * aspect);
-            let y = d.dot(up) / (z * tan_half);
-            Some((pos2(rect.center().x + (x * rect.width() as f64 * 0.5) as f32, rect.center().y - (y * half_h) as f32), z))
-        };
-        // Hidden behind the planet (its air included)?
-        let behind_planet = |p: DVec3| -> bool {
-            let d = p - eye;
-            let len = d.length();
-            let rd = d / len;
-            let b = eye.dot(rd);
-            let c = eye.dot(eye) - 1.02 * 1.02;
-            let h = b * b - c;
-            h > 0.0 && {
-                let t = -b - h.sqrt();
-                t > 0.0 && t < len
-            }
-        };
         let clip = painter.with_clip_rect(rect);
         // Far ones first.
         let mut order: Vec<&SkyBody> = self.bodies.iter().collect();
         order.sort_by(|a, b| (b.pos - eye).length().total_cmp(&(a.pos - eye).length()));
-        let mut labels: Vec<Rect> = Vec::new();
         let mut hovered = None;
-        let font = FontId::proportional(11.0);
+        // Names to write: the body, its point, the clearance round it, on the edge or not.
+        let mut tags: Vec<(&SkyBody, Pos2, f32, bool)> = Vec::new();
         for b in order {
-            let Some((s, _)) = project(b.pos) else { continue };
             let dist = (b.pos - eye).length();
             let px = ((b.radius / dist).clamp(0.0, 1.0).asin() / tan_half * half_h) as f32;
-            if !rect.expand(px + 40.0).contains(s) || behind_planet(b.pos) {
+            let at = lens.project(b.pos).filter(|s| rect.expand(px).contains(*s));
+            let Some(s) = at else {
+                if names && b.mark {
+                    tags.push((b, edge_point(&lens, b.pos, avoid), 3.0, true));
+                }
+                continue;
+            };
+            if lens.hidden(b.pos) {
                 continue;
             }
             if b.star {
@@ -316,21 +459,66 @@ impl Sky {
             } else {
                 self.paint_disc(&clip, b, s, px, eye, right, up, thumbs, ppp);
             }
-            let r_hit = px.max(5.0);
-            if hover.is_some_and(|h| h.distance(s) <= r_hit) {
+            let over = hover.is_some_and(|h| h.distance(s) <= px.max(7.0));
+            if over {
                 hovered = Some(b.id);
             }
-            let show = names && (b.star || px >= 1.0 || hover.is_some_and(|h| h.distance(s) <= r_hit));
-            if show {
-                let color = if b.star { Color32::from_rgb(240, 225, 190) } else { Color32::from_rgb(200, 204, 214) };
-                let size = clip.layout_no_wrap(b.name.clone(), font.clone(), color).size();
-                // The star's name stands clear of its glare.
-                let off = px.max(3.0) + if b.star { 4.0 + 42.0 * (self.insolation.powf(0.175) as f32).min(2.0) } else { 4.0 };
-                let at = Rect::from_min_size(pos2(s.x + off, s.y - off * 0.5 - size.y), size);
-                if !labels.iter().any(|l| l.expand(2.0).intersects(at)) {
-                    clip.text(at.min, Align2::LEFT_TOP, &b.name, font.clone(), alpha(color, 0.85));
-                    labels.push(at);
+            if names && (b.mark || px >= 1.0 || over) {
+                if !b.star && px < 3.0 {
+                    // Too small to be found by itself: a dot in its colour, ringed.
+                    clip.circle_filled(s, 2.2, b.color);
+                    clip.circle_stroke(s, 5.0, Stroke::new(0.8, alpha(b.color, 0.55)));
                 }
+                // The star's name stands clear of its glare.
+                let glare = if b.star { 42.0 * (self.insolation.powf(0.175) as f32).min(2.0) } else { 0.0 };
+                tags.push((b, s, px.max(5.0) + glare, false));
+            }
+        }
+        // The nearest are named first; a name that finds no room is left out (its dot stays,
+        // and pointing at it tells the name).
+        let mut taken: Vec<Rect> = avoid.into_iter().collect();
+        let font = FontId::proportional(11.0);
+        for (b, s, clear, edge) in tags.into_iter().rev() {
+            let color = if b.star { Color32::from_rgb(240, 225, 190) } else { Color32::from_rgb(200, 204, 214) };
+            let size = clip.layout_no_wrap(b.name.clone(), font.clone(), color).size();
+            let (dx, dy) = (clear + 4.0, clear * 0.5);
+            // Round the point: right, left, above, below, then a little further up or down.
+            let mut spots = vec![
+                vec2(dx, -dy - size.y * 0.5),
+                vec2(-dx - size.x, -dy - size.y * 0.5),
+                vec2(-size.x * 0.5, -clear - 3.0 - size.y),
+                vec2(-size.x * 0.5, clear + 3.0),
+            ];
+            for k in 1..=4 {
+                let y = k as f32 * (size.y + 2.0);
+                for x in [dx, -dx - size.x] {
+                    spots.push(vec2(x, -size.y * 0.5 - y));
+                    spots.push(vec2(x, -size.y * 0.5 + y));
+                }
+            }
+            if edge {
+                // On the edge the name sits level with its dot: both slide along together.
+                spots = (0..=16)
+                    .flat_map(|k| {
+                        let y = (k / 2 + k % 2) as f32 * (size.y + 3.0) * if k % 2 == 0 { 1.0 } else { -1.0 };
+                        [vec2(dx, y - size.y * 0.5), vec2(-dx - size.x, y - size.y * 0.5)]
+                    })
+                    .collect();
+            }
+            let inside = rect.shrink(3.0);
+            let spot = spots.into_iter().map(|o| Rect::from_min_size(s + o, size)).find(|r| inside.contains_rect(*r) && !taken.iter().any(|t| t.expand(2.0).intersects(*r)));
+            if edge {
+                let dot = pos2(s.x, spot.map_or(s.y, |r| r.center().y));
+                clip.circle_filled(dot, 2.6, alpha(b.color, 0.8));
+                if hover.is_some_and(|h| h.distance(dot) <= 7.0) {
+                    hovered = Some(b.id);
+                }
+            }
+            if let Some(r) = spot {
+                // A shadow under the letters: they stay legible over the planet.
+                clip.text(r.min + vec2(1.0, 1.0), Align2::LEFT_TOP, &b.name, font.clone(), alpha(Color32::BLACK, 0.7));
+                clip.text(r.min, Align2::LEFT_TOP, &b.name, font.clone(), alpha(color, if edge { 0.6 } else { 0.9 }));
+                taken.push(r);
             }
         }
         hovered
@@ -391,4 +579,24 @@ impl Sky {
         painter.add(Shape::mesh(mesh));
         painter.circle_stroke(s, px, Stroke::new(0.6, alpha(Color32::BLACK, 0.35)));
     }
+}
+
+/// Where the edge of the view points to a body out of the frame: the way to turn to see it.
+fn edge_point(lens: &Lens, p: DVec3, avoid: Option<Rect>) -> Pos2 {
+    let d = p - lens.eye;
+    let dir = vec2(d.dot(lens.right) as f32, -d.dot(lens.up) as f32);
+    let dir = if dir.length() > 1e-9 { dir.normalized() } else { vec2(1.0, 0.0) };
+    let half = lens.rect.size() * 0.5 - vec2(10.0, 10.0);
+    let k = (half.x / dir.x.abs().max(1e-6)).min(half.y / dir.y.abs().max(1e-6));
+    let c = lens.rect.center();
+    let mut s = c + dir * k;
+    if let Some(a) = avoid.map(|a| a.expand(8.0)).filter(|a| a.contains(s)) {
+        // Back towards the centre, out of the medallion.
+        let mut t = 1.0;
+        while a.contains(s) && t > 0.0 {
+            t -= 0.02;
+            s = c + dir * k * t;
+        }
+    }
+    s
 }

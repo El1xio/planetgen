@@ -94,6 +94,9 @@ pub struct View {
     pub eclipse: Eclipse,
     /// The star itself, seen in the sky behind the planet. None by default.
     pub star: Option<StarView>,
+    /// Turn of the starry background about the vertical axis, radians: the renderer keeps the
+    /// star in place, so it is the far sky that goes round over a year. 0 by default.
+    pub sky_turn: f32,
 }
 
 /// The star as the camera sees it: its disc at its true angular size, the glare it makes in
@@ -318,6 +321,7 @@ impl Default for View {
             transparent: false,
             eclipse: Eclipse::default(),
             star: None,
+            sky_turn: 0.0,
         }
     }
 }
@@ -359,7 +363,7 @@ struct Frame {
     axis: [f32; 4],
     /// Weather time (days), times of keyframes A and B, blend towards B.
     wclock: [f32; 4],
-    /// cos and sin of the azimuth the axis leans towards, unused x2.
+    /// cos and sin of the azimuth the axis leans towards, then of the turn of the starry sky.
     lean: [f32; 4],
     /// Display layer, its opacity, unused x2.
     view2: [f32; 4],
@@ -515,7 +519,7 @@ impl Frame {
             axis: [ca, sa, 0.0, if p.gas.enabled || p.stellar.enabled || p.liquid.emission > 0.0 { 0.0 } else { (p.terrain.volcanoes * 0.6).clamp(0.0, 0.6) }],
             // Weather time in days.
             wclock: [view.sim_hours.max(0.0) / 24.0, 0.0, 0.0, 0.0],
-            lean: [cl, sl, 0.0, 0.0],
+            lean: [cl, sl, view.sky_turn.cos(), view.sky_turn.sin()],
             view2: [view.layer as u32 as f32, view.layer_opacity.clamp(0.0, 1.0), if view.transparent { 1.0 } else { 0.0 }, 0.0],
             clim: [p.climate.equator_temperature, p.climate.pole_temperature, p.climate.lapse_rate, p.climate.moisture_frequency],
             clim2: [
