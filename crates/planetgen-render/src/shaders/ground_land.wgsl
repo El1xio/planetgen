@@ -67,8 +67,12 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     var fine = Fine(0.0, vec2f(0.0));
     if (big.x > 0.0) {
         fine = fine_relief(q, big, soil.make, fp);
+        if (G.flora.x > 0.5) { fine.h = settle(fine.h, soil.mat.x); }
         h += fine.h * near;
+        // Inland water is no sea, however low it lies.
+        if (G.flora.x > 0.5) { h = max(h, 0.05); }
     }
+    let mono = biota();
     let cs = cloud_shade(q);
     // Fields coarser than the ground (far away) carry their water in the material alone.
     let wet = select(0.0, 1.0, h <= 0.0);
@@ -91,7 +95,10 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let n = normalize(up_l - vec3f(gl.x, 0.0, gl.y));
         let f = 0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
         let ndl = max(dot(n, G.sun.xyz), 0.0);
-        let shade = cs * mix(1.0, relief_shade(p + up_l, fp), near);
+        // (Shadows are looked for over the broad relief: a flat pond may lie under it.)
+        var over = p + up_l;
+        if (mono > 0 && wet < 0.5) { over = place(q, big.x + 4.0); }
+        let shade = cs * mix(1.0, relief_shade(over, fp), near);
         // Clear shallows show the sand under them.
         let deep = select(0.75, 1.0 - exp(big.x / 14.0), wet > 0.5);
         let body = mix(soil.albedo, mix(G.beach.rgb * vec3f(0.35, 0.6, 0.6), soil.albedo, deep), near);
@@ -116,7 +123,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     // The look from orbit exaggerates the slopes; coming down, they get their own back.
     let far_g = big.yz * (G.t2.w / G.up.w);
     let g = mix(far_g, big.yz + fine.g, near);
-    let n = slope_normal(q, g);
+    var n = slope_normal(q, g);
     let slope = length(big.yz + fine.g);
 
     // The generated colours, then what they are made of as it shows from closer and closer.
@@ -135,10 +142,20 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let gaps = smoothstep(0.05, 0.4, mott * 0.9 + 0.32 - grass * 0.6) * (1.0 - woods);
     alb = mix(alb, mix(alb, bare, 0.55), gaps * near);
     alb *= 1.0 + near * 0.35 * mott;
+    var own_g = vec2f(0.0);
+    if (mono > 0) {
+        let fl = mono_floor(mono, alb, lp, h, soil, mott, fp);
+        // Neither over the canopy that hides it from afar, nor on bare rock.
+        let hidden = woods * smoothstep(G.beach.w * 0.5, G.beach.w * 0.9, dist);
+        let k = near * smoothstep(40.0, 8.0, fp) * (1.0 - hidden) * (1.0 - 0.85 * smoothstep(0.2, 0.7, soil.make.w));
+        alb = mix(alb, fl.alb, k);
+        own_g = fl.g * k;
+    }
     // Steep ground sheds its soil: ledges of rock, scree at their foot.
     let cliff = smoothstep(0.75, 1.15, slope + mott * 0.25) * near;
     let ledge = 0.8 + 0.35 * sin(h * 0.35 + n64 * 5.0) * smoothstep(3.0, 0.8, fp) + 0.3 * mott;
     alb = mix(alb, G.rock.rgb * ledge, cliff * 0.9);
+    if (mono > 0) { n = slope_normal(q, g + own_g * (1.0 - cliff)); }
     // Under the trees, and the canopy itself where they are too far to be drawn one by one.
     let far_wood = smoothstep(G.beach.w * 0.7, G.beach.w * 0.95, dist);
     let canopy = woods * near * (1.0 - cliff);

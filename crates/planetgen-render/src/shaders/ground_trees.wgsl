@@ -59,7 +59,40 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     var n = normalize(i.normal);
     var alb: vec3f;
     var through = 0.0;
-    if (i.part.x < 0.5) {
+    let mono = biota();
+    if (i.part.x > 2.5) {
+        // Fungi, mosses, blades and crystals.
+        alb = mono_leaf(mono, kind, tint, i.tone.rgb);
+        let a = noised(i.model * 0.7 + tint * 31.0, 1024) * smoothstep(1.4, 0.3, fp);
+        let b = noised(i.model * 3.1 + tint * 17.0, 1024) * smoothstep(0.35, 0.08, fp);
+        if (i.part.x < 3.5) {
+            // Stem pale, cap in rings and spots.
+            let up = smoothstep(0.72, 0.95, i.part.y);
+            alb = mix(vec3f(0.55, 0.49, 0.42), alb, max(up, select(0.0, 1.0, kind == 3)));
+            alb *= 1.0 + 0.8 * a.x + 0.5 * b.x;
+            alb = mix(alb, vec3f(0.68, 0.62, 0.54), smoothstep(0.2, 0.32, b.x + a.x * 0.5) * up * step(0.55, fract(tint * 3.7)) * 0.7);
+            n = normalize(n - a.yzw * 0.2 - b.yzw * 0.12);
+            through = 0.25;
+        } else if (i.part.x < 4.5) {
+            alb = mix(vec3f(0.46, 0.36, 0.30), alb, 0.3);
+            through = 0.5;
+        } else if (i.part.x < 5.5) {
+            let c = noised(i.model * 1.7 + tint * 11.0, 1024) * smoothstep(0.8, 0.15, fp);
+            alb *= 1.0 + 0.9 * a.x + 1.1 * c.x + 0.9 * b.x;
+            n = normalize(n - a.yzw * 0.45 - c.yzw * 0.4 - b.yzw * 0.25);
+            through = 0.15;
+        } else if (i.part.x < 6.5) {
+            if (dot(n, v) < 0.0) { n = -n; }
+            alb *= 0.8 + 0.5 * i.part.y;
+            through = 0.45;
+        } else {
+            alb = mix(mix(vec3f(0.42, 0.28, 0.46), vec3f(0.60, 0.50, 0.36), step(0.5, fract(tint * 9.1))), vec3f(0.75), 0.25 * i.part.y);
+            through = 0.6;
+        }
+        alb *= select(0.35, 0.65, i.part.x < 4.5) + select(0.65, 0.35, i.part.x < 4.5) * i.part.y;
+    } else if (i.part.x < 0.5 && mono > 0) {
+        alb = mono_wood(mono, kind, tint, i.model, fp) * (0.45 + 0.55 * i.part.y);
+    } else if (i.part.x < 0.5) {
         alb = vec3f(0.13, 0.095, 0.065);
     } else if (i.part.x < 1.5) {
         // The world's own flora: conifers darker and colder, savanna trees dustier.
@@ -71,6 +104,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         // Close to the colour the place has from above, so that the woods do not change as the
         // trees take over from it.
         leaf = mix(leaf * 0.7, i.tone.rgb, (0.45 + 0.35 * i.tone.w) * select(1.0, 0.45, kind == 0));
+        if (mono > 0) { leaf = mono_leaf(mono, kind, tint, i.tone.rgb); }
         alb = leaf * mix(vec3f(0.72, 0.8, 0.8), vec3f(1.4, 1.22, 0.95), tint);
         // Clusters of leaves.
         let show = smoothstep(0.5, 0.12, fp);
@@ -86,11 +120,20 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             alb *= clamp(1.0 + coarse * 1.1 * o.x + 1.1 * a.x + 1.4 * b.x, 0.12, 2.2);
             // Sky through the edges of the crown.
             let edge = 1.0 - abs(dot(n, v));
-            if (kind != 0 && edge + coarse * 0.7 * o.x + 0.75 * a.x + 0.65 * b.x > mix(1.05, 0.8, show)) { discard; }
+            if ((kind != 0 || mono == MILD) && edge + coarse * 0.7 * o.x + 0.75 * a.x + 0.65 * b.x > mix(1.05, 0.8, show)) { discard; }
             n = normalize(n - coarse * o.yzw * 0.55 - a.yzw * 0.4 - b.yzw * 0.3);
         }
         alb *= 0.25 + 0.75 * i.part.y;
         through = 0.3;
+        if (mono == GIANT && kind == 2) {
+            // Clumps the size of ordinary trees make up a crown this wide.
+            let c = noised(i.model * 0.075 + tint * 47.0, 1024);
+            let e = noised(i.model * 0.21 + tint * 13.0, 1024);
+            if (1.0 - abs(dot(normalize(i.normal), v)) + 0.9 * c.x + 0.8 * e.x > 1.0) { discard; }
+            alb *= clamp(1.35 + 1.1 * c.x + 1.3 * e.x, 0.4, 2.2);
+            n = normalize(n - c.yzw * 0.55 - e.yzw * 0.45);
+            through = 0.55;
+        }
     } else {
         let a = noised(i.model * 0.9 + tint * 31.0, 1024);
         let b = noised(i.model * 3.7, 1024);
@@ -103,7 +146,9 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     let nl = dot(n, G.sun.xyz);
     let lit = max((nl + through) / (1.0 + through), 0.0) + through * 0.35 * pow(max(dot(-v, G.sun.xyz), 0.0), 3.0);
     let shade = i.look.w * tree_shade(i.at + n * 0.6 + G.sun.xyz * 0.5);
-    let sky = (0.6 + 0.4 * n.y) * (0.35 + 0.65 * i.part.y);
+    var sky = (0.6 + 0.4 * n.y) * (0.35 + 0.65 * i.part.y);
+    // Under the giants the light comes from every side, green.
+    if (mono == GIANT) { sky *= 1.7; }
     let col = alb / PI * L.sun * lit * shade + alb * L.sky * sky;
     return vec4f(col, max(dist * 1e-3, 1e-6));
 }

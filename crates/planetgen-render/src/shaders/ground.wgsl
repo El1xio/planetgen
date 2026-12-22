@@ -37,6 +37,7 @@ struct Ground {
     right: vec4f,            // the view's axes in the frame; tan of the half-angles
     fore: vec4f,
     slots: array<Slot, 7>,
+    flora: vec4f,            // the world's own flora (Preset::biota), 0: the usual one
 }
 
 @group(1) @binding(0) var<uniform> G: Ground;
@@ -323,7 +324,9 @@ fn closeness() -> f32 { return G.dry.w; }
 fn relief(q: vec2f, fp: f32) -> vec3f {
     let big = macro_relief_at(q, fp);
     if (big.x <= 0.0) { return big; }
-    let f = fine_relief(q, big, soil_at(q, fp).make, fp);
+    let soil = soil_at(q, fp);
+    let f = fine_relief(q, big, soil.make, fp);
+    if (G.flora.x > 0.5) { return vec3f(big.x + settle(f.h, soil.mat.x) * closeness(), big.yz + f.g * closeness()); }
     return vec3f(big.x + f.h * closeness(), big.yz + f.g * closeness());
 }
 

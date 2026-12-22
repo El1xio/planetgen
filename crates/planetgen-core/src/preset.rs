@@ -773,6 +773,17 @@ impl Preset {
             && clear
     }
 
+    /// The flora of the worlds that belong to a single one (monobiomes.wgsl, flora.rs), 0 for
+    /// the others. Read from the code's prefix: no setting to store, so that every code and
+    /// file made before has it too.
+    pub fn biota(&self) -> u32 {
+        if !self.is_living() {
+            return 0;
+        }
+        let prefix = self.code.split('-').next().unwrap_or("");
+        BIOTAS.iter().position(|b| b.eq_ignore_ascii_case(prefix)).map_or(0, |i| i as u32 + 1)
+    }
+
     /// Whether its fractures and canyons are cut into the relief.
     pub fn faults(&self) -> bool {
         self.terrain.faults && self.can_simulate()
@@ -801,6 +812,10 @@ impl Preset {
     }
 }
 
+/// Code prefixes of the worlds with a flora of their own, in the order of `Preset::biota`
+/// (from 1; the shaders know them by this number: only ever add at the end).
+pub const BIOTAS: [&str; 11] = ["RET", "FOR", "LAC", "TIE", "MYC", "SAK", "MOU", "MAI", "CRT", "MEG", "PET"];
+
 /// Derives a stable 3D offset in noise space from the seed and a salt, so that
 /// each layer gets its own independent random stream.
 pub fn seed_offset(seed: u32, salt: u32) -> [f32; 3] {
@@ -827,6 +842,21 @@ mod tests {
         let back = Preset::from_json(&p.to_json()).unwrap();
         assert_eq!(back.palette.snow, p.palette.snow);
         assert_eq!(back.seed, p.seed);
+    }
+
+    #[test]
+    fn worlds_of_one_flora_are_known_by_their_code() {
+        for (i, b) in BIOTAS.iter().enumerate() {
+            let p = Preset::from_code(&format!("{b}-0000002A")).unwrap();
+            assert_eq!(p.biota(), i as u32 + 1, "{b}");
+            // From a file too, and the code itself has not grown.
+            assert_eq!(Preset::from_json(&p.to_json()).unwrap().biota(), p.biota());
+            assert_eq!(p.exact_code(), p.code);
+        }
+        for other in ["TER-0000002A", "OCE-0000002A", "JUN-0000002A", "DES-0000002A", "LUN-0000002A"] {
+            assert_eq!(Preset::from_code(other).unwrap().biota(), 0, "{other}");
+        }
+        assert_eq!(Preset::default().biota(), 0);
     }
 
     #[test]

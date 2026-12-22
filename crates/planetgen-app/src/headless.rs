@@ -281,7 +281,11 @@ pub fn type_sheet(path: &std::path::Path) -> anyhow::Result<()> {
     let target_view = target.create_view(&Default::default());
     let mut sheet = image::RgbaImage::new(COLUMNS * TILE, (ARCHETYPES.len() as u32).div_ceil(COLUMNS) * TILE);
     for (k, a) in ARCHETYPES.iter().enumerate() {
-        let own = a.base().simulated().faulted();
+        let mut own = a.base().simulated().faulted();
+        // The flora of these worlds is known by their code, which a model has not.
+        if planetgen_core::BIOTAS.contains(&a.prefix) {
+            own.code = format!("{}-00000000", a.prefix);
+        }
         let p = &*system_view::drawn(&own, true);
         let planet = generator.generate(&gpu.device, &gpu.queue, p, 512);
         renderer.set_planet(&gpu.device, &planet);

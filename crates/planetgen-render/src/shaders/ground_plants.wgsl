@@ -6,9 +6,9 @@ struct Args { index_count: u32, count: atomic<u32>, first: u32, base: i32, start
 struct Plant { at: vec4f, look: vec4f, tone: vec4f }
 
 @group(2) @binding(0) var<storage, read_write> plants: array<Plant>;
-@group(2) @binding(1) var<storage, read_write> args: array<Args, 12>;
+@group(2) @binding(1) var<storage, read_write> args: array<Args, 16>;
 // First plant and room of each list (kind x 2 + far).
-@group(2) @binding(2) var<uniform> lists: array<vec4u, 12>;
+@group(2) @binding(2) var<uniform> lists: array<vec4u, 16>;
 
 fn cell_hash(c: vec2<i32>) -> vec4f {
     var v = vec4u(bitcast<u32>(c.x), bitcast<u32>(c.y), u32(G.cell.w), 77u);
@@ -35,12 +35,14 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     let ahead = dot(rough_at, G.fore.xyz);
     let side = dot(rough_at, G.right.xyz);
     let above = dot(rough_at, cross(G.right.xyz, G.fore.xyz));
-    let slack = 90.0;
+    let mono = biota();
+    let slack = select(90.0, 400.0, mono == GIANT);
     if (ahead < -slack || abs(side) > max(ahead, 0.0) * G.right.w + slack || abs(above) > max(ahead, 0.0) * G.fore.w + slack) { return; }
 
     let soil = soil_at(q, 2.0);
     let fine = fine_relief(q, big, soil.make, 1.5);
-    let h = big.x + fine.h * closeness();
+    var h = big.x + fine.h * closeness();
+    if (mono > 0) { h = big.x + settle(fine.h, soil.mat.x) * closeness(); }
     if (h < 1.0) { return; }
     let slope = length(big.yz + fine.g);
     let lp = lattice(q);
@@ -57,7 +59,12 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     var size = 0.0;
     let bulk = 0.5 + 0.85 * sqrt(r.w);
     let k = fract(r.w * 61.7 + r.x * 13.1);
-    if (r.z < tree_p) {
+    if (mono > 0) {
+        let pick = mono_pick(mono, Spot(r.z, k, lp, G.cell.xy + vec2<i32>(id.xy), tc, m, soil.make.x, soil.make, soil.mat.x, alive, rock_p, slope));
+        if (pick.kind < 0) { return; }
+        kind = pick.kind;
+        size = pick.size;
+    } else if (r.z < tree_p) {
         let cold = 1.0 - smoothstep(1.0, 9.0, tc);
         let hot = smoothstep(16.0, 23.0, tc);
         if (k < cold) { kind = 0; size = 19.0 * mix(0.45, 1.0, smoothstep(-6.0, 1.0, tc)); }
@@ -71,13 +78,19 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     } else { return; }
     // Here and there a giant stands out of the canopy, or a gap opens.
     size *= bulk * select(1.0, 1.35, r.w > 0.93) * (1.0 + 0.5 * wave_at(lp + 3.0, 32.0).x);
+    let giant = mono == GIANT && kind == 2;
+    if (giant) { size = size / bulk * (0.85 + 0.3 * r.w); }
     let p = place(q, h);
     let dist = distance(p, G.eye.xyz);
     // Small things go first with the distance, the trees melt into the canopy's own colour.
     let reach = select(far, far * 0.35, kind >= 4);
-    size *= smoothstep(reach, reach * 0.82, dist);
+    // Small as the usual shrubs, whatever their rank.
+    let low = mono > 0 && size < 5.5;
+    size *= smoothstep(select(reach, min(reach, far * 0.4), low), select(reach, min(reach, far * 0.4), low) * 0.82, dist);
+    // A crown the camera would be in draws aside.
+    if (giant) { size *= smoothstep(0.35, 0.95, flat_d / 250.0); }
     if (size < 0.15) { return; }
-    let list = u32(kind) * 2u + select(0u, 1u, dist > G.wood.w * select(1.0, 0.5, kind >= 4));
+    let list = u32(kind) * 2u + select(0u, 1u, dist > G.wood.w * select(select(select(1.0, 0.6, mono > 0), 0.5, kind >= 4 || low), 2.2, giant));
     let n = atomicAdd(&args[list].count, 1u);
     if (n >= lists[list].y) { atomicSub(&args[list].count, 1u); return; }
     let cover = seasonal_cover(dir_at(q), h / G.up.w).x;

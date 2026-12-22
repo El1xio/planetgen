@@ -69,6 +69,29 @@ Sur les mondes habitables, la végétation suit le climat au lieu d'un bruit al�
 Les planètes habitables déjà créées en profitent aussi : continents, côtes et fleuves restent en place, le sol change
 d'aspect. Les autres mondes (déserts, glaces, mondes toxiques, villes, lunes, géantes...) restent identiques.
 
+### Mondes humides continentaux : une flore par monde
+
+![Les onze mondes humides continentaux au ras du sol](docs/images/flores.png)
+
+Ces onze types ont chacun leur écosystème, de l'orbite jusqu'au sol :
+
+| Monde | Ce qui le couvre |
+| --- | --- |
+| Rétinienne | forêts en réseau de vaisseaux ramifiés, clairières pâles entre les mailles |
+| Forestière | forêt presque continue : conifères, feuillus et grands arbres selon le climat |
+| Lacustre | milliers de lacs glaciaires, tourbières rousses, roselières, blocs erratiques |
+| Tiède | bosquets de peupliers, pins parasols et oliviers dans des prairies fleuries |
+| Champignonnière | champignons géants, colonies en anneaux, filaments de mycélium |
+| Sakura | cerisiers blancs à rose vif, pétales au sol, quelques conifères |
+| Moussue | mosaïque de mousses en coussins, fougères, presque aucun arbre |
+| Marais | chenaux et mares d'eau sombre, cyprès, roseaux, arbres morts |
+| Carotène | forêts or, orange et rouille sur un tapis de feuilles |
+| Mégaflore | arbres de 100 à 300 m au-dessus d'une forêt ordinaire |
+| Bois pétrifiés | troncs de pierre aux couleurs d'agate, cristaux, couches minérales |
+
+Les planètes de ces types déjà créées en profitent aussi, sans que leur code, leurs côtes, leur relief ni leurs fleuves
+changent.
+
 ## Descendre jusqu'au sol
 
 ![Le même monde habitable depuis 400 km, puis au ras du sol : savane, forêt boréale, aube](docs/images/sol.png)

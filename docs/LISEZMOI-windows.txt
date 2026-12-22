@@ -37,6 +37,8 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - "Failles et canyons creusés" : même principe ; pour un système, bouton "Creuser les failles".
   - Glisser ou ZQSD pour tourner autour, molette pour zoomer, Ctrl + molette pour régler la
     vitesse des touches ZQSD.
+  - Mondes humides continentaux : une flore propre à chacun, de l'orbite au sol (planètes
+    déjà créées comprises ; codes, côtes, relief et fleuves inchangés).
   - Mondes habitables : la molette descend jusqu'à 100 m du sol. ZQSD ou glisser pour avancer
     (vitesse : Ctrl + molette), clic droit glissé pour regarder autour, double-clic pour revenir en orbite.
   - "Lecture" fait tourner la planète, la météo et les saisons ; le menu Affichage montre

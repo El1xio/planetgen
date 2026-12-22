@@ -10,10 +10,13 @@ use glam::{DVec3, Mat4, Vec3, Vec4};
 use planetgen_core::{Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset};
 use wgpu::util::DeviceExt;
 
-use crate::flora::{self, KINDS};
+use crate::flora::{self, Flora, KINDS};
 use crate::{COMMON_WGSL, Camera, DEPTH_FORMAT, HDR_FORMAT, View, buffer_init, spin_angle, tilt_fwd, tilt_inv, yrot};
 
 const GROUND: &str = include_str!("shaders/ground.wgsl");
+const MONO: &str = include_str!("shaders/ground_mono.wgsl");
+const SOW: &str = include_str!("shaders/ground_sow.wgsl");
+const TONES: &str = include_str!("shaders/ground_tones.wgsl");
 const LAND: &str = include_str!("shaders/ground_land.wgsl");
 const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
@@ -36,7 +39,7 @@ const SHADOW: u32 = 2048;
 const CELL: f64 = 7.0;
 /// Room for each kind of plant, drawn in full and far away.
 const ROOM_NEAR: u32 = 20_000;
-const ROOM_FAR: [u32; KINDS] = [260_000, 260_000, 260_000, 60_000, 60_000, 60_000];
+const ROOM_FAR: [u32; KINDS] = [260_000, 260_000, 260_000, 60_000, 60_000, 60_000, 60_000, 60_000];
 const PERIOD: f64 = 32768.0;
 
 /// A camera flying over the ground, carried along by the planet.
@@ -186,6 +189,7 @@ struct Uniforms {
     right: [f32; 4],
     fore: [f32; 4],
     slots: [SlotU; LAYERS],
+    flora: [f32; 4],
 }
 
 /// A patch in one layer of the arrays.
@@ -216,7 +220,8 @@ struct Pipes {
     plants_bg: wgpu::BindGroup,
     plants: wgpu::Buffer,
     args: wgpu::Buffer,
-    args_reset: Vec<u32>,
+    /// Index ranges of the meshes, by form x 2 + far.
+    parts: Vec<(u32, u32, i32)>,
     firsts: Vec<u32>,
     grid_indices: wgpu::Buffer,
     grid_count: u32,
@@ -517,6 +522,7 @@ impl Ground {
             right: v4(right, tx),
             fore: v4(fwd, ty),
             slots,
+            flora: [p.biota() as f32, 0.0, 0.0, 0.0],
         }
     }
 
@@ -529,7 +535,7 @@ impl Ground {
         let u = self.uniforms(p, view, cam, aspect as f64);
         let (pipes, arrays) = (self.pipes.as_ref().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
-        queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&pipes.args_reset));
+        queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&draws(&pipes.parts, p.biota())));
         let plants = u.cell[2] > 0 && u.beach[3] > 50.0;
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants"), timestamp_writes: None });
@@ -599,6 +605,15 @@ impl Ground {
         pass.set_index_buffer(pipes.grid_indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..pipes.grid_count, 0, 0..GRIDS);
     }
+}
+
+/// The draw commands of a world's plants, none sown yet: list by list, the mesh of its flora.
+fn draws(parts: &[(u32, u32, i32)], biota: u32) -> Vec<u32> {
+    flora::slots(biota)
+        .iter()
+        .flat_map(|&form| [0, 1].map(|far| parts[form as usize * 2 + far]))
+        .flat_map(|(first, count, base)| [count, 0, first, base as u32, 0])
+        .collect()
 }
 
 fn axis(v: [f32; 3]) -> DVec3 {
@@ -693,12 +708,12 @@ impl Pipes {
         let module = |label, parts: &[&str]| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{}", parts.join("\n")).into()),
+                source: wgpu::ShaderSource::Wgsl(format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{MONO}\n{}", parts.join("\n")).into()),
             })
         };
         let land_m = module("ground land", &[SHADE, LAND]);
-        let tree_m = module("ground trees", &[SHADE, TREES]);
-        let plants_m = module("ground plants", &[PLANTS]);
+        let tree_m = module("ground trees", &[SHADE, TONES, TREES]);
+        let plants_m = module("ground plants", &[SOW, PLANTS]);
         let pl = |third: Option<&wgpu::BindGroupLayout>| {
             let mut l = vec![Some(&layout0), Some(&layout)];
             l.extend(third.map(Some));
@@ -743,22 +758,20 @@ impl Pipes {
             })
         };
 
-        let f = flora::flora();
+        let f: Flora = flora::flora();
         let mut firsts = Vec::new();
-        let mut args_reset = Vec::new();
         let mut lists = Vec::new();
         let mut total = 0u32;
-        for (k, &(first, count, base)) in f.parts.iter().enumerate() {
+        for k in 0..KINDS * 2 {
             let room = if k % 2 == 0 { ROOM_NEAR } else { ROOM_FAR[k / 2] };
             firsts.push(total);
             lists.push([total, room, 0, 0]);
-            args_reset.extend([count, 0, first, base as u32, 0]);
             total += room;
         }
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         use wgpu::BufferUsages as U;
         let plants = buffer("plants", total as u64 * 48, U::STORAGE | U::VERTEX);
-        let args = buffer("plant draws", args_reset.len() as u64 * 4, U::STORAGE | U::INDIRECT | U::COPY_DST);
+        let args = buffer("plant draws", KINDS as u64 * 2 * 20, U::STORAGE | U::INDIRECT | U::COPY_DST);
         let lists = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&lists), usage: U::UNIFORM });
         let probe = buffer("ground probe", 16, U::STORAGE | U::COPY_SRC);
         let probe_read = buffer("ground probe read", 16, U::MAP_READ | U::COPY_DST);
@@ -820,7 +833,7 @@ impl Pipes {
             plants_bg,
             plants,
             args,
-            args_reset,
+            parts: f.parts,
             firsts,
             grid_count: grid.len() as u32,
             grid_indices: buffer_init(device, "ground grid", bytemuck::cast_slice(&grid), U::INDEX),

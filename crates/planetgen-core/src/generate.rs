@@ -50,7 +50,9 @@ const SHADER_LIVING: &str = concat!(
     "\n",
     include_str!("shaders/geology.wgsl"),
     "\n",
-    include_str!("shaders/biomes.wgsl")
+    include_str!("shaders/biomes.wgsl"),
+    "\n",
+    include_str!("shaders/monobiomes.wgsl")
 );
 
 /// The data fields of a generated planet: 6-layer textures, one layer per cube face,
@@ -120,7 +122,8 @@ struct GenUniforms {
     storms: [[f32; 4]; MAX_STORMS * 2],
     /// Rocky worlds: tectonic plates (see tectonics.rs).
     plates: [[f32; 4]; MAX_PLATES * 3],
-    /// Cities (see City in preset.rs and the cities section of generate.wgsl).
+    /// Cities (see City in preset.rs and the cities section of generate.wgsl). The last one is
+    /// not about cities: the flora of a living world (Preset::biota).
     city: [[f32; 4]; 6],
     /// Simulated relief: strength, texels per face of the simulation, 1 with a sea.
     hd: [f32; 4],
@@ -191,7 +194,7 @@ impl GenUniforms {
                 c[3] = cy.hex_width.clamp(*crate::preset::HEX_WIDTH_RANGE.start(), *crate::preset::HEX_WIDTH_RANGE.end());
                 c
             },
-            [cy.relief.clamp(0.0, 3.0), cy.pits.clamp(0.0, 1.0), cy.block_size.clamp(0.2, 3.0), 0.0],
+            [cy.relief.clamp(0.0, 3.0), cy.pits.clamp(0.0, 1.0), cy.block_size.clamp(0.2, 3.0), p.biota() as f32],
         ];
         GenUniforms {
             hd: [p.simulation(), geology::grid(resolution) as f32, if l.level > -0.4 { 1.0 } else { 0.0 }, if body_class(p) == BodyClass::Temperate { 1.0 } else { 0.0 }],

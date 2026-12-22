@@ -91,11 +91,11 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     let tree_t = smoothstep(-5.5, -1.0, tc + n_mid * 2.5);
     let plant_t = smoothstep(-15.0, -6.0, tc);
     let bare_rock = max(smoothstep(0.045, 0.13, slope + n_mid * 0.02), smoothstep(0.10, 0.24, alt + n_mid * 0.05) * (1.0 - plant_t * 0.7));
-    let trees = smoothstep(0.42, 0.95, m - 0.3 * season) * tree_t * (1.0 - bare_rock);
-    let grass = smoothstep(0.1, 0.42, m) * plant_t * (1.0 - 0.8 * bare_rock);
+    var trees = smoothstep(0.42, 0.95, m - 0.3 * season) * tree_t * (1.0 - bare_rock);
+    var grass = smoothstep(0.1, 0.42, m) * plant_t * (1.0 - 0.8 * bare_rock);
 
-    let forest = cover(trees, n_mid * 0.9, 0.09);
-    let sward = cover(grass, n_mid * 0.45 + n_fine * 0.45, 0.22);
+    var forest = cover(trees, n_mid * 0.9, 0.09);
+    var sward = cover(grass, n_mid * 0.45 + n_fine * 0.45, 0.22);
 
     // ---- The bare ground: sand and stone in the heat, scree and gravel in the cold.
     let hot = smoothstep(4.0, 17.0, tc);
@@ -140,9 +140,27 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     // Dry woods are paler; stands of every age make the canopy uneven.
     wood = mix(mix(wood, herb, 0.35), wood, smoothstep(0.55, 1.05, m)) * (1.0 + 0.2 * n_fine + 0.12 * n_mid);
 
+    // Worlds of one flora: their own (monobiomes.wgsl).
+    let bio = biota();
+    var open = 1.0;
+    var own_water = 0.0;
+    if (bio > 0) {
+        let o = mono_ground(bio, Place(d, e, m, tc, flat_g, slope, tree_t, plant_t, bare_rock, vec3f(n_big, n_mid, n_fine)),
+            Mono(trees, forest, grass, sward, soil, herb, wood, 1.0, 0.0));
+        trees = o.trees;
+        forest = o.forest;
+        grass = o.grass;
+        sward = o.sward;
+        soil = o.soil;
+        herb = o.herb;
+        wood = o.wood;
+        open = o.open;
+        own_water = o.pond;
+    }
+
     var col = mix(soil, herb, sward);
     // Scattered trees and scrub in the open country, denser along the streams.
-    let sparse = smoothstep(0.16, 0.6, m + 0.25 * stream) * tree_t * (1.0 - bare_rock) * (1.0 - forest);
+    let sparse = smoothstep(0.16, 0.6, m + 0.25 * stream) * tree_t * (1.0 - bare_rock) * (1.0 - forest) * open;
     let groves = fbm_f(d * 900.0 + s2.zxy, octaves_for(900.0, mf, 2.1, 6.0), 2.1, 0.6);
     col = mix(col, mix(wood, herb, 0.2), cover(sparse * 0.42, groves, mix(0.45, 0.1, seen(1.0 / 900.0))) * 0.75);
     col = mix(col, wood, forest);
@@ -174,7 +192,11 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
         pond = max(pond, smoothstep(0.4, 0.47, pn + n_mid * 0.3) * bog * seen(1.0 / 450.0));
         col *= 1.0 - 0.1 * bog;
     }
-    col = mix(col, mix(g.v[7].rgb, g.v[6].rgb, 0.3) * 0.8, pond);
+    if (bio > 0) { pond = max(pond, own_water); }
+    var pond_col = mix(g.v[7].rgb, g.v[6].rgb, 0.3) * 0.8;
+    // Peat stains the water of the lakes and marshes.
+    if (bio == LAKES || bio == MARSH) { pond_col = pond_col * 0.35 + vec3f(0.008, 0.009, 0.006); }
+    col = mix(col, pond_col, pond);
 
     // The beach: a thin rim, none under the cliffs nor among the mangroves.
     let rim = (0.0004 + 0.0008 * (n_mid * 0.5 + 0.5)) * (1.0 - 0.7 * steep);
