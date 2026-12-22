@@ -20,7 +20,12 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - "Éditer" ouvre un corps dans l'éditeur de planète ; "Appliquer au système" l'y remet.
   - "Enregistrer" écrit le système en JSON dans le dossier systemes\ à côté de l'exe.
 
-Éditeur de planète (dézoomer au maximum puis encore ramène à la vue relative) :
+  - "Lumière relative" montre tous les mondes sous la lumière de la Terre.
+
+Éditeur de planète :
+  - Ouvert depuis un système, le monde reste à sa place : étoile, planètes et lunes dans le ciel,
+    éclipses ("Prochaine éclipse"), orbites, système en médaillon. La molette recule sans limite,
+    jusqu'au système entier ; double-clic pour recadrer.
   - "Planète au hasard" crée une planète et affiche son code (ex. TER-2C4D2C02).
   - Coller un code puis "Charger" recrée exactement la même planète.
   - Le code suit chaque réglage : une fois des sliders bougés, il s'allonge
@@ -29,6 +34,7 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - "Relief simulé (HD)" : érosion calculée sur toute la planète. Coché pour les nouvelles
     planètes ; les anciennes restent identiques tant qu'on ne le coche pas.
     Pour tout un système : bouton "Passer en HD" de la vue relative.
+  - "Failles et canyons creusés" : même principe ; pour un système, bouton "Creuser les failles".
   - Glisser pour tourner autour, molette pour zoomer.
   - "Lecture" fait tourner la planète, la météo et les saisons ; le menu Affichage montre
     les calques du climat (vent, température, humidité, pression, nuages, pluie, courants marins).
@@ -40,6 +46,7 @@ planetgen.exe : rendu en PNG sans fenêtre, depuis une invite de commandes.
   planetgen.exe TER-2C4D2C02 -o rendu.png --size 2048
   planetgen.exe presets\atoll.json -o atoll.png
   planetgen.exe ROU-00000003 --hd -o rouille.png       (relief simulé)
+  planetgen.exe ROU-00000003 --hd --faults -o rouille.png  (+ failles et canyons creusés)
   planetgen.exe --random 9 --grid -o planches.png --size 640
   planetgen.exe --system SYS-STG-0000B99A          (décrit un système : étoile, zones, corps)
   planetgen-app.exe --system SYS-STG-0000B99A --screenshot planche.png --size 1920x1080

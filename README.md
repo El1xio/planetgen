@@ -14,7 +14,7 @@ Rust · wgpu · compute shaders WGSL — une planète tient dans un code de 12 c
 
 ![Douze presets rendus par planetgen](docs/images/planches.png)
 
-[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v020) · [Systèmes stellaires](#systèmes-stellaires) ·
+[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v030) · [Relief HD](#relief-simulé-hd) · [Systèmes stellaires](#systèmes-stellaires) ·
 [Écuménopolis](#écuménopolis) · [Météo](#météo-et-océans) · [Compiler](#compiler-et-lancer) · [Fonctionnement](#comment-ça-marche)
 
 </div>
@@ -25,18 +25,27 @@ Pour Windows : prends le zip de la [dernière release](https://github.com/El1xio
 Il faut une carte graphique compatible DirectX 12 ou Vulkan (la plupart des PC depuis 2016).
 L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la première fois.
 
-![L'éditeur de planète : réglages à gauche, fiche physique à droite](docs/images/app.png)
+![L'éditeur de planète : réglages à gauche, fiche physique à droite, système en médaillon](docs/images/app.png)
 
-## Nouveautés de la v0.2.1
+## Nouveautés de la v0.3.0
 
 | | |
 | --- | --- |
-| 🏙️ **Écuménopolis** | mondes-villes continentaux (`ECU`) et totaux (`ECT`, à la Coruscant) ; gravier de constructions fin à toutes les distances, gratte-ciel effilés ; mégastructures dorées en réseau (cercles, triangles, carrés, hexagones) ; pavage hexagonal de toute la sphère ; option « Gros galets colorés » ; zoom sans saut ni blocage |
-| 🌌 **Systèmes stellaires** | étoile, planètes, lunes et ceintures placées par la physique ; verrouillage de marée calculé par les vraies équations ; un système différent à chaque lancement |
-| 🗂️ **Vue relative** | onglets-dossiers animés (tailles à l'échelle, distances, mondes et lunes), chaque vue en pleine page ; glisser un monde sur l'axe des distances ; nom et orbite modifiables ; Ctrl+Z |
-| 🌦️ **Météo** | la simulation place elle-même les nuages (dépressions en virgule, cyclones tropicaux, fronts, orages, cirrus) ; nuages transportés par les vents, sans saut |
-| 🌊 **Océans** | courants marins de surface et profonds couplés à l'atmosphère, remontées d'eau froide ; calque « Courants marins » |
-| ☀️ **Saisons** | lumière de l'étoile selon la distance, saisons qui défilent au rythme de l'orbite, neige et banquise saisonnières |
+| 🏔️ **Relief simulé (HD)** | érosion calculée sur toute la planète : vallées, crêtes, strates, plaines de sédiments ; actif sur les nouveaux mondes, activable sur les anciens ([détails](#relief-simulé-hd)) |
+| ⛏️ **Failles et canyons** | creusés dans le relief au lieu d'être peints : fossés d'effondrement, doubles crêtes des lunes glacées, grands rifts ([détails](#failles-et-canyons-creusés)) |
+| 🔭 **Éditeur dans le système** | un monde s'édite à sa place, sur l'horloge du système : étoile, planètes et lunes dans le ciel, éclipses et bouton « Prochaine éclipse » |
+| 📏 **Échelle 1:1** | dézoom libre de la surface au système entier ; planète mère et lunes en 3D, ombres dans les deux sens, clair de planète sur la nuit des lunes |
+| ☀️ **Étoile en HDR** | taille et éclat réels selon la luminosité et la distance, rougie par l'atmosphère, effets de flare en option |
+| 🧭 **Orbites et repères** | orbite tracée, « Suivre l'orbite », noms des autres mondes jusqu'au bord de la vue |
+| 💡 **Lumière relative** | un bouton pour voir tous les mondes sous la lumière de la Terre |
+| 🏙️ **Écuménopolis** | îlots en relief sur plusieurs niveaux, mégastructures en tranchées à murs verticaux, 5120 texels par face, néons allumés le jour en option |
+
+**Tes planètes d'avant** : les codes, presets et systèmes existants gardent leur relief et leurs couleurs ; relief simulé et
+failles restent désactivés tant qu'on ne les demande pas. Seule exception, les **écuménopolis** (`ECU`, `ECT`) : même
+planète, mais la ville a maintenant ses niveaux et ses tranchées. Mettre à 0 « Relief des niveaux » et « Profondeur des
+tranchées » (section Ville) la ramène à un aspect proche de la v0.2.
+
+Toutes les versions : [releases](https://github.com/El1xio/planetgen/releases).
 
 ## Relief simulé (HD)
 
@@ -53,6 +62,8 @@ crêtes, strates et plaines de poussière en découlent, ainsi que les couleurs 
   l'affichage ne coûte rien de plus.
 
 ## Failles et canyons creusés
+
+![Lune glacée et monde rouillé, failles et canyons creusés](docs/images/failles.png)
 
 Fractures et canyons sont taillés dans le relief au lieu d'être dessinés dessus (`shaders/faults.wgsl`) :
 
@@ -97,6 +108,8 @@ qui passe devant l'étoile projette la sienne sur la planète (sol, nuages, air,
 de la planète. « Prochaine éclipse » avance l'horloge jusqu'à la suivante ; le système complet tourne en médaillon
 dans un coin, sur la même horloge. « Appliquer au système » remet le corps tel qu'il est, avec sa saison et sa
 lumière propres : ouvrir puis appliquer sans retouche ne change pas son code.
+
+![Une géante à anneaux éditée dans son système : orbites, noms des mondes, médaillon](docs/images/editeur-systeme.png)
 
 Tout y est à l'échelle 1:1 : la molette recule sans limite jusqu'à voir la planète mère, ses lunes, puis tout le système
 (double-clic : recadrer). Le voisin le plus proche (la planète d'une lune, la lune d'une planète) est rendu en 3D par la même
@@ -168,10 +181,10 @@ planetgen-app --system CODE --lumiere-relative --screenshot mondes.png
 
 ## Écuménopolis
 
-![Écuménopolis totale : pavage hexagonal vu d'orbite, gravier et mégastructures de près, face nocturne](docs/images/ecumenopolis.png)
+![Écuménopolis totale : pavage hexagonal vu d'orbite, îlots et tranchées de près, face nocturne](docs/images/ecumenopolis.png)
 
-<sub>De gauche à droite : écuménopolis totale avec pavage hexagonal et mégastructures mêlées, vue d'orbite ; la même au ras du sol,
-gravier fin et gratte-ciel ; la face nocturne, nappes de lumière sous les murs dorés.</sub>
+<sub>De gauche à droite : écuménopolis totale avec pavage hexagonal et mégastructures mêlées, vue d'orbite ; la même de près,
+îlots en relief et tranchées dorées ; la face nocturne, lumières de la ville entre les murs dorés.</sub>
 
 Deux types de mondes-villes, et leurs variantes du catalogue (capitale galactique, ruche, forge industrielle, néons,
 cité-jardin, cité des glaces, mégalopoles). Une écuménopolis apparaît aussi, rarement, dans la zone habitable d'un système.
@@ -338,7 +351,7 @@ naine glacée, jovienne, géante gazeuse, géante de glace, géante chaude, éto
 ## Feuille de route
 
 - **J1** : graphe de modules (trait `PlanetModule`), cache incrémental, presets validés par schéma.
-- **J2** : érosion hydraulique et thermique (faite : relief simulé), cratères, fissures de lave, récifs.
+- **J2** : érosion hydraulique et thermique (faite : relief simulé), failles et canyons (faits), cratères, fissures de lave, récifs.
 - **J3** : nuages volumétriques, atmosphère précalculée, bandes animées.
 - **J4** : LOD jusqu'au sol, éditeur de nœuds, exports PNG/EXR/glTF, API C, build WebAssembly.
 
