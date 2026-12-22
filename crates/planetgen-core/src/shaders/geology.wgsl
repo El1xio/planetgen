@@ -289,6 +289,7 @@ fn materials_hd(@builtin(global_invocation_id) id0: vec3u) {
         col = mix(col, stain, hd_line.x * 0.75);
         col = mix(col, stain * 0.8, hd_line.y * 0.4);
         col = mix(col, g.v[13].rgb * 0.92, hd_line.z * 0.5);
+        if (g.v[33].w > 0.0) { col = break_colours(col, hd_cut, g.v[12].rgb, g.v[13].rgb, 1.0); }
         m.albedo = vec4f(mix(m.albedo.rgb, col, k), m.albedo.a);
     }
     textureStore(surface_out, vec2i(id.xy), i32(id.z), m.surface);

@@ -121,7 +121,7 @@ impl Preset {
         let mut value = serde_json::to_value(&*self)?;
         let paths: Vec<(String, Value)> = leaves(&value);
         // Settings younger than version 3 have no rank there.
-        let ranked: Vec<&(String, Value)> = paths.iter().filter(|(p, _)| p != "/terrain/simulation").collect();
+        let ranked: Vec<&(String, Value)> = paths.iter().filter(|(p, _)| p != "/terrain/simulation" && p != "/terrain/faults").collect();
         let take = |at: &mut usize, n: usize| -> anyhow::Result<Vec<u8>> {
             let s = bytes.get(*at..*at + n).ok_or_else(|| anyhow::anyhow!("code tronqué"))?;
             *at += n;
@@ -264,7 +264,7 @@ mod tests {
         // Version 3 named a setting by its rank among the leaves.
         let p = Preset::generate(&ARCHETYPES[2], 0x42);
         let v = serde_json::to_value(&p).unwrap();
-        let i = leaves(&v).iter().position(|(path, _)| path == "/terrain/octaves").unwrap();
+        let i = leaves(&v).iter().filter(|(path, _)| path != "/terrain/faults").position(|(path, _)| path == "/terrain/octaves").unwrap();
         let mut bytes = vec![LEGACY];
         let mut x = i as u32;
         loop {
@@ -290,6 +290,20 @@ mod tests {
             assert_eq!(q.exact_code() == p.code, !p.can_simulate());
             assert_eq!(Preset::from_code(&q.exact_code()).unwrap().simulation(), q.simulation());
         }
+    }
+
+    #[test]
+    fn codes_only_cut_faults_when_they_say_so() {
+        for arch in ARCHETYPES.iter() {
+            let p = Preset::generate(arch, 0x1234);
+            assert!(!p.faults(), "{}", p.code);
+            let q = p.clone().simulated().faulted();
+            assert_eq!(q.faults(), p.can_simulate());
+            assert_eq!(Preset::from_code(&q.exact_code()).unwrap().to_json(), q.to_json());
+        }
+        // A preset saved before the setting existed.
+        let old = r#"{ "seed": 7, "terrain": { "fractures": 0.8, "canyons": 0.5 } }"#;
+        assert!(!Preset::from_json(old).unwrap().faults());
     }
 
     #[test]

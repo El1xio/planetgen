@@ -84,6 +84,10 @@ struct Args {
     /// preset up to date. Without it, a planet keeps the look its code gives.
     #[arg(long, num_args = 0..=1, default_missing_value = "1.0")]
     hd: Option<f32>,
+    /// Cut fractures and canyons into the relief (faults, grabens, rifts, ice ridges): brings an
+    /// older code or preset up to date. Without it, a planet keeps the look its code gives.
+    #[arg(long)]
+    faults: bool,
     /// Override the preset's axial tilt, degrees (0..180).
     #[arg(long)]
     tilt: Option<f32>,
@@ -212,6 +216,9 @@ fn main() -> anyhow::Result<()> {
         }
         if let Some(k) = args.hd {
             preset.terrain.simulation = k.clamp(0.0, 1.0);
+        }
+        if args.faults {
+            preset = preset.faulted();
         }
         if let Some(t) = args.tilt {
             preset.rotation.tilt = t.clamp(0.0, 180.0);

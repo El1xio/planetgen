@@ -27,6 +27,7 @@ struct Gen {
     // 29.w: biome structure; 34.w: erosion; 35.x: first row of a band of rows (fields
     // generated a band at a time); 35.y: cities' coarse pebbles; 35.z: their glass domes;
     // 35.w: bioluminescence
+    // 33.w: realistic faults and canyons (faults.wgsl): 0 off, 1 in rock, 2 in an ice shell
     // With a patch, 0.w holds the equivalent cube resolution (size / half-size), so every
     // detail limit follows the patch's much finer texels.
     v: array<vec4f, 36>,
@@ -342,14 +343,26 @@ fn terrain_height(dir: vec3f) -> f32 {
     // Shield volcanoes and rift canyons.
     land += volc;
     let canyons = g.v[19].z;
-    if (canyons > 0.0) {
+    let broken = g.v[33].w;
+    if (canyons > 0.0 && broken > 0.0) {
+        let cut = rift_canyons(dir, canyons, 1.6 / g.v[0].w).h * inland;
+        // A dry floor stays above the sea.
+        land = max(land + cut, mix(-1e3, min(land, 0.004), has_sea));
+    } else if (canyons > 0.0) {
         land -= canyon_depth(dir, q, canyons) * inland * min(land * 8.0 + 0.3, 1.0);
     }
 
     // Dry worlds: dune seas in the low basins, crests across a prevailing wind.
     // Icy shells: double ridges stand up from the plains, chaos blocks are tilted rafts.
     let ice_fr = g.v[20].w;
-    if (ice_fr > 0.0 && g.v[19].x <= 0.0) {
+    if (ice_fr > 0.0 && g.v[19].x <= 0.0 && broken > 0.0) {
+        let texel = 1.6 / g.v[0].w;
+        if (broken > 1.5) {
+            land += ice_breaks(dir, ice_fr, texel).h;
+        } else {
+            land = max(land + rock_faults(dir, ice_fr, texel).h, mix(-1e3, min(land, 0.004), has_sea));
+        }
+    } else if (ice_fr > 0.0 && g.v[19].x <= 0.0) {
         let li = ice_lineae(dir, ice_fr, 1.6 / g.v[0].w);
         land += li.ridge * 0.016 + li.margin * 0.002 - li.centre * li.ridge * 0.006;
     }
@@ -1649,6 +1662,8 @@ var<private> hd_rain: f32 = 0.0;
 // Fractures of an ice shell (margin, ridge, centre), drawn again over the simulated ground.
 var<private> hd_line: vec3f;
 var<private> hd_alt: f32 = 0.0;
+// Broken crust (faults.wgsl), drawn again over the simulated ground.
+var<private> hd_cut: Breaks;
 
 @compute @workgroup_size(8, 8, 1)
 fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
@@ -1815,6 +1830,7 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
         }
     } else {
         let slope = 1.0 - dot(nrm, d);
+        var cut = Breaks(0.0, 0.0, 0.0, 0.0, 0.0);
         var pond = 0.0;
         var base = mix(low_dry, low_wet, smoothstep(0.42, 0.58, moist));
         // Biomes by temperature and rainfall (Whittaker): rain forests where it is hot and wet,
@@ -1859,7 +1875,10 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
         base = mix(base, highland, smoothstep(0.04, 0.18, alt + mottle * 0.03));
         // Canyons: dark bare-rock floors and layered walls, so they read as valleys from orbit.
         let canyons = g.v[19].z;
-        if (canyons > 0.0) {
+        let broken = g.v[33].w;
+        if (canyons > 0.0 && broken > 0.0) {
+            cut = rift_canyons(d, canyons, 1.6 / res);
+        } else if (canyons > 0.0) {
             let cm = clamp(canyon_depth(d, d, canyons) / (0.05 * canyons), 0.0, 1.0);
             let strata = 0.82 + 0.18 * sin(alt * 900.0 + mottle * 2.0);
             base = mix(base, rock * 0.8, smoothstep(0.55, 0.95, cm) * 0.7);
@@ -2049,6 +2068,21 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
                 heat = max(heat, rf.x * 0.95 + rf.y * 0.15);
             }
             glow = heat * molten;
+        } else if (broken > 0.0) {
+            if (broken > 1.5 && fr_amt > 0.0) {
+                cut = add_breaks(cut, ice_breaks(d, fr_amt, 1.6 / res), 1.0);
+                // Chaos: rafts of the shell adrift in refrozen slush.
+                let amt = g.v[31].w;
+                let chaos = smoothstep(0.35, 0.6, fbm(d * 2.8 + seed2.yxz, 4, 2.0, 0.5) + amt * 0.5 - 0.3) * min(fr_amt * 2.0, 1.0) * min(amt * 2.0, 1.0);
+                if (chaos > 0.0) {
+                    let slush = smoothstep(0.1, 0.5, crack_net(d * 45.0 + seed2, texel * 45.0) + (mottle * 0.5 + 0.5) * 0.3);
+                    col = mix(col, min(g.v[20].rgb, col), chaos * (0.25 + 0.35 * slush));
+                }
+            } else if (fr_amt > 0.0) {
+                cut = add_breaks(cut, rock_faults(d, fr_amt, 1.6 / res), 1.0);
+            }
+            col = break_colours(col, cut, rock, snow, 1.0 - snowc * 0.7);
+            if (HD) { hd_cut = cut; }
         } else if (fr_amt > 0.0 && !(HD && g.v[4].x > freezing + 0.15 && fr_amt <= 0.5)) {
             // Fractured ice: striated plains, chaos regions, then the lineae over them.
             col *= 0.94 + 0.12 * ridged_plains(d);

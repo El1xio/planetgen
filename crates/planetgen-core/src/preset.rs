@@ -301,6 +301,10 @@ pub struct Terrain {
     pub shape: f32,
     /// Long crisscrossing fractures (icy moons) or glowing fissures (molten worlds): 0..1.
     pub fractures: f32,
+    /// Fractures and canyons cut into the relief (faults, grabens, rift canyons, ice ridges)
+    /// instead of drawn as lines. Off for every code and preset made before it existed, which
+    /// keep their exact look until it is turned on.
+    pub faults: bool,
     /// Plate tectonics: 0 none (noise continents), 1 continents, ranges, trenches, ridges and
     /// island arcs placed by moving plates.
     pub tectonics: f32,
@@ -533,6 +537,7 @@ impl Default for Terrain {
             simulation: 0.0,
             shape: 0.0,
             fractures: 0.0,
+            faults: false,
             tectonics: 0.0,
             plates: 12.0,
             chaos: 0.5,
@@ -749,6 +754,20 @@ impl Preset {
     pub fn simulated(mut self) -> Self {
         if self.can_simulate() {
             self.terrain.simulation = 1.0;
+        }
+        self
+    }
+
+    /// Whether its fractures and canyons are cut into the relief.
+    pub fn faults(&self) -> bool {
+        self.terrain.faults && self.can_simulate()
+    }
+
+    /// The same world with its fractures and canyons cut into the relief, where it can have
+    /// some. As for the simulated relief, the short code still gives the world as it was.
+    pub fn faulted(mut self) -> Self {
+        if self.can_simulate() {
+            self.terrain.faults = true;
         }
         self
     }

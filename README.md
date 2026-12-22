@@ -52,6 +52,17 @@ crêtes, strates et plaines de poussière en découlent, ainsi que les couleurs 
 - La simulation tourne une fois par planète, sur le GPU (environ 0,3 s sur une RTX 4080 SUPER) ; ensuite
   l'affichage ne coûte rien de plus.
 
+## Failles et canyons creusés
+
+Fractures et canyons sont taillés dans le relief au lieu d'être dessinés dessus (`shaders/faults.wgsl`) :
+
+- **Mondes rocheux** : fossés d'effondrement et escarpements parallèles, en segments qui se relaient.
+- **Lunes glacées** : doubles crêtes, cycloïdes et bandes à la manière d'Europe, tachées de sels par endroits.
+- **Canyons** : grands rifts à parois ravinées, vallées latérales, glissements de terrain au fond.
+
+Comme pour le relief simulé, un ancien code ou preset garde son aspect. Pour le mettre à jour : case « Failles et
+canyons creusés » de l'éditeur, « Creuser les failles » pour un système entier, ou `--faults` en ligne de commande.
+
 ## Ce qu'il fait
 
 | | |
@@ -270,7 +281,7 @@ cargo run --release -p planetgen-cli -- --print-default
 `--map DOSSIER`, `--map-width`, `--projection` (`mercator` ou `equirect`), `--map-mode` (`satellite`, `relief`, `plates`),
 `--graticule`, `--facts` (données physiques), `--detail` (patch de détail local),
 `--bench N` (mesure le temps GPU moyen de N images de la vue à `--size`, sans écrire d'image),
-`--hd [K]` (relief simulé, force K de 0 à 1, 1 par défaut),
+`--hd [K]` (relief simulé, force K de 0 à 1, 1 par défaut), `--faults` (failles et canyons creusés),
 `--interactive` (qualité allégée de l'appli pendant que la vue bouge), `--hours` (temps simulé en
 heures : rotation, nuages, éruptions), `--anim` (horloge d'animation en secondes, nécessaire aux
 éclairs), `--tilt` (remplace l'inclinaison de l'axe du preset, degrés), `--play` (avec `--bench` :

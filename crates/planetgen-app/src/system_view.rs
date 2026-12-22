@@ -823,7 +823,7 @@ impl SystemUi {
         });
         ui.horizontal(|ui| {
             if ui.button("🎲 Nouveau système").on_hover_text("Tire un système complet : étoile, planètes, lunes, ceintures").clicked() {
-                self.set_system(StarSystem::generate(fresh, self.star_class).simulated());
+                self.set_system(StarSystem::generate(fresh, self.star_class).simulated().faulted());
                 self.status.clear();
             }
             egui::ComboBox::from_id_salt("star_class")
@@ -843,6 +843,13 @@ impl SystemUi {
             {
                 self.sys = self.sys.clone().simulated();
                 self.status = "Relief simulé sur tous les mondes".into();
+                self.changed();
+            }
+            if !self.sys.is_faulted()
+                && ui.button("⛏ Creuser les failles").on_hover_text("Taille les fractures et les canyons de tous les mondes du système dans leur relief. Ils restent les mêmes ; les planètes modifiées à la main gardent leur propre réglage ; Annuler y revient").clicked()
+            {
+                self.sys = self.sys.clone().faulted();
+                self.status = "Failles et canyons creusés sur tous les mondes".into();
                 self.changed();
             }
             if ui.button("📋 Copier le code").clicked() {

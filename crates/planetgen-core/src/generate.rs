@@ -14,6 +14,8 @@ const SHADER: &str = concat!(
     "\n",
     include_str!("shaders/generate.wgsl"),
     "\n",
+    include_str!("shaders/faults.wgsl"),
+    "\n",
     include_str!("shaders/city.wgsl")
 );
 
@@ -23,6 +25,8 @@ const SHADER_HD: &str = concat!(
     include_str!("shaders/noise.wgsl"),
     "\n",
     include_str!("shaders/generate.wgsl"),
+    "\n",
+    include_str!("shaders/faults.wgsl"),
     "\n",
     include_str!("shaders/no_city.wgsl"),
     "\n",
@@ -100,6 +104,16 @@ struct GenUniforms {
     hd: [f32; 4],
 }
 
+/// Whether the crust of a world is a shell of ice: what its fractures look like. A bare moon
+/// cracked all over is one too, whatever it is called (rock moons are drawn at 0.5 at most).
+fn ice_shell(p: &Preset) -> bool {
+    match body_class(p) {
+        BodyClass::IcyBody | BodyClass::Glacial => true,
+        BodyClass::Airless => p.terrain.fractures > 0.5,
+        _ => false,
+    }
+}
+
 impl GenUniforms {
     fn new(p: &Preset, resolution: u32, patch: Option<&PatchSpec>) -> Self {
         let mut u = Self::cube(p, resolution);
@@ -111,7 +125,7 @@ impl GenUniforms {
             u.v[31][0] = 1.0;
             u.v[31][1] = sp.size as f32;
             u.v[32] = [c[0] / l, c[1] / l, c[2] / l, sp.half_tan];
-            u.v[33] = [t1[0], t1[1], t1[2], 0.0];
+            u.v[33] = [t1[0], t1[1], t1[2], u.v[33][3]];
             u.v[34] = [t2[0], t2[1], t2[2], u.v[34][3]];
         }
         u
@@ -218,7 +232,14 @@ impl GenUniforms {
                 rgb(pal.desert),
                 [0.0, 0.0, l.open_lava.clamp(0.0, 1.0), t.chaos.clamp(0.0, 1.0)],
                 [0.0; 4],
-                [0.0; 4],
+                // xyz: patch axis; w: realistic faults, 1 in rock, 2 in an ice shell.
+                [0.0, 0.0, 0.0, if !p.faults() {
+                    0.0
+                } else if ice_shell(p) {
+                    2.0
+                } else {
+                    1.0
+                }],
                 // xyz: patch axis (patch mode); w: erosion.
                 [0.0, 0.0, 0.0, t.erosion.clamp(0.0, 1.0)],
                 // Bioluminescence: unused xyz, strength (molten worlds glow with heat instead).

@@ -787,6 +787,8 @@ impl StarSystem {
         } else if op == "h" {
             // Nothing to draw: every world is dressed with its relief simulated (see dress).
             anyhow::ensure!(!self.is_simulated(), "relief déjà simulé");
+        } else if op == "f" {
+            anyhow::ensure!(!self.is_faulted(), "failles déjà creusées");
         } else if let Some(s) = op.strip_prefix('+') {
             self.add_planet_inner(hex(s)?).ok_or_else(|| anyhow::anyhow!("plus de place stable pour une planète"))?;
         } else if let Some(rest) = op.strip_prefix('m') {
@@ -848,6 +850,22 @@ impl StarSystem {
     pub fn simulated(mut self) -> StarSystem {
         if !self.is_simulated() {
             self.apply_op("h").expect("a change that always applies");
+        }
+        self
+    }
+
+    /// Whether the fractures and canyons of its worlds are cut into the relief
+    /// (Terrain::faults). A change of its own: systems shared before it, simulated or not,
+    /// keep their look.
+    pub fn is_faulted(&self) -> bool {
+        self.ops.iter().any(|o| o == "f")
+    }
+
+    /// The same system with the fractures and canyons of its worlds cut into the relief
+    /// (those edited by hand keep their own setting).
+    pub fn faulted(mut self) -> StarSystem {
+        if !self.is_faulted() {
+            self.apply_op("f").expect("a change that always applies");
         }
         self
     }
@@ -1548,6 +1566,9 @@ impl StarSystem {
         if !b.edited && self.is_simulated() {
             p = p.simulated();
         }
+        if !b.edited && self.is_faulted() {
+            p = p.faulted();
+        }
         let st = &self.star;
         // The star's colour, softened as an eye (or a camera) adapts to it: red dwarfs light
         // their worlds orange, not blood red.
@@ -1826,6 +1847,21 @@ mod tests {
             let mut p = b.preset.clone();
             assert_eq!(p.terrain.simulation > 0.0, p.can_simulate());
             p.terrain.simulation = 0.0;
+            assert_eq!(p.to_json(), a.preset.to_json());
+        }
+        new.add_planet(0xcafe);
+        same(&StarSystem::from_code(&new.code()).unwrap().to_json(), &new.to_json());
+    }
+
+    #[test]
+    fn faulted_systems_keep_their_worlds() {
+        let old = StarSystem::generate(0x2c4d2c02, None).simulated();
+        assert!(old.bodies.iter().all(|b| !b.preset.terrain.faults));
+        let mut new = old.clone().faulted();
+        for (a, b) in old.bodies.iter().zip(&new.bodies) {
+            let mut p = b.preset.clone();
+            assert_eq!(p.terrain.faults, p.can_simulate());
+            p.terrain.faults = false;
             assert_eq!(p.to_json(), a.preset.to_json());
         }
         new.add_planet(0xcafe);
