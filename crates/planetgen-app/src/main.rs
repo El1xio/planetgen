@@ -344,6 +344,8 @@ struct RenderKey {
     size: [u32; 2],
     scene: u64,
     star: Option<planetgen_render::StarView>,
+    /// The other stars, and the light of the second one.
+    suns: ([Option<planetgen_render::StarView>; 2], Option<planetgen_render::Shine>),
     /// The neighbour drawn, and whether the body has its own layer.
     layers: (Option<u32>, bool),
 }
@@ -381,7 +383,7 @@ impl App {
             .system
             .as_deref()
             .and_then(|c| planetgen_core::StarSystem::from_code(c).ok())
-            .unwrap_or_else(|| planetgen_core::StarSystem::generate(launch_seed(), None).simulated().faulted());
+            .unwrap_or_else(|| planetgen_core::StarSystem::random(launch_seed(), None).simulated().faulted());
         let systems_dir = presets_dir.parent().map_or_else(|| PathBuf::from("systemes"), |p| p.join("systemes"));
         let mut system = system_view::SystemUi::new(&rs.device, sys, systems_dir);
         system.selected = a.select;
@@ -1585,10 +1587,14 @@ impl App {
             let (beside, layered) = if low { (None, false) } else { self.update_neighbour(&rs, frame) };
             let seen_from = self.renderer.camera(&self.preset, &self.view);
             self.view.star = self.sky.as_ref().and_then(|s| s.star_view(&seen_from, self.preset.star.intensity, self.lens_flares));
+            self.view.companions = self.sky.as_ref().map_or([None; 2], |s| s.companion_views(&seen_from, self.preset.star.intensity, self.lens_flares));
             self.view.shine = self.sky.as_ref().and_then(|s| s.shine(&self.system.sys));
             // The star's own glare stays true; the worlds may be shown under the Earth's light.
             let relative = self.system.relative_light();
-            let shown = system_view::drawn(&self.preset, relative);
+            let mut shown = system_view::drawn(&self.preset, relative);
+            if let Some(s) = self.sky.as_ref().filter(|_| self.system.sys.stars.len() > 1) {
+                s.lit(shown.to_mut(), &self.system.sys);
+            }
             let c = &self.view.camera;
             let key = RenderKey {
                 preset: shown.to_json(),
@@ -1610,6 +1616,7 @@ impl App {
                 ],
                 ground: self.view.ground,
                 star: self.view.star,
+                suns: (self.view.companions, self.view.shine.filter(|s| s.sun)),
                 layers: (beside, layered),
                 interactive: moving,
                 size,
@@ -1644,9 +1651,12 @@ impl App {
                         if let Some(camera) = sky.camera_at(id, &s, &self.view.camera) {
                             preset.rotation.season = s.season;
                             preset.star.intensity *= s.light;
-                            let preset = system_view::drawn(&preset, relative);
+                            let mut preset = system_view::drawn(&preset, relative);
+                            if sys.stars.len() > 1 {
+                                s.lit(preset.to_mut(), sys);
+                            }
                             Self::ensure_viewport(&mut self.neighbour_view, &rs, size);
-                            let view = View { camera, transparent: true, eclipse: s.eclipse, star: None, shine: s.shine(sys), layer: Layer::Normal, part: Part::Whole, rotation: 0.0, ..self.view };
+                            let view = View { camera, transparent: true, eclipse: s.eclipse, star: None, companions: [None; 2], shine: s.shine(sys), layer: Layer::Normal, part: Part::Whole, rotation: 0.0, ..self.view };
                             draw(&mut n.renderer, self.neighbour_view.as_ref().expect("viewport"), &preset, &view);
                         }
                     }
@@ -1962,6 +1972,8 @@ impl App {
         self.light_scale = 1.0;
         self.view.eclipse = Default::default();
         self.view.star = None;
+        self.view.companions = [None; 2];
+        self.view.shine = None;
         self.view.sky_turn = 0.0;
         self.motion = None;
         self.sky_yaw = None;

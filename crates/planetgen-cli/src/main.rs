@@ -132,7 +132,8 @@ struct Args {
     /// Climate layer over the globe: vent, temperature, humidite, pression, nuages, pluie, courants.
     #[arg(long)]
     layer: Option<String>,
-    /// Décrit un système stellaire (code SYS-XXXXXXXX, ou fichier JSON) : étoile, zones, corps.
+    /// Décrit un système stellaire (code SYS-XXXXXXXX, SYS2-… binaire, SYS3-… ternaire, ou
+    /// fichier JSON) : étoiles, zones, corps.
     #[arg(long)]
     system: Option<String>,
     /// Avec --system : écrit le système en JSON au lieu du tableau.
@@ -205,6 +206,7 @@ fn main() -> anyhow::Result<()> {
         part: Default::default(),
         eclipse: Default::default(),
         star: None,
+        companions: [None; 2],
         shine: None,
         sky_turn: 0.0,
     };
@@ -518,12 +520,30 @@ fn render_to_image(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &V
 
 fn print_system(sys: &planetgen_core::StarSystem) {
     use planetgen_core::{EARTH_MASS_KG, Role, role_label};
-    let st = &sys.star;
+    let st = sys.star_info(0).unwrap_or(&sys.star);
     println!("{}  {}  étoile {} ({}), {:.0} K, {:.2} M☉, {:.2} R☉, {:.3} L☉, âge {:.1} Ga, [Fe/H] {:+.2}",
         sys.code(), sys.name, sys.star_body().code, st.spectral, st.temperature, st.mass_sun, st.radius_sun, st.luminosity, sys.age_gyr, sys.metallicity);
+    for b in sys.star_bodies().skip(1) {
+        let Some(s) = sys.star_info(b.id) else { continue };
+        let what = match b.parent {
+            Some(0) => "en paire serrée avec l'étoile principale".to_string(),
+            Some(h) => format!("en paire avec #{h}"),
+            None => "compagne lointaine".to_string(),
+        };
+        println!("  #{:<2} {:<12} étoile {} ({}), {:.0} K, {:.2} M☉, {:.2} R☉, {:.3} L☉ ; {what}, à {:.3} UA, e{:.2} i{:.1}°, P {:.1} j",
+            b.id, b.name, b.code, s.spectral, s.temperature, s.mass_sun, s.radius_sun, s.luminosity, b.orbit.a, b.orbit.e, b.orbit.i, b.info.period_days);
+    }
+    let (lo, hi) = sys.stable_range();
+    if lo > 0.0 {
+        println!("  orbites stables au-delà de {lo:.3} UA (autour des deux étoiles)");
+    }
+    if hi.is_finite() {
+        println!("  orbites stables en deçà de {hi:.2} UA");
+    }
+    let st = &sys.star;
     println!("  zone habitable {:.3}–{:.3} UA (optimiste {:.3}–{:.3}), ligne des glaces {:.2} UA",
         st.hz_inner, st.hz_outer, st.hz_optimistic.0, st.hz_optimistic.1, st.frost_line);
-    for b in sys.bodies.iter().skip(1) {
+    for b in sys.bodies.iter().filter(|b| b.role != Role::Star) {
         let i = &b.info;
         let indent = if b.role == Role::Moon { "      " } else { "  " };
         let dist = if b.role == Role::Moon { format!("{:>9.0} km", b.orbit.a * planetgen_core::AU_KM) } else { format!("{:>9.3} UA", b.orbit.a) };

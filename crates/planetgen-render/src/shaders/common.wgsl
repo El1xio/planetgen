@@ -42,9 +42,12 @@ struct Frame {
     occl_n: vec4f,       // how many of them, angular radius of the star (radians), unused x2
     star_dir: vec4f,     // the star in the sky: direction from the camera, angular radius (0: not drawn)
     star_color: vec4f,   // linear rgb, glare (1: the Sun from the Earth)
-    star_view: vec4f,    // share of the disc in view, temperature (K), lens effects, share left by the planet alone
+    star_view: vec4f,    // share of the disc in view, temperature (K), lens effects (0.5; +2: a companion passing before the main star), share left by the planet alone
     shine: vec4f,        // planetshine: direction to the neighbouring world, sine of its angular radius
-    shine_color: vec4f,  // its light over the star's (linear rgb), 1 when there is some
+    shine_color: vec4f,  // its light over the star's (linear rgb), 1 when there is some, 2 when it is another star
+    more_dir: array<vec4f, 2>, // the other stars of the system, as star_dir, star_color, star_view
+    more_color: array<vec4f, 2>,
+    more_view: array<vec4f, 2>,
 }
 
 // Light of the neighbouring world falling on a surface facing `n` (world space). It comes from
@@ -55,6 +58,12 @@ fn planetshine(n: vec3f) -> vec3f {
     let w = u.shine.w;
     let f = select(max(mu, 0.0), (mu + w) * (mu + w) / (4.0 * w), abs(mu) < w);
     return u.shine_color.rgb * u.sun.w * u.sun_color.rgb * f;
+}
+
+// The same light when it is a second sun's, where a neighbouring world's is left out.
+fn second_sun(n: vec3f) -> vec3f {
+    if (u.shine_color.w < 1.5) { return vec3f(0.0); }
+    return planetshine(n);
 }
 
 // Eclipses: the share of the star's disc still seen from `p` (world space) past the bodies

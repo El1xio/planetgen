@@ -175,6 +175,27 @@ Un code comme `SYS-STG-0000B99A` (ou `SYS-0000B99A` pour une étoile tirée au h
 recrée tout le système, et chaque changement s'ajoute au code : `SYS-STG-0000B99A~+0BADCAFE~r3+00000007~x5`
 ajoute une planète, tire à nouveau le corps 3, retire le corps 5.
 
+### Systèmes binaires et ternaires
+
+![Un monde devant ses deux soleils](docs/images/double-soleil.png)
+
+Le réglage « Nombre d'étoiles » choisit des systèmes simples, binaires ou ternaires ; au hasard, ils sortent aussi
+souvent qu'autour des étoiles comme le Soleil (56 %, 33 %, 11 %). Leurs codes commencent par `SYS2-` et `SYS3-`
+(`SYS2-STG-00000001`, `SYS3-00000003`…). **Les codes `SYS-` d'avant ne changent pas** : une étoile, les mêmes mondes.
+
+- **Paire serrée** : deux étoiles tournent l'une autour de l'autre en quelques jours ou semaines, et les mondes font
+  le tour des deux.
+- **Compagne lointaine** : les mondes tournent autour de l'étoile principale, l'autre passe au loin.
+- **Ternaires** : une paire serrée et une troisième étoile au loin, ou une étoile et une paire lointaine.
+
+Les orbites restent dans le domaine stable de Holman et Wiegert (1999), marqué sur les vues. Zone habitable, ligne des
+glaces, températures et marées tiennent compte de toutes les étoiles. Dans l'éditeur, chaque soleil a son disque, sa
+couleur et son éclat ; le deuxième éclaire aussi le sol, les nuages, l'air et les anneaux, et les étoiles s'éclipsent
+entre elles. Les ombres portées et l'annonce « Prochaine éclipse » suivent l'étoile principale. On peut déplacer,
+retirer ou tirer à nouveau une compagne ; les mondes tournent toujours autour du centre, jamais d'une compagne lointaine.
+
+![Un système ternaire : une étoile, ses mondes, et une paire lointaine](docs/images/systeme-ternaire.png)
+
 Ce que la graine décide, et comment :
 
 - **L'étoile** : type spectral (naines rouges et oranges, soleils, plus rarement A, B, O), puis masse, rayon et

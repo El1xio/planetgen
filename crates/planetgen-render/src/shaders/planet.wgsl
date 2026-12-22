@@ -352,7 +352,11 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
         let open = smoothstep(-u.shine.w - 0.02, u.shine.w + 0.1, dot(dw, sl));
         col += albedo / PI * planetshine(n) * open;
         if (liquid > 0.0 && u.detail.z > 0.5) {
-            let spec = ggx_specular(n, v, sl, max(u.planet.w, sqrt(u.shine.w) * 0.6), 0.02);
+            var rough = max(u.planet.w, sqrt(u.shine.w) * 0.6);
+            // A second sun glints as sharply as the first when it is as bright; a far one's
+            // light, softened to show at night, spreads on the swell instead of burning a dot.
+            if (u.shine_color.w > 1.5) { rough = max(rough, mix(0.42, u.planet.w, clamp(dot(u.shine_color.rgb, vec3f(0.2126, 0.7152, 0.0722)), 0.0, 1.0))); }
+            let spec = ggx_specular(n, v, sl, rough, 0.02);
             col += liquid * spec * planetshine(n) * open;
         }
     }

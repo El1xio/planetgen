@@ -112,6 +112,8 @@ pub struct View {
     pub eclipse: Eclipse,
     /// The star itself, seen in the sky behind the planet. None by default.
     pub star: Option<StarView>,
+    /// The other stars of a binary or ternary system, seen in the sky the same way.
+    pub companions: [Option<StarView>; 2],
     /// The light of a neighbouring world on this one. None by default.
     pub shine: Option<Shine>,
     /// Turn of the starry background about the vertical axis, radians: the renderer keeps the
@@ -150,10 +152,12 @@ pub struct StarView {
     pub above_limb: f32,
     /// Lens effects: diffraction spikes and ghosts.
     pub flares: bool,
+    /// A companion nearer than the main star: its disc passes before it.
+    pub nearer: bool,
 }
 
 /// Light sent back by a neighbouring world (planetshine): a planet lights up the night of
-/// its moons.
+/// its moons. Or the light of a second sun, by day and by night.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shine {
     /// Direction to that world (world space, unit) and the sine of its angular radius.
@@ -161,6 +165,9 @@ pub struct Shine {
     pub size: f32,
     /// Its light over the star's, linear rgb.
     pub color: [f32; 3],
+    /// It is another star of the system: it also lights the rings, the decks of giants and
+    /// the ground seen from low down.
+    pub sun: bool,
 }
 
 /// Eclipses: up to four bodies that may hide part of the star's disc from the planet, and
@@ -366,6 +373,7 @@ impl Default for View {
             part: Part::Whole,
             eclipse: Eclipse::default(),
             star: None,
+            companions: [None; 2],
             shine: None,
             sky_turn: 0.0,
             ground: None,
@@ -441,6 +449,24 @@ struct Frame {
     /// the star's (0: none).
     shine: [f32; 4],
     shine_color: [f32; 4],
+    /// The other stars in the sky, as `star_dir`, `star_color` and `star_view`.
+    more_dir: [[f32; 4]; 2],
+    more_color: [[f32; 4]; 2],
+    more_view: [[f32; 4]; 2],
+}
+
+/// A star of the sky as the shaders read it: direction and angular radius, colour and glare,
+/// what is seen of it. The third slot of the last one holds the lens effects (0.5) and
+/// whether it passes before the main star (2).
+fn star_slots(s: Option<StarView>) -> [[f32; 4]; 3] {
+    s.map_or([[0.0; 4]; 3], |s| {
+        let how = if s.flares { 0.5 } else { 0.0 } + if s.nearer { 2.0 } else { 0.0 };
+        [
+            [s.direction[0], s.direction[1], s.direction[2], s.radius.max(1e-7)],
+            [s.color[0], s.color[1], s.color[2], s.glare],
+            [s.visible, s.temperature, how, s.above_limb],
+        ]
+    })
 }
 
 impl Frame {
@@ -603,11 +629,14 @@ impl Frame {
             },
             occl: view.eclipse.bodies,
             occl_n: [view.eclipse.count.min(4) as f32, view.eclipse.star_radius.max(1e-5), 0.0, 0.0],
-            star_dir: view.star.map_or([0.0; 4], |s| [s.direction[0], s.direction[1], s.direction[2], s.radius.max(1e-7)]),
-            star_color: view.star.map_or([0.0; 4], |s| [s.color[0], s.color[1], s.color[2], s.glare]),
-            star_view: view.star.map_or([0.0; 4], |s| [s.visible, s.temperature, if s.flares { 1.0 } else { 0.0 }, s.above_limb]),
+            star_dir: star_slots(view.star)[0],
+            star_color: star_slots(view.star)[1],
+            star_view: star_slots(view.star)[2],
             shine: view.shine.map_or([0.0; 4], |s| [s.direction[0], s.direction[1], s.direction[2], s.size.clamp(1e-3, 1.0)]),
-            shine_color: view.shine.map_or([0.0; 4], |s| [s.color[0], s.color[1], s.color[2], 1.0]),
+            shine_color: view.shine.map_or([0.0; 4], |s| [s.color[0], s.color[1], s.color[2], if s.sun { 2.0 } else { 1.0 }]),
+            more_dir: view.companions.map(|s| star_slots(s)[0]),
+            more_color: view.companions.map(|s| star_slots(s)[1]),
+            more_view: view.companions.map(|s| star_slots(s)[2]),
         }
     }
 }
@@ -1864,7 +1893,7 @@ mod tests {
     #[test]
     fn frame_uniforms_match_wgsl_layout() {
         // 2 mat4 + 43 vec4
-        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 43 * 16);
+        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 49 * 16);
     }
 
     #[test]

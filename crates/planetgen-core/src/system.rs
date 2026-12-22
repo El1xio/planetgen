@@ -8,6 +8,12 @@
 //! habitable zone, giants past the frost line, icy dwarfs far out), their moons (between the
 //! Roche limit and the Hill sphere), tidal locking, axial tilts and days.
 //!
+//! `SYS2-1A2B3C4D` is a binary system and `SYS3-1A2B3C4D` a ternary one (a class may be asked
+//! for too: `SYS2-STG-1A2B3C4D`). Two arrangements are stable, and three stars are always a
+//! close pair and a far third: worlds round a close pair, past the distance under which its
+//! two stars would throw them out; or round one star, near enough for the far companion not
+//! to pull them away (Holman & Wiegert 1999). Codes in `SYS-` never have companions.
+//!
 //! Every change made afterwards is appended to the code, so the code alone still recreates
 //! the system: `SYS-1A2B3C4D~+0BADCAFE~r3+00000007~x5` adds a planet, draws body 3 again,
 //! removes body 5. Each body is an ordinary planet code (`TER-…`), rendered like any other.
@@ -50,7 +56,8 @@ pub enum Role {
     Moon,
 }
 
-/// Keplerian orbit. Planets orbit the star in the system's plane; moons orbit their planet,
+/// Keplerian orbit. Planets orbit the star (or the close pair at the centre) in the system's
+/// plane; a companion star's orbit is its way relative to the star it goes round; moons orbit their planet,
 /// with an inclination counted from its equator.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -181,7 +188,8 @@ pub struct Body {
     pub id: u32,
     pub name: String,
     pub role: Role,
-    /// The planet a moon orbits.
+    /// The planet a moon orbits. For a companion star, the star it forms a close pair with
+    /// (none: it goes round the whole centre of the system, far out).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<u32>,
     /// Planet code: `ARC-SEED` as the system drew it, or an exact code once edited by hand.
@@ -252,6 +260,9 @@ pub struct StarSystem {
     /// Star class asked for (`STK`...), none for any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
+    /// Stars the system was drawn with (1 to 3), as its code says.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub multiplicity: u8,
     /// Age, billions of years.
     pub age_gyr: f64,
     /// Metallicity [Fe/H] (0: the Sun's); metal-rich stars have more giants.
@@ -262,8 +273,20 @@ pub struct StarSystem {
     /// Changes since the system was drawn, as they appear in its code.
     #[serde(default)]
     pub ops: Vec<String>,
+    /// The light and the mass the worlds go round: the star's, or those of the close pair at
+    /// the centre taken together.
     #[serde(skip)]
     pub star: StarInfo,
+    /// Each star's own figures, by its number.
+    #[serde(skip)]
+    pub stars: Vec<(u32, StarInfo)>,
+}
+
+fn one() -> u8 {
+    1
+}
+fn is_one(n: &u8) -> bool {
+    *n == 1
 }
 
 // ---------------------------------------------------------------- pools of worlds
@@ -438,6 +461,67 @@ fn dress_star(p: &mut Preset) -> StarInfo {
         lifetime_gyr: 10.0 * m.powf(-2.5),
         color: blackbody(t as f32),
     }
+}
+
+/// The stars at the centre taken as one: masses and lights add up, the edges of the
+/// habitable zone lie where their fluxes, each weighed by its own limit, add up to one.
+fn blend_stars(parts: &[&StarInfo]) -> StarInfo {
+    let [first, rest @ ..] = parts else { return StarInfo::default() };
+    if rest.is_empty() {
+        return (*first).clone();
+    }
+    let sum = |f: &dyn Fn(&StarInfo) -> f64| parts.iter().map(|s| f(s)).sum::<f64>();
+    let lum = sum(&|s| s.luminosity);
+    let hz_inner = sum(&|s| s.hz_inner * s.hz_inner).sqrt();
+    let hz_outer = sum(&|s| s.hz_outer * s.hz_outer).sqrt();
+    let mut color = [0, 1, 2].map(|k| parts.iter().map(|s| s.color[k] * (s.luminosity / lum) as f32).sum::<f32>());
+    let top = color.iter().cloned().fold(1e-6, f32::max);
+    color = color.map(|c| c / top);
+    StarInfo {
+        spectral: parts.iter().map(|s| s.spectral.as_str()).collect::<Vec<_>>().join(" + "),
+        temperature: 5772.0 * (lum / sum(&|s| s.radius_sun * s.radius_sun)).powf(0.25),
+        mass_sun: sum(&|s| s.mass_sun),
+        radius_sun: parts.iter().map(|s| s.radius_sun).fold(0.0, f64::max),
+        luminosity: lum,
+        hz_inner,
+        hz_outer,
+        hz_optimistic: (sum(&|s| s.hz_optimistic.0.powi(2)).sqrt(), sum(&|s| s.hz_optimistic.1.powi(2)).sqrt()),
+        s_inner: lum / (hz_inner * hz_inner),
+        s_outer: lum / (hz_outer * hz_outer),
+        frost_line: 2.7 * lum.sqrt(),
+        lifetime_gyr: parts.iter().map(|s| s.lifetime_gyr).fold(f64::INFINITY, f64::min),
+        color,
+    }
+}
+
+/// Share of a binary's separation past which a planet of one of its stars is pulled away, for
+/// a companion holding `mu` of the total mass (Holman & Wiegert 1999, S-type orbits).
+fn stable_inside(mu: f64, e: f64) -> f64 {
+    (0.464 - 0.380 * mu - 0.631 * e + 0.586 * mu * e + 0.150 * e * e - 0.198 * mu * e * e).max(0.03)
+}
+
+/// Multiple of a close pair's separation under which a planet going round both stars is
+/// thrown out (same paper, P-type orbits); `mu`: the lighter star's share of the mass.
+fn stable_outside(mu: f64, e: f64) -> f64 {
+    1.60 + 5.10 * e - 2.22 * e * e + 4.12 * mu - 4.27 * e * mu - 5.09 * mu * mu + 4.61 * e * e * mu * mu
+}
+
+/// A main-sequence star of about `target` solar masses, never heavier than `most`: its code
+/// and mass. None when no star that light can be drawn.
+fn draw_companion(r: &mut Rng, target: f64, most: f64) -> Option<(String, f64)> {
+    let mut best: Option<(String, f64)> = None;
+    for (prefix, _) in STAR_CLASSES {
+        let Some(arch) = Archetype::by_prefix(prefix) else { continue };
+        for _ in 0..12 {
+            let code = planet_code(arch, r.next_u32());
+            let m = dress_star(&mut Preset::from_code(&code).unwrap_or_default()).mass_sun;
+            let off = |m: f64| (m / target).ln().abs();
+            if m <= most && best.as_ref().is_none_or(|b| off(m) < off(b.1)) {
+                best = Some((code, m));
+            }
+        }
+    }
+    best
 }
 
 /// sRGB of a linear colour, for the presets' star light.
@@ -636,6 +720,18 @@ impl StarSystem {
     /// The system of a seed. `class` asks for a kind of star (`STM`, `STK`, `STG`, `STF`,
     /// `STA`, `STB`, `STO`); none: drawn, red and orange dwarfs and suns most often.
     pub fn generate(seed: u32, class: Option<&str>) -> StarSystem {
+        Self::generate_multiple(seed, class, 1)
+    }
+
+    /// A system of any kind: single, binary or ternary, as often as around stars like the Sun
+    /// (56 %, 33 % and 11 %, Raghavan et al. 2010). The seed decides.
+    pub fn random(seed: u32, class: Option<&str>) -> StarSystem {
+        let x = Rng::new(seed, 0x57a2).unit();
+        Self::generate_multiple(seed, class, if x < 0.56 { 1 } else if x < 0.89 { 2 } else { 3 })
+    }
+
+    /// The system of a seed with `stars` stars (1 to 3). One star: [`Self::generate`].
+    pub fn generate_multiple(seed: u32, class: Option<&str>, stars: u8) -> StarSystem {
         let mut r = Rng::new(seed, 0x5157);
         let class = class.and_then(Archetype::by_prefix).filter(|a| a.prefix.starts_with("ST"));
         let star_arch = class.unwrap_or_else(|| Archetype::by_prefix(pick(&mut r, STAR_CLASSES)).expect("star archetype"));
@@ -645,12 +741,14 @@ impl StarSystem {
             name: String::new(),
             seed,
             class: class.map(|a| a.prefix.to_string()),
+            multiplicity: stars.clamp(1, 3),
             age_gyr: 0.0,
             metallicity: 0.0,
             bodies: Vec::new(),
             belts: Vec::new(),
             ops: Vec::new(),
             star: StarInfo::default(),
+            stars: Vec::new(),
         };
         let mut nr = Rng::new(seed, 0x4a3e);
         let name = make_name(&mut nr, &[]);
@@ -667,12 +765,93 @@ impl StarSystem {
             info: BodyInfo::default(),
         });
         sys.update();
+        // (Drawn aside: a single star's system takes nothing from it.)
+        if sys.multiplicity > 1 {
+            sys.draw_companions(&mut Rng::new(seed, 0xb17a));
+            sys.update();
+        }
         // A star lives on the main sequence for ~10 Gyr × M^-2.5: massive stars are young.
         sys.age_gyr = range(&mut r, 0.4, sys.star.lifetime_gyr.min(12.0) * 0.9).max(0.02).min(sys.star.lifetime_gyr * 0.9);
         sys.metallicity = (r.unit() + r.unit() + r.unit() - 1.5) as f64 * 0.35 - 0.05;
         sys.form_planets(&mut r);
         sys.update();
         sys
+    }
+
+    /// The companion stars: their masses, then an arrangement whose orbits stay stable with
+    /// room for worlds in the habitable zone.
+    fn draw_companions(&mut self, r: &mut Rng) {
+        let a = self.star.clone();
+        let own = self.bodies[0].code.clone();
+        let mut drawn = Vec::new();
+        for _ in 1..self.multiplicity {
+            // Mass ratios are spread evenly, with an excess of near twins.
+            let q = if r.chance(0.2) { range(r, 0.9, 1.0) } else { range(r, 0.15, 1.0) };
+            drawn.push(draw_companion(r, a.mass_sun * q, a.mass_sun).unwrap_or_else(|| (own.clone(), a.mass_sun)));
+        }
+        // The second star is the heavier companion.
+        drawn.sort_by(|x, y| y.1.total_cmp(&x.1));
+        let r_of = |code: &str| dress_star(&mut Preset::from_code(code).unwrap_or_default()).radius_sun * SUN_RADIUS_KM / AU_KM;
+        let ra = a.radius_sun * SUN_RADIUS_KM / AU_KM;
+        let centre_pair = r.chance(if self.multiplicity == 2 { 0.5 } else { 0.55 });
+        // A close pair: apart enough not to touch, nearer than `most`; tides round off the
+        // orbits of the closest ones (periods under some ten days).
+        let close = |r: &mut Rng, radii: f64, mass: f64, most: f64| {
+            let lo = radii * 4.0;
+            let sep = log_range(r, lo, most.max(lo * 1.5));
+            let days = period_days(sep, mass * SUN_MASS_KG);
+            let e = if days < 10.0 { range(r, 0.0, 0.02) } else { rayleigh(r, 0.15).min(0.45) };
+            let e = e.min(1.0 - radii * 3.0 / sep);
+            Orbit { a: sep, e, i: rayleigh(r, 0.8).min(4.0), node: range(r, 0.0, 360.0), peri: range(r, 0.0, 360.0), m0: range(r, 0.0, 360.0) }
+        };
+        // A far one: past what its pull would forbid in the habitable zone and a little beyond.
+        let wide = |r: &mut Rng, centre: f64, comp: f64, hz_outer: f64| {
+            let e = range(r, 0.05, 0.6);
+            let lo = hz_outer * 1.6 / stable_inside(comp / (centre + comp), e);
+            Orbit {
+                a: log_range(r, lo, lo * 40.0),
+                e,
+                i: rayleigh(r, 8.0).min(28.0),
+                node: range(r, 0.0, 360.0),
+                peri: range(r, 0.0, 360.0),
+                m0: range(r, 0.0, 360.0),
+            }
+        };
+        let place = |sys: &mut StarSystem, letter: char, parent: Option<u32>, code: &str, orbit: Orbit| -> u32 {
+            let id = sys.next_id();
+            sys.bodies.push(Body {
+                id,
+                name: format!("{} {letter}", sys.name),
+                role: Role::Star,
+                parent,
+                code: code.to_string(),
+                edited: false,
+                orbit,
+                preset: Preset::default(),
+                info: BodyInfo::default(),
+            });
+            id
+        };
+        let (b, mb) = drawn[0].clone();
+        if centre_pair {
+            let orbit = close(r, ra + r_of(&b), a.mass_sun + mb, a.hz_inner * 0.3);
+            place(self, 'B', Some(0), &b, orbit);
+            self.update();
+            if let Some((c, mc)) = drawn.get(1) {
+                let orbit = wide(r, a.mass_sun + mb, *mc, self.star.hz_outer);
+                place(self, 'C', None, c, orbit);
+            }
+        } else {
+            let far = drawn.iter().map(|d| d.1).sum::<f64>();
+            let orbit = wide(r, a.mass_sun, far, a.hz_outer);
+            let id = place(self, 'B', None, &b, orbit);
+            if let Some((c, mc)) = drawn.get(1) {
+                // The two companions, a pair of their own, well inside its stable range.
+                let most = (orbit.periapsis() * 0.08).min(6.0);
+                let pair = close(r, r_of(&b) + r_of(c), mb + mc, most);
+                place(self, 'C', Some(id), c, pair);
+            }
+        }
     }
 
     /// A system with only its star, to fill by hand ([`Self::insert_planet`]).
@@ -684,9 +863,14 @@ impl StarSystem {
 
     /// The code of a system: seed, star class if asked for, then every change.
     pub fn code(&self) -> String {
+        let sys = match self.multiplicity {
+            0 | 1 => "SYS",
+            2 => "SYS2",
+            _ => "SYS3",
+        };
         let mut c = match &self.class {
-            Some(k) => format!("SYS-{k}-{:08X}", self.seed),
-            None => format!("SYS-{:08X}", self.seed),
+            Some(k) => format!("{sys}-{k}-{:08X}", self.seed),
+            None => format!("{sys}-{:08X}", self.seed),
         };
         for op in &self.ops {
             c.push('~');
@@ -701,7 +885,12 @@ impl StarSystem {
         let mut parts = code.split('~');
         let base = parts.next().unwrap_or_default();
         let fields: Vec<&str> = base.split('-').collect();
-        anyhow::ensure!(fields.first().is_some_and(|f| f.eq_ignore_ascii_case("SYS")), "un code système commence par SYS-");
+        let stars = match fields.first().map(|f| f.to_ascii_uppercase()).as_deref() {
+            Some("SYS") => 1,
+            Some("SYS2") => 2,
+            Some("SYS3") => 3,
+            _ => anyhow::bail!("un code système commence par SYS- (SYS2- : binaire, SYS3- : ternaire)"),
+        };
         let (class, hex) = match fields.as_slice() {
             [_, hex] => (None, *hex),
             [_, class, hex] => {
@@ -711,7 +900,7 @@ impl StarSystem {
             _ => anyhow::bail!("code système illisible : {base}"),
         };
         let seed = u32::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("graine invalide : {hex}"))?;
-        let mut sys = StarSystem::generate(seed, class);
+        let mut sys = StarSystem::generate_multiple(seed, class, stars);
         for op in parts.filter(|p| !p.is_empty()) {
             sys.apply_op(op)?;
         }
@@ -738,6 +927,127 @@ impl StarSystem {
         self.bodies.iter().find(|b| b.id == id)
     }
 
+    /// Every star, the main one first.
+    pub fn star_bodies(&self) -> impl Iterator<Item = &Body> {
+        self.bodies.iter().filter(|b| b.role == Role::Star)
+    }
+
+    /// A star's own figures ([`Self::star`] has those of the centre as a whole).
+    pub fn star_info(&self, id: u32) -> Option<&StarInfo> {
+        self.stars.iter().find(|s| s.0 == id).map(|s| &s.1)
+    }
+
+    /// The star that forms a close pair with star `id`.
+    pub fn partner(&self, id: u32) -> Option<&Body> {
+        self.star_bodies().find(|b| b.id != 0 && b.parent == Some(id))
+    }
+
+    /// The far companions, each with its own partner if it has one: they go round the centre.
+    pub fn far_stars(&self) -> impl Iterator<Item = &Body> {
+        self.star_bodies().filter(|b| b.id != 0 && b.parent.is_none())
+    }
+
+    /// Whether the worlds go round two stars at once.
+    pub fn is_circumbinary(&self) -> bool {
+        self.partner(0).is_some()
+    }
+
+    /// The stars at the centre, that the worlds go round.
+    pub fn central_stars(&self) -> impl Iterator<Item = &Body> {
+        self.star_bodies().filter(|b| b.id == 0 || b.parent == Some(0))
+    }
+
+    /// Distances (AU) between which a world's orbit is stable among the stars (Holman &
+    /// Wiegert 1999): past the close pair's reach, short of the far companion's. 0 and
+    /// infinity for a single star.
+    pub fn stable_range(&self) -> (f64, f64) {
+        let mass = |b: &Body| b.info.mass_kg;
+        let m0 = mass(&self.bodies[0]);
+        let inner = self.partner(0).map_or(0.0, |b| {
+            let m = mass(b);
+            b.orbit.a * stable_outside(m.min(m0) / (m + m0).max(1.0), b.orbit.e)
+        });
+        let centre = m0 + self.partner(0).map_or(0.0, mass);
+        let outer = self
+            .far_stars()
+            .map(|b| {
+                let m = mass(b) + self.partner(b.id).map_or(0.0, mass);
+                b.orbit.a * stable_inside(m / (m + centre).max(1.0), b.orbit.e)
+            })
+            .fold(f64::INFINITY, f64::min);
+        (inner, outer)
+    }
+
+    /// Mean starlight at `a` AU from the centre, Earth = 1, all the stars counted.
+    fn light_at(&self, a: f64) -> f64 {
+        if self.stars.len() < 2 {
+            return self.star.luminosity / (a * a).max(1e-12);
+        }
+        let centre: f64 = self.central_stars().map(|b| b.info.mass_kg).sum();
+        let mut s = 0.0;
+        for b in self.star_bodies() {
+            let l = self.star_info(b.id).map_or(0.0, |i| i.luminosity);
+            // Averaged over both orbits, a star at `d` from the centre gives L / |a² − d²|.
+            let far = b.parent.map_or(b.id != 0, |p| p != 0);
+            let d2 = if far {
+                let host = b.parent.and_then(|p| self.body(p)).unwrap_or(b);
+                host.orbit.a.powi(2) * (1.0 - host.orbit.e.powi(2)).sqrt()
+            } else {
+                let sep = self.partner(0).map_or(0.0, |p| p.orbit.a);
+                (sep * (1.0 - b.info.mass_kg / centre.max(1.0))).powi(2)
+            };
+            s += l / (a * a - d2).abs().max(0.25 * a * a).max(1e-12);
+        }
+        s
+    }
+
+    /// Starlight each star sends to a point (AU) after `days`, Earth = 1: number, flux.
+    pub fn starlight(&self, at: [f64; 3], days: f64) -> Vec<(u32, f64)> {
+        self.stars
+            .iter()
+            .map(|(id, i)| {
+                let p = self.position(*id, days);
+                let d2 = (0..3).map(|k| (p[k] - at[k]).powi(2)).sum::<f64>();
+                (*id, i.luminosity / d2.max(1e-12))
+            })
+            .collect()
+    }
+
+    /// Where star `id` stands after `days`: the centre of mass of the stars the worlds go
+    /// round is the origin.
+    fn star_position(&self, b: &Body, days: f64) -> [f64; 3] {
+        let host = b.parent.and_then(|p| self.body(p)).unwrap_or(b);
+        let mut at = if host.id == 0 { [0.0; 3] } else { host.orbit.position(host.info.period_days, days) };
+        if let Some(p) = self.partner(host.id) {
+            // Each on its side of their centre of mass, the lighter one farther.
+            let share = p.info.mass_kg / (p.info.mass_kg + host.info.mass_kg).max(1.0);
+            let k = if b.id == host.id { -share } else { 1.0 - share };
+            let o = p.orbit.position(p.info.period_days, days);
+            at = [0, 1, 2].map(|i| at[i] + o[i] * k);
+        }
+        at
+    }
+
+    /// The way a star goes, to draw it: its ellipse and the point it goes round after
+    /// `days`. None for a lone central star.
+    pub fn star_orbit(&self, id: u32, days: f64) -> Option<(Orbit, [f64; 3])> {
+        let b = self.body(id).filter(|b| b.role == Role::Star)?;
+        let host = b.parent.and_then(|p| self.body(p)).unwrap_or(b);
+        if let Some(p) = self.partner(host.id) {
+            let share = p.info.mass_kg / (p.info.mass_kg + host.info.mass_kg).max(1.0);
+            let centre = if host.id == 0 { [0.0; 3] } else { host.orbit.position(host.info.period_days, days) };
+            let mut o = p.orbit;
+            if b.id == host.id {
+                o.a *= share;
+                o.peri += 180.0;
+            } else {
+                o.a *= 1.0 - share;
+            }
+            return Some((o, centre));
+        }
+        (b.id != 0).then_some((b.orbit, [0.0; 3]))
+    }
+
     /// Planets and dwarfs, outwards.
     pub fn planets(&self) -> impl Iterator<Item = &Body> {
         self.bodies.iter().filter(|b| matches!(b.role, Role::Planet | Role::Dwarf))
@@ -747,12 +1057,12 @@ impl StarSystem {
         self.bodies.iter().filter(move |b| b.role == Role::Moon && b.parent == Some(id))
     }
 
-    /// Position of a body after `days`, AU, around the star (a moon: its planet's position
+    /// Position of a body after `days`, AU, around the star or the close pair's centre (a moon: its planet's position
     /// plus its own offset, at true scale).
     pub fn position(&self, id: u32, days: f64) -> [f64; 3] {
         let Some(b) = self.body(id) else { return [0.0; 3] };
         match b.role {
-            Role::Star => [0.0; 3],
+            Role::Star => self.star_position(b, days),
             Role::Planet | Role::Dwarf => b.orbit.position(b.info.period_days, days),
             Role::Moon => {
                 let host = b.parent.map_or([0.0; 3], |h| self.position(h, days));
@@ -782,7 +1092,7 @@ impl StarSystem {
         let id = |s: &str| s.parse::<u32>().map_err(|_| anyhow::anyhow!("numéro de corps invalide : {s}"));
         let bad = || anyhow::anyhow!("changement illisible : {op}");
         if op == "x*" {
-            self.bodies.truncate(1);
+            self.bodies.retain(|b| b.role == Role::Star);
             self.belts.clear();
         } else if op == "h" {
             // Nothing to draw: every world is dressed with its relief simulated (see dress).
@@ -827,7 +1137,7 @@ impl StarSystem {
         if let Some(rest) = op.strip_prefix('o') {
             // Moons that no longer fit around a moved planet (a smaller Hill sphere) go.
             let id = id(rest.split('=').next().unwrap_or_default())?;
-            if let Some(host) = self.body(id).filter(|b| b.role != Role::Moon).cloned() {
+            if let Some(host) = self.body(id).filter(|b| matches!(b.role, Role::Planet | Role::Dwarf)).cloned() {
                 let (lo, hi) = self.moon_limits(&host);
                 let before = self.bodies.len();
                 self.bodies.retain(|m| m.parent != Some(id) || (m.orbit.periapsis() >= lo * 0.8 && m.orbit.apoapsis() <= hi * 1.2));
@@ -953,11 +1263,14 @@ impl StarSystem {
     }
 
     fn set_orbit_inner(&mut self, id: u32, a: f64, e: f64, i: f64) -> anyhow::Result<()> {
-        anyhow::ensure!(id != 0, "l'étoile ne se déplace pas");
+        anyhow::ensure!(id != 0, "l'étoile principale ne se déplace pas");
         anyhow::ensure!(a.is_finite() && a > 0.0, "distance invalide");
         let a_min = self.star.radius_sun * SUN_RADIUS_KM / AU_KM * 2.0;
+        // Two stars of a pair never touch, even at their nearest.
+        let radius = |id: u32| self.star_info(id).map_or(0.0, |s| s.radius_sun * SUN_RADIUS_KM / AU_KM);
+        let touching = (radius(id) + radius(self.body(id).and_then(|b| b.parent).unwrap_or(0))) * 1.5 / (1.0 - e.clamp(0.0, 0.95));
         let b = self.bodies.iter_mut().find(|b| b.id == id).ok_or_else(|| anyhow::anyhow!("pas de corps n° {id}"))?;
-        let a = if b.role == Role::Moon { a } else { a.max(a_min) };
+        let a = if b.role == Role::Star { a.max(touching) } else if b.role == Role::Moon { a } else { a.max(a_min) };
         b.orbit.a = a;
         b.orbit.e = e.clamp(0.0, 0.95);
         b.orbit.i = i.clamp(0.0, 180.0);
@@ -1066,7 +1379,7 @@ impl StarSystem {
     }
 
     fn remove_inner(&mut self, id: u32) -> anyhow::Result<()> {
-        anyhow::ensure!(id != 0, "l'étoile ne peut pas être retirée");
+        anyhow::ensure!(id != 0, "l'étoile principale ne peut pas être retirée");
         anyhow::ensure!(self.body(id).is_some(), "pas de corps n° {id}");
         self.bodies.retain(|b| b.id != id && b.parent != Some(id));
         Ok(())
@@ -1126,17 +1439,20 @@ impl StarSystem {
     /// Lays out the planets from the inner edge of the disc outwards, then belts, dwarfs and
     /// the comet cloud.
     fn form_planets(&mut self, r: &mut Rng) {
+        // Among several stars, a margin inside what stays stable (0 and infinity otherwise).
+        let (reach, limit) = self.stable_range();
+        let (reach, limit) = (reach * 1.15, limit * 0.85);
         let st = self.star.clone();
         let (l, m) = (st.luminosity, st.mass_sun);
         // Innermost orbit: scales with the light (sublimation of dust), never inside the star.
         let a_min = (st.radius_sun * SUN_RADIUS_KM / AU_KM * 4.0).max(0.008);
         let a_max = log_range(r, 25.0, 70.0) * m.powf(0.6);
         let count = [3, 4, 5, 5, 6, 6, 7, 7, 8, 9, 10, 12][(r.next_u32() % 12) as usize];
-        let mut a = (log_range(r, 0.15, 0.9) * l.sqrt()).max(a_min);
+        let mut a = (log_range(r, 0.15, 0.9) * l.sqrt()).max(a_min).max(reach);
         let mut f = Formation::default();
         let mut placed = 0;
-        let mut prev_apo = 0.0;
-        while placed < count && a < a_max {
+        let mut prev_apo = reach / 1.15;
+        while placed < count && a < a_max.min(limit) {
             self.place_planet(a, r, &mut f, Role::Planet);
             placed += 1;
             // An eccentric orbit moves out until its periapsis clears the previous apoapsis.
@@ -1144,6 +1460,10 @@ impl StarSystem {
             if nb.orbit.periapsis() < prev_apo * 1.15 {
                 nb.orbit.a = prev_apo * 1.15 / (1.0 - nb.orbit.e);
                 a = nb.orbit.a;
+            }
+            if nb.orbit.apoapsis() > limit {
+                self.bodies.pop();
+                break;
             }
             prev_apo = nb.orbit.apoapsis();
             // Next orbit: a stable spacing of K mutual Hill radii, sometimes a wider gap.
@@ -1229,6 +1549,21 @@ impl StarSystem {
         let (inner, outer) = (range(r, 1500.0, 5000.0) * s, (range(r, 40_000.0, 100_000.0) * s).min(95_000.0));
         self.belts.push(Belt { name, kind: BeltKind::Comets, inner, outer: outer.max(inner * 4.0), spread: 90.0 });
 
+        // What the far companion would scatter is gone, and the comets go round all the stars.
+        if self.multiplicity > 1 {
+            self.bodies.retain(|b| b.role == Role::Star || b.orbit.apoapsis() <= limit);
+            let past = self.far_stars().map(|b| b.orbit.apoapsis() * 4.0).fold(0.0, f64::max);
+            for b in &mut self.belts {
+                if b.kind == BeltKind::Comets {
+                    b.inner = b.inner.max(past);
+                    b.outer = b.outer.max(b.inner * 4.0);
+                } else {
+                    b.outer = b.outer.min(limit);
+                }
+            }
+            self.belts.retain(|b| b.outer > b.inner * 1.2);
+        }
+
         // Moons, planet by planet.
         self.update();
         let ids: Vec<u32> = self.planets().map(|p| p.id).collect();
@@ -1241,7 +1576,7 @@ impl StarSystem {
     /// `free`: the body drawn would not lock after all; no locked kind.
     fn draw_kind(&self, a: f64, r: &mut Rng, f: &mut Formation, role: Role, free: bool) -> &'static str {
         let st = &self.star;
-        let s = st.luminosity / (a * a);
+        let s = self.light_at(a);
         let zone = zone_of(s, st);
         let metal = 10f64.powf(1.3 * self.metallicity);
         let gfac = (st.mass_sun.powf(0.7) * metal).clamp(0.2, 2.0);
@@ -1353,9 +1688,11 @@ impl StarSystem {
         let mut order: Vec<&Body> = self.planets().filter(|p| p.orbit.e < 0.5).collect();
         order.sort_by(|p, q| p.orbit.a.total_cmp(&q.orbit.a));
         let a_min = (self.star.radius_sun * SUN_RADIUS_KM / AU_KM * 4.0).max(0.008) * 1.5;
+        let (reach, limit) = self.stable_range();
+        let (reach, limit) = (reach * 1.35, limit * 0.7);
         let k = 1.35;
         let mut gaps: Vec<(f64, f64)> = Vec::new();
-        let mut from = a_min.max(0.1 * self.star.luminosity.sqrt());
+        let mut from = a_min.max(0.1 * self.star.luminosity.sqrt()).max(reach);
         for p in &order {
             if p.orbit.periapsis() / k > from * 1.02 {
                 gaps.push((from, p.orbit.periapsis() / k));
@@ -1363,6 +1700,10 @@ impl StarSystem {
             from = from.max(p.orbit.apoapsis() * k);
         }
         gaps.push((from, from * 3.0));
+        for g in &mut gaps {
+            g.1 = g.1.min(limit);
+        }
+        gaps.retain(|g| g.1 > g.0);
         let weights: Vec<f64> = gaps.iter().map(|(lo, hi)| (hi / lo).ln()).collect();
         let total: f64 = weights.iter().sum();
         let mut t = r.unit() as f64 * total;
@@ -1511,6 +1852,7 @@ impl StarSystem {
         self.star = dress_star(&mut star);
         star.star.direction = SYSTEM_LIGHT;
         self.bodies[0].preset = star;
+        self.stars = vec![(0, self.star.clone())];
         let (rs, ms) = (self.star.radius_sun * SUN_RADIUS_KM, self.star.mass_sun * SUN_MASS_KG);
         self.bodies[0].info = BodyInfo {
             radius_km: rs,
@@ -1518,10 +1860,14 @@ impl StarSystem {
             density: self.bodies[0].preset.physical.density as f64,
             ..Default::default()
         };
+        self.dress_companions();
         // Planets first: moons need their planet. Then the planets with moons again: their
         // moons' tides slow them too.
         for pass in 0..3 {
             for i in 1..self.bodies.len() {
+                if self.bodies[i].role == Role::Star {
+                    continue;
+                }
                 let is_moon = self.bodies[i].role == Role::Moon;
                 if is_moon != (pass == 1) {
                     continue;
@@ -1540,6 +1886,41 @@ impl StarSystem {
         self.bodies.retain(|b| b.parent.is_none_or(|h| ids.contains(&h)));
         self.sort();
         self.name = self.bodies[0].name.clone();
+    }
+
+    /// The figures of the companion stars, then those of the centre as a whole.
+    fn dress_companions(&mut self) {
+        let ids: Vec<usize> = (1..self.bodies.len()).filter(|&i| self.bodies[i].role == Role::Star).collect();
+        if ids.is_empty() {
+            return;
+        }
+        for &i in &ids {
+            let mut p = Preset::from_code(&self.bodies[i].code).unwrap_or_default();
+            let s = dress_star(&mut p);
+            p.star.direction = SYSTEM_LIGHT;
+            let b = &mut self.bodies[i];
+            b.info = BodyInfo {
+                radius_km: s.radius_sun * SUN_RADIUS_KM,
+                mass_kg: s.mass_sun * SUN_MASS_KG,
+                density: p.physical.density as f64,
+                star_distance: b.orbit.a,
+                ..Default::default()
+            };
+            b.preset = p;
+            self.stars.push((b.id, s));
+        }
+        let mass = |sys: &StarSystem, id: u32| sys.body(id).map_or(0.0, |b| b.info.mass_kg) + sys.partner(id).map_or(0.0, |b| b.info.mass_kg);
+        for &i in &ids {
+            let b = &self.bodies[i];
+            // A pair by itself, or a far star (with its partner) and the whole centre.
+            let total = match b.parent {
+                Some(h) => mass(self, h),
+                None => mass(self, 0) + mass(self, b.id),
+            };
+            self.bodies[i].info.period_days = period_days(self.bodies[i].orbit.a, total);
+        }
+        let centre: Vec<&StarInfo> = self.central_stars().filter_map(|b| self.star_info(b.id)).collect();
+        self.star = blend_stars(&centre);
     }
 
     fn sort(&mut self) {
@@ -1570,9 +1951,7 @@ impl StarSystem {
             p = p.faulted();
         }
         let st = &self.star;
-        // The star's colour, softened as an eye (or a camera) adapts to it: red dwarfs light
-        // their worlds orange, not blood red.
-        p.star.color = srgb(st.color.map(|v| 0.45 + 0.55 * v));
+        p.star.color = light_color(st);
         p.star.direction = SYSTEM_LIGHT;
         let mut r = Rng::new(p.seed ^ b.id.wrapping_mul(0x2545_f491), 0xd2e5);
         let star_kg = st.mass_sun * SUN_MASS_KG;
@@ -1580,7 +1959,7 @@ impl StarSystem {
             Some((h, _, _)) => h.star_distance,
             None => b.orbit.a,
         };
-        let s = st.luminosity / (star_distance * star_distance).max(1e-12);
+        let s = self.light_at(star_distance);
         let t_eq = 278.6 * s.powf(0.25) * 0.7f64.powf(0.25);
         if b.role != Role::Star {
             p.star.intensity = star_intensity(s);
@@ -1728,6 +2107,12 @@ struct Formation {
     migrated: bool,
 }
 
+/// Colour of a star's light on its worlds, softened as an eye (or a camera) adapts to it: red
+/// dwarfs light their worlds orange, not blood red.
+pub fn light_color(star: &StarInfo) -> Rgb {
+    srgb(star.color.map(|v| 0.45 + 0.55 * v))
+}
+
 /// Brightness of the starlight on a body receiving `insolation` (Earth = 1), as the renderer
 /// takes it (the default preset's 10 is the Earth's sun). Softened, as an eye or a camera
 /// adapts to it, so a world near its star glares and one far out lies in a dim light, yet
@@ -1739,7 +2124,9 @@ pub fn star_intensity(insolation: f64) -> f32 {
 /// Kind of a body for display: "monde", "lune de X", "planète naine", "errante"...
 pub fn role_label(sys: &StarSystem, b: &Body) -> String {
     match b.role {
-        Role::Star => "étoile".into(),
+        Role::Star if sys.star_bodies().nth(1).is_none() => "étoile".into(),
+        Role::Star if b.id == 0 => "étoile principale".into(),
+        Role::Star => "étoile compagne".into(),
         Role::Planet => {
             if b.preset.gas.enabled {
                 "géante".into()
@@ -1866,6 +2253,90 @@ mod tests {
         }
         new.add_planet(0xcafe);
         same(&StarSystem::from_code(&new.code()).unwrap().to_json(), &new.to_json());
+    }
+
+    #[test]
+    fn multiple_systems_are_stable_and_round_trip() {
+        let (mut close, mut wide, mut hz) = (0, 0, 0);
+        for seed in 0..120u32 {
+            let seed = seed.wrapping_mul(2_654_435_761);
+            for n in [2u8, 3] {
+                let s = StarSystem::generate_multiple(seed, None, n).simulated().faulted();
+                let code = s.code();
+                assert!(code.starts_with(&format!("SYS{n}-")), "{code}");
+                assert_eq!(s.star_bodies().count(), n as usize, "{code}");
+                same(&StarSystem::from_code(&code).unwrap().to_json(), &s.to_json());
+                same(&StarSystem::from_json(&s.to_json()).unwrap().to_json(), &s.to_json());
+                if s.is_circumbinary() { close += 1 } else { wide += 1 }
+                let (lo, hi) = s.stable_range();
+                assert!(hi > s.star.hz_outer && lo < s.star.hz_inner * 1.2, "{code} : zone habitable instable ({lo} – {hi}, {})", s.star.hz_inner);
+                assert!(s.planets().count() > 0, "{code} : aucun monde");
+                for p in s.planets() {
+                    assert!(p.orbit.periapsis() > lo && p.orbit.apoapsis() < hi, "{code} : {} hors du domaine stable", p.name);
+                    hz += usize::from(p.info.zone == Zone::Habitable);
+                }
+                for b in s.star_bodies().skip(1) {
+                    assert!(b.info.mass_kg <= s.bodies[0].info.mass_kg * 1.000_001, "{code} : compagne plus lourde");
+                    let host = s.body(b.parent.unwrap_or(0)).unwrap();
+                    assert!(b.orbit.periapsis() * AU_KM > 2.0 * (b.info.radius_km + host.info.radius_km), "{code} : étoiles en contact");
+                    assert!(b.info.period_days > 0.0);
+                }
+                // The centre of mass of the stars the worlds go round stays at the origin.
+                for d in [0.0, 13.7, 4000.0] {
+                    for k in 0..3 {
+                        let m: f64 = s.central_stars().map(|b| b.info.mass_kg * s.position(b.id, d)[k]).sum();
+                        let m0: f64 = s.central_stars().map(|b| b.info.mass_kg).sum();
+                        assert!((m / m0).abs() < 1e-9, "{code}");
+                    }
+                }
+            }
+        }
+        println!("paires au centre {close}, compagnes lointaines {wide}, mondes en zone habitable {hz}");
+        assert!(close > 50 && wide > 50 && hz > 50);
+    }
+
+    #[test]
+    fn companions_can_be_moved_and_removed() {
+        for seed in 0..20u32 {
+            let mut s = StarSystem::generate_multiple(seed, Some("STG"), 3);
+            let c = s.star_bodies().nth(1).unwrap().clone();
+            s.set_orbit(c.id, c.orbit.a * 1.2, c.orbit.e, 2.0).unwrap();
+            assert!((s.body(c.id).unwrap().orbit.a / c.orbit.a - 1.2).abs() < 1e-4);
+            s.add_planet(0xcafe);
+            same(&StarSystem::from_code(&s.code()).unwrap().to_json(), &s.to_json());
+            s.remove(c.id).unwrap();
+            assert!(s.body(c.id).is_none() && s.remove(0).is_err());
+            same(&StarSystem::from_code(&s.code()).unwrap().to_json(), &s.to_json());
+        }
+    }
+
+    /// The mean light of a pair, as worked out, against its light followed over the orbits.
+    #[test]
+    fn mean_light_of_several_stars() {
+        for seed in 0..12u32 {
+            let s = StarSystem::generate_multiple(seed, Some("STK"), 2 + (seed % 2) as u8);
+            let a = s.star.hz_outer;
+            let n = 4000;
+            let mean = (0..n)
+                .map(|k| {
+                    let t = k as f64 * 0.618_033_988_7 * std::f64::consts::TAU;
+                    let days = k as f64 * 1234.567;
+                    s.starlight([a * t.cos(), a * t.sin(), 0.0], days).iter().map(|x| x.1).sum::<f64>()
+                })
+                .sum::<f64>()
+                / n as f64;
+            assert!((mean / s.light_at(a) - 1.0).abs() < 0.04, "{} : {mean} / {}", s.code(), s.light_at(a));
+        }
+    }
+
+    #[test]
+    fn single_stars_have_no_companions() {
+        let s = StarSystem::generate(0x2c4d2c02, None);
+        assert_eq!(s.star_bodies().count(), 1);
+        assert_eq!(s.stable_range(), (0.0, f64::INFINITY));
+        assert_eq!(s.position(0, 12.0), [0.0; 3]);
+        assert!(!s.to_json().contains("multiplicity"));
+        assert!(StarSystem::from_code("SYS4-00000001").is_err());
     }
 
     #[test]

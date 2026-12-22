@@ -350,37 +350,62 @@ fn vs_fullscreen(@builtin(vertex_index) i: u32) -> ScreenOut {
     let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
     var out: ScreenOut;
     out.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
-    out.star_light = vec3f(0.0);
-    out.star_at = vec3f(0.0);
-    out.star_src = vec4f(0.0);
-    if (u.star_dir.w > 0.0) {
+    var light: array<vec3f, 3>;
+    var at: array<vec3f, 3>;
+    var src: array<vec4f, 3>;
+    for (var k = 0; k < 3; k++) {
+        let s = sky_star(k);
+        if (s.dir.w <= 0.0) { continue; }
         // The light comes from the part of the disc still in view when the planet hides the
         // rest of it: a sliver at the limb.
-        let side = u.cam.xyz - u.star_dir.xyz * dot(u.cam.xyz, u.star_dir.xyz);
+        let side = u.cam.xyz - s.dir.xyz * dot(u.cam.xyz, s.dir.xyz);
         // (A vast disc keeps its glare all around it.)
-        let part = mix(1.0, u.star_view.w, star_small());
-        let lift = u.star_dir.w * (1.0 - part);
-        let dir = normalize(u.star_dir.xyz + side / max(length(side), 1e-6) * lift);
-        out.star_src = vec4f(dir, u.star_dir.w * part);
-        out.star_light = u.star_color.rgb * u.star_color.w * u.star_view.x * star_transmittance(dir);
+        let part = mix(1.0, s.view.w, star_small(s));
+        let lift = s.dir.w * (1.0 - part);
+        let dir = normalize(s.dir.xyz + side / max(length(side), 1e-6) * lift);
+        src[k] = vec4f(dir, s.dir.w * part);
+        light[k] = s.color.rgb * s.color.w * s.view.x * star_transmittance(dir);
         let fwd = -normalize(u.cam.xyz);
         let right = normalize(cross(fwd, vec3f(0.0, 1.0, 0.0)));
         let z = dot(dir, fwd);
         if (z > 0.05) {
-            out.star_at = vec3f(dot(dir, right) / z, dot(dir, cross(right, fwd)) / z, 1.0);
+            at[k] = vec3f(dot(dir, right) / z, dot(dir, cross(right, fwd)) / z, 1.0);
         }
     }
+    out.light0 = light[0];
+    out.light1 = light[1];
+    out.light2 = light[2];
+    out.at0 = at[0];
+    out.at1 = at[1];
+    out.at2 = at[2];
+    out.src0 = src[0];
+    out.src1 = src[1];
+    out.src2 = src[2];
     return out;
 }
 
 struct ScreenOut {
     @builtin(position) pos: vec4f,
-    // Light of the star reaching the lens (same for every pixel: worked out once per vertex).
-    @location(0) @interpolate(flat) star_light: vec3f,
-    // Where the star falls in the picture (tangents of the view angles), in front or not.
-    @location(1) @interpolate(flat) star_at: vec3f,
+    // Light of each star reaching the lens (same for every pixel: worked out once per vertex).
+    @location(0) @interpolate(flat) light0: vec3f,
+    @location(1) @interpolate(flat) light1: vec3f,
+    @location(2) @interpolate(flat) light2: vec3f,
+    // Where it falls in the picture (tangents of the view angles), in front or not.
+    @location(3) @interpolate(flat) at0: vec3f,
+    @location(4) @interpolate(flat) at1: vec3f,
+    @location(5) @interpolate(flat) at2: vec3f,
     // The part of the disc in view, where the glare comes from: direction, angular radius.
-    @location(2) @interpolate(flat) star_src: vec4f,
+    @location(6) @interpolate(flat) src0: vec4f,
+    @location(7) @interpolate(flat) src1: vec4f,
+    @location(8) @interpolate(flat) src2: vec4f,
+}
+
+// A star of the sky, as the uniforms hold it: the main one, then its companions.
+struct SkyStar { dir: vec4f, color: vec4f, view: vec4f }
+
+fn sky_star(k: i32) -> SkyStar {
+    if (k == 0) { return SkyStar(u.star_dir, u.star_color, u.star_view); }
+    return SkyStar(u.more_dir[k - 1], u.more_color[k - 1], u.more_view[k - 1]);
 }
 
 // ---------------------------------------------------------------- the star in the sky
@@ -414,41 +439,41 @@ fn star_angle(rd: vec3f, dir: vec3f) -> f32 {
 
 // A star that fills much of the sky stops the lens down: 1 for a small disc, towards 0 for a
 // vast one, whose surface then shows instead of a burnt-out patch.
-fn star_small() -> f32 {
-    let q = u.star_dir.w / 0.025;
+fn star_small(s: SkyStar) -> f32 {
+    let q = s.dir.w / 0.025;
     return 1.0 / (1.0 + q * q);
 }
 
 // The photosphere: surface brightness as T^4 whatever the distance (only the size of the
 // disc changes), darker and redder at the limb, granulated when seen from close by. A disc
 // smaller than a pixel spreads its light over it.
-fn star_disc(rd: vec3f, behind: vec3f) -> vec3f {
+fn star_disc(s: SkyStar, rd: vec3f, behind: vec3f) -> vec3f {
     let px = u.screen.z;
-    let rs = u.star_dir.w;
+    let rs = s.dir.w;
     let r = max(rs, px * 0.7);
-    let th = star_angle(rd, u.star_dir.xyz);
+    let th = star_angle(rd, s.dir.xyz);
     let cover = clamp((r - th) / px + 0.5, 0.0, 1.0);
     if (cover <= 0.0) { return behind; }
     let mu = sqrt(max(1.0 - (th * th) / (r * r), 0.0));
-    let t = u.star_view.y / 5772.0;
+    let t = s.view.y / 5772.0;
     let limb = pow(vec3f(0.3 + 0.7 * mu), vec3f(0.75, 1.0, 1.35));
     var grain = 1.0;
     let fine = smoothstep(20.0, 80.0, rs / px);
     if (fine > 0.0) {
-        let q = (rd - u.star_dir.xyz) / rs;
+        let q = (rd - s.dir.xyz) / rs;
         grain += fine * (0.22 * snoise(q * 14.0) + 0.14 * snoise(q * 37.0 + 5.0));
     }
     let full = 45.0 * clamp(t * t * t * t, 0.04, 6.0);
-    let light = u.star_color.rgb * mix(min(full, 3.0), full, star_small()) * limb * grain;
+    let light = s.color.rgb * mix(min(full, 3.0), full, star_small(s)) * limb * grain;
     return mix(behind, light, cover * min(rs * rs / (r * r), 1.0));
 }
 
 // Light scattered in the eye and the lens around the star: a tight blaze, then a long faint
 // veil. It is laid over everything, the planet's dark limb included.
-fn star_glare(rd: vec3f, src: vec4f, light: vec3f, over_planet: bool) -> vec3f {
+fn star_glare(s: SkyStar, rd: vec3f, src: vec4f, light: vec3f, over_planet: bool) -> vec3f {
     let out_by = star_angle(rd, src.xyz) - src.w;
     let x = max(out_by, 0.0);
-    let k = star_small();
+    let k = star_small(s);
     var f = 5.0 * k * sqrt(k) * exp(-x / 0.0045) + 0.75 * mix(0.4, 1.0, k) * exp(-x / 0.018) + 0.13 * exp(-x / 0.06) + 0.022 / (1.0 + x * x / 0.012) * smoothstep(1.4, 0.4, x);
     // Over a vast disc the veil thins, so that its surface shows through.
     if (!over_planet) { f *= mix(mix(0.12, 1.0, k), 1.0, smoothstep(-0.25 * src.w - 1e-6, 0.0, out_by)); }
@@ -464,7 +489,7 @@ fn ghost(p: vec2f, c: vec2f, r: f32, rim: f32) -> f32 {
 
 // Lens effects: diffraction spikes of the diaphragm's blades, fine uneven rays, and the
 // ghosts strung along the line from the star through the middle of the picture.
-fn star_flares(p: vec2f, s: vec2f, rs: f32, light: vec3f) -> vec3f {
+fn star_flares(p: vec2f, s: vec2f, rs: f32, light: vec3f, small: f32) -> vec3f {
     let d = p - s;
     let r = length(d);
     let g = max(light.r, max(light.g, light.b));
@@ -480,7 +505,7 @@ fn star_flares(p: vec2f, s: vec2f, rs: f32, light: vec3f) -> vec3f {
         let across = abs(d.x * ax.y - d.y * ax.x);
         col += light * 1.0 * exp(-across / (w * (1.0 + 0.4 * exp(-x / 0.02)))) * exp(-vec3f(x) / reach);
     }
-    col *= mix(smoothstep(-0.3 * rs, 0.02, r - rs), 1.0, star_small());
+    col *= mix(smoothstep(-0.3 * rs, 0.02, r - rs), 1.0, small);
     let around = d / max(r, 1e-6);
     let ray = pow(clamp(0.5 + 0.5 * snoise(vec3f(around * 9.0, 3.7)), 0.0, 1.0), 3.0)
         + 0.6 * pow(clamp(0.5 + 0.5 * snoise(vec3f(around * 23.0, 8.1)), 0.0, 1.0), 4.0);
@@ -644,7 +669,17 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     // so the glow around the body adds light to what lies under it).
     let transparent = u.view2.z > 0.5;
     var col = select(select(stars(yrot_cs(rd_w, u.lean.z, -u.lean.w)), vec3f(0.0), transparent), hdr.rgb, on_planet);
-    if (u.star_dir.w > 0.0 && !on_planet && u.view2.w < 1.5) { col = star_disc(rd_w, col); }
+    if (!on_planet && u.view2.w < 1.5) {
+        // The farthest first: the companions, then the main star, unless they pass before it.
+        for (var k = 2; k >= 0; k--) {
+            let s = sky_star(k);
+            if (s.dir.w > 0.0 && (k == 0 || s.view.z < 1.5)) { col = star_disc(s, rd_w, col); }
+        }
+        for (var k = 1; k < 3; k++) {
+            let s = sky_star(k);
+            if (s.dir.w > 0.0 && s.view.z > 1.5) { col = star_disc(s, rd_w, col); }
+        }
+    }
     // Space alone: the body and the glare come in a layer of their own.
     if (u.view2.w > 0.5 && u.view2.w < 1.5) { return vec4f(aces(col * u.sun_color.w * 0.5), 1.0); }
     var alpha = select(0.0, 1.0, on_planet);
@@ -733,7 +768,8 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
             let dt = fbm(vec3f(dn.x * 3.0, dn.y * 8.0, dn.z * 3.0) + u.seed.zxy + vec3f(2.2), 4, 2.0, 0.5);
             let deck_col = mix(u.cloud_color.rgb, u.deck2.rgb, smoothstep(-0.25, 0.35, dt));
             let dc = deck_col / PI * u.sun.w * u.sun_color.rgb * light * 1.1 * ecl_view
-                + deck_col * 0.0015 * u.sun.w;
+                + deck_col * 0.0015 * u.sun.w
+                + deck_col / PI * second_sun(tilt_fwd(n));
             col = mix(col, dc, raw * 0.8);
         }
     }
@@ -748,7 +784,8 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
                 let light = smoothstep(-0.15, 0.3, ndl) * (0.5 + 0.5 * max(ndl, 0.0));
                 // Thicker along grazing paths: a soft bright rim, and a veil near the limb.
                 let a = 1.0 - exp(-u.screen.w * path / 0.02 * 0.3);
-                let hc = u.haze.rgb * 0.9 / PI * u.sun.w * u.sun_color.rgb * light * ecl_view;
+                let hc = u.haze.rgb * 0.9 / PI * u.sun.w * u.sun_color.rgb * light * ecl_view
+                    + u.haze.rgb * 0.9 / PI * second_sun(tilt_fwd(normalize(pm)));
                 col = mix(col, hc, a * 0.75);
             }
         }
@@ -808,27 +845,35 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
         if (ray_sphere(p, l_w, u.planet.x).x > 0.0) { lit = 0.03; }
         lit *= eclipse(p);
         let facing = 0.35 + 0.65 * abs(dot(u.ring_normal.xyz, l_w));
-        let rc = u.ring_color.rgb / PI * u.sun.w * u.sun_color.rgb * lit * facing;
+        var rc = u.ring_color.rgb / PI * u.sun.w * u.sun_color.rgb * lit * facing;
+        if (u.shine_color.w > 1.5 && ray_sphere(p, u.shine.xyz, u.planet.x).x <= 0.0) {
+            rc += u.ring_color.rgb / PI * second_sun(u.shine.xyz) * (0.35 + 0.65 * abs(dot(u.ring_normal.xyz, u.shine.xyz)));
+        }
         col = mix(col, rc, dens);
         alpha = mix(alpha, 1.0, dens);
     }
 
     var veil = 0.0;
-    if (u.star_dir.w > 0.0) {
+    let lights = array<vec3f, 3>(in.light0, in.light1, in.light2);
+    let places = array<vec3f, 3>(in.at0, in.at1, in.at2);
+    let sources = array<vec4f, 3>(in.src0, in.src1, in.src2);
+    for (var k = 0; k < 3; k++) {
+        let s = sky_star(k);
+        if (s.dir.w <= 0.0) { continue; }
         // A vast disc behind the limb must not show its hidden outline on the planet: its glow
         // dies away from the limb instead.
         var dim = 1.0;
         if (on_planet) {
             let d = length(ro_w);
             let depth = asin(min(1.0 / d, 1.0)) - acos(clamp(dot(rd_w, -ro_w / d), -1.0, 1.0));
-            dim = mix(0.5 * exp(-max(depth, 0.0) / 0.012), 1.0, star_small());
+            dim = mix(0.5 * exp(-max(depth, 0.0) / 0.012), 1.0, star_small(s));
         }
-        let glare = star_glare(rd_w, in.star_src, in.star_light, on_planet) * dim;
-        veil = clamp(luma3(glare) * 500.0 - 0.1, 0.0, 1.0);
+        let glare = star_glare(s, rd_w, sources[k], lights[k], on_planet) * dim;
+        veil = max(veil, clamp(luma3(glare) * 500.0 - 0.1, 0.0, 1.0));
         col += glare;
-        if (u.star_view.z > 0.5 && in.star_at.z > 0.5) {
+        if (fract(s.view.z) > 0.25 && places[k].z > 0.5) {
             let half_v = u.screen.z * u.screen.y * 0.5;
-            col += dim * star_flares(ndc * vec2f(half_v * u.screen.x / u.screen.y, half_v), in.star_at.xy, in.star_src.w, in.star_light);
+            col += dim * star_flares(ndc * vec2f(half_v * u.screen.x / u.screen.y, half_v), places[k].xy, sources[k].w, lights[k], star_small(s));
         }
     }
 

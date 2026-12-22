@@ -11,10 +11,10 @@
 
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use glam::{DQuat, DVec3, Vec3};
-use planetgen_core::{AU_KM, Preset, Role, StarSystem};
+use planetgen_core::{AU_KM, Preset, Rgb, Role, StarSystem, light_color};
 use planetgen_render::{Camera, Eclipse, Shine, StarView};
 
-use crate::system_view::{Thumbs, alpha, body_color, star_tint};
+use crate::system_view::{Thumbs, alpha, body_color, tint_of};
 
 /// A body of the system as seen from the edited one.
 pub struct SkyBody {
@@ -35,10 +35,20 @@ pub struct SkyBody {
     reach: f64,
 }
 
+/// One of the system's stars, as it lights the edited body.
+struct Sun {
+    id: u32,
+    /// Linear colour of its light, its temperature (K).
+    color: [f32; 3],
+    kelvin: f32,
+    /// Its light on the edited body now (Earth = 1), less what another star hides of it.
+    flux: f64,
+}
+
 /// Where everything stands at one moment of the system's clock.
 pub struct Sky {
     pub bodies: Vec<SkyBody>,
-    /// Direction to the star (render frame, unit).
+    /// Direction to the star (render frame, unit): the main one, when there are several.
     pub sun: DVec3,
     /// Angular radius of the star, radians.
     pub star_radius: f64,
@@ -47,10 +57,14 @@ pub struct Sky {
     /// The light over its value at the mean distance (an eccentric orbit swells and fades it).
     pub light: f32,
     pub eclipse: Eclipse,
-    /// Linear colour of the star's light, its temperature (K).
-    star_color: [f32; 3],
-    star_kelvin: f32,
-    /// Starlight received now (Earth = 1).
+    /// The stars, the main one first: the renderer's sun. It never changes over time, or the
+    /// whole sky would jump round.
+    suns: Vec<Sun>,
+    /// Colour of all their light together, as the system gives it to the body.
+    mixed: Rgb,
+    /// The point the worlds go round: the star, or the centre of mass of the close pair.
+    origin: DVec3,
+    /// Starlight received now (Earth = 1), from all the stars.
     pub insolation: f64,
     /// How the system is turned to stand in the render frame: about y (radians), then nudged.
     pub yaw: f64,
@@ -190,13 +204,14 @@ impl Sky {
         let r_km = me.info.radius_km.max(1.0);
         let here = sys.position(id, days);
         let rel = |q: [f64; 3]| to_render([q[0] - here[0], q[1] - here[1], q[2] - here[2]]) * (AU_KM / r_km);
-        let to_star = rel([0.0; 3]);
+        let lum = |id: u32| sys.star_info(id).map_or(0.0, |s| s.luminosity);
+        let star = sys.central_stars().fold(sys.star_body(), |m, b| if lum(b.id) > lum(m.id) { b } else { m });
+        let to_star = rel(sys.position(star.id, days));
         let s0 = Vec3::from(preset.star.direction).normalize_or(Vec3::Z).as_dvec3();
         let yaw = azimuth(s0) - azimuth(to_star);
         let nudge = DQuat::from_rotation_arc(yrot(to_star, yaw).normalize(), s0);
         let place = |v: DVec3| nudge * yrot(v, yaw);
 
-        let star = sys.star_body();
         let dist_star = to_star.length();
         let star_r = star.info.radius_km / r_km;
         let star_radius = (star_r / dist_star).clamp(1e-6, 1.0).asin();
@@ -204,9 +219,26 @@ impl Sky {
         // A moon goes round the star with its planet.
         let around = me.parent.and_then(|h| sys.body(h)).filter(|_| me.role == Role::Moon).unwrap_or(me);
         let p = sys.position(around.id, days);
-        let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-9);
+        // Stars pass before one another: the hidden share of each is lost.
+        let discs: Vec<(u32, DVec3, f64)> = sys.star_bodies().map(|b| (b.id, rel(sys.position(b.id, days)), b.info.radius_km / r_km)).collect();
+        let shown = |id: u32| {
+            let Some(&(_, at, r)) = discs.iter().find(|d| d.0 == id) else { return 1.0 };
+            let len = at.length();
+            discs.iter().filter(|d| d.0 != id && d.1.length() < len).fold(1.0, |v, d| {
+                let near = d.1.length().max(1e-9);
+                let sep = d.1.cross(at).length().atan2(d.1.dot(at));
+                v * uncovered((r / len).min(1.0).asin(), (d.2 / near).min(1.0).asin(), sep)
+            })
+        };
         // As the system softens it: insolation^0.35.
-        let light = ((around.orbit.a / r).powi(2)).powf(0.35) as f32;
+        let now: f64 = sys.starlight(p, days).iter().map(|(id, f)| f * shown(*id)).sum();
+        let light = (now / around.info.insolation.max(1e-12)).powf(0.35) as f32;
+        let mut suns: Vec<Sun> = sys
+            .starlight(here, days)
+            .into_iter()
+            .filter_map(|(id, f)| sys.star_info(id).map(|s| Sun { id, color: s.color, kelvin: s.temperature as f32, flux: f * shown(id) }))
+            .collect();
+        suns.sort_by_key(|s| s.id != star.id);
 
         let mut bodies = Vec::new();
         for b in &sys.bodies {
@@ -214,7 +246,7 @@ impl Sky {
                 continue;
             }
             let is_star = b.role == Role::Star;
-            let color = if is_star { star_tint(sys) } else { body_color(&b.preset) };
+            let color = if let Some(s) = sys.star_info(b.id).filter(|_| is_star) { tint_of(s) } else { body_color(&b.preset) };
             bodies.push(SkyBody {
                 id: b.id,
                 name: b.name.clone(),
@@ -255,9 +287,10 @@ impl Sky {
             season: (-azimuth(to_star)).to_degrees().rem_euclid(360.0) as f32,
             light,
             eclipse,
-            star_color: sys.star.color,
-            star_kelvin: sys.star.temperature as f32,
-            insolation: sys.star.luminosity / (dist_star * r_km / AU_KM).powi(2).max(1e-12),
+            insolation: suns.iter().map(|s| s.flux).sum::<f64>().max(1e-12),
+            suns,
+            mixed: light_color(&sys.star),
+            origin: place(rel([0.0; 3])),
             yaw,
             nudge,
             r_km,
@@ -266,6 +299,54 @@ impl Sky {
             my_color: body_color(preset),
             my_host: me.parent.filter(|_| me.role == Role::Moon),
         })
+    }
+
+    /// The main star among the bodies.
+    fn star(&self) -> Option<&SkyBody> {
+        self.suns.first().and_then(|s| self.bodies.iter().find(|b| b.id == s.id))
+    }
+
+    /// The preset as the main star alone lights it, for the renderer: its share of the light
+    /// and its own colour (unless changed in the editor). The other suns come on top
+    /// ([`Self::shine`]). Untouched with a single star.
+    pub fn lit(&self, p: &mut Preset, sys: &StarSystem) {
+        let [main, _, ..] = &self.suns[..] else { return };
+        p.star.intensity *= (main.flux / self.insolation).max(1e-3) as f32;
+        if p.star.color == self.mixed {
+            if let Some(s) = sys.star_info(main.id) {
+                p.star.color = light_color(s);
+            }
+        }
+    }
+
+    /// The light of the second sun, over the main one's: the brightest of the other stars,
+    /// with those that stand beside it.
+    fn second_sun(&self, sys: &StarSystem) -> Option<Shine> {
+        let main = self.suns.first()?;
+        let at = |id: u32| self.bodies.iter().find(|b| b.id == id);
+        let second = self.suns[1..].iter().max_by(|a, b| a.flux.total_cmp(&b.flux))?;
+        let body = at(second.id)?;
+        let dir = body.pos.normalize();
+        let radius = (body.radius / body.pos.length()).min(1.0);
+        // Hidden by a neighbour: a moon behind its planet.
+        let clear = self.bodies.iter().filter(|b| !b.star && b.pos.length() < body.pos.length()).fold(1.0, |v, b| {
+            let d = b.pos.normalize();
+            v * uncovered(radius.asin(), (b.radius / b.pos.length()).min(1.0).asin(), d.cross(dir).length().atan2(d.dot(dir)))
+        });
+        let base = sys.star_info(main.id).map(|s| light_color(s).linear())?;
+        let whole = main.flux.max(self.insolation * 1e-3);
+        let mut color = [0.0f32; 3];
+        for s in self.suns[1..].iter().filter(|s| at(s.id).is_some_and(|b| b.pos.normalize().dot(dir) > 0.995)) {
+            let q = s.flux / whole;
+            // A far companion's light is softened as planetshine is: seen at night, as
+            // hundreds of full moons, and nothing by day.
+            let soft = q.max(q.powf(0.3) / (1.0 + q.powf(0.3))) * clear;
+            let own = sys.star_info(s.id).map(|s| light_color(s).linear())?;
+            for k in 0..3 {
+                color[k] += soft as f32 * own[k] / base[k].max(1e-3);
+            }
+        }
+        Some(Shine { direction: dir.as_vec3().to_array(), size: radius as f32, color, sun: true })
     }
 
     /// From the system's frame (its axes, any length) to the render frame.
@@ -403,8 +484,26 @@ impl Sky {
     pub fn paint_orbits(&self, painter: &Painter, rect: Rect, cam: &Camera, sys: &StarSystem, days: f64) {
         let lens = self.lens(cam, rect);
         let clip = painter.with_clip_rect(rect);
-        let Some(star) = self.bodies.iter().find(|b| b.star) else { return };
+        let Some(star) = self.star() else { return };
         let far = ((lens.eye.length() / star.pos.length() - 0.01) / 0.05).clamp(0.0, 1.0) as f32;
+        // The ways of the stars themselves, round one another.
+        for b in sys.star_bodies().filter(|_| far > 0.0) {
+            let mut ways = vec![sys.star_orbit(b.id, days)];
+            if sys.partner(b.id).is_some() && b.id != 0 {
+                ways.push(Some((b.orbit, [0.0; 3])));
+            }
+            for (o, c) in ways.into_iter().flatten() {
+                let at = |v: [f64; 3]| self.origin + self.turn(DVec3::from(v) + DVec3::from(c)) * (AU_KM / self.r_km);
+                if lens.size(at([0.0; 3]), o.a * AU_KM / self.r_km) < 6.0 {
+                    continue;
+                }
+                let color = sys.star_info(b.id).map_or(Color32::WHITE, tint_of);
+                for k in 0..240 {
+                    let nu = |k: i32| k as f64 / 240.0 * std::f64::consts::TAU;
+                    lens.segment(&clip, at(o.point(nu(k))), at(o.point(nu(k + 1))), Stroke::new(1.0, alpha(color, 0.4 * far)));
+                }
+            }
+        }
         let family = self.my_host.unwrap_or(self.me);
         for b in sys.bodies.iter().filter(|b| b.id != self.me && b.role != Role::Star) {
             let moon = b.role == Role::Moon;
@@ -412,7 +511,7 @@ impl Sky {
                 continue;
             }
             let centre = if !moon {
-                star.pos
+                self.origin
             } else {
                 self.bodies.iter().find(|h| Some(h.id) == b.parent).map_or(DVec3::ZERO, |h| h.pos)
             };
@@ -553,7 +652,7 @@ impl Sky {
     /// midnight, none when it stands before the star); its strength is softened, as the
     /// starlight of the system is, or it could seldom be seen on a picture exposed for day.
     pub fn shine(&self, sys: &StarSystem) -> Option<Shine> {
-        let star = self.bodies.iter().find(|b| b.star)?.pos;
+        let star = self.star()?.pos;
         let mut best: Option<(f64, Shine)> = None;
         for b in self.bodies.iter().filter(|b| !b.star) {
             let dist = b.pos.length();
@@ -584,10 +683,13 @@ impl Sky {
             }
             let full = (light / phase).powf(0.3);
             let k = share * phase * full / (1.0 + full) / (light / phase);
-            let shine = Shine { direction: (b.pos / dist).as_vec3().to_array(), size: size as f32, color: c.map(|v| (v * k) as f32) };
+            let shine = Shine { direction: (b.pos / dist).as_vec3().to_array(), size: size as f32, color: c.map(|v| (v * k) as f32), sun: false };
             best = Some((light, shine));
         }
-        best.map(|b| b.1)
+        // One such light at a time: a second sun mostly outshines any neighbour.
+        let strength = |s: &Shine| s.color.iter().sum::<f32>();
+        let world = best.map(|b| b.1);
+        self.second_sun(sys).filter(|s| world.as_ref().is_none_or(|w| strength(s) >= strength(w))).or(world)
     }
 
     /// Light reaching a point of a body (render frame) past the edited planet (radius 1,
@@ -617,7 +719,16 @@ impl Sky {
     /// distance (softened as `star_intensity` does, but without its floor: from afar the star
     /// is only a bright point).
     pub fn star_view(&self, cam: &Camera, intensity: f32, flares: bool) -> Option<StarView> {
-        let star = self.bodies.iter().find(|b| b.star)?;
+        self.view_of(self.suns.first()?, cam, intensity, flares)
+    }
+
+    /// The other stars, seen the same way.
+    pub fn companion_views(&self, cam: &Camera, intensity: f32, flares: bool) -> [Option<StarView>; 2] {
+        [1, 2].map(|k| self.suns.get(k).and_then(|s| self.view_of(s, cam, intensity, flares)))
+    }
+
+    fn view_of(&self, sun: &Sun, cam: &Camera, intensity: f32, flares: bool) -> Option<StarView> {
+        let star = self.bodies.iter().find(|b| b.id == sun.id)?;
         let eye = cam.eye().as_dvec3();
         let to = star.pos - eye;
         let dist = to.length();
@@ -633,15 +744,16 @@ impl Sky {
             uncovered(radius, (r / len).asin(), dn.cross(dir).length().atan2(dn.dot(dir)))
         };
         let above_limb = past(DVec3::ZERO, 1.0);
-        let visible = self.bodies.iter().filter(|b| !b.star).fold(above_limb, |v, b| v * past(b.pos, b.radius));
+        let visible = self.bodies.iter().filter(|b| b.id != sun.id).fold(above_limb, |v, b| v * past(b.pos, b.radius));
         // What the user changed of the light, over what the distance gives.
         let own = intensity / planetgen_core::star_intensity(self.insolation);
         Some(StarView {
             direction: dir.as_vec3().to_array(),
             radius: radius as f32,
-            color: self.star_color,
-            temperature: self.star_kelvin,
-            glare: (self.insolation * (star.pos.length() / dist).powi(2)).powf(0.35).min(12.0) as f32 * own,
+            color: sun.color,
+            temperature: sun.kelvin,
+            nearer: self.star().is_some_and(|m| m.id != sun.id && (m.pos - eye).length() > dist),
+            glare: (sun.flux * (star.pos.length() / dist).powi(2)).powf(0.35).min(12.0) as f32 * own,
             visible: visible as f32,
             above_limb: above_limb as f32,
             flares,
@@ -704,7 +816,7 @@ impl Sky {
         let spot_of = |id: u32| if id == self.me { lens.project(DVec3::ZERO) } else { self.bodies.iter().find(|b| b.id == id).and_then(|b| lens.project(b.pos)) };
         let merged = |s: Pos2, parent: Option<u32>| parent.and_then(spot_of).is_some_and(|p| p.distance(s) < 14.0);
         // From farther still the worlds merge with their star, a point like them.
-        let star = self.bodies.iter().find(|b| b.star);
+        let star = self.star();
         let afar = star.is_some_and(|b| eye.length() > 3.0 * b.pos.length());
         let centre = star.filter(|_| afar).map(|b| b.id);
         let dot = |s: Pos2, color: Color32| {
@@ -737,7 +849,7 @@ impl Sky {
                     dot(s, b.color);
                 }
                 // The star's name stands clear of its glare.
-                let glare = if b.star && !afar { 42.0 * (self.insolation.powf(0.175) as f32).min(2.0) * (3.0 / cam.distance.max(3.0)).powf(0.1) } else { 0.0 };
+                let glare = if b.star && !afar { 42.0 * (self.suns.iter().find(|s| s.id == b.id).map_or(0.0, |s| s.flux).powf(0.175) as f32).min(2.0) * (3.0 / cam.distance.max(3.0)).powf(0.1) } else { 0.0 };
                 tags.push((b.id, &b.name, if b.star { star_name } else { plain }, s, px.max(5.0) + glare, false));
             }
         }

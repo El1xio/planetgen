@@ -353,7 +353,9 @@ fn light_at(up_l: vec3f) -> Light {
     // A low sun reddens through the thickness of the air.
     let red = exp(-sky_tint() * 0.06 / max(mu + 0.12, 0.05) * near);
     let sky = e * mix(vec3f(0.5), sky_tint(), 0.6) * smoothstep(-0.12, 0.35, mu) * 0.17 * near * u.atm2.y;
-    return Light(e * day * red, sky + e * 0.0015);
+    // A second sun lights the ground too (without shadows of its own).
+    let other = second_sun(to_world(dir_at(vec2f(0.0)))) * 0.6;
+    return Light(e * day * red, sky + e * 0.0015 + other);
 }
 
 fn cloud_shade(q: vec2f) -> f32 {
