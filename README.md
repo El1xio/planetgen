@@ -87,10 +87,15 @@ de la planète. « Prochaine éclipse » avance l'horloge jusqu'à la suivante ;
 dans un coin, sur la même horloge. « Appliquer au système » remet le corps tel qu'il est, avec sa saison et sa
 lumière propres : ouvrir puis appliquer sans retouche ne change pas son code.
 
-« Mouvement autour de l'étoile » fait sentir le voyage : l'orbite est tracée (le chemin parcouru plus clair), la planète
+Tout y est à l'échelle 1:1 : la molette recule sans limite jusqu'à voir la planète mère, ses lunes, puis tout le système
+(double-clic : recadrer). Le voisin le plus proche (la planète d'une lune, la lune d'une planète) est rendu en 3D par la même
+caméra, avec ses anneaux et les ombres dans les deux sens ; l'orbite d'une lune est tracée autour de sa planète.
+
+« Orbites et mouvement » fait sentir le voyage : l'orbite est tracée (le chemin parcouru plus clair), la planète
 traverse une fine poussière et, pendant la lecture, la caméra reste immobile dans l'espace, si bien que l'étoile et la
 lumière font le tour de la planète en une année. « Suivre l'orbite » règle la vitesse pour qu'une année dure trois
-minutes. « Repères et noms » pose un point et un nom sur les autres planètes, au bord de la vue si elles en sortent.
+minutes, ou le tour d'une lune une minute. « Repères et noms » pose un point et un nom sur les autres planètes, au bord
+de la vue si elles en sortent.
 
 Un code comme `SYS-STG-0000B99A` (ou `SYS-0000B99A` pour une étoile tirée au hasard)
 recrée tout le système, et chaque changement s'ajoute au code : `SYS-STG-0000B99A~+0BADCAFE~r3+00000007~x5`

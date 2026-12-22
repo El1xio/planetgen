@@ -636,7 +636,9 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     // so the glow around the body adds light to what lies under it).
     let transparent = u.view2.z > 0.5;
     var col = select(select(stars(yrot_cs(rd_w, u.lean.z, -u.lean.w)), vec3f(0.0), transparent), hdr.rgb, on_planet);
-    if (u.star_dir.w > 0.0 && !on_planet) { col = star_disc(rd_w, col); }
+    if (u.star_dir.w > 0.0 && !on_planet && u.view2.w < 1.5) { col = star_disc(rd_w, col); }
+    // Space alone: the body and the glare come in a layer of their own.
+    if (u.view2.w > 0.5 && u.view2.w < 1.5) { return vec4f(aces(col * u.sun_color.w * 0.5), 1.0); }
     var alpha = select(0.0, 1.0, on_planet);
 
     // Distance to the surface: analytic sea-level sphere, or the closest approach at the limb.

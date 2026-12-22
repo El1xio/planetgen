@@ -45,22 +45,34 @@ pub struct Camera {
     pub distance: f32,
     /// Vertical field of view, radians.
     pub fov_y: f32,
+    /// A free camera in place of the orbit one (yaw, pitch and distance are then unused):
+    /// where it stands (planet radii), looks, and its upward direction.
+    pub gaze: Option<[Vec3; 3]>,
 }
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { yaw: 0.0, pitch: 0.15, distance: 4.2, fov_y: 32f32.to_radians() }
+        Camera { yaw: 0.0, pitch: 0.15, distance: 4.2, fov_y: 32f32.to_radians(), gaze: None }
     }
 }
 
 impl Camera {
     pub fn eye(&self) -> Vec3 {
+        if let Some([eye, _, _]) = self.gaze {
+            return eye;
+        }
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         Vec3::new(sy * cp, sp, cy * cp) * self.distance
     }
 
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
+        if let Some([eye, forward, up]) = self.gaze {
+            // How far ahead the planet's centre is (it may be well off the middle).
+            let ahead = -eye.dot(forward);
+            let near = (ahead - 1.2).max(0.002);
+            return Mat4::perspective_rh(self.fov_y, aspect, near, near.max(ahead) + 2.0) * Mat4::look_to_rh(eye, forward, up);
+        }
         let near = (self.distance - 1.2).max(0.002);
         let proj = Mat4::perspective_rh(self.fov_y, aspect, near, self.distance + 2.0);
         let view = Mat4::look_at_rh(self.eye(), Vec3::ZERO, Vec3::Y);
@@ -90,6 +102,8 @@ pub struct View {
     /// No starry background: space is left transparent (alpha 0, premultiplied), so the
     /// body can be laid over a page; its glow and atmosphere still add light around it.
     pub transparent: bool,
+    /// Which part of the picture to draw, when something goes between the sky and the body.
+    pub part: Part,
     /// Bodies of the system between the planet and its star: their shadows (eclipses).
     pub eclipse: Eclipse,
     /// The star itself, seen in the sky behind the planet. None by default.
@@ -97,6 +111,16 @@ pub struct View {
     /// Turn of the starry background about the vertical axis, radians: the renderer keeps the
     /// star in place, so it is the far sky that goes round over a year. 0 by default.
     pub sky_turn: f32,
+}
+
+/// A picture in one piece, or in two layers: space (the starry background, the star's disc)
+/// and the body (on a transparent ground, with the star's glare over everything).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Part {
+    #[default]
+    Whole,
+    Space,
+    Body,
 }
 
 /// The star as the camera sees it: its disc at its true angular size, the glare it makes in
@@ -319,6 +343,7 @@ impl Default for View {
             layer: Layer::Normal,
             layer_opacity: 0.85,
             transparent: false,
+            part: Part::Whole,
             eclipse: Eclipse::default(),
             star: None,
             sky_turn: 0.0,
@@ -520,7 +545,7 @@ impl Frame {
             // Weather time in days.
             wclock: [view.sim_hours.max(0.0) / 24.0, 0.0, 0.0, 0.0],
             lean: [cl, sl, view.sky_turn.cos(), view.sky_turn.sin()],
-            view2: [view.layer as u32 as f32, view.layer_opacity.clamp(0.0, 1.0), if view.transparent { 1.0 } else { 0.0 }, 0.0],
+            view2: [view.layer as u32 as f32, view.layer_opacity.clamp(0.0, 1.0), if view.transparent || view.part == Part::Body { 1.0 } else { 0.0 }, view.part as u32 as f32],
             clim: [p.climate.equator_temperature, p.climate.pole_temperature, p.climate.lapse_rate, p.climate.moisture_frequency],
             clim2: [
                 p.climate.freezing,
@@ -1597,7 +1622,9 @@ impl Renderer {
             pass.set_bind_group(0, &planet_bg, &[]);
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.index_count, 0, 0..1);
+            if view.part != Part::Space {
+                pass.draw_indexed(0..self.index_count, 0, 0..1);
+            }
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

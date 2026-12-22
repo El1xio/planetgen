@@ -183,6 +183,7 @@ fn main() -> anyhow::Result<()> {
         },
         layer_opacity: 0.85,
         transparent: false,
+        part: Default::default(),
         eclipse: Default::default(),
         star: None,
         sky_turn: 0.0,

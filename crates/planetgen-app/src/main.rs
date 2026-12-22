@@ -205,9 +205,11 @@ struct App {
     system: system_view::SystemUi,
     /// The system body being edited in the planet editor, if any.
     editing: Option<u32>,
-    /// Scrolling out past the farthest camera distance, accumulated: enough of it leaves
-    /// the editor for the system.
-    zoom_out: f32,
+    /// The widest other body in the view (a moon's planet, a planet's moon), rendered in 3D
+    /// with the same camera; and the edited body alone, to lay over what is behind it.
+    neighbour: Option<Neighbour>,
+    neighbour_view: Option<Viewport>,
+    body_view: Option<Viewport>,
     /// A system body in the editor lives in its system: the system's day when the editor's
     /// clock (`View::sim_hours`) was at 0, so both run together.
     days0: f64,
@@ -242,8 +244,21 @@ enum Mode {
     Planet,
 }
 
-/// Farthest the editor's camera goes, in planet radii.
-const MAX_DISTANCE: f32 = 20.0;
+/// Farthest the editor's camera goes: for a planet alone, in its radii; in a system, 5 000 AU
+/// in km (the whole system is then a point).
+const MAX_DISTANCE: f32 = 20_000.0;
+const MAX_DISTANCE_KM: f64 = 7.5e11;
+/// Texels per cube face of a neighbour's fields.
+const NEIGHBOUR_RESOLUTION: u32 = 1024;
+/// Farthest the 3D renderer is asked for: the planet is then smaller than a pixel.
+const MAX_RENDERED: f32 = 2000.0;
+
+/// Another body of the system, in 3D.
+struct Neighbour {
+    id: u32,
+    key: String,
+    renderer: Renderer,
+}
 
 /// A seed of its own for each launch: the system shown at start is a new one every time.
 fn launch_seed() -> u32 {
@@ -260,6 +275,8 @@ struct RenderKey {
     size: [u32; 2],
     scene: u64,
     star: Option<planetgen_render::StarView>,
+    /// The neighbour drawn, and whether the body has its own layer.
+    layers: (Option<u32>, bool),
 }
 
 /// The world map window: options, preview and export.
@@ -319,7 +336,9 @@ impl App {
             mode,
             system,
             editing: None,
-            zoom_out: 0.0,
+            neighbour: None,
+            neighbour_view: None,
+            body_view: None,
             days0: 0.0,
             sky: None,
             edit_season: 0.0,
@@ -443,15 +462,17 @@ impl App {
             legend(ui, &lg);
         }
         if self.editing.is_some() {
-            ui.checkbox(&mut self.orbit_motion, "Mouvement autour de l'étoile").on_hover_text("L'orbite de la planète, la poussière qu'elle traverse et, pendant la lecture, une caméra immobile dans l'espace : l'étoile et la lumière font le tour de la planète au fil de l'année");
+            ui.checkbox(&mut self.orbit_motion, "Orbites et mouvement").on_hover_text("Les orbites à l'échelle réelle (celle d'une lune autour de sa planète, celles des mondes quand on s'éloigne), la poussière traversée et, pendant la lecture, une caméra immobile dans l'espace : l'étoile et la lumière font le tour de la planète au fil de l'année");
             if let Some(m) = self.motion.as_ref().filter(|_| self.orbit_motion) {
-                let (km_s, year) = (m.km_s, m.year);
+                // A moon's turn is short: a minute; a year, three.
+                let turn = m.period * 86400.0 / if m.around.is_some() { 60.0 } else { 180.0 };
+                let (km_s, around) = (m.km_s, m.around.clone().unwrap_or_else(|| "l'étoile".into()));
                 ui.horizontal(|ui| {
-                    if ui.button("Suivre l'orbite").on_hover_text("Lance la lecture à la vitesse où une année dure trois minutes").clicked() {
-                        self.sim_speed = ((year * 86400.0 / 180.0) as f32).clamp(1.0, 3_000_000.0);
+                    if ui.button("Suivre l'orbite").on_hover_text("Lance la lecture à la vitesse où une année dure trois minutes, ou le tour d'une lune une minute").clicked() {
+                        self.sim_speed = (turn as f32).clamp(1.0, 3_000_000.0);
                         self.playing = true;
                     }
-                    ui.small(format!("{} km/s", info::num(km_s, 1))).on_hover_text("Vitesse de la planète sur son orbite autour de l'étoile");
+                    ui.small(format!("{} km/s autour de {around}", info::num(km_s, 1))).on_hover_text("Vitesse sur l'orbite");
                 });
             }
             ui.horizontal_wrapped(|ui| {
@@ -1236,8 +1257,8 @@ impl App {
         self.year = None;
     }
 
-    fn ensure_viewport(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2]) {
-        if self.viewport.as_ref().is_some_and(|v| v.size == size) {
+    fn ensure_viewport(slot: &mut Option<Viewport>, rs: &egui_wgpu::RenderState, size: [u32; 2]) {
+        if slot.as_ref().is_some_and(|v| v.size == size) {
             return;
         }
         let texture = rs.device.create_texture(&wgpu::TextureDescriptor {
@@ -1252,14 +1273,14 @@ impl App {
         });
         let view = texture.create_view(&Default::default());
         let mut egui_renderer = rs.renderer.write();
-        let id = match self.viewport.take() {
+        let id = match slot.take() {
             Some(old) => {
                 egui_renderer.update_egui_texture_from_wgpu_texture(&rs.device, &view, wgpu::FilterMode::Linear, old.id);
                 old.id
             }
             None => egui_renderer.register_native_texture(&rs.device, &view, wgpu::FilterMode::Linear),
         };
-        self.viewport = Some(Viewport { size, _texture: texture, view, id });
+        *slot = Some(Viewport { size, _texture: texture, view, id });
     }
 }
 
@@ -1353,7 +1374,7 @@ impl App {
             let avail = ui.available_size();
             let ppp = ctx.pixels_per_point();
             let size = [((avail.x * ppp) as u32).max(16), ((avail.y * ppp) as u32).max(16)];
-            self.ensure_viewport(&rs, size);
+            Self::ensure_viewport(&mut self.viewport, &rs, size);
             self.aspect = size[0] as f32 / size[1].max(1) as f32;
 
             if self.playing {
@@ -1378,6 +1399,12 @@ impl App {
             if moving && !self.playing {
                 ctx.request_repaint_after(std::time::Duration::from_millis(160));
             }
+            // The camera stays out of the other bodies, which stand at their true place.
+            let frame = egui::Rect::from_min_size(ui.available_rect_before_wrap().min, avail);
+            if let Some(s) = &self.sky {
+                self.view.camera.distance = s.clear_distance(&self.view.camera, None);
+            }
+            let (beside, layered) = self.update_neighbour(&rs, frame);
             self.view.star = self.sky.as_ref().and_then(|s| s.star_view(&self.view.camera, self.preset.star.intensity, self.lens_flares));
             let c = &self.view.camera;
             let key = RenderKey {
@@ -1398,20 +1425,60 @@ impl App {
                     self.view.sky_turn,
                 ],
                 star: self.view.star,
+                layers: (beside, layered),
                 interactive: moving,
                 size,
                 scene: self.scene_serial,
             };
-            let vp = self.viewport.as_ref().expect("viewport");
             if self.last_render.as_ref() != Some(&key) {
-                let mut encoder = rs.device.create_command_encoder(&Default::default());
-                self.renderer.render(&rs.device, &rs.queue, &mut encoder, &vp.view, size[0], size[1], &self.preset, &self.view);
-                rs.queue.submit([encoder.finish()]);
+                use planetgen_render::Part;
+                let mut view = self.view;
+                view.camera.distance = view.camera.distance.min(MAX_RENDERED);
+                let draw = |renderer: &mut Renderer, vp: &Viewport, preset: &Preset, view: &View| {
+                    let mut encoder = rs.device.create_command_encoder(&Default::default());
+                    renderer.render(&rs.device, &rs.queue, &mut encoder, &vp.view, size[0], size[1], preset, view);
+                    rs.queue.submit([encoder.finish()]);
+                };
+                let vp = self.viewport.as_ref().expect("viewport");
+                if layered {
+                    // Space, then the body on its own: what is behind it goes between.
+                    Self::ensure_viewport(&mut self.body_view, &rs, size);
+                    view.part = Part::Space;
+                    draw(&mut self.renderer, vp, &self.preset, &view);
+                    view.part = Part::Body;
+                    draw(&mut self.renderer, self.body_view.as_ref().expect("viewport"), &self.preset, &view);
+                } else {
+                    draw(&mut self.renderer, vp, &self.preset, &view);
+                }
+                if let (Some(id), Some(n), Some(sky)) = (beside, self.neighbour.as_mut(), self.sky.as_ref()) {
+                    // The neighbour under its own sky: its season and light, the shadows of
+                    // the others (the edited body's among them), seen by the same camera.
+                    let sys = &self.system.sys;
+                    let theirs = sys.body(id).and_then(|b| Some((b.preset.clone(), sky::Sky::compute(sys, id, self.system.days, &b.preset)?)));
+                    if let Some((mut preset, s)) = theirs {
+                        if let Some(camera) = sky.camera_at(id, &s, &self.view.camera) {
+                            preset.rotation.season = s.season;
+                            preset.star.intensity *= s.light;
+                            Self::ensure_viewport(&mut self.neighbour_view, &rs, size);
+                            let view = View { camera, transparent: true, eclipse: s.eclipse, star: None, layer: Layer::Normal, part: Part::Whole, rotation: 0.0, ..self.view };
+                            draw(&mut n.renderer, self.neighbour_view.as_ref().expect("viewport"), &preset, &view);
+                        }
+                    }
+                }
                 self.last_render = Some(key);
             }
+            let vp = self.viewport.as_ref().expect("viewport");
 
-            let response = ui.add(egui::Image::new((vp.id, avail)).sense(egui::Sense::drag()));
+            let response = ui.add(egui::Image::new((vp.id, avail)).sense(egui::Sense::click_and_drag()));
             if let Some(sky) = &self.sky {
+                let layers = sky::Layers {
+                    neighbour: beside.zip(self.neighbour_view.as_ref().map(|v| v.id)),
+                    body: self.body_view.as_ref().filter(|_| layered).map(|v| v.id),
+                };
+                sky.paint(ui.painter(), response.rect, &self.view.camera, &self.system.thumbs, layers, ppp);
+                if self.orbit_motion {
+                    sky.paint_orbits(ui.painter(), response.rect, &self.view.camera, &self.system.sys, self.system.days);
+                }
                 if let Some(m) = self.motion.as_ref().filter(|_| self.orbit_motion) {
                     let rate = if self.playing { sky.dust_step(m, self.sim_speed as f64, self.view.camera.distance as f64, 0.0).0 } else { 0.0 };
                     sky.paint_motion(ui.painter(), response.rect, &self.view.camera, m, self.dust, rate);
@@ -1420,7 +1487,7 @@ impl App {
                     let size = inset_size(response.rect) + egui::vec2(12.0, 40.0);
                     egui::Rect::from_min_size(response.rect.left_bottom() + egui::vec2(10.0, -10.0 - size.y), size)
                 });
-                let hovered = sky.paint(ui.painter(), response.rect, &self.view.camera, &self.system.thumbs, self.sky_names, ppp, response.hover_pos(), medallion);
+                let hovered = sky.paint_names(ui.painter(), response.rect, &self.view.camera, self.sky_names, response.hover_pos(), medallion);
                 if let Some(b) = hovered.and_then(|id| self.system.sys.body(id)) {
                     let km = self.sky_distance_km(b.id);
                     response.clone().on_hover_text(format!("{} · {}", b.name, system_view::km_text(km)));
@@ -1429,6 +1496,13 @@ impl App {
             if self.sky.is_some() && self.sky_inset {
                 self.inset(&ctx, response.rect);
             }
+            if response.double_clicked() {
+                self.view.camera.distance = framing_distance(&self.preset);
+            }
+            let farthest = match self.editing.and_then(|id| self.system.sys.body(id)) {
+                Some(b) => (MAX_DISTANCE_KM / b.info.radius_km.max(1.0)) as f32,
+                None => MAX_DISTANCE,
+            };
             let cam = &mut self.view.camera;
             if response.dragged() {
                 let d = response.drag_delta();
@@ -1438,28 +1512,15 @@ impl App {
             if response.hovered() {
                 let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
                 if scroll != 0.0 {
-                    // Zooming out on, once the camera is as far as it goes, leaves for the
-                    // system's plate.
-                    let at_max = cam.distance >= MAX_DISTANCE * 0.995;
-                    cam.distance = (cam.distance * (1.0 - scroll * 0.002)).clamp(1.15, MAX_DISTANCE);
-                    if scroll < 0.0 && at_max {
-                        self.zoom_out += -scroll;
-                    } else if scroll > 0.0 {
-                        self.zoom_out = 0.0;
+                    // Larger steps far out: there are up to nine powers of ten to cross.
+                    let step = 0.002 + 0.004 * ((cam.distance - 20.0) / 200.0).clamp(0.0, 1.0);
+                    cam.distance = (cam.distance * (-scroll * step).exp()).clamp(1.15, farthest);
+                    if let Some(s) = &self.sky {
+                        cam.distance = s.clear_distance(cam, Some(scroll < 0.0));
                     }
                 }
             }
         });
-        if self.zoom_out > 160.0 {
-            self.zoom_out = 0.0;
-            self.mode = Mode::System;
-            self.system.mode = system_view::SysMode::Relative;
-            if self.editing.is_some() {
-                self.system.selected = self.editing;
-            }
-            // Back in the editor later, the planet is framed again.
-            self.view.camera.distance = framing_distance(&self.preset);
-        }
     }
 }
 
@@ -1634,6 +1695,30 @@ impl App {
         self.view.sky_turn = 0.0;
         self.motion = None;
         self.sky_yaw = None;
+    }
+
+    /// Which other body to draw in 3D in this view (its fields generated when it changes), and
+    /// whether the edited one must be laid over something behind it.
+    fn update_neighbour(&mut self, rs: &egui_wgpu::RenderState, frame: egui::Rect) -> (Option<u32>, bool) {
+        let Some(sky) = &self.sky else { return (None, false) };
+        let cam = &self.view.camera;
+        let p = &self.preset;
+        let reach = if p.rings.enabled { p.rings.outer.max(1.1) } else { 1.0 + p.atmosphere.height.clamp(0.0, 1.0) + 0.02 };
+        let layered = sky.layered(cam, frame, reach as f64);
+        let Some(id) = sky.neighbour(cam, frame, self.neighbour.as_ref().map(|n| n.id)) else { return (None, layered) };
+        let Some(b) = self.system.sys.body(id) else { return (None, layered) };
+        let key = b.preset.to_json();
+        if self.neighbour.as_ref().is_none_or(|n| n.id != id || n.key != key) {
+            let planet = self.generator.generate(&rs.device, &rs.queue, &b.preset, NEIGHBOUR_RESOLUTION);
+            let mut renderer = match self.neighbour.take() {
+                Some(n) => n.renderer,
+                None => Renderer::new(&rs.device, OUTPUT_FORMAT),
+            };
+            renderer.set_planet(&rs.device, &planet);
+            self.neighbour = Some(Neighbour { id, key, renderer });
+            self.scene_serial += 1;
+        }
+        (Some(id), layered)
     }
 
     /// The movement round the star, after `update_sky`. The renderer keeps the star in one
