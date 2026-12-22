@@ -14,7 +14,8 @@ use planetgen_render::{Camera, Layer, Renderer, View};
 #[derive(Parser)]
 #[command(name = "planetgen", about = "Rend des planètes procédurales en PNG depuis des presets JSON")]
 struct Args {
-    /// Preset files (.json), planet codes (TER-1A2B3C4D) or `default`.
+    /// Preset files (.json), planet codes (TER-1A2B3C4D) or `default`. CODE@LAT,LON,ALTITUDE or
+    /// CODE@LAT,LON,ALTITUDE,HEADING flies over the ground there, by day: many views in one go.
     presets: Vec<String>,
     /// Also render N random planets (their codes are printed).
     #[arg(long, default_value_t = 0)]
@@ -220,7 +221,19 @@ fn main() -> anyhow::Result<()> {
     anyhow::ensure!(!items.is_empty(), "donne au moins un preset, un code planète ou --random N");
 
     let mut images = Vec::new();
-    for path in &items {
+    for item in &items {
+        // A view of its own after the code: where, how high, facing where.
+        let (path, spot) = match item.split_once('@') {
+            Some((code, at)) if !item.ends_with(".json") => {
+                let v = at.split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<Vec<_>, _>>().with_context(|| format!("vue illisible : {item}"))?;
+                anyhow::ensure!(v.len() == 3 || v.len() == 4, "vue attendue : CODE@LAT,LON,ALTITUDE[,CAP] ({item})");
+                (code.to_string(), Some(v))
+            }
+            _ => (item.clone(), None),
+        };
+        let path = &path;
+        let at = |k: usize| spot.as_ref().and_then(|v| v.get(k).copied());
+        let (lat, lon, altitude, heading) = (at(0).or(args.lat), at(1).or(args.lon), at(2).or(args.altitude), at(3).or(args.heading));
         let mut preset = if path == "default" {
             Preset::default()
         } else if path.ends_with(".json") {
@@ -249,6 +262,12 @@ fn main() -> anyhow::Result<()> {
             let fill = (0.9 * (preset.size.max(0.1) / 2.0).powf(0.55)).clamp(0.25, 0.92);
             view.camera.distance = 1.0 / (0.2867 * fill);
         }
+        if let (Some(_), Some(lon)) = (&spot, lon) {
+            // There, the middle of the morning.
+            let sun = preset.star.direction;
+            let turned = preset.rotation.angle(view.sim_hours, planetgen_render::locked(&preset));
+            view.rotation = lon.to_radians() as f32 - (sun[0].atan2(sun[2]) - 40f32.to_radians()) - turned;
+        }
         if preset.rings.enabled {
             view.camera.distance = view.camera.distance.max(preset.rings.outer * 3.8);
         }
@@ -268,15 +287,15 @@ fn main() -> anyhow::Result<()> {
             }
             _ => None,
         };
-        if let Some(alt) = args.altitude {
+        if let Some(alt) = altitude {
             anyhow::ensure!(planetgen_render::can_land(&preset), "{} n'est pas un monde habitable : pas de vue au sol", preset.name);
             let mut cam = planetgen_render::GroundCam::from_orbit(&preset, &view);
-            if args.lat.is_some() || args.lon.is_some() {
-                let (la, lo) = (args.lat.unwrap_or(0.0).to_radians(), args.lon.unwrap_or(0.0).to_radians());
+            if lat.is_some() || lon.is_some() {
+                let (la, lo) = (lat.unwrap_or(0.0).to_radians(), lon.unwrap_or(0.0).to_radians());
                 cam.dir = [la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()];
             }
             cam.altitude = alt.max(planetgen_render::LOWEST);
-            cam.heading = args.heading.map_or(cam.heading, f64::to_radians);
+            cam.heading = heading.map_or(cam.heading, f64::to_radians);
             cam.tilt = args.lean.map_or(planetgen_render::GroundCam::natural_tilt(cam.altitude), f64::to_radians);
             let t = Instant::now();
             renderer.update_ground(&gpu.device, &gpu.queue, &generator, &preset, &cam, detail.min(2048), u32::MAX, 0.0);
@@ -388,7 +407,10 @@ fn main() -> anyhow::Result<()> {
                 );
             }
         }
-        let stem = if preset.code.is_empty() { path.clone() } else { preset.code.clone() };
+        let mut stem = if preset.code.is_empty() { path.clone() } else { preset.code.clone() };
+        if let (Some(_), Some(alt)) = (&spot, altitude) {
+            stem = format!("{stem}-{alt:.0}m-{}", images.len());
+        }
         images.push((stem, img));
     }
 

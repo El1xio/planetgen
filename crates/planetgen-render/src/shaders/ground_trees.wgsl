@@ -83,6 +83,8 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             through = 0.15;
         } else if (i.part.x < 6.5) {
             if (dot(n, v) < 0.0) { n = -n; }
+            // Thin blades glow through: never as dark as an underside.
+            if (mono >= CASCADE && n.y < 0.0) { n = -n; }
             alb *= 0.8 + 0.5 * i.part.y;
             through = 0.45;
         } else {
@@ -120,7 +122,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             alb *= clamp(1.0 + coarse * 1.1 * o.x + 1.1 * a.x + 1.4 * b.x, 0.12, 2.2);
             // Sky through the edges of the crown.
             let edge = 1.0 - abs(dot(n, v));
-            if ((kind != 0 || mono == MILD) && edge + coarse * 0.7 * o.x + 0.75 * a.x + 0.65 * b.x > mix(1.05, 0.8, show)) { discard; }
+            if (airy(mono, kind) && edge + coarse * 0.7 * o.x + 0.75 * a.x + 0.65 * b.x > mix(1.05, 0.8, show)) { discard; }
             n = normalize(n - coarse * o.yzw * 0.55 - a.yzw * 0.4 - b.yzw * 0.3);
         }
         alb *= 0.25 + 0.75 * i.part.y;
@@ -139,16 +141,22 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         let b = noised(i.model * 3.7, 1024);
         n = normalize(n - (a.yzw * 0.35 + b.yzw * 0.2) * smoothstep(0.6, 0.1, fp));
         alb = mix(G.rock.rgb, i.tone.rgb, 0.45) * (0.85 + 0.3 * tint + 0.35 * a.x + 0.3 * b.x);
+        if (mono >= CASCADE) {
+            alb = ocean_stone(mono, kind, alb, tint, 0.35 * a.x + 0.3 * b.x * smoothstep(0.6, 0.1, fp), i.model, locate(i.at).z, n.y) * mix(1.0, 0.5 + 0.5 * i.part.y, select(0.35, 1.0, kind != 5));
+        }
     }
     let snow = smoothstep(0.2, 0.8, i.look.z) * smoothstep(0.0, 0.6, n.y) * 0.85;
     alb = mix(alb, vec3f(0.82, 0.85, 0.9), snow);
     let L = light_at(vec3f(0.0, 1.0, 0.0));
     let nl = dot(n, G.sun.xyz);
     let lit = max((nl + through) / (1.0 + through), 0.0) + through * 0.35 * pow(max(dot(-v, G.sun.xyz), 0.0), 3.0);
-    let shade = i.look.w * tree_shade(i.at + n * 0.6 + G.sun.xyz * 0.5);
+    var shade = i.look.w * tree_shade(i.at + n * 0.6 + G.sun.xyz * 0.5);
+    // Weed lying on the water: too thin for the shadow maps.
+    if (mono >= CASCADE && i.part.x > 5.5 && i.look.w > 0.0 && locate(i.at).z < 1.5) { shade = i.look.w; }
     var sky = (0.6 + 0.4 * n.y) * (0.35 + 0.65 * i.part.y);
     // Under the giants the light comes from every side, green.
     if (mono == GIANT) { sky *= 1.7; }
-    let col = alb / PI * L.sun * lit * shade + alb * L.sky * sky;
+    var col = alb / PI * L.sun * lit * shade + alb * L.sky * sky;
+    if (mono == MISTS) { let at = locate(i.at); col = mix(col, fog_light(L), fog_bank(mono, rel, at.z, lattice(at.xy))); }
     return vec4f(col, max(dist * 1e-3, 1e-6));
 }

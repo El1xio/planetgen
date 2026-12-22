@@ -40,13 +40,21 @@ pub enum Form {
     Fern,
     Snag,
     Crystal,
+    Palm,
+    Treefern,
+    Windbent,
+    Column,
+    Stack,
+    Kelp,
+    Barnacle,
+    Frill,
 }
 
-pub const FORMS: [Form; 21] = {
+pub const FORMS: [Form; 29] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
-        Cherry, Fern, Snag, Crystal,
+        Cherry, Fern, Snag, Crystal, Palm, Treefern, Windbent, Column, Stack, Kelp, Barnacle, Frill,
     ]
 };
 
@@ -66,6 +74,17 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         9 => [Conifer, Broadleaf, Cherry, Acacia, Shrub, Boulder, Log, Fern],
         10 => [Conifer, Broadleaf, Giant, Tall, Shrub, Boulder, Fern, Log],
         11 => [Stump, Log, Snag, Crystal, Shrub, Boulder, Stump, Log],
+        12 => [Conifer, Broadleaf, Stack, Snag, Shrub, Boulder, Fern, Log],
+        13 => [Windbent, Conifer, Stack, Snag, Shrub, Boulder, Cushion, Reeds],
+        14 => [Cypress, Reeds, Kelp, Broadleaf, Shrub, Boulder, Snag, Fern],
+        15 => [Treefern, Broadleaf, Conifer, Snag, Shrub, Boulder, Fern, Cushion],
+        16 => [Broadleaf, Windbent, Kelp, Stack, Shrub, Boulder, Reeds, Frill],
+        17 => [Broadleaf, Vessel, Kelp, Frill, Shrub, Boulder, Reeds, Coral],
+        18 => [Column, Windbent, Conifer, Snag, Shrub, Boulder, Cushion, Fern],
+        19 => [Broadleaf, Conifer, Kelp, Palm, Shrub, Boulder, Reeds, Stack],
+        20 => [Barnacle, Windbent, Acacia, Stack, Shrub, Boulder, Cushion, Barnacle],
+        21 => [Palm, Broadleaf, Coral, Tall, Shrub, Boulder, Cushion, Fern],
+        22 => [Palm, Broadleaf, Tall, Stack, Shrub, Boulder, Fern, Log],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
 }
@@ -607,6 +626,209 @@ fn crystal(far: bool) -> Mesh {
     m.one_high()
 }
 
+impl Mesh {
+    /// A feathered frond: leaflets on both sides of a rib that rises, then droops.
+    #[allow(clippy::too_many_arguments)]
+    fn frond(&mut self, at: V3, dir: f32, reach: f32, rise: f32, droop: f32, leaf: f32, n: u32) {
+        let (s, c) = dir.sin_cos();
+        let rib = |t: f32| add(at, [c * reach * t, rise * t - droop * t * t, s * reach * t]);
+        for j in 0..n {
+            let (t0, t1) = (j as f32 / n as f32, (j + 1) as f32 / n as f32);
+            let len = leaf * ((0.2 + 0.72 * t1) * std::f32::consts::PI).sin();
+            for side in [-1.0f32, 1.0] {
+                let base = self.v.len() as u32;
+                let tip = add(rib(t1), [c * len * 0.45 - s * side * len, -len * 0.42, s * len * 0.45 + c * side * len]);
+                for (p, l) in [(rib(t0), 0.45), (rib(t1), 0.55 + 0.3 * t1), (tip, 0.7 + 0.3 * t1)] {
+                    self.v.push(Vertex { pos: p, normal: norm([-s * side * 0.4, 1.0, c * side * 0.4]), part: [6.0, l] });
+                }
+                self.i.extend([base, base + 1, base + 2]);
+            }
+        }
+    }
+
+    /// An upright prism of six flat sides with a flat, slightly tilted top.
+    fn prism(&mut self, x: f32, z: f32, r: f32, top: f32, turn: f32, seed: u32) {
+        let at = |k: u32| {
+            let (s, c) = (turn + k as f32 * std::f32::consts::FRAC_PI_3).sin_cos();
+            (x + c * r, z + s * r, top + r * 0.18 * (rnd(seed, k % 6) - 0.5))
+        };
+        for k in 0..6 {
+            let (a, b) = (at(k), at(k + 1));
+            let (s, c) = (turn + (k as f32 + 0.5) * std::f32::consts::FRAC_PI_3).sin_cos();
+            let base = self.v.len() as u32;
+            for (p, l) in [([a.0, -0.08, a.1], 0.4), ([b.0, -0.08, b.1], 0.4), ([a.0, a.2, a.1], 0.85), ([b.0, b.2, b.1], 0.85)] {
+                self.v.push(Vertex { pos: p, normal: [c, 0.0, s], part: [2.0, l] });
+            }
+            for p in [[a.0, a.2, a.1], [b.0, b.2, b.1], [x, top, z]] {
+                self.v.push(Vertex { pos: p, normal: [0.0, 1.0, 0.0], part: [2.0, 1.0] });
+            }
+            self.i.extend([0, 1, 2, 1, 3, 2, 4, 5, 6].map(|i| i + base));
+        }
+    }
+}
+
+/// A leaning trunk under a crown of fronds.
+fn palm(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let seg = if far { 2 } else { 6 };
+    let trunk = |t: f32| [0.2 * t * t, -0.05 + 0.85 * t, 0.02 * (t * 5.0).sin()];
+    for k in 0..seg {
+        let (a, b) = (k as f32 / seg as f32, (k + 1) as f32 / seg as f32);
+        m.bough(trunk(a), trunk(b), 0.022 - 0.008 * a, 0.022 - 0.008 * b, if far { 3 } else { 7 }, 0.0, 0.8);
+    }
+    let top = trunk(1.0);
+    for k in 0..if far { 9 } else { 19 } {
+        let up = 0.1 + 0.32 * rnd(131, k);
+        m.frond(top, k as f32 * 2.4, 0.33 + 0.08 * rnd(132, k), up, 0.42 + 0.1 * rnd(133, k), if far { 0.13 } else { 0.1 }, if far { 3 } else { 14 });
+    }
+    if !far {
+        for k in 0..4 {
+            let (s, c) = (k as f32 * 1.7).sin_cos();
+            m.ball(add(top, [c * 0.026, -0.03, s * 0.026]), [0.017; 3], 0, 0.0, 0.0, 135);
+        }
+    }
+    m.one_high()
+}
+
+/// A thick shaggy stem, a wide parasol of fronds, the dead ones hanging under it.
+fn treefern(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    m.lathe([0.0; 3], &[(0.075, -0.05, 0.0, 0.5), (0.05, 0.2, 0.0, 0.6), (0.045, 0.6, 0.0, 0.6), (0.06, 0.76, 0.0, 0.5)], if far { 4 } else { 9 }, 0.2, 141);
+    for k in 0..if far { 8 } else { 18 } {
+        let up = 0.3 + 0.35 * rnd(142, k);
+        m.frond([0.0, 0.74, 0.0], k as f32 * 2.4, 0.5 + 0.12 * rnd(143, k), up, up * 0.95 + 0.12, if far { 0.15 } else { 0.125 }, if far { 3 } else { 16 });
+    }
+    if !far {
+        for k in 0..9 {
+            m.frond([0.0, 0.72, 0.0], k as f32 * 2.4 + 1.0, 0.15, 0.0, 0.42, 0.05, 6);
+        }
+    }
+    m.one_high()
+}
+
+/// A tree shaped by the wind of the sea: everything streams towards +x.
+fn windbent(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let trunk = |t: f32| [0.42 * t * t, -0.06 + 0.72 * t, 0.03 * (t * 6.0).sin()];
+    let seg = if far { 2 } else { 5 };
+    for k in 0..seg {
+        let (a, b) = (k as f32 / seg as f32, (k + 1) as f32 / seg as f32);
+        m.bough(trunk(a), trunk(b), 0.045 - 0.025 * a, 0.045 - 0.025 * b, if far { 3 } else { 6 }, 0.0, 0.75);
+    }
+    let n = if far { 5 } else { 18 };
+    for k in 0..n {
+        let t = (k as f32 + 0.5) / n as f32;
+        // A wedge: low to windward, high and long to leeward.
+        let x = 0.05 + 0.95 * t;
+        let z = (rnd(151, k) - 0.5) * 0.5 * (1.1 - 0.5 * t);
+        let y = 0.6 + 0.28 * t + 0.05 * rnd(152, k);
+        let r = if far { 0.24 } else { 0.11 + 0.07 * rnd(153, k) };
+        if !far && k % 2 == 0 {
+            m.bough(trunk(0.55 + 0.4 * t), [x, y, z], 0.014, 0.004, 3, 0.0, 0.6);
+        }
+        m.ball([x, y, z], [r * 1.45, r * 0.5, r], if far { 0 } else { 1 }, 0.18, 1.0, 1000 + k);
+    }
+    m.one_high()
+}
+
+/// Basalt organ pipes: prisms side by side, each broken off at its own height.
+fn column(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let r = if far { 0.2 } else { 0.105 };
+    let rings: i32 = if far { 1 } else { 3 };
+    let mut k = 0;
+    for i in -rings..=rings {
+        for j in -rings..=rings {
+            if (i + j).abs() > rings {
+                continue;
+            }
+            k += 1;
+            // Neighbours touch: a triangular lattice.
+            let (x, z) = (r * 1.5 * i as f32, r * 3f32.sqrt() * (j as f32 + i as f32 * 0.5));
+            let out = (x * x + z * z).sqrt() / (r * 1.75 * rings as f32);
+            let top = if k == if far { 4 } else { 19 } { 1.0 } else { (1.02 - 0.55 * out * out - 0.42 * rnd(161, k)).max(0.12) };
+            m.prism(x, z, r, top, 0.0, 162 + k);
+        }
+    }
+    m
+}
+
+/// A pillar of rock the waves have cut off from the coast, a little turf on its head.
+fn stack(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let n = if far { 7 } else { 18 };
+    let mut pillar = |x: f32, z: f32, k: f32, seed: u32| {
+        let ring = |r: f32, y: f32, part: f32, l: f32| (r * k, if y < 0.0 { y } else { y * k }, part, l);
+        m.lathe(
+            [x, 0.0, z],
+            &[
+                ring(0.27, -0.1, 2.0, 0.4), ring(0.2, 0.03, 2.0, 0.5), ring(0.24, 0.12, 2.0, 0.75), ring(0.2, 0.3, 2.0, 0.7), ring(0.215, 0.36, 2.0, 0.85),
+                ring(0.17, 0.58, 2.0, 0.75), ring(0.185, 0.64, 2.0, 0.9), ring(0.155, 0.9, 2.0, 0.85), ring(0.155, 0.902, 5.0, 0.9), ring(0.13, 0.95, 5.0, 0.95), ring(0.07, 0.99, 5.0, 1.0), ring(0.001, 1.0, 5.0, 1.0),
+            ],
+            n,
+            0.3,
+            seed,
+        );
+    };
+    pillar(0.0, 0.0, 1.0, 171);
+    if !far {
+        pillar(0.36, 0.14, 0.42, 172);
+        pillar(-0.2, 0.33, 0.24, 173);
+    }
+    // Bitten unevenly by the sea and the rain, and leaning a little.
+    for (k, v) in m.v.iter_mut().enumerate() {
+        let y = v.pos[1].max(0.0);
+        let cut = 1.0 + 0.2 * (rnd(174, k as u32) - 0.5);
+        v.pos = [v.pos[0] * cut + 0.09 * y * y, v.pos[1] + 0.05 * (rnd(175, k as u32) - 0.5) * (1.0 - y), v.pos[2] * cut];
+    }
+    m
+}
+
+/// A raft of seaweed lying on the water, drawn out by the current: some sixteen across.
+fn kelp(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let n = if far { 9 } else { 44 };
+    for k in 0..n {
+        let from = [-5.5 + 7.0 * rnd(181, k), 0.0, (rnd(182, k) - 0.5) * 9.0];
+        let long = 4.0 + 4.0 * rnd(183, k);
+        let top = 0.7 + 1.3 * rnd(184, k);
+        m.blade(from, (rnd(185, k) - 0.5) * 0.7, long, top * 1.9, top * 1.9, if far { 1.0 } else { 0.3 }, if far { 2 } else { 6 });
+        if !far && k % 3 == 0 {
+            // The floats that hold it up.
+            m.ball(add(from, [long * 0.4, top * 0.4, 0.0]), [0.22, 0.2, 0.22], 0, 0.0, 6.0, 186);
+        }
+    }
+    m.one_high()
+}
+
+/// Shells grown side by side: cones open at the top.
+fn barnacle(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for k in 0..if far { 4 } else { 13 } {
+        let a = k as f32 * 2.4;
+        let ring = 0.34 * (k as f32).sqrt();
+        let h = if k == 0 { 1.0 } else { 0.35 + 0.5 * rnd(191, k) };
+        let r = h * (0.42 + 0.12 * rnd(192, k));
+        let at = [a.cos() * ring, 0.0, a.sin() * ring];
+        if far {
+            m.lathe(at, &[(r, -0.05, 3.0, 0.8), (r * 0.45, h, 3.0, 1.0), (r * 0.1, h * 0.8, 4.0, 0.2)], 6, 0.1, 193 + k);
+        } else {
+            m.lathe(at, &[(r * 1.05, -0.05, 3.0, 0.75), (r * 0.85, h * 0.35, 3.0, 0.92), (r * 0.6, h * 0.8, 3.0, 1.0), (r * 0.46, h, 3.0, 1.0), (r * 0.34, h * 0.93, 4.0, 0.6), (r * 0.2, h * 0.55, 4.0, 0.12)], 12, 0.16, 193 + k);
+        }
+    }
+    m
+}
+
+/// Broad ruffled sheets standing up from one foot, as seaweeds and lettuces do.
+fn frill(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for k in 0..if far { 6 } else { 20 } {
+        let up = 0.7 + 0.5 * rnd(201, k);
+        m.blade([0.0, -0.03, 0.0], k as f32 * 2.4, 0.3 + 0.4 * rnd(202, k), up * 1.5, up * 0.5, if far { 0.26 } else { 0.13 + 0.08 * rnd(203, k) }, if far { 2 } else { 6 });
+    }
+    m.one_high()
+}
+
 fn conifer(far: bool) -> Mesh {
     let mut m = Mesh::default();
     let (tiers, n) = if far { (3, 6) } else { (9, 14) };
@@ -716,6 +938,14 @@ pub fn flora() -> Flora {
                 Form::Fern => fern(far),
                 Form::Snag => snag(far),
                 Form::Crystal => crystal(far),
+                Form::Palm => palm(far),
+                Form::Treefern => treefern(far),
+                Form::Windbent => windbent(far),
+                Form::Column => column(far),
+                Form::Stack => stack(far),
+                Form::Kelp => kelp(far),
+                Form::Barnacle => barnacle(far),
+                Form::Frill => frill(far),
             };
             out.parts.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);

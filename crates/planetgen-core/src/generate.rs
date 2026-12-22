@@ -52,7 +52,9 @@ const SHADER_LIVING: &str = concat!(
     "\n",
     include_str!("shaders/biomes.wgsl"),
     "\n",
-    include_str!("shaders/monobiomes.wgsl")
+    include_str!("shaders/monobiomes.wgsl"),
+    "\n",
+    include_str!("shaders/oceanworlds.wgsl")
 );
 
 /// The data fields of a generated planet: 6-layer textures, one layer per cube face,
@@ -1259,6 +1261,16 @@ fn river_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a GPU, and at once: a mistake shows here long before the pipelines are compiled.
+    #[test]
+    fn living_shader_is_valid() {
+        use wgpu::naga::{front::wgsl, valid};
+        let m = wgsl::parse_str(SHADER_LIVING).unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER_LIVING)));
+        if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
+            panic!("{}", e.emit_to_string(SHADER_LIVING));
+        }
+    }
 
     /// Mip 0 of a patch texture, read back.
     fn read(gpu: &crate::Gpu, t: &wgpu::Texture, size: u32) -> Vec<u8> {

@@ -1812,6 +1812,7 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
             let depth = max(-e + mottle * 0.004, 0.0);
             let t = 1.0 - exp(-5.0 * depth / g.v[3].y);
             col = mix(mix(deep, shallow, 0.8), deep, t) * (0.97 + 0.06 * (patches * 0.5 + 0.5));
+            if (LIVING) { col = living_sea(d, -e, temp, col); }
             liquid = 1.0;
             glow = liquid_emission * (1.0 - 0.6 * t) * (0.8 + 0.4 * (mottle * 0.5 + 0.5));
             if (g.v[35].w > 0.0 && liquid_emission <= 0.0) {

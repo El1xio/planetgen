@@ -17,6 +17,9 @@ const GROUND: &str = include_str!("shaders/ground.wgsl");
 const MONO: &str = include_str!("shaders/ground_mono.wgsl");
 const SOW: &str = include_str!("shaders/ground_sow.wgsl");
 const TONES: &str = include_str!("shaders/ground_tones.wgsl");
+const OCEAN: &str = include_str!("shaders/ground_ocean.wgsl");
+const OCEAN_SOW: &str = include_str!("shaders/ground_ocean_sow.wgsl");
+const OCEAN_TONES: &str = include_str!("shaders/ground_ocean_tones.wgsl");
 const LAND: &str = include_str!("shaders/ground_land.wgsl");
 const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
@@ -607,6 +610,15 @@ impl Ground {
     }
 }
 
+const LAND_PARTS: [&str; 2] = [SHADE, LAND];
+const TREE_PARTS: [&str; 4] = [SHADE, TONES, OCEAN_TONES, TREES];
+const PLANT_PARTS: [&str; 3] = [SOW, OCEAN_SOW, PLANTS];
+
+/// A shader of the ground view: what they all share, then its own parts.
+fn source(parts: &[&str]) -> String {
+    format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"))
+}
+
 /// The draw commands of a world's plants, none sown yet: list by list, the mesh of its flora.
 fn draws(parts: &[(u32, u32, i32)], biota: u32) -> Vec<u32> {
     flora::slots(biota)
@@ -708,12 +720,12 @@ impl Pipes {
         let module = |label, parts: &[&str]| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{MONO}\n{}", parts.join("\n")).into()),
+                source: wgpu::ShaderSource::Wgsl(source(parts).into()),
             })
         };
-        let land_m = module("ground land", &[SHADE, LAND]);
-        let tree_m = module("ground trees", &[SHADE, TONES, TREES]);
-        let plants_m = module("ground plants", &[SOW, PLANTS]);
+        let land_m = module("ground land", &LAND_PARTS);
+        let tree_m = module("ground trees", &TREE_PARTS);
+        let plants_m = module("ground plants", &PLANT_PARTS);
         let pl = |third: Option<&wgpu::BindGroupLayout>| {
             let mut l = vec![Some(&layout0), Some(&layout)];
             l.extend(third.map(Some));
@@ -850,6 +862,19 @@ impl Pipes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a GPU, and at once: a mistake shows here long before the pipelines are compiled.
+    #[test]
+    fn shaders_are_valid() {
+        use wgpu::naga::{front::wgsl, valid};
+        for (name, parts) in [("land", &LAND_PARTS[..]), ("trees", &TREE_PARTS[..]), ("plants", &PLANT_PARTS[..])] {
+            let text = source(parts);
+            let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&text)));
+            if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
+                panic!("{name}: {}", e.emit_to_string(&text));
+            }
+        }
+    }
 
     #[test]
     fn orbit_and_ground_cameras_agree() {

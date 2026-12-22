@@ -92,6 +92,29 @@ Ces onze types ont chacun leur écosystème, de l'orbite jusqu'au sol :
 Les planètes de ces types déjà créées en profitent aussi, sans que leur code, leurs côtes, leur relief ni leurs fleuves
 changent.
 
+### Mondes humides océaniques : une île et une mer par monde
+
+![Les onze mondes humides océaniques au ras du sol](docs/images/flores-oceaniques.png)
+
+Ici la mer change autant que la terre :
+
+| Monde | Terres | Mer |
+| --- | --- | --- |
+| Cascadienne | forêt pluviale de conifères géants, mousses, fougères, torrents blancs | aiguilles rocheuses, varech le long des rochers |
+| Escarpée | landes de bruyère, dalles nues, arbres couchés par le vent | familles d'aiguilles rocheuses, écume au pied des côtes |
+| Marécageuse | vasières, chenaux, roselières, bois inondés | panaches de vase, radeaux de plantes flottantes |
+| Brumes | forêt de nuages, fougères arborescentes, lichens | bancs de brouillard posés sur l'eau et dans les bois |
+| Varech | dunes, laisses de mer, bosquets courbés | forêts de varech grandes comme des pays |
+| Algues roses | bois prune et rose, pelouses roses | tapis d'algues étirés par les courants |
+| Colonnaire | pavages de basalte, colonnades d'orgues | orgues dressées dans l'eau, pavages submergés |
+| Flaques de marée | estrans immenses, mares, prés salés à salicorne | bancs de sable à fleur d'eau, peignés par le jusant |
+| Bernacles | plages de coquilles, coquillages géants, steppe maigre | bancs de coquillages, eau laiteuse |
+| Récifs | plages de corail, palmiers, jungle | barrière, lagon et pâtés de corail |
+| Archipel | palmeraies, jungle dense | récifs frangeants, pitons couverts d'herbe |
+
+Les planètes de ces types déjà créées en profitent aussi ; leur code, leurs côtes, leur relief et leurs fleuves ne
+changent pas.
+
 ## Descendre jusqu'au sol
 
 ![Le même monde habitable depuis 400 km, puis au ras du sol : savane, forêt boréale, aube](docs/images/sol.png)
@@ -108,6 +131,7 @@ la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchan
 - **Toujours le même endroit** : chaque arbre et chaque rocher dépend de la graine du monde, on les retrouve en revenant.
 
 En ligne de commande : `--altitude 300 --lat -10 --lon 40`, avec `--heading` et `--lean` pour orienter la caméra.
+Plusieurs vues d'un coup, de jour : `planetgen COL-0000002A@-5.9,175.67,130,320 REC-0000002A@-4.37,144.69,500` (latitude, longitude, altitude, cap).
 Les autres types de mondes gardent leur zoom habituel.
 
 ## Failles et canyons creusés

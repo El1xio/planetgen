@@ -101,23 +101,30 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let shade = cs * mix(1.0, relief_shade(over, fp), near);
         // Clear shallows show the sand under them.
         let deep = select(0.75, 1.0 - exp(big.x / 14.0), wet > 0.5);
-        let body = mix(soil.albedo, mix(G.beach.rgb * vec3f(0.35, 0.6, 0.6), soil.albedo, deep), near);
+        var body = mix(soil.albedo, mix(G.beach.rgb * vec3f(0.35, 0.6, 0.6), soil.albedo, deep), near);
+        var matte = 0.0;
+        if (mono >= CASCADE && wet > 0.5) {
+            let w = ocean_water(mono, body, lp, -big.x, soil.make.x, fp);
+            body = mix(body, w.rgb, near);
+            matte = w.a * near;
+        }
         col = body / PI * L.sun * ndl * shade + body * L.sky * 0.8;
         let r = reflect(-v, n);
-        col = mix(col, sky_towards(r, L) * mix(1.0, cs, 0.3), f * near);
+        col = mix(col, sky_towards(r, L) * mix(1.0, cs, 0.3), f * near * (1.0 - 0.75 * matte));
         let hv = normalize(v + G.sun.xyz);
         let rough = mix(u.planet.w, max(u.planet.w * 0.45, 0.06), near);
         let a2 = pow(rough, 4.0) + 1e-5;
         let ndh = max(dot(n, hv), 0.0);
         let dd = ndh * ndh * (a2 - 1.0) + 1.0;
-        col += L.sun * ndl * shade * min(a2 / (PI * dd * dd), 60.0) * (0.02 + 0.98 * pow(1.0 - max(dot(v, hv), 0.0), 5.0)) * 0.25;
+        col += L.sun * ndl * shade * min(a2 / (PI * dd * dd), 60.0) * (0.02 + 0.98 * pow(1.0 - max(dot(v, hv), 0.0), 5.0)) * 0.25 * (1.0 - 0.9 * matte);
         // Surf along the shore.
         let foam = smoothstep(-2.6, -0.1, big.x + 1.3 * sin(t * 0.7 + wave_at(lp, 64.0).x * 9.0)) * smoothstep(-0.15, 0.3, wave_at(lp, 4.0).x + 0.35 * wave_at(lp, 16.0).x) * smoothstep(12.0, 3.0, fp) * wet;
         col = mix(col, vec3f(0.8) * (L.sun * shade / PI + L.sky), foam * 0.75 * near);
         // Pack ice.
         let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y);
         col = mix(col, vec3f(0.72, 0.78, 0.84) * (L.sun * shade * max(dot(up_l, G.sun.xyz), 0.0) / PI + L.sky), ice);
-        return vec4f(col, max(dist * 1e-3, 1e-6));
+        if (mono == MISTS) { col = mix(col, fog_light(L), fog_bank(mono, in.rel, max(h, 0.0), lp)); }
+    return vec4f(col, max(dist * 1e-3, 1e-6));
     }
 
     // The look from orbit exaggerates the slopes; coming down, they get their own back.
@@ -144,7 +151,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     alb *= 1.0 + near * 0.35 * mott;
     var own_g = vec2f(0.0);
     if (mono > 0) {
-        let fl = mono_floor(mono, alb, lp, h, soil, mott, fp);
+        var fl: Floor;
+        if (mono >= CASCADE) { fl = ocean_floor(mono, alb, lp, h, soil, mott, fp); } else { fl = mono_floor(mono, alb, lp, h, soil, mott, fp); }
         // Neither over the canopy that hides it from afar, nor on bare rock.
         let hidden = woods * smoothstep(G.beach.w * 0.5, G.beach.w * 0.9, dist);
         let k = near * smoothstep(40.0, 8.0, fp) * (1.0 - hidden) * (1.0 - 0.85 * smoothstep(0.2, 0.7, soil.make.w));
@@ -155,6 +163,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let cliff = smoothstep(0.75, 1.15, slope + mott * 0.25) * near;
     let ledge = 0.8 + 0.35 * sin(h * 0.35 + n64 * 5.0) * smoothstep(3.0, 0.8, fp) + 0.3 * mott;
     alb = mix(alb, G.rock.rgb * ledge, cliff * 0.9);
+    if (mono >= CASCADE && near > 0.0) { alb = mix(alb, ocean_cliff(mono, alb, lp, h, slope, cliff, fp), near); }
     if (mono > 0) { n = slope_normal(q, g + own_g * (1.0 - cliff)); }
     // Under the trees, and the canopy itself where they are too far to be drawn one by one.
     let far_wood = smoothstep(G.beach.w * 0.7, G.beach.w * 0.95, dist);
@@ -180,5 +189,6 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     if (near > 0.5) { shade *= tree_shade(p); }
     let ao = mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
     col = alb / PI * L.sun * ndl * shade + alb * L.sky * ao;
+    if (mono == MISTS) { col = mix(col, fog_light(L), fog_bank(mono, in.rel, max(h, 0.0), lp)); }
     return vec4f(col, max(dist * 1e-3, 1e-6));
 }

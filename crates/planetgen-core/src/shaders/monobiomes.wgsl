@@ -29,6 +29,8 @@ struct Mono {
     wood: vec3f,
     open: f32,    // scattered trees in the open country
     pond: f32,
+    bare: f32,    // bare rock
+    falls: f32,   // white water
 }
 
 // What mono_ground is told of the place.

@@ -42,6 +42,13 @@ fn cover(c: f32, n: f32, soft: f32) -> f32 {
 
 fn sat(c: vec3f, k: f32) -> vec3f { return max(mix(vec3f(luma(c)), c, k), vec3f(0.0)); }
 
+// The sea of the ocean worlds that have one of their own (oceanworlds.wgsl).
+fn living_sea(d: vec3f, depth: f32, temp: f32, col: vec3f) -> vec3f {
+    let bio = biota();
+    if (bio < CASCADE) { return col; }
+    return ocean_sea(bio, d, depth, 35.0 * (temp - g.v[4].w) - 8.0, col);
+}
+
 fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, temp: f32, slope: f32, curv: f32) -> Ground {
     let s2 = g.v[5].xyz;
     let mf = max_freq();
@@ -90,7 +97,7 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     // Trees end where the mean falls under about -4, the ground cover some ten degrees later.
     let tree_t = smoothstep(-5.5, -1.0, tc + n_mid * 2.5);
     let plant_t = smoothstep(-15.0, -6.0, tc);
-    let bare_rock = max(smoothstep(0.045, 0.13, slope + n_mid * 0.02), smoothstep(0.10, 0.24, alt + n_mid * 0.05) * (1.0 - plant_t * 0.7));
+    var bare_rock = max(smoothstep(0.045, 0.13, slope + n_mid * 0.02), smoothstep(0.10, 0.24, alt + n_mid * 0.05) * (1.0 - plant_t * 0.7));
     var trees = smoothstep(0.42, 0.95, m - 0.3 * season) * tree_t * (1.0 - bare_rock);
     var grass = smoothstep(0.1, 0.42, m) * plant_t * (1.0 - 0.8 * bare_rock);
 
@@ -144,9 +151,14 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     let bio = biota();
     var open = 1.0;
     var own_water = 0.0;
+    var falls = 0.0;
     if (bio > 0) {
-        let o = mono_ground(bio, Place(d, e, m, tc, flat_g, slope, tree_t, plant_t, bare_rock, vec3f(n_big, n_mid, n_fine)),
-            Mono(trees, forest, grass, sward, soil, herb, wood, 1.0, 0.0));
+        let at = Place(d, e, m, tc, flat_g, slope, tree_t, plant_t, bare_rock, vec3f(n_big, n_mid, n_fine));
+        let usual = Mono(trees, forest, grass, sward, soil, herb, wood, 1.0, 0.0, bare_rock, 0.0);
+        var o = usual;
+        if (bio < CASCADE) { o = mono_ground(bio, at, usual); } else { o = ocean_ground(bio, at, usual, stream); }
+        bare_rock = o.bare;
+        falls = o.falls;
         trees = o.trees;
         forest = o.forest;
         grass = o.grass;
@@ -177,6 +189,8 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     // In wet climates plants cling even to the slopes.
     col = mix(col, stone, bare_rock * mix(0.92, 0.5, lush * tree_t));
 
+    if (falls > 0.0) { col = mix(col, vec3f(0.60, 0.66, 0.68), falls * 0.8); }
+
     // ---- Wet lands: mangroves and reed beds by the shore, thaw ponds on the frozen plains.
     var pond = 0.0;
     let marsh = (1.0 - smoothstep(0.002, 0.012, e)) * flat_g * smoothstep(0.55, 0.95, m) * smoothstep(-6.0, 0.0, tc);
@@ -195,7 +209,7 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     if (bio > 0) { pond = max(pond, own_water); }
     var pond_col = mix(g.v[7].rgb, g.v[6].rgb, 0.3) * 0.8;
     // Peat stains the water of the lakes and marshes.
-    if (bio == LAKES || bio == MARSH) { pond_col = pond_col * 0.35 + vec3f(0.008, 0.009, 0.006); }
+    if (bio == LAKES || bio == MARSH || bio == SILT) { pond_col = pond_col * 0.35 + vec3f(0.008, 0.009, 0.006); }
     col = mix(col, pond_col, pond);
 
     // The beach: a thin rim, none under the cliffs nor among the mangroves.

@@ -39,6 +39,8 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
     vitesse des touches ZQSD.
   - Mondes humides continentaux : une flore propre à chacun, de l'orbite au sol (planètes
     déjà créées comprises ; codes, côtes, relief et fleuves inchangés).
+  - Mondes humides océaniques : même principe, avec en plus une mer propre à chacun (varech,
+    récifs, orgues basaltiques, estrans, bancs de brume...).
   - Mondes habitables : la molette descend jusqu'à 100 m du sol. ZQSD ou glisser pour avancer
     (vitesse : Ctrl + molette), clic droit glissé pour regarder autour, double-clic pour revenir en orbite.
   - "Lecture" fait tourner la planète, la météo et les saisons ; le menu Affichage montre
