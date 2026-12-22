@@ -53,5 +53,12 @@ planetgen.exe : rendu en PNG sans fenêtre, depuis une invite de commandes.
   planetgen.exe --system SYS-STG-0000B99A          (décrit un système : étoile, zones, corps)
   planetgen-app.exe --system SYS-STG-0000B99A --screenshot planche.png --size 1920x1080
 
+En cas de crash : un rapport est écrit dans le dossier crashs\ à côté de l'exe (crash-DATE.txt, et
+un minidump crash-DATE.dmp si le crash vient d'un pilote ou d'une DLL). Il contient l'erreur, la
+carte graphique, la mémoire, les derniers évènements, et les codes du système et de la planète
+ouverts : de quoi les recharger. Si l'application a été tuée net (gel, mémoire épuisée), le rapport
+est créé au lancement suivant. Ces fichiers restent sur le PC : rien n'est envoyé. Les 20 derniers
+sont gardés.
+
 Il faut une carte graphique compatible DirectX 12 ou Vulkan (la plupart des PC depuis 2016).
 Windows peut afficher un avertissement SmartScreen la première fois : l'exe n'est pas signé.

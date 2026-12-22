@@ -15,6 +15,9 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     let path = a.screenshot.clone().expect("screenshot path");
     let gpu = planetgen_core::Gpu::headless()?;
     gpu.device.on_uncaptured_error(Arc::new(|e| eprintln!("WGPU {e}")));
+    // Named in the reports; its end with the capture is no loss to report.
+    crate::crash::closing();
+    crate::crash::watch_gpu(&gpu.adapter, &gpu.device);
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let renderer = egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
     let rs = egui_wgpu::RenderState {
@@ -28,6 +31,10 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     };
     let ctx = egui::Context::default();
     let mut app = App::create(&ctx, &rs)?;
+    // `--test-crash avis`: the notice of a bad end; `app`: a crash once everything is drawn.
+    if a.test_crash.as_deref() == Some("avis") {
+        app.crash_notice = Some("crash.txt".into());
+    }
     // `--mode planete --select ID`: that body of the system opened in the planet editor.
     if let (Some(id), Some("planete" | "planet")) = (a.select, a.mode.as_deref()) {
         app.open_body(id);
@@ -91,6 +98,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             }
         }
         if done {
+            assert!(a.test_crash.as_deref() != Some("app"), "essai de crash, tout dessiné");
             let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
             let size = [(w * ppp).round() as u32, (h * ppp).round() as u32];
             let img = paint(&rs, &mut er, &prims, size, ppp)?;

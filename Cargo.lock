@@ -1946,9 +1946,11 @@ dependencies = [
  "egui",
  "glam",
  "image",
+ "log",
  "planetgen-core",
  "planetgen-render",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

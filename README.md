@@ -371,6 +371,18 @@ suivante au lieu de revenir à leur place. La carte « Vent » trace des lignes 
 | `planetgen-cli` | Rendu de presets et de codes en PNG, cartes du monde, mesures. Sans fenêtre. |
 | `planetgen-app` | Appli eframe/egui : vues du système (planche relative, système complet), éditeur de planète avec réglages, caméra orbitale, variantes, presets ; captures hors écran (`--screenshot`). |
 
+## Rapports de crash
+
+L'application écrit ses rapports dans `crashs/`, à côté de l'exécutable (`crates/planetgen-app/src/crash.rs`) ; rien n'est envoyé :
+
+- **panic, erreur GPU, carte graphique perdue, échec au démarrage** : `crash-DATE.txt` (erreur, pile d'appels, carte graphique et pilote,
+  mémoire, derniers évènements, codes exacts du système et de la planète ouverts) ;
+- **crash natif** (pilote, DLL, débordement de pile) : le même rapport, avec un minidump `crash-DATE.dmp` ;
+- **arrêt brutal** (processus tué, gel, mémoire épuisée) : le journal de la session, tenu sur le disque, devient
+  `crash-DATE-arret-brutal.txt` au lancement suivant.
+
+Pour les essayer : `planetgen-app --test-crash panic|fil|gpu|natif|pile|brutal` (`PG_QUIET=1` : sans message à l'écran).
+
 ## Presets
 
 `presets/` contient 31 planètes prêtes à rendre : terrestre, écuménopolis continentale et totale, atoll, jungle, océan, désert, glace, lave, fournaise,

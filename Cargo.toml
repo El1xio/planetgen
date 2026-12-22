@@ -17,6 +17,7 @@ pollster = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 anyhow = "1"
+log = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 clap = { version = "4", features = ["derive"] }
 planetgen-core = { path = "crates/planetgen-core" }
@@ -27,3 +28,10 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# File and line numbers in the call stacks of crash reports, for our own crates.
+[profile.release]
+debug = "line-tables-only"
+
+[profile.release.package."*"]
+debug = false

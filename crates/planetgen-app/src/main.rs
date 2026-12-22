@@ -15,6 +15,7 @@ use planetgen_core::{
     CITY_LAYOUTS, HEX_GRID_MAX, HEX_WIDTH_RANGE, MEGA_SHAPES, hex_grid_cells, apparent_size, body_class, facts, parse_code, styles,
 };
 
+mod crash;
 mod headless;
 mod info;
 mod sky;
@@ -63,6 +64,8 @@ struct Args {
     drop: bool,
     /// `--lumiere-relative`: every world under the Earth's light.
     relative_light: bool,
+    /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
+    test_crash: Option<String>,
 }
 
 fn args() -> Args {
@@ -74,6 +77,7 @@ fn args() -> Args {
         match v[i].as_str() {
             "--system" => a.system = next,
             "--mode" => a.mode = next,
+            "--test-crash" => a.test_crash = next,
             "--select" => a.select = next.and_then(|x| x.parse().ok()),
             "--screenshot" => a.screenshot = next.map(PathBuf::from),
             "--scale" => a.scale = next.and_then(|x| x.parse().ok()),
@@ -137,6 +141,11 @@ fn args() -> Args {
 
 fn main() -> eframe::Result<()> {
     let a = args();
+    crash::init(a.screenshot.is_none());
+    if let Some(kind) = a.test_crash.as_deref().filter(|_| a.screenshot.is_none()) {
+        crash::test(kind);
+        return Ok(());
+    }
     if a.screenshot.is_some() {
         // Rendered off screen, no window: the image is written and the program ends.
         if let Err(e) = headless::run(&a) {
@@ -152,7 +161,13 @@ fn main() -> eframe::Result<()> {
             .with_inner_size(a.size.unwrap_or([1500.0, 940.0])),
         ..Default::default()
     };
-    eframe::run_native("planetgen", options, Box::new(|cc| Ok(Box::new(App::new(cc)?))))
+    let ended = eframe::run_native("planetgen", options, Box::new(|cc| Ok(Box::new(App::new(cc)?))));
+    match &ended {
+        Ok(()) => crash::end_session(),
+        // Without a console, the window would just never show.
+        Err(e) => crash::fatal(&format!("L'application n'a pas pu s'ouvrir ou s'est arrêtée : {e}")),
+    }
+    ended
 }
 
 struct Viewport {
@@ -250,6 +265,10 @@ struct App {
     /// dust gone past.
     sky_yaw: Option<f64>,
     dust: glam::DVec3,
+    /// The report of a previous session that ended badly, until the user closes the notice.
+    crash_notice: Option<PathBuf>,
+    /// The system, view and body last noted for the crash reports.
+    noted: (String, Mode, Option<u32>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -310,7 +329,10 @@ struct MapWindow {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
         let rs = cc.wgpu_render_state.as_ref().ok_or_else(|| anyhow::anyhow!("wgpu renderer required"))?;
-        Self::create(&cc.egui_ctx, rs)
+        crash::watch_gpu(&rs.adapter, &rs.device);
+        let mut app = Self::create(&cc.egui_ctx, rs)?;
+        app.crash_notice = crash::previous();
+        Ok(app)
     }
 
     /// The app on a GPU and an egui context (a window's, or an off-screen one).
@@ -371,6 +393,8 @@ impl App {
             lean: 0.0,
             ground_busy: false,
             dust: glam::DVec3::ZERO,
+            crash_notice: None,
+            noted: (String::new(), Mode::System, None),
             generator,
             renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
             preset,
@@ -1361,6 +1385,10 @@ impl eframe::App for App {
         let Some(rs) = frame.wgpu_render_state().cloned() else { return };
         self.frame_ui(root, &rs);
     }
+
+    fn on_exit(&mut self) {
+        crash::closing();
+    }
 }
 
 impl App {
@@ -1374,9 +1402,70 @@ impl App {
         }
     }
 
+    /// Notes what is on screen for the crash reports: `now` before heavy work, otherwise once
+    /// a second or when another system or body is opened.
+    fn note_state(&mut self, now: bool) {
+        let at = (self.system.sys.code(), self.mode, self.editing);
+        let moved = at != self.noted;
+        if !(now || moved || crash::state_due()) {
+            return;
+        }
+        let c = &self.view.camera;
+        let view = match self.mode {
+            Mode::Planet => "éditeur de planète",
+            Mode::System if self.system.mode == system_view::SysMode::Full => "système complet",
+            Mode::System => "vue relative",
+        };
+        let fields = vec![
+            ("Vue", view.to_owned()),
+            ("Code du système", at.0.clone()),
+            ("Jour du système", format!("{:.3}", self.system.days)),
+            ("Corps choisi", format!("{:?}", self.system.selected)),
+            ("Corps dans l'éditeur", format!("{:?}", self.editing)),
+            ("Code de la planète de l'éditeur", self.body_preset().exact_code()),
+            ("Résolution", format!("{} (générée : {}), détail {}", self.resolution, self.generated_res, self.detail_size)),
+            ("Caméra", format!("cap {:.4}, hauteur {:.4}, distance {:.4}", c.yaw, c.pitch, c.distance)),
+            ("Altitude", self.view.ground.map_or("en orbite".to_owned(), |g| format!("{:.0} m", g.altitude))),
+            ("Lecture", format!("{}, vitesse {}, heures simulées {:.3}", self.playing, self.sim_speed, self.view.sim_hours)),
+            ("Carte du monde ouverte", self.map.open.to_string()),
+        ];
+        crash::state(fields, now || moved);
+        if moved {
+            crash::event(&format!("{view}, système {}, corps {:?}", at.0, at.2));
+            self.noted = at;
+        }
+    }
+
+    /// Tells that the previous session ended badly, and where its report is.
+    fn crash_notice(&mut self, ctx: &egui::Context) {
+        let Some(path) = &self.crash_notice else { return };
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new("Session mal terminée")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label("La dernière session s'est arrêtée brutalement. Un rapport a été enregistré, avec les codes du système et de la planète qui étaient ouverts.");
+                ui.horizontal(|ui| {
+                    if ui.button("Ouvrir le dossier").clicked() {
+                        crash::reveal(path);
+                        close = true;
+                    }
+                    close |= ui.button("Fermer").clicked();
+                });
+            });
+        if close || !open {
+            self.crash_notice = None;
+        }
+    }
+
     fn frame_ui(&mut self, root: &mut egui::Ui, rs: &egui_wgpu::RenderState) {
         let rs = rs.clone();
         let ctx = root.ctx().clone();
+        self.note_state(false);
+        self.crash_notice(&ctx);
         self.mode_bar(root);
         if self.mode == Mode::System {
             self.system_ui(root, &rs);
@@ -1416,6 +1505,11 @@ impl App {
         let res = self.preset.generation_resolution(self.resolution);
         let target = if dragging { res.min(PREVIEW_RESOLUTION) } else { res };
         if self.dirty || (!dragging && self.generated_res != res) {
+            // A drag generates every frame: the disk then follows once a second.
+            self.note_state(!dragging);
+            if !dragging {
+                crash::event(&format!("Génération de la planète en {target}"));
+            }
             if target >= 4096 {
                 // Fine fields take gigabytes: let the old ones go first rather than hold
                 // both at once.
