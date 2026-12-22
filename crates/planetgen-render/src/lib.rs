@@ -4,7 +4,9 @@
 //! composite with stars, clouds, single-scattering atmosphere and ACES tonemapping.
 
 use glam::{Mat4, Vec3};
-use planetgen_core::{NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
+use planetgen_core::{Generator, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
+
+pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, radius};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
 const COMPOSITE_WGSL: &str = include_str!("shaders/composite.wgsl");
@@ -17,6 +19,8 @@ const SIM_VIEW_WGSL: &str = include_str!("shaders/sim_view.wgsl");
 const SIM_GRID_WGSL: &str = include_str!("shaders/sim_grid.wgsl");
 const SIM_LAG_WGSL: &str = include_str!("shaders/sim_lag.wgsl");
 
+mod flora;
+mod ground;
 mod sim;
 pub use sim::set_spinup as set_atmosphere_spinup;
 /// The baked weather field: two channels (cover, cloud-top altitude).
@@ -113,6 +117,9 @@ pub struct View {
     /// Turn of the starry background about the vertical axis, radians: the renderer keeps the
     /// star in place, so it is the far sky that goes round over a year. 0 by default.
     pub sky_turn: f32,
+    /// Flying low over a living world (Renderer::update_ground keeps its ground ready): takes
+    /// the place of `camera`.
+    pub ground: Option<GroundCam>,
 }
 
 /// A picture in one piece, or in two layers: space (the starry background, the star's disc)
@@ -361,6 +368,7 @@ impl Default for View {
             star: None,
             shine: None,
             sky_turn: 0.0,
+            ground: None,
         }
     }
 }
@@ -637,6 +645,8 @@ pub struct Renderer {
     planet_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
     layout0: wgpu::BindGroupLayout,
+    /// The same for the ground view, and its bind group.
+    layout_low: wgpu::BindGroupLayout,
     layout1: wgpu::BindGroupLayout,
     frame: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -644,6 +654,7 @@ pub struct Renderer {
     indices: wgpu::Buffer,
     index_count: u32,
     planet_bg: Option<wgpu::BindGroup>,
+    low_bg: Option<wgpu::BindGroup>,
     targets: Option<Targets>,
     /// Views of the current planet's cube fields, and of the detail patch (or 1-texel stand-ins).
     planet_views: Option<[wgpu::TextureView; 3]>,
@@ -686,6 +697,8 @@ pub struct Renderer {
     dummy_2d: wgpu::TextureView,
     /// The stateful atmosphere of solid worlds.
     atmos: sim::Atmosphere,
+    /// The low flights over the living worlds.
+    ground: ground::Ground,
 }
 
 impl Renderer {
@@ -701,88 +714,8 @@ impl Renderer {
             source: wgpu::ShaderSource::Wgsl(source(COMPOSITE_WGSL).into()),
         });
 
-        let cube = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::Cube,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let array = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let layout0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("planet data"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                cube(2),
-                cube(3),
-                cube(4),
-                array(5),
-                array(6),
-                array(7),
-                cube(8),
-                cube(10),
-                // The atmosphere's air and sea: a cube array of two.
-                wgpu::BindGroupLayoutEntry {
-                    binding: 11,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::CubeArray,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                cube(12),
-                cube(13),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 14,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::CubeArray,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 9,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-            ],
-        });
+        let layout0 = planet_layout(device, false);
+        let layout_low = planet_layout(device, true);
         let layout1 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("hdr input"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -1001,6 +934,7 @@ impl Renderer {
             planet_pipeline,
             composite_pipeline,
             layout0,
+            layout_low,
             layout1,
             frame,
             sampler,
@@ -1008,6 +942,7 @@ impl Renderer {
             indices,
             index_count: idx.len() as u32,
             planet_bg: None,
+            low_bg: None,
             targets: None,
             planet_views: None,
             calibrate,
@@ -1027,6 +962,7 @@ impl Renderer {
             weather_patch: None,
             weather_res: 1024,
             atmos,
+            ground: ground::Ground::new(),
             dummy_cube,
             dummy_cube_array,
             dummy_2d,
@@ -1056,6 +992,7 @@ impl Renderer {
     /// A new planet also drops the detail patch, which belonged to the previous one.
     pub fn set_planet(&mut self, device: &wgpu::Device, planet: &PlanetTextures) {
         self.planet_views = Some([planet.surface_cube.clone(), planet.albedo_cube.clone(), planet.material_cube.clone()]);
+        self.ground.reset();
         self.patch_views = None;
         // Land and sea steer the weather: a new planet needs a new cloud calibration.
         self.planet_serial += 1;
@@ -1078,6 +1015,33 @@ impl Renderer {
     /// The stateful atmosphere's cells, read back (see sim::Atmosphere::read): diagnostics.
     pub fn atmosphere_cells(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 24]>> {
         self.atmos.read(device, queue)
+    }
+
+    /// Gets the ground under a low flight ready (view.ground), `rows` rows of a patch of `size`
+    /// texels a call; u32::MAX: all at once. True while there is work left.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_ground(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, preset: &Preset, cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
+        self.ground.update(device, queue, generator, preset, cam, size, rows, dt)
+    }
+
+    /// Waits for the height of the ground under the last frame's camera (still pictures).
+    pub fn settle_ground(&mut self, device: &wgpu::Device) {
+        self.ground.settle(device);
+    }
+
+    /// Frees the ground's patches, once back in orbit.
+    pub fn release_ground(&mut self) {
+        self.ground.release();
+    }
+
+    /// The camera of `view`, on its low flight if it has one.
+    pub fn camera(&self, preset: &Preset, view: &View) -> Camera {
+        view.ground.as_ref().map_or(view.camera, |g| self.ground.camera(preset, view, g))
+    }
+
+    /// Height of the ground under the low flight, metres above the sea.
+    pub fn ground_elevation(&self) -> f64 {
+        self.ground.elevation
     }
 
     /// Lets the planet's fields and patch go (their textures are freed once nothing holds
@@ -1324,7 +1288,7 @@ impl Renderer {
         self.chain[slot].k = k;
         let from = prev.map(|i| self.chain[i].cube.clone()).unwrap_or_else(|| self.dummy_cube.clone());
         let fresh_cube = self.weather_keys[fresh].cube.clone();
-        let cbg = self.make_bg(device, &from, &self.dummy_2d, &fresh_cube, true)?;
+        let cbg = self.make_bg(device, &from, &self.dummy_2d, &fresh_cube, true, false)?;
         let tex = self.chain[slot].tex.clone();
         for face in 0..6 {
             let view = tex.create_view(&wgpu::TextureViewDescriptor {
@@ -1356,7 +1320,7 @@ impl Renderer {
             self.weather_patch = None;
             self.weather_base = base;
         }
-        let Some(bg) = self.make_bg(device, &self.dummy_cube, &self.dummy_2d, &self.dummy_cube, true) else { return };
+        let Some(bg) = self.make_bg(device, &self.dummy_cube, &self.dummy_2d, &self.dummy_cube, true, false) else { return };
         let t = frame.wclock[0];
         let live = t != self.last_weather_time;
         self.last_weather_time = t;
@@ -1420,7 +1384,7 @@ impl Renderer {
     fn bake_weather_patch(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, key: String) {
         // The keyframes bound: the patch's contrast follows the cube's around it (weather_mix).
         let (wa, wb) = self.weather_ab.as_ref().map_or((&self.dummy_cube, &self.dummy_cube), |w| (&w.0, &w.1));
-        let Some(bg) = self.make_bg(device, wa, &self.dummy_2d, wb, true) else { return };
+        let Some(bg) = self.make_bg(device, wa, &self.dummy_2d, wb, true, false) else { return };
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("weather patch"),
             size: wgpu::Extent3d { width: WEATHER_PATCH, height: WEATHER_PATCH, depth_or_array_layers: 1 },
@@ -1483,8 +1447,10 @@ impl Renderer {
     fn rebind(&mut self, device: &wgpu::Device) {
         let (wa, wb) = self.weather_ab.as_ref().map_or((&self.dummy_cube, &self.dummy_cube), |w| (&w.0, &w.1));
         let weather_patch = self.weather_patch.as_ref().map_or(&self.dummy_2d, |w| &w.1);
-        if let Some(bg) = self.make_bg(device, wa, weather_patch, wb, true) {
-            self.planet_bg = Some(bg);
+        let bg = self.make_bg(device, wa, weather_patch, wb, true, false);
+        let low = self.make_bg(device, wa, weather_patch, wb, true, true);
+        if bg.is_some() {
+            (self.planet_bg, self.low_bg) = (bg, low);
         }
     }
 
@@ -1495,6 +1461,7 @@ impl Renderer {
         weather_patch: &wgpu::TextureView,
         weather_next: &wgpu::TextureView,
         sim: bool,
+        low: bool,
     ) -> Option<wgpu::BindGroup> {
         let (sa, sb, sc) =
             if sim { (&self.atmos.view_a, &self.atmos.view_b, &self.atmos.view_c) } else { (&self.dummy_cube_array, &self.dummy_cube, &self.dummy_cube) };
@@ -1508,8 +1475,8 @@ impl Renderer {
         let tv = |v| wgpu::BindingResource::TextureView(v);
         Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("planet data"),
-            layout: &self.layout0,
-            entries: &[
+            layout: if low { &self.layout_low } else { &self.layout0 },
+            entries: &([
                 wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 2, resource: tv(s) },
@@ -1525,7 +1492,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 12, resource: tv(sb) },
                 wgpu::BindGroupEntry { binding: 13, resource: tv(sc) },
                 wgpu::BindGroupEntry { binding: 14, resource: tv(lag) },
-            ],
+            ].into_iter().filter(|e: &wgpu::BindGroupEntry| !(low && PATCH_BINDINGS.contains(&e.binding))).collect::<Vec<_>>()),
         }))
     }
 
@@ -1578,7 +1545,14 @@ impl Renderer {
             return;
         }
         self.ensure_targets(device, width, height);
+        let mut low = *view;
+        low.camera = self.camera(preset, view);
+        let view = &low;
         let mut frame = Frame::new(preset, view, width, height);
+        if view.ground.is_some() {
+            // The distances of the ground come with the picture, in kilometres (composite.wgsl).
+            frame.occl_n[2] = ground::radius(preset) as f32;
+        }
         if let Some((_, sp)) = &self.patch_views {
             let (t1, t2) = sp.axes();
             let c = Vec3::from(sp.center).normalize_or(Vec3::Z);
@@ -1590,7 +1564,7 @@ impl Renderer {
         // weather bake read it. In a submission of its own, so they see it.
         if has_atmosphere_sim(preset) {
             queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
-            if let Some(bg) = self.make_bg(device, &self.dummy_cube, &self.dummy_2d, &self.dummy_cube, false) {
+            if let Some(bg) = self.make_bg(device, &self.dummy_cube, &self.dummy_2d, &self.dummy_cube, false, false) {
                 let key = format!(
                     "{} {:?} {:?} {:?} {} {}",
                     self.planet_serial, p_climate(preset), spin_key(preset), preset.star.direction, preset.liquid.level, preset.liquid.emission
@@ -1622,7 +1596,10 @@ impl Renderer {
         let planet_bg = self.planet_bg.clone().expect("planet bind group");
         let t = self.targets.as_ref().expect("targets");
 
-        {
+        if let Some(cam) = &view.ground {
+            let low_bg = self.low_bg.as_ref().expect("planet bind group");
+            self.ground.draw(queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, width as f32 / height.max(1) as f32);
+        } else {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("planet layer"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1663,6 +1640,96 @@ impl Renderer {
             pass.draw(0..3, 0..1);
         }
     }
+}
+
+/// The orbit view's detail patch among them: the ground view has patches of its own, and
+/// leaves these out to stay within the 16 textures every GPU allows.
+const PATCH_BINDINGS: [u32; 3] = [5, 6, 7];
+
+/// The bindings of the planet's data (group 0 of common.wgsl), without the patch for `low`.
+fn planet_layout(device: &wgpu::Device, low: bool) -> wgpu::BindGroupLayout {
+    let cube = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::Cube,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let array = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("planet data"),
+        entries: &([
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            cube(2),
+            cube(3),
+            cube(4),
+            array(5),
+            array(6),
+            array(7),
+            cube(8),
+            cube(10),
+            // The atmosphere's air and sea: a cube array of two.
+            wgpu::BindGroupLayoutEntry {
+                binding: 11,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::CubeArray,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            cube(12),
+            cube(13),
+            wgpu::BindGroupLayoutEntry {
+                binding: 14,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::CubeArray,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 9,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+        ].into_iter().filter(|e: &wgpu::BindGroupLayoutEntry| !(low && PATCH_BINDINGS.contains(&e.binding))).collect::<Vec<_>>()),
+    })
 }
 
 /// A render pass that overwrites all of `view`.

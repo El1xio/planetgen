@@ -9,7 +9,7 @@ use eframe::egui;
 use eframe::egui_wgpu;
 use eframe::wgpu;
 
-use crate::{App, Args};
+use crate::{App, Args, GroundCam, LOWEST};
 
 pub fn run(a: &Args) -> anyhow::Result<()> {
     let path = a.screenshot.clone().expect("screenshot path");
@@ -53,6 +53,12 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     }
     if let Some(p) = a.pitch {
         app.view.camera.pitch = p;
+    }
+    if let Some(m) = a.altitude {
+        let mut g = GroundCam::from_orbit(&app.preset, &app.view);
+        g.altitude = m.max(LOWEST);
+        g.lean(0.0);
+        app.view.ground = Some(g);
     }
     if let Some(v) = a.play {
         app.playing = true;

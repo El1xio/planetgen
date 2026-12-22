@@ -1,0 +1,104 @@
+// Plants and boulders of the ground view, one candidate per cell of a grid laid on the face
+// of the planet's cube: what grows there follows the ground's woods, grass, water and warmth,
+// and is the same whenever one comes back.
+
+struct Args { index_count: u32, count: atomic<u32>, first: u32, base: i32, start: u32 }
+struct Plant { at: vec4f, look: vec4f, tone: vec4f }
+
+@group(2) @binding(0) var<storage, read_write> plants: array<Plant>;
+@group(2) @binding(1) var<storage, read_write> args: array<Args, 12>;
+// First plant and room of each list (kind x 2 + far).
+@group(2) @binding(2) var<uniform> lists: array<vec4u, 12>;
+
+fn cell_hash(c: vec2<i32>) -> vec4f {
+    var v = vec4u(bitcast<u32>(c.x), bitcast<u32>(c.y), u32(G.cell.w), 77u);
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    v ^= v >> vec4u(16u);
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    return vec4f(v >> vec4u(8u)) / 16777216.0;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn sow(@builtin(global_invocation_id) id: vec3u) {
+    if (i32(id.x) >= G.cell.z || i32(id.y) >= G.cell.z) { return; }
+    let r = cell_hash(G.cell.xy + vec2<i32>(id.xy));
+    let v = vec3f(1.0, vec2f(id.xy) + 0.15 + 0.7 * r.xy);
+    let q = vec2f(dot(G.cell_a.xyz, v), dot(G.cell_b.xyz, v)) / dot(G.cell_c.xyz, v);
+    // In the frame, before anything costly (with room for the shadows of what stands beside).
+    let far = G.beach.w;
+    let flat_d = distance(q, G.eye.xz);
+    if (flat_d > far) { return; }
+    let big = macro_relief(q);
+    if (big.x < 1.5) { return; }
+    let rough_at = place(q, big.x) - G.eye.xyz;
+    let ahead = dot(rough_at, G.fore.xyz);
+    let side = dot(rough_at, G.right.xyz);
+    let above = dot(rough_at, cross(G.right.xyz, G.fore.xyz));
+    let slack = 90.0;
+    if (ahead < -slack || abs(side) > max(ahead, 0.0) * G.right.w + slack || abs(above) > max(ahead, 0.0) * G.fore.w + slack) { return; }
+
+    let soil = soil_at(q, 2.0);
+    let fine = fine_relief(q, big, soil.make, 1.5);
+    let h = big.x + fine.h * closeness();
+    if (h < 1.0) { return; }
+    let slope = length(big.yz + fine.g);
+    let lp = lattice(q);
+    let clump = wave_at(lp, 64.0).x * 0.6 + wave_at(lp + 7.0, 256.0).x * 0.7;
+    let tc = soil.mat.w - 0.0;
+    let m = soil.mat.z;
+    let alive = smoothstep(-8.0, -3.0, tc) * smoothstep(0.95, 0.6, slope) * smoothstep(1.0, 4.0, h) * smoothstep(0.35, 0.15, soil.mat.x);
+    let woods = smoothstep(0.12, 0.62, soil.make.x + clump * 0.45);
+    let groves = smoothstep(0.12, 0.4, clump) * smoothstep(0.15, 0.6, m) * 0.35 + 0.012 * smoothstep(0.12, 0.4, m);
+    let tree_p = alive * max(woods * 0.92, groves);
+    let shrub_p = alive * (0.10 * smoothstep(0.06, 0.35, m) + 0.25 * woods) * (1.0 - soil.make.z);
+    let rock_p = smoothstep(-0.25, 0.45, wave_at(lp + 21.0, 128.0).x) * (0.012 + 0.10 * soil.make.w + 0.10 * smoothstep(0.35, 0.9, slope)) * (1.0 - 0.9 * soil.make.z) * smoothstep(1.5, 1.1, slope);
+    var kind = 0;
+    var size = 0.0;
+    let bulk = 0.5 + 0.85 * sqrt(r.w);
+    let k = fract(r.w * 61.7 + r.x * 13.1);
+    if (r.z < tree_p) {
+        let cold = 1.0 - smoothstep(1.0, 9.0, tc);
+        let hot = smoothstep(16.0, 23.0, tc);
+        if (k < cold) { kind = 0; size = 19.0 * mix(0.45, 1.0, smoothstep(-6.0, 1.0, tc)); }
+        else if (k < 1.0 - hot) { kind = 1; size = 15.0; }
+        else if (woods > 0.45) { kind = 2; size = 25.0; }
+        else { kind = 3; size = 9.0; }
+    } else if (r.z < tree_p + shrub_p) {
+        kind = 4; size = 2.2;
+    } else if (r.z < tree_p + shrub_p + rock_p) {
+        kind = 5; size = mix(0.7, 4.5, k * k * k);
+    } else { return; }
+    // Here and there a giant stands out of the canopy, or a gap opens.
+    size *= bulk * select(1.0, 1.35, r.w > 0.93) * (1.0 + 0.5 * wave_at(lp + 3.0, 32.0).x);
+    let p = place(q, h);
+    let dist = distance(p, G.eye.xyz);
+    // Small things go first with the distance, the trees melt into the canopy's own colour.
+    let reach = select(far, far * 0.35, kind >= 4);
+    size *= smoothstep(reach, reach * 0.82, dist);
+    if (size < 0.15) { return; }
+    let list = u32(kind) * 2u + select(0u, 1u, dist > G.wood.w * select(1.0, 0.5, kind >= 4));
+    let n = atomicAdd(&args[list].count, 1u);
+    if (n >= lists[list].y) { atomicSub(&args[list].count, 1u); return; }
+    let cover = seasonal_cover(dir_at(q), h / G.up.w).x;
+    let lit = cloud_shade(q) * relief_shade(place(q, big.x + size * 0.6 + 4.0), 4.0);
+    plants[lists[list].x + n] = Plant(vec4f(p, size), vec4f(r.x * 6.2832 + f32(kind) * 10.0, k, max(cover, soil.mat.y), lit), vec4f(soil.albedo, woods));
+}
+
+@group(2) @binding(3) var<storage, read_write> probe: array<f32, 4>;
+
+// Height of the ground the camera must clear.
+@compute @workgroup_size(1)
+fn sound() {
+    let r = clamp(G.eye.w * 0.7, 15.0, 3000.0);
+    let fp = max(r * 0.05, 2.0);
+    var top = max(relief(G.eye.xz, fp).x, 0.0);
+    for (var i = 0; i < 24; i++) {
+        let a = f32(i) * 2.399963;
+        let k = sqrt((f32(i) + 0.5) / 24.0);
+        let h = max(relief(G.eye.xz + vec2f(cos(a), sin(a)) * r * k, fp).x, 0.0);
+        top = max(top, h - r * k * 0.5);
+    }
+    probe[0] = top;
+    probe[1] = max(relief(G.eye.xz, fp).x, 0.0);
+}

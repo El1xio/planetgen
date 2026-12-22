@@ -20,7 +20,7 @@ mod info;
 mod sky;
 mod system_view;
 mod variants;
-use planetgen_render::{Layer, Legend, Renderer, View, axis_tilt, detail_patch, spin_angle};
+use planetgen_render::{GROUND_BELOW, GroundCam, LOWEST, Layer, Legend, Renderer, View, axis_tilt, detail_patch, spin_angle};
 
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Texels per cube face while a slider is being dragged.
@@ -51,6 +51,8 @@ struct Args {
     /// `--cap Y` and `--hauteur P`: the editor's camera turned to that yaw and pitch (radians).
     yaw: Option<f32>,
     pitch: Option<f32>,
+    /// `--altitude M`: flying M metres over the ground (living worlds).
+    altitude: Option<f64>,
     /// `--eclipse`: the editor's clock moved on to the next eclipse.
     eclipse: bool,
     /// `--jour D`: the system's clock at day D (the editor of a system body starts there).
@@ -80,6 +82,7 @@ fn args() -> Args {
             "--lecture" | "--play" => a.play = next.and_then(|x| x.parse().ok()),
             "--jour" | "--day" => a.day = next.and_then(|x| x.parse().ok()),
             "--cap" | "--yaw" => a.yaw = next.and_then(|x| x.parse().ok()),
+            "--altitude" => a.altitude = next.and_then(|x| x.parse().ok()),
             "--eclipse" => {
                 a.eclipse = true;
                 i += 1;
@@ -201,6 +204,10 @@ struct App {
     patch_fade_start: Option<f64>,
     last_move: f64,
     last_camera: [f32; 5],
+    /// How much further than by itself the camera of the low flight leans (radians), and
+    /// whether its ground is still on the way.
+    lean: f64,
+    ground_busy: bool,
     aspect: f32,
     /// What the viewport image was last rendered from: when nothing has changed (the UI
     /// repaints for a hover, a tooltip...), the image is kept instead of rendered again.
@@ -279,6 +286,7 @@ struct RenderKey {
     preset: String,
     relative: bool,
     view: [f32; 13],
+    ground: Option<GroundCam>,
     interactive: bool,
     size: [u32; 2],
     scene: u64,
@@ -360,6 +368,8 @@ impl App {
             orbit_motion: true,
             motion: None,
             sky_yaw: None,
+            lean: 0.0,
+            ground_busy: false,
             dust: glam::DVec3::ZERO,
             generator,
             renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
@@ -1067,6 +1077,51 @@ impl App {
         }
     }
 
+    /// Rows of a patch to generate this frame: as many as keep the frame rate up.
+    fn pace(&mut self, ctx: &egui::Context) -> u32 {
+        let dt = ctx.input(|i| i.unstable_dt);
+        self.patch_rows = if dt < 1.0 / 55.0 {
+            (self.patch_rows + self.patch_rows / 4).min(2048)
+        } else if dt > 1.0 / 45.0 {
+            (self.patch_rows * 2 / 3).max(16)
+        } else {
+            self.patch_rows
+        };
+        self.patch_rows
+    }
+
+    /// The low flight over a living world: gets the ground under the camera ready.
+    fn update_ground(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) {
+        self.ground_busy = false;
+        if !planetgen_render::can_land(&self.preset) {
+            self.view.ground = None;
+        }
+        let Some(cam) = self.view.ground else {
+            self.renderer.release_ground();
+            return;
+        };
+        // The orbit camera waits above the same place.
+        let c = &mut self.view.camera;
+        (c.yaw, c.pitch, c.distance) = cam.to_orbit(&self.preset, &View { camera: *c, ..self.view });
+        self.patch_job = None;
+        let at = [cam.dir[0] as f32, cam.dir[2] as f32, cam.altitude as f32, cam.heading as f32, cam.tilt as f32];
+        if at != self.last_camera {
+            self.last_camera = at;
+            self.last_move = ctx.input(|i| i.time);
+        }
+        let rows = self.pace(ctx);
+        let size = match self.preset.detail_size(self.detail_size) {
+            0 => 1024,
+            n => n.min(2048),
+        };
+        let dt = ctx.input(|i| i.stable_dt).min(0.1);
+        self.ground_busy = self.renderer.update_ground(&rs.device, &rs.queue, &self.generator, &self.preset, &cam, size, rows, dt);
+        if self.ground_busy {
+            self.scene_serial += 1;
+            ctx.request_repaint();
+        }
+    }
+
     /// Keeps the detail patch in step with the camera: once the view has been still for a
     /// moment, regenerates it if the region in view is no longer covered finely enough.
     fn update_patch(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState, dragging: bool) {
@@ -1127,15 +1182,10 @@ impl App {
         }
         // A band of the patch under way each frame (it goes on while the camera moves), as
         // many rows as keep the frame rate up.
+        if self.patch_job.is_some() {
+            self.pace(ctx);
+        }
         if let Some(job) = self.patch_job.as_mut() {
-            let dt = ctx.input(|i| i.unstable_dt);
-            self.patch_rows = if dt < 1.0 / 55.0 {
-                (self.patch_rows + self.patch_rows / 4).min(2048)
-            } else if dt > 1.0 / 45.0 {
-                (self.patch_rows * 2 / 3).max(16)
-            } else {
-                self.patch_rows
-            };
             if let Some(pt) = self.generator.advance_patch(&rs.device, &rs.queue, job, self.patch_rows) {
                 if self.patch.is_none() {
                     self.patch_fade_start = Some(now);
@@ -1270,6 +1320,7 @@ impl App {
     }
 
     fn set_from_code(&mut self, p: Preset) {
+        self.view.ground = None;
         self.view.camera.distance = framing_distance(&p);
         self.code_input = p.exact_code();
         self.status.clear();
@@ -1319,7 +1370,7 @@ impl App {
             self.system.thumbs.busy() || self.system.thumbs.wants_more()
         } else {
             let sky = self.editing.is_some() && (self.system.thumbs.busy() || self.system.thumbs.wants_more());
-            self.dirty || self.patch_job.is_some() || self.patch_fade_start.is_some() || sky
+            self.dirty || self.ground_busy || self.patch_job.is_some() || self.patch_fade_start.is_some() || sky
         }
     }
 
@@ -1388,7 +1439,10 @@ impl App {
             self.patch = None;
             self.patch_job = None;
         }
-        self.update_patch(&ctx, &rs, dragging);
+        self.update_ground(&ctx, &rs);
+        if self.view.ground.is_none() {
+            self.update_patch(&ctx, &rs, dragging);
+        }
         self.map_window(&ctx, &rs);
 
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(root, |ui| {
@@ -1422,11 +1476,14 @@ impl App {
             }
             // The camera stays out of the other bodies, which stand at their true place.
             let frame = egui::Rect::from_min_size(ui.available_rect_before_wrap().min, avail);
-            if let Some(s) = &self.sky {
+            let low = self.view.ground.is_some();
+            if let Some(s) = self.sky.as_ref().filter(|_| !low) {
                 self.view.camera.distance = s.clear_distance(&self.view.camera, None);
             }
-            let (beside, layered) = self.update_neighbour(&rs, frame);
-            self.view.star = self.sky.as_ref().and_then(|s| s.star_view(&self.view.camera, self.preset.star.intensity, self.lens_flares));
+            // Low over the ground, the daylight hides the other worlds.
+            let (beside, layered) = if low { (None, false) } else { self.update_neighbour(&rs, frame) };
+            let seen_from = self.renderer.camera(&self.preset, &self.view);
+            self.view.star = self.sky.as_ref().and_then(|s| s.star_view(&seen_from, self.preset.star.intensity, self.lens_flares));
             self.view.shine = self.sky.as_ref().and_then(|s| s.shine(&self.system.sys));
             // The star's own glare stays true; the worlds may be shown under the Earth's light.
             let relative = self.system.relative_light();
@@ -1450,6 +1507,7 @@ impl App {
                     self.view.eclipse.bodies.iter().flatten().sum::<f32>(),
                     self.view.sky_turn,
                 ],
+                ground: self.view.ground,
                 star: self.view.star,
                 layers: (beside, layered),
                 interactive: moving,
@@ -1497,7 +1555,7 @@ impl App {
             let vp = self.viewport.as_ref().expect("viewport");
 
             let response = ui.add(egui::Image::new((vp.id, avail)).sense(egui::Sense::click_and_drag()));
-            if let Some(sky) = &self.sky {
+            if let Some(sky) = self.sky.as_ref().filter(|_| !low) {
                 let layers = sky::Layers {
                     neighbour: beside.zip(self.neighbour_view.as_ref().map(|v| v.id)),
                     body: self.body_view.as_ref().filter(|_| layered).map(|v| v.id),
@@ -1523,13 +1581,51 @@ impl App {
             if self.sky.is_some() && self.sky_inset {
                 self.inset(&ctx, response.rect);
             }
+            if let Some(g) = self.view.ground {
+                let tall = g.altitude + self.renderer.ground_elevation();
+                let km = |m: f64| if m < 10_000.0 { format!("{:.0} m", m) } else { format!("{:.0} km", m / 1000.0) };
+                let text = format!("{} au-dessus du sol ({} d'altitude)\nglisser : avancer · clic droit : regarder autour", km(g.altitude), km(tall));
+                let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
+                let font = egui::FontId::proportional(13.0);
+                ui.painter().text(at + egui::vec2(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), egui::Color32::from_black_alpha(200));
+                ui.painter().text(at, egui::Align2::CENTER_BOTTOM, &text, font, egui::Color32::from_white_alpha(220));
+            }
             if response.double_clicked() {
+                self.view.ground = None;
                 self.view.camera.distance = framing_distance(&self.preset);
             }
             let farthest = match self.editing.and_then(|id| self.system.sys.body(id)) {
                 Some(b) => (MAX_DISTANCE_KM / b.info.radius_km.max(1.0)) as f32,
                 None => MAX_DISTANCE,
             };
+            if let Some(mut g) = self.view.ground {
+                let d = response.drag_delta();
+                if response.dragged_by(egui::PointerButton::Primary) {
+                    // The ground follows the pointer (at the middle of the view).
+                    let m = 2.0 * g.altitude * (g.fov() * 0.5).tan() / response.rect.height().max(1.0) as f64 / g.tilt.cos().max(0.35);
+                    g.glide(&self.preset, -d.x as f64 * m, d.y as f64 * m);
+                } else if response.dragged() {
+                    g.heading += d.x as f64 * 0.005;
+                    self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, 1.7) - GroundCam::natural_tilt(g.altitude);
+                    g.lean(self.lean);
+                }
+                let scroll = if response.hovered() { ctx.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+                let low = scroll == 0.0 || g.rise(&self.preset, &self.view, (-scroll as f64 * 0.004).exp(), &mut self.lean);
+                if low {
+                    self.view.ground = Some(g);
+                } else {
+                    let c = &mut self.view.camera;
+                    (c.yaw, c.pitch, c.distance) = g.to_orbit(&self.preset, &View { camera: *c, ..self.view });
+                    self.view.ground = None;
+                }
+                if g != self.view.ground.unwrap_or(g) || scroll != 0.0 || response.dragged() {
+                    ctx.request_repaint();
+                }
+                return;
+            }
+            // The living worlds let one down to their ground.
+            let lands = planetgen_render::can_land(&self.preset);
+            let closest = if lands { GROUND_BELOW * 0.99 } else { 1.15 };
             let cam = &mut self.view.camera;
             if response.dragged() {
                 let d = response.drag_delta();
@@ -1541,9 +1637,20 @@ impl App {
                 if scroll != 0.0 {
                     // Larger steps far out: there are up to nine powers of ten to cross.
                     let step = 0.002 + 0.004 * ((cam.distance - 20.0) / 200.0).clamp(0.0, 1.0);
-                    cam.distance = (cam.distance * (-scroll * step).exp()).clamp(1.15, farthest);
+                    // Close in, the steps follow the height rather than the distance.
+                    cam.distance = if lands && cam.distance < 1.5 {
+                        1.0 + (cam.distance - 1.0) * (-scroll * 0.004).exp()
+                    } else {
+                        cam.distance * (-scroll * step).exp()
+                    };
+                    cam.distance = cam.distance.clamp(closest, farthest);
                     if let Some(s) = &self.sky {
                         cam.distance = s.clear_distance(cam, Some(scroll < 0.0));
+                    }
+                    if lands && scroll > 0.0 && cam.distance < GROUND_BELOW {
+                        self.lean = 0.0;
+                        self.view.ground = Some(GroundCam::from_orbit(&self.preset, &self.view));
+                        ctx.request_repaint();
                     }
                 }
             }
@@ -1686,6 +1793,7 @@ impl App {
         self.editing = Some(id);
         self.year = Year::of(&self.system.sys, id);
         self.mode = Mode::Planet;
+        self.view.ground = None;
         self.view.camera.distance = framing_distance(&self.preset);
         self.status = format!("Retouche de {} : « Appliquer au système » pour le remettre", b.name);
         self.system.selected = Some(id);
@@ -1712,6 +1820,7 @@ impl App {
 
     /// Leaves the edited body: the editor stands alone again, the system keeps the day.
     fn close_body(&mut self) {
+        self.view.ground = None;
         if self.editing.is_some() {
             self.preset = self.body_preset();
             self.code_input = self.preset.exact_code();

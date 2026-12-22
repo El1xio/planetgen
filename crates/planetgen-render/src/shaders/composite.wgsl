@@ -202,7 +202,9 @@ fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits
     let H = sh.y - sh.x;
     let ts = ray_sphere(ro, rd, sh.y);
     if (ts.y <= 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
-    let t_in = max(ts.x, 0.0);
+    var t_in = max(ts.x, 0.0);
+    // Under the clouds: from their base up.
+    if (length(ro) < sh.x) { t_in = ray_sphere(ro, rd, sh.x).y; }
     var t_out = ts.y;
     // Seen from above, the layer ends where the ray reaches the cloud base.
     let tb = ray_sphere(ro, rd, sh.x);
@@ -635,7 +637,9 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     let rd = tilt_inv(rd_w);
     let l = tilt_inv(l_w);
 
-    let on_planet = hdr.a > 0.5;
+    // Low over the ground, alpha holds the distance (km) and occl_n.z the radius (metres).
+    let low = u.occl_n.z > 0.0;
+    let on_planet = select(hdr.a > 0.5, hdr.a > 0.0, low);
     // Transparent background: no stars, and coverage kept in alpha (premultiplied colour,
     // so the glow around the body adds light to what lies under it).
     let transparent = u.view2.z > 0.5;
@@ -656,6 +660,7 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     let tp = ray_sphere(ros, rds, u.planet.x);
     if (on_planet) {
         t_limit = select(-dot(ros, rds), tp.x, tp.x > 0.0);
+        if (low) { t_limit = hdr.a * 1000.0 / u.occl_n.z; }
     }
 
     // Volumetric clouds over rocky worlds.
@@ -765,7 +770,28 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     }
 
     let sc = atmosphere(ros, rds, t_limit, ls, u.sun.w * u.sun_color.rgb * ecl_view);
+    if (low && !on_planet) {
+        let up = normalize(ros);
+        col *= 1.0 - exp((u.planet.x - length(ros)) * u.occl_n.z / 12000.0) * u.atm2.y * smoothstep(-0.25, -0.05, dot(up, ls));
+    }
     col = col * sc.transmittance + sc.inscatter;
+    if (low) {
+        // Under the sky: its light hides the stars, and the haze of the lower air, which a view
+        // from orbit has no use for, takes the far hills. (Metres; scale height 8 km.)
+        let n = normalize(ros);
+        let h = (length(ros) - u.planet.x) * u.occl_n.z;
+        let near = exp(-h / 12000.0) * u.atm2.y;
+        let day = smoothstep(-0.14, 0.2, dot(n, ls));
+        let e = u.sun.w * u.sun_color.rgb * ecl_view * day;
+        let tint = u.atm.xyz / max(max(u.atm.x, u.atm.y), max(u.atm.z, 1e-3));
+        var path = 8.0 / (max(dot(rds, n), 0.0) + 0.055);
+        if (on_planet) { path = min(path * 2.0, hdr.a); }
+        let veil_l = (1.0 - exp(-path / 62.0)) * near;
+        let toward = pow(max(dot(rds, ls), 0.0), 6.0);
+        let haze = e * (mix(tint, vec3f(1.0), 0.35 + 0.4 * veil_l) * 0.115 + u.sun_color.rgb * 0.09 * toward);
+        if (!on_planet) { col += e * tint * 0.05 * near; }
+        col = col * (1.0 - veil_l) + haze * veil_l;
+    }
     if (u.shine_color.w > 0.5) {
         // The air catches the neighbour's light too.
         let sd = tilt_inv(u.shine.xyz);

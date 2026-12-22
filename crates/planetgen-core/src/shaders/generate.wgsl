@@ -1664,6 +1664,8 @@ var<private> hd_line: vec3f;
 var<private> hd_alt: f32 = 0.0;
 // Broken crust (faults.wgsl), drawn again over the simulated ground.
 var<private> hd_cut: Breaks;
+// Snow and ice on the ground, for the ground view of the living worlds (biomes.wgsl).
+var<private> gr_snow: f32 = 0.0;
 
 @compute @workgroup_size(8, 8, 1)
 fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
@@ -2023,6 +2025,7 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
             base = mix(base, low_wet, smoothstep(-0.05, -0.5, curv) * 0.4 * smoothstep(0.42, 0.6, moist));
             base *= 1.0 + 0.18 * curv;
         }
+        if (LIVING) { gr_snow = max(snowc, tongue * 0.85); }
         if (HD) {
             hd_land = 1.0;
             hd_snow = max(snowc, tongue * 0.85);

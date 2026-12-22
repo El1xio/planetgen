@@ -100,6 +100,8 @@ impl PatchSpec {
 /// High-resolution fields for one region of the planet, in the patch layout of [`PatchSpec`].
 pub struct PatchTextures {
     pub spec: PatchSpec,
+    /// Raw height (r32float, one mip).
+    pub height: wgpu::Texture,
     pub surface: wgpu::Texture,
     pub albedo: wgpu::Texture,
     pub material: wgpu::Texture,
@@ -286,6 +288,8 @@ pub struct Generator {
     hd: Arc<OnceLock<Hd>>,
     /// Materials of the living worlds: compiled when the first one comes.
     living: Arc<OnceLock<wgpu::ComputePipeline>>,
+    /// The same for the ground view (materials_ground).
+    ground: Arc<OnceLock<GroundPipes>>,
     /// Climate of the last one, its key and texture.
     climate: Mutex<Option<(String, wgpu::TextureView)>>,
     /// The simulation of the last such planet, its key and textures.
@@ -536,6 +540,7 @@ impl Generator {
             nearest,
             hd: Arc::new(OnceLock::new()),
             living: Arc::new(OnceLock::new()),
+            ground: Arc::new(OnceLock::new()),
             climate: Mutex::new(None),
             simulated: Mutex::new(None),
         }
@@ -550,7 +555,7 @@ impl Generator {
         });
         let (living, dev) = (self.living.clone(), device.clone());
         std::thread::spawn(move || {
-            living.get_or_init(|| living_pipeline(&dev));
+            living.get_or_init(|| living_pipeline(&dev, "materials_living", SHADER_LIVING));
         });
     }
 
@@ -683,6 +688,17 @@ impl Generator {
     /// Starts generating a patch a band of rows at a time (see advance_patch), so that an
     /// interactive view keeps drawing frames meanwhile.
     pub fn start_patch(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, spec: PatchSpec) -> PatchJob {
+        self.patch_job(device, queue, preset, spec, false)
+    }
+
+    /// Starts a patch for the ground view of a living world: in `surface` what the ground is
+    /// made of (woods, grass, sand, rock), in `material` water, snow, water balance and
+    /// temperature (materials_ground in biomes.wgsl).
+    pub fn start_ground_patch(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, spec: PatchSpec) -> PatchJob {
+        self.patch_job(device, queue, preset, spec, true)
+    }
+
+    fn patch_job(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, spec: PatchSpec, ground: bool) -> PatchJob {
         let spec = PatchSpec { size: spec.size.clamp(64, 8192), half_tan: spec.half_tan.clamp(1e-4, 4.0), ..spec };
         let (rv, on) = self.river_network(device, queue, preset);
         let mut u = GenUniforms::new(preset, spec.size, Some(&spec));
@@ -691,7 +707,21 @@ impl Generator {
         u.hd[1] = geology::RESOLUTION as f32;
         let sim = self.simulation(device, queue, preset, geology::RESOLUTION, (&rv.0, &rv.1), u.v[26][3]);
         let air = self.climate(device, queue, preset);
-        PatchJob { spec, job: self.begin(device, u, spec.size, 1, (&rv.0, &rv.1), sim.as_ref(), air.as_ref()) }
+        let mut job = self.begin(device, u, spec.size, 1, (&rv.0, &rv.1), sim.as_ref(), air.as_ref());
+        if ground && air.is_some() {
+            let pipes = self.ground.get_or_init(|| {
+                let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("relief"), bind_group_layouts: &[Some(&self.relief_bgl)], ..Default::default() });
+                GroundPipes::new(device, &layout, self.hd(device))
+            });
+            job.materials = pipes.materials.clone();
+            job.relief = if sim.is_some() { &pipes.relief_hd } else { &pipes.relief }.clone();
+            // Thirty metres on the Earth, in texels.
+            let sigma = 4.4e-6 / (2.0 * spec.half_tan / spec.size as f32);
+            if sigma > 0.5 {
+                job.smooth = Some((pipes.smooth.clone(), smoothing(device, queue, &pipes.smooth, &job.fields.height, sigma)));
+            }
+        }
+        PatchJob { spec, job }
     }
 
     /// Generates up to `rows` more rows of the patch (the cheap relief eight times as many),
@@ -709,6 +739,7 @@ impl Generator {
         };
         Some(PatchTextures {
             spec: job.spec,
+            height: f.height.clone(),
             surface_view: arr(&f.surface),
             albedo_view: arr(&f.albedo),
             material_view: arr(&f.material),
@@ -879,7 +910,7 @@ impl Generator {
             relief_bg = self.relief_bindings(device, &h, rivers);
         }
         if let Some(air) = air {
-            materials = self.living.get_or_init(|| living_pipeline(device)).clone();
+            materials = self.living.get_or_init(|| living_pipeline(device, "materials_living", SHADER_LIVING)).clone();
             mat_entries.truncate(6);
             // Without a simulated relief its texture reads as nothing.
             let (s, g) = sim.map_or((&self.no_rivers, &self.no_rivers), |s| (&s.sim, &s.slope));
@@ -908,6 +939,7 @@ impl Generator {
             materials_bg,
             relief_done: 0,
             materials_done: 0,
+            smooth: None,
             fields: Fields { height, surface, albedo, material },
         }
     }
@@ -924,10 +956,20 @@ impl Generator {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("generate") });
         // The uniforms of this generation, with the band's first row: rewritten for each band,
         // since other generations may have used the buffer in between.
+        let uniforms = job.uniforms;
         let write = |row: u32| {
-            let mut u = job.uniforms;
+            let mut u = uniforms;
             u.v[35][0] = row as f32;
             queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
+        };
+        let smooth = |encoder: &mut wgpu::CommandEncoder, job: &mut Job| {
+            let Some((pipeline, groups2)) = job.smooth.take() else { return };
+            for bg in &groups2 {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("smooth"), timestamp_writes: None });
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, bg, &[]);
+                pass.dispatch_workgroups(groups, groups, 1);
+            }
         };
         if rows >= size && job.relief_done == 0 && job.materials_done == 0 {
             // All at once, in one submission.
@@ -938,6 +980,7 @@ impl Generator {
                 pass.set_bind_group(0, &job.relief_bg, &[]);
                 pass.dispatch_workgroups(groups, groups, layers);
             }
+            smooth(&mut encoder, job);
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("materials"), timestamp_writes: None });
                 pass.set_pipeline(&job.materials);
@@ -961,6 +1004,7 @@ impl Generator {
         } else {
             let n = band(job.materials_done, rows);
             write(job.materials_done);
+            smooth(&mut encoder, job);
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("materials"), timestamp_writes: None });
                 pass.set_pipeline(&job.materials);
@@ -1018,6 +1062,8 @@ struct Job {
     materials_bg: wgpu::BindGroup,
     relief_done: u32,
     materials_done: u32,
+    /// Smooths the relief before the materials read it (ground view).
+    smooth: Option<(wgpu::ComputePipeline, [wgpu::BindGroup; 2])>,
     fields: Fields,
 }
 
@@ -1046,11 +1092,112 @@ fn upload_cube(device: &wgpu::Device, queue: &wgpu::Queue, data: &[u16], size: u
     tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::Cube), ..Default::default() })
 }
 
+/// The passes of the ground view's patches: those of the living worlds, reading the coarse
+/// fields in full precision (exact.wgsl).
+struct GroundPipes {
+    relief: wgpu::ComputePipeline,
+    relief_hd: wgpu::ComputePipeline,
+    materials: wgpu::ComputePipeline,
+    smooth: wgpu::ComputePipeline,
+}
+
+fn exact(source: &str) -> String {
+    let source = source.replace("fn height_at(", "fn height_nearest(").replace("height_at(", "height_between(");
+    // What else would show from close up.
+    let swap = |s: String, from: &str, to: &str| {
+        debug_assert!(s.contains(from), "{from}");
+        s.replace(from, to)
+    };
+    // The gullies stop dead at the bounds of their cells: straight scratches. They fade out before.
+    let source = swap(source, "let w = exp(-dot(d, d) * 2.0);", "let edge = max(1.0 - d * d / 0.5625, vec3f(0.0)); let w = exp(-dot(d, d) * 2.0) * edge.x * edge.y * edge.z;");
+    // Single precision lays the relief in steps of some ten metres: slopes are measured wider.
+    let source = swap(source, "let eps = 2.0 / res;", "let eps = max(2.0 / res, GROUND_STEP);");
+    let source = swap(source, "var nrm = normalize(cross(dx, dy));", "var nrm = ground_normal(d, t1, t2, eps);");
+    ["river_tex", "lake_tex", "sim_tex", "slope_tex", "climate_tex"].iter().fold(source, |s, t| {
+        s.replace(&format!("textureSampleLevel({t},"), &format!("exact_cube({t},"))
+    }) + include_str!("shaders/exact.wgsl")
+}
+
+impl GroundPipes {
+    fn new(device: &wgpu::Device, relief: &wgpu::PipelineLayout, hd: &Hd) -> Self {
+        let make = |source: &str, layout: &wgpu::PipelineLayout, name: &str| {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("planetgen ground"), source: wgpu::ShaderSource::Wgsl(exact(source).into()) });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(name),
+                layout: Some(layout),
+                module: &module,
+                entry_point: Some(name),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let hd_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("relief hd"),
+            bind_group_layouts: &[Some(&hd.relief.get_bind_group_layout(0))],
+            ..Default::default()
+        });
+        std::thread::scope(|s| {
+            let a = s.spawn(|| make(SHADER, relief, "relief_main"));
+            let b = s.spawn(|| make(SHADER_HD, &hd_layout, "relief_hd"));
+            let materials = living_pipeline(device, "materials_ground", &exact(SHADER_LIVING));
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("planetgen smooth"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/smooth.wgsl").into()) });
+            let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
+            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("smooth"),
+                entries: &[
+                    entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }),
+                    entry(1, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::R32Float, view_dimension: wgpu::TextureViewDimension::D2Array }),
+                    entry(2, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+                ],
+            });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("smooth"), bind_group_layouts: &[Some(&bgl)], ..Default::default() });
+            let smooth = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("smooth"),
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            GroundPipes { smooth, relief: a.join().expect("relief"), relief_hd: b.join().expect("relief hd"), materials }
+        })
+    }
+}
+
+/// The two passes that smooth `height` in place, by way of another texture.
+fn smoothing(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::ComputePipeline, height: &wgpu::Texture, sigma: f32) -> [wgpu::BindGroup; 2] {
+    let other = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("smoothed height"),
+        size: height.size(),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R32Float,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+    let (a, b) = (view(height), view(&other));
+    [(&a, &b, 0.0f32), (&b, &a, 1.0)].map(|(from, to, axis)| {
+        let k = device.create_buffer(&wgpu::BufferDescriptor { label: Some("smooth"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        queue.write_buffer(&k, 0, bytemuck::cast_slice(&[sigma, axis, 0.0, 0.0]));
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("smooth"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(from) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(to) },
+                wgpu::BindGroupEntry { binding: 2, resource: k.as_entire_binding() },
+            ],
+        })
+    })
+}
+
 /// The materials pass of the living worlds (biomes.wgsl).
-fn living_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
+fn living_pipeline(device: &wgpu::Device, entry_point: &str, source: &str) -> wgpu::ComputePipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("planetgen living"),
-        source: wgpu::ShaderSource::Wgsl(SHADER_LIVING.into()),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
     let tex = |filterable, view_dimension| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension, multisampled: false };
@@ -1086,7 +1233,7 @@ fn living_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
         label: Some("materials living"),
         layout: Some(&layout),
         module: &module,
-        entry_point: Some("materials_living"),
+        entry_point: Some(entry_point),
         compilation_options: Default::default(),
         cache: None,
     })

@@ -1,0 +1,884 @@
+//! The ground view: the living worlds seen from low altitude, down to a hundred metres.
+//!
+//! From orbit the planet is a mesh of six cube faces and one detail patch. Closer in, this
+//! module draws it instead (ground.wgsl and its companions): patches nested one in another
+//! around the camera, square grids of triangles twice as fine at each step inwards, plants
+//! sown one by one. Positions are in metres from an anchor near the camera; whatever needs
+//! more than single precision is worked out here.
+
+use glam::{DVec3, Mat4, Vec3, Vec4};
+use planetgen_core::{Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset};
+use wgpu::util::DeviceExt;
+
+use crate::flora::{self, KINDS};
+use crate::{COMMON_WGSL, Camera, DEPTH_FORMAT, HDR_FORMAT, View, buffer_init, spin_angle, tilt_fwd, tilt_inv, yrot};
+
+const GROUND: &str = include_str!("shaders/ground.wgsl");
+const LAND: &str = include_str!("shaders/ground_land.wgsl");
+const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
+const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
+const TREES: &str = include_str!("shaders/ground_trees.wgsl");
+
+/// Below this distance (planet radii) a living world is drawn by the ground view.
+pub const GROUND_BELOW: f32 = 1.06;
+/// Lowest flight above the ground, metres.
+pub const LOWEST: f64 = 100.0;
+/// Half-size of the finest patch (metres), and how much wider each next one is.
+const FINEST: f64 = 6000.0;
+const WIDER: f64 = 4.0;
+const LEVELS: usize = 5;
+const LAYERS: usize = 7;
+/// Quads a side of each grid (GRID in ground.wgsl), and grids.
+const GRID: u32 = 256;
+const GRIDS: u32 = 13;
+const SHADOW: u32 = 2048;
+/// Size of a plant's cell, metres at the middle of a face.
+const CELL: f64 = 7.0;
+/// Room for each kind of plant, drawn in full and far away.
+const ROOM_NEAR: u32 = 20_000;
+const ROOM_FAR: [u32; KINDS] = [260_000, 260_000, 260_000, 60_000, 60_000, 60_000];
+const PERIOD: f64 = 32768.0;
+
+/// A camera flying over the ground, carried along by the planet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundCam {
+    /// The point under it (planet-fixed direction).
+    pub dir: [f64; 3],
+    /// Metres above the ground.
+    pub altitude: f64,
+    /// Where it looks: clockwise from north, and up from straight down (radians).
+    pub heading: f64,
+    pub tilt: f64,
+}
+
+/// Local east, up and north at a planet-fixed direction.
+fn compass(dir: DVec3) -> (DVec3, DVec3) {
+    let pole = if dir.y.abs() > 0.999_999 { DVec3::X } else { DVec3::Y };
+    let east = pole.cross(dir).normalize();
+    (east, dir.cross(east))
+}
+
+impl GroundCam {
+    /// The ground camera that sees what an orbit camera does, looking straight down.
+    pub fn from_orbit(p: &Preset, view: &View) -> GroundCam {
+        let eye = view.camera.eye();
+        let spin = spin_angle(p, view);
+        let fixed = |v: Vec3| yrot(tilt_inv(p, v), -spin).as_dvec3();
+        let dir = fixed(eye).normalize();
+        let (east, north) = compass(dir);
+        // The top of the screen.
+        let up = fixed(Vec3::Y);
+        let heading = up.dot(east).atan2(up.dot(north));
+        GroundCam { dir: dir.to_array(), altitude: (eye.length() as f64 - 1.0) * radius(p), heading, tilt: 0.0 }
+    }
+
+    /// Yaw, pitch and distance of the orbit camera above the same point.
+    pub fn to_orbit(&self, p: &Preset, view: &View) -> (f32, f32, f32) {
+        let w = tilt_fwd(p, yrot(DVec3::from(self.dir).as_vec3(), spin_angle(p, view))).normalize();
+        (w.x.atan2(w.z), w.y.clamp(-1.0, 1.0).asin(), (1.0 + self.altitude / radius(p)) as f32)
+    }
+
+    /// How far the camera leans by itself at an altitude: straight down from orbit, towards the
+    /// horizon near the ground.
+    pub fn natural_tilt(altitude: f64) -> f64 {
+        let t = ((altitude / 150.0).ln() / (400_000.0f64 / 150.0).ln()).clamp(0.0, 1.0);
+        72f64.to_radians() * (1.0 - t * t * (3.0 - 2.0 * t))
+    }
+
+    /// Moves over the ground, metres to the right and ahead of the view.
+    pub fn glide(&mut self, p: &Preset, right: f64, ahead: f64) {
+        let d = DVec3::from(self.dir);
+        let (e, n) = compass(d);
+        let (s, c) = self.heading.sin_cos();
+        let (fwd, side) = (n * c + e * s, e * c - n * s);
+        let step = (fwd * ahead + side * right) / radius(p);
+        let to = (d + step).normalize();
+        // The same heading as before, carried along the great circle.
+        let (e2, n2) = compass(to);
+        self.heading = fwd.dot(e2).atan2(fwd.dot(n2));
+        self.dir = to.to_array();
+    }
+
+    /// Changes the altitude by a factor (above 1: up). `lean` is how much further than by
+    /// itself the user makes the camera lean: let go on the way up, as the view comes back to
+    /// the one from orbit. None once it is back there.
+    pub fn rise(&mut self, p: &Preset, view: &View, factor: f64, lean: &mut f64) -> bool {
+        self.altitude = (self.altitude * factor).max(LOWEST);
+        if factor > 1.0 {
+            let k = smooth(90_000.0, 300_000.0, self.altitude);
+            let (yaw, pitch, distance) = self.to_orbit(p, view);
+            let mut above = *view;
+            above.camera = Camera { yaw, pitch, distance, gaze: None, ..view.camera };
+            let to = GroundCam::from_orbit(p, &above).heading;
+            use std::f64::consts::{PI, TAU};
+            self.heading += ((to - self.heading + PI).rem_euclid(TAU) - PI) * k;
+            *lean *= 1.0 - k;
+        }
+        self.lean(*lean);
+        self.altitude < (GROUND_BELOW as f64 - 1.0) * radius(p) * 1.05
+    }
+
+    /// Leans the camera, `extra` radians further than it does by itself.
+    pub fn lean(&mut self, extra: f64) {
+        self.tilt = (Self::natural_tilt(self.altitude) + extra).clamp(0.0, 100f64.to_radians());
+    }
+
+    /// Field of view, wider near the ground.
+    pub fn fov(&self) -> f64 {
+        let t = ((self.altitude / 1500.0).ln() / (300_000.0f64 / 1500.0).ln()).clamp(0.0, 1.0);
+        (52.0 + (32.0 - 52.0) * t * t * (3.0 - 2.0 * t)).to_radians()
+    }
+
+    /// Right, up and forward of the view, planet-fixed.
+    fn axes(&self) -> (DVec3, DVec3, DVec3) {
+        let d = DVec3::from(self.dir);
+        let (e, n) = compass(d);
+        let (s, c) = self.heading.sin_cos();
+        let ahead = n * c + e * s;
+        let (st, ct) = self.tilt.sin_cos();
+        (e * c - n * s, ahead * ct + d * st, ahead * st - d * ct)
+    }
+}
+
+/// Planet radius, metres.
+pub fn radius(p: &Preset) -> f64 {
+    1000.0 * if p.physical.radius_km > 0.0 { p.physical.radius_km } else { 6371.0 * p.size.max(0.1) } as f64
+}
+
+/// Whether the ground view can show this world.
+pub fn can_land(p: &Preset) -> bool {
+    p.is_living()
+}
+
+fn smooth(a: f64, b: f64, x: f64) -> f64 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Default)]
+struct SlotU {
+    a: [f32; 4],
+    b: [f32; 4],
+    c: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Uniforms {
+    view_proj: [[f32; 4]; 4],
+    shadow: [[[f32; 4]; 4]; 2],
+    eye: [f32; 4],
+    t1: [f32; 4],
+    up: [f32; 4],
+    t2: [f32; 4],
+    base: [f32; 4],
+    sun: [f32; 4],
+    cell: [i32; 4],
+    cell_a: [f32; 4],
+    cell_b: [f32; 4],
+    cell_c: [f32; 4],
+    rock: [f32; 4],
+    beach: [f32; 4],
+    wood: [f32; 4],
+    trop: [f32; 4],
+    dry: [f32; 4],
+    right: [f32; 4],
+    fore: [f32; 4],
+    slots: [SlotU; LAYERS],
+}
+
+/// A patch in one layer of the arrays.
+#[derive(Clone, Copy)]
+struct Slot {
+    level: usize,
+    spec: PatchSpec,
+    fade: f32,
+    /// Order of arrival: the latest of a level hides the one before.
+    serial: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Reading {
+    Idle,
+    Recorded,
+    Mapping,
+}
+
+struct Pipes {
+    land: wgpu::RenderPipeline,
+    tree: wgpu::RenderPipeline,
+    shadows: [wgpu::RenderPipeline; 2],
+    sow: wgpu::ComputePipeline,
+    sound: wgpu::ComputePipeline,
+    shadow_views: [wgpu::TextureView; 2],
+    shadow_bg: wgpu::BindGroup,
+    plants_bg: wgpu::BindGroup,
+    plants: wgpu::Buffer,
+    args: wgpu::Buffer,
+    args_reset: Vec<u32>,
+    firsts: Vec<u32>,
+    grid_indices: wgpu::Buffer,
+    grid_count: u32,
+    flora_vertices: wgpu::Buffer,
+    flora_indices: wgpu::Buffer,
+    probe: wgpu::Buffer,
+    probe_read: wgpu::Buffer,
+    uniforms: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+}
+
+struct Arrays {
+    size: u32,
+    /// Make-up, albedo, material, height.
+    tex: [wgpu::Texture; 4],
+    bg: wgpu::BindGroup,
+}
+
+pub(crate) struct Ground {
+    pipes: Option<Pipes>,
+    arrays: Option<Arrays>,
+    slots: [Option<Slot>; LAYERS],
+    job: Option<(usize, PatchJob)>,
+    serial: u64,
+    anchor: Option<DVec3>,
+    /// Height of the ground to clear under the camera, metres above the sea.
+    pub elevation: f64,
+    known: bool,
+    /// The last height read, the camera it was asked for, and the calls since that one moved.
+    heard_height: f64,
+    seen: Option<GroundCam>,
+    quiet: u32,
+    reading: Reading,
+    heard: std::sync::mpsc::Receiver<bool>,
+    tell: std::sync::mpsc::Sender<bool>,
+}
+
+impl Ground {
+    pub fn new() -> Self {
+        let (tell, heard) = std::sync::mpsc::channel();
+        Ground { pipes: None, arrays: None, slots: [None; LAYERS], job: None, serial: 0, anchor: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, heard, tell }
+    }
+
+    /// Another planet: its patches go.
+    pub fn reset(&mut self) {
+        self.slots = [None; LAYERS];
+        self.job = None;
+        self.anchor = None;
+        self.known = false;
+        self.elevation = 0.0;
+    }
+
+    /// Lets the textures go too (back in orbit).
+    pub fn release(&mut self) {
+        self.reset();
+        self.arrays = None;
+    }
+
+    /// The camera the other layers see (planet radii, world space).
+    pub fn camera(&self, p: &Preset, view: &View, cam: &GroundCam) -> Camera {
+        let spin = spin_angle(p, view);
+        let world = |v: DVec3| tilt_fwd(p, yrot(v.as_vec3(), spin));
+        let (_, up, fwd) = cam.axes();
+        let r = 1.0 + (self.elevation + cam.altitude) / radius(p);
+        let eye = world(DVec3::from(cam.dir)).normalize() * r as f32;
+        Camera { gaze: Some([eye, world(fwd).normalize(), world(up).normalize()]), distance: r as f32, fov_y: cam.fov() as f32, ..view.camera }
+    }
+
+    /// The patch a level wants around the camera, and whether the view needs it at all.
+    fn wanted(p: &Preset, cam: &GroundCam, level: usize) -> Option<(DVec3, f64)> {
+        let half = FINEST * WIDER.powi(level as i32);
+        if level + 1 < LEVELS && half < cam.altitude * 0.25 {
+            return None;
+        }
+        // A little ahead of the camera, where it looks.
+        let mut c = *cam;
+        c.glide(p, 0.0, half * 0.25 * cam.tilt.sin().max(0.0));
+        Some((DVec3::from(c.dir), half))
+    }
+
+    /// Keeps the patches in step with the camera: works on one at a time, `rows` rows a call
+    /// (u32::MAX: all of them at once, fully shown). True while there is work left.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset, cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
+        self.listen(device, dt);
+        if self.seen == Some(*cam) {
+            self.quiet = self.quiet.saturating_add(1);
+        } else {
+            self.seen = Some(*cam);
+            self.quiet = 0;
+        }
+        let size = size.clamp(256, 2048);
+        if self.arrays.as_ref().is_none_or(|a| a.size != size) {
+            self.reset();
+            self.arrays = None;
+            self.pipes(device);
+            self.arrays = Some(Arrays::new(device, size, self.pipes.as_ref().expect("pipelines")));
+        }
+        let r = radius(p);
+        let now = rows == u32::MAX;
+        loop {
+            // New patches fade in; the ones they hide go once they are in full view.
+            for k in 0..LAYERS {
+                let Some(mut s) = self.slots[k] else { continue };
+                s.fade = if now { 1.0 } else { (s.fade + dt / 0.7).min(1.0) };
+                self.slots[k] = Some(s);
+                let half = FINEST * WIDER.powi(s.level as i32);
+                let off = DVec3::from(cam.dir).distance(center(&s.spec)) * r;
+                let hidden = self.slots.iter().flatten().any(|o| o.level == s.level && o.serial > s.serial && o.fade >= 1.0);
+                if hidden || off > half * 1.6 || cam.altitude > half * 12.0 {
+                    self.slots[k] = None;
+                }
+            }
+            if self.job.is_none() {
+                // The widest first: something always covers the view.
+                for level in (0..LEVELS).rev() {
+                    let Some((c, half)) = Self::wanted(p, cam, level) else { continue };
+                    let have = self.slots.iter().flatten().any(|s| s.level == level && center(&s.spec).distance(c) * r < half * 0.3);
+                    if have || !self.slots.iter().any(|s| s.is_none()) {
+                        continue;
+                    }
+                    let spec = PatchSpec { center: c.as_vec3().normalize().to_array(), half_tan: (half / r).tan() as f32, size };
+                    self.job = Some((level, generator.start_ground_patch(device, queue, p, spec)));
+                    break;
+                }
+            }
+            let Some((level, job)) = self.job.as_mut() else { break };
+            let level = *level;
+            if let Some(t) = generator.advance_patch(device, queue, job, rows) {
+                self.job = None;
+                if let Some(k) = self.slots.iter().position(|s| s.is_none()) {
+                    self.arrays.as_ref().expect("arrays").fill(device, queue, k as u32, &t);
+                    self.serial += 1;
+                    self.slots[k] = Some(Slot { level, spec: t.spec, fade: if now { 1.0 } else { 0.0 }, serial: self.serial });
+                }
+            }
+            if !now {
+                break;
+            }
+        }
+        self.job.is_some() || self.slots.iter().flatten().any(|s| s.fade < 1.0) || !self.known || self.quiet < 6 || (self.heard_height - self.elevation).abs() > 0.3
+    }
+
+    /// The height of the ground under the camera, as the GPU found it a frame or two ago.
+    fn listen(&mut self, device: &wgpu::Device, dt: f32) {
+        // The camera eases over the relief.
+        if self.known {
+            self.elevation += (self.heard_height - self.elevation) * (1.0 - (-dt as f64 * 5.0).exp());
+        }
+        let Some(pipes) = &self.pipes else { return };
+        if self.reading == Reading::Recorded {
+            let tell = self.tell.clone();
+            pipes.probe_read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tell.send(r.is_ok());
+            });
+            self.reading = Reading::Mapping;
+        }
+        if self.reading == Reading::Mapping {
+            let _ = device.poll(wgpu::PollType::Poll);
+            if let Ok(ok) = self.heard.try_recv() {
+                self.reading = Reading::Idle;
+                if ok {
+                    let v = pipes.probe_read.slice(..).get_mapped_range().map(|d| bytemuck::cast_slice::<u8, f32>(&d[..])[0]).unwrap_or(0.0);
+                    pipes.probe_read.unmap();
+                    let v = if v.is_finite() { v as f64 } else { 0.0 };
+                    self.heard_height = v;
+                    if !self.known {
+                        self.elevation = v;
+                        self.known = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the height under the camera is settled (for still pictures).
+    pub fn settle(&mut self, device: &wgpu::Device) {
+        self.known = false;
+        for _ in 0..200 {
+            self.listen(device, 1.0);
+            if self.known || self.reading == Reading::Idle {
+                break;
+            }
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        }
+    }
+
+    fn pipes(&mut self, device: &wgpu::Device) {
+        if self.pipes.is_none() {
+            self.pipes = Some(Pipes::new(device));
+        }
+    }
+
+    fn uniforms(&mut self, p: &Preset, view: &View, cam: &GroundCam, aspect: f64) -> Uniforms {
+        let r = radius(p);
+        let dir = DVec3::from(cam.dir).normalize();
+        let stay = (cam.altitude * 0.5).max(2500.0);
+        let anchor = match self.anchor {
+            Some(a) if a.distance(dir) * r < stay => a,
+            _ => dir,
+        };
+        self.anchor = Some(anchor);
+        let (e, n) = compass(anchor);
+        // x east, z south: right-handed with y up.
+        let (t1, t2) = (e, -n);
+        let local = |v: DVec3| DVec3::new(v.dot(t1), v.dot(anchor), v.dot(t2));
+        let h = self.elevation + cam.altitude;
+        // dir - anchor is exact in double precision.
+        let eye = local(dir - anchor) * r + local(dir) * h;
+        let (right, up, fwd) = cam.axes();
+        let (right, up, fwd) = (local(right), local(up), local(fwd));
+        let ty = (cam.fov() * 0.5).tan();
+        let tx = ty * aspect;
+        let near = (cam.altitude * 0.04).clamp(0.5, 5000.0);
+        // Infinite, reversed depth: precise from the nearest branch to the horizon.
+        let row = |v: DVec3, k: f64| (v * k).as_vec3().extend(0.0);
+        let vp = Mat4::from_cols(row(right, 1.0 / tx), row(up, 1.0 / ty), Vec4::new(0.0, 0.0, 0.0, near as f32), row(fwd, 1.0)).transpose();
+        let spin = spin_angle(p, view);
+        let sun_w = Vec3::from(p.star.direction).normalize_or(Vec3::Z);
+        let sun = local(yrot(tilt_inv(p, sun_w), -spin).as_dvec3()).normalize();
+
+        // The star's view of the plants around, moved by whole texels so shadows do not crawl.
+        let k = (cam.altitude / 150.0).clamp(1.0, 5.0);
+        let ahead = DVec3::new(fwd.x, 0.0, fwd.z);
+        let shadow = [240.0 * k, 1300.0 + 200.0 * k].map(|half: f64| {
+            let a = if sun.y.abs() > 0.95 { DVec3::X } else { DVec3::Y };
+            let sx = a.cross(sun).normalize();
+            let sy = sun.cross(sx);
+            let c = eye + ahead * half * 0.75 - DVec3::Y * cam.altitude;
+            let texel = 2.0 * half / SHADOW as f64;
+            let snap = |v: f64| (v / texel).round() * texel;
+            let (cx, cy, cz) = (snap(c.dot(sx)), snap(c.dot(sy)), c.dot(sun));
+            let deep = half * 1.5 + 1500.0;
+            let line = |v: DVec3, o: f64, k: f64, add: f64| Vec4::new((v.x * k) as f32, (v.y * k) as f32, (v.z * k) as f32, (add - o * k) as f32);
+            Mat4::from_cols(line(sx, cx, 1.0 / half, 0.0), line(sy, cy, 1.0 / half, 0.0), line(-sun, -cz, 0.5 / deep, 0.5), Vec4::W).transpose().to_cols_array_2d()
+        });
+
+        // The plants' cells on the face of the cube under the camera.
+        let far = 4200.0 * (1.0 - smooth(2500.0, 5000.0, cam.altitude));
+        let (face, right_f, down_f) = cube_face(dir);
+        let nf = [DVec3::X, -DVec3::X, DVec3::Y, -DVec3::Y, DVec3::Z, -DVec3::Z][face];
+        let w = dir.dot(nf);
+        let (fa, fb) = (dir.dot(right_f) / w, dir.dot(down_f) / w);
+        let da = CELL / r;
+        // Cells get smaller away from the middle of the face.
+        let l2 = 1.0 + fa * fa + fb * fb;
+        let count = ((2.0 * far / (CELL / l2)).ceil() as i32).clamp(0, 2400);
+        let i0 = (fa / da).floor() as i64 - count as i64 / 2;
+        let j0 = (fb / da).floor() as i64 - count as i64 / 2;
+        let d0 = nf + right_f * (i0 as f64 * da) + down_f * (j0 as f64 * da);
+        let cells = |t: DVec3, k: f64, w: f64| [(d0.dot(t) * k) as f32, (right_f.dot(t) * da * k) as f32, (down_f.dot(t) * da * k) as f32, w as f32];
+
+        let real = planetgen_core::facts(p).km_per_height as f64 * 1000.0;
+        let shown = p.terrain.displacement as f64 * r;
+        let far_look = smooth(5f64.ln(), 150f64.ln(), (cam.altitude / 1000.0).max(1e-3).ln());
+        let per_height = real + (shown - real) * far_look;
+        let base = (anchor * r).to_array().map(|v| v.rem_euclid(PERIOD) as f32);
+        let spacing = 2f64.powf((cam.altitude / 180.0).log2().floor().max(0.0));
+
+        let mut order: Vec<(usize, Slot)> = self.slots.iter().enumerate().filter_map(|(k, s)| s.map(|s| (k, s))).collect();
+        order.sort_by(|a, b| a.1.level.cmp(&b.1.level).then(b.1.serial.cmp(&a.1.serial)));
+        let mut slots = [SlotU::default(); LAYERS];
+        let mut finest = 1e6;
+        for (u, (layer, s)) in slots.iter_mut().zip(&order) {
+            let (c, x, y) = (center_raw(&s.spec), axis(s.spec.axes().0), axis(s.spec.axes().1));
+            let half = s.spec.half_tan as f64;
+            // The point (x, z) lies towards anchor + (t1 x + t2 z) / R.
+            let line = |v: DVec3, k: f64, w: f64| [(anchor.dot(v) * k) as f32, (t1.dot(v) / r * k) as f32, (t2.dot(v) / r * k) as f32, w as f32];
+            let texel = 2.0 * half * r / s.spec.size as f64;
+            finest = texel.min(finest);
+            *u = SlotU { a: line(x, 1.0 / half, s.fade as f64), b: line(y, 1.0 / half, *layer as f64), c: line(c, 1.0, texel) };
+        }
+        let rgb = |c: planetgen_core::Rgb, w: f64| {
+            let [r, g, b] = c.linear();
+            [r, g, b, w as f32]
+        };
+        let v4 = |v: DVec3, w: f64| [v.x as f32, v.y as f32, v.z as f32, w as f32];
+        let pal = &p.palette;
+        let known = pal.biomes > 0.3;
+        Uniforms {
+            view_proj: vp.to_cols_array_2d(),
+            shadow,
+            eye: v4(eye, cam.altitude),
+            t1: v4(t1, r),
+            up: v4(anchor, per_height),
+            t2: v4(t2, shown * (p.terrain.bump * (1.0 + p.simulation())) as f64),
+            base: [base[0], base[1], base[2], spacing as f32],
+            sun: v4(sun, finest),
+            cell: [i0 as i32, j0 as i32, count, face as i32 * 7919 + p.seed as i32 % 100_000],
+            cell_a: cells(t1, r, 0.0),
+            cell_b: cells(t2, r, 0.0),
+            cell_c: cells(anchor, 1.0, l2.powf(-1.5)),
+            rock: rgb(pal.rock, p.liquid.level as f64),
+            beach: rgb(pal.beach, far.max(1.0)),
+            wood: rgb(pal.lowland_wet, 700.0),
+            trop: rgb(if known { pal.tropical } else { pal.lowland_wet }, order.len() as f64),
+            dry: rgb(pal.lowland_dry, 1.0 - far_look),
+            right: v4(right, tx),
+            fore: v4(fwd, ty),
+            slots,
+        }
+    }
+
+    /// Draws the ground into the HDR target; the distance (km) goes in its alpha.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, view: &View, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, aspect: f32) {
+        if self.pipes.is_none() || self.arrays.is_none() {
+            return;
+        }
+        let u = self.uniforms(p, view, cam, aspect as f64);
+        let (pipes, arrays) = (self.pipes.as_ref().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
+        queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
+        queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&pipes.args_reset));
+        let plants = u.cell[2] > 0 && u.beach[3] > 50.0;
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants"), timestamp_writes: None });
+            pass.set_bind_group(0, planet_bg, &[]);
+            pass.set_bind_group(1, &arrays.bg, &[]);
+            pass.set_bind_group(2, &pipes.plants_bg, &[]);
+            if plants {
+                pass.set_pipeline(&pipes.sow);
+                let g = (u.cell[2] as u32).div_ceil(8);
+                pass.dispatch_workgroups(g, g, 1);
+            }
+            pass.set_pipeline(&pipes.sound);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        if self.reading == Reading::Idle {
+            encoder.copy_buffer_to_buffer(&pipes.probe, 0, &pipes.probe_read, 0, 16);
+            self.reading = Reading::Recorded;
+        }
+        let sow = |pass: &mut wgpu::RenderPass| {
+            pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
+            pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
+            for (k, &first) in pipes.firsts.iter().enumerate() {
+                pass.set_vertex_buffer(1, pipes.plants.slice(first as u64 * 48..));
+                pass.draw_indexed_indirect(&pipes.args, k as u64 * 20);
+            }
+        };
+        for k in 0..2 {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("plant shadows"),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &pipes.shadow_views[k],
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            if plants {
+                pass.set_pipeline(&pipes.shadows[k]);
+                pass.set_bind_group(0, planet_bg, &[]);
+                pass.set_bind_group(1, &arrays.bg, &[]);
+                sow(&mut pass);
+            }
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ground"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: hdr,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, planet_bg, &[]);
+        pass.set_bind_group(1, &arrays.bg, &[]);
+        pass.set_bind_group(2, &pipes.shadow_bg, &[]);
+        if plants {
+            pass.set_pipeline(&pipes.tree);
+            sow(&mut pass);
+        }
+        pass.set_pipeline(&pipes.land);
+        pass.set_index_buffer(pipes.grid_indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..pipes.grid_count, 0, 0..GRIDS);
+    }
+}
+
+fn axis(v: [f32; 3]) -> DVec3 {
+    Vec3::from(v).as_dvec3()
+}
+
+fn center_raw(s: &PatchSpec) -> DVec3 {
+    axis(s.center)
+}
+
+fn center(s: &PatchSpec) -> DVec3 {
+    axis(s.center).normalize()
+}
+
+/// The cube face a direction falls on, with the face's axes (cube_sphere_mesh in lib.rs).
+fn cube_face(d: DVec3) -> (usize, DVec3, DVec3) {
+    let a = d.abs();
+    let face = if a.x >= a.y && a.x >= a.z { usize::from(d.x < 0.0) } else if a.y >= a.z { 2 + usize::from(d.y < 0.0) } else { 4 + usize::from(d.z < 0.0) };
+    let (r, w) = [
+        (-DVec3::Z, -DVec3::Y),
+        (DVec3::Z, -DVec3::Y),
+        (DVec3::X, DVec3::Z),
+        (DVec3::X, -DVec3::Z),
+        (DVec3::X, -DVec3::Y),
+        (-DVec3::X, -DVec3::Y),
+    ][face];
+    (face, r, w)
+}
+
+impl Arrays {
+    fn new(device: &wgpu::Device, size: u32, pipes: &Pipes) -> Self {
+        let tex = ["ground make-up", "ground albedo", "ground material", "ground height"].map(|label| {
+            let height = label == "ground height";
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: LAYERS as u32 },
+                mip_level_count: if height { 1 } else { size.ilog2() + 1 },
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: if height { wgpu::TextureFormat::R32Float } else { wgpu::TextureFormat::Rgba16Float },
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        });
+        let views = tex.each_ref().map(|t| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }));
+        let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: pipes.uniforms.as_entire_binding() }];
+        entries.extend(views.iter().enumerate().map(|(k, v)| wgpu::BindGroupEntry { binding: k as u32 + 1, resource: wgpu::BindingResource::TextureView(v) }));
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
+        Arrays { size, tex, bg }
+    }
+
+    fn fill(&self, device: &wgpu::Device, queue: &wgpu::Queue, layer: u32, t: &PatchTextures) {
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ground patch") });
+        for (from, to) in [&t.surface, &t.albedo, &t.material, &t.height].into_iter().zip(&self.tex) {
+            for mip in 0..to.mip_level_count() {
+                let s = (self.size >> mip).max(1);
+                enc.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo { texture: from, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    wgpu::TexelCopyTextureInfo { texture: to, mip_level: mip, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
+                    wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 1 },
+                );
+            }
+        }
+        queue.submit([enc.finish()]);
+    }
+}
+
+impl Pipes {
+    fn new(device: &wgpu::Device) -> Self {
+        let layout0 = crate::planet_layout(device, true);
+        let all = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
+        let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
+        let uniform = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+        let storage = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None };
+        let array = |filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ground"),
+            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false))],
+        });
+        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("plant shadows"),
+            entries: &[
+                entry(0, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }),
+                entry(1, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+            ],
+        });
+        let c = wgpu::ShaderStages::COMPUTE;
+        let plants_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("plants"),
+            entries: &[entry(0, c, storage), entry(1, c, storage), entry(2, c, uniform), entry(3, c, storage)],
+        });
+        let module = |label, parts: &[&str]| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{}", parts.join("\n")).into()),
+            })
+        };
+        let land_m = module("ground land", &[SHADE, LAND]);
+        let tree_m = module("ground trees", &[SHADE, TREES]);
+        let plants_m = module("ground plants", &[PLANTS]);
+        let pl = |third: Option<&wgpu::BindGroupLayout>| {
+            let mut l = vec![Some(&layout0), Some(&layout)];
+            l.extend(third.map(Some));
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ground"), bind_group_layouts: &l, ..Default::default() })
+        };
+        let (lit, bare, compute) = (pl(Some(&shadow_layout)), pl(None), pl(Some(&plants_layout)));
+        let mesh = wgpu::VertexBufferLayout {
+            array_stride: 32,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
+        };
+        let each = wgpu::VertexBufferLayout { array_stride: 48, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4] };
+        let hdr = [Some(HDR_FORMAT.into())];
+        let render = |label, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, vs, fs: Option<&str>, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: Default::default(), buffers },
+                fragment: fs.map(|f| wgpu::FragmentState { module: m, entry_point: Some(f), compilation_options: Default::default(), targets: &hdr }),
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(if fs.is_some() { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Less }),
+                    stencil: Default::default(),
+                    bias: if fs.is_some() { Default::default() } else { wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 } },
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let plant_buffers = [Some(mesh), Some(each)];
+        let compute_p = |entry_point| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: Some(&compute),
+                module: &plants_m,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+
+        let f = flora::flora();
+        let mut firsts = Vec::new();
+        let mut args_reset = Vec::new();
+        let mut lists = Vec::new();
+        let mut total = 0u32;
+        for (k, &(first, count, base)) in f.parts.iter().enumerate() {
+            let room = if k % 2 == 0 { ROOM_NEAR } else { ROOM_FAR[k / 2] };
+            firsts.push(total);
+            lists.push([total, room, 0, 0]);
+            args_reset.extend([count, 0, first, base as u32, 0]);
+            total += room;
+        }
+        let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
+        use wgpu::BufferUsages as U;
+        let plants = buffer("plants", total as u64 * 48, U::STORAGE | U::VERTEX);
+        let args = buffer("plant draws", args_reset.len() as u64 * 4, U::STORAGE | U::INDIRECT | U::COPY_DST);
+        let lists = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&lists), usage: U::UNIFORM });
+        let probe = buffer("ground probe", 16, U::STORAGE | U::COPY_SRC);
+        let probe_read = buffer("ground probe read", 16, U::MAP_READ | U::COPY_DST);
+        let uniforms = buffer("ground uniforms", std::mem::size_of::<Uniforms>() as u64, U::UNIFORM | U::COPY_DST);
+        let plants_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("plants"),
+            layout: &plants_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: plants.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: args.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: lists.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: probe.as_entire_binding() },
+            ],
+        });
+        let shadow = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("plant shadows"),
+            size: wgpu::Extent3d { width: SHADOW, height: SHADOW, depth_or_array_layers: 2 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_views = [0, 1].map(|k| {
+            shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: k, array_layer_count: Some(1), ..Default::default() })
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("plant shadows"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("plant shadows"),
+            layout: &shadow_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })),
+                },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+            ],
+        });
+        let n = GRID + 1;
+        let grid: Vec<u32> = (0..GRID).flat_map(|j| (0..GRID).flat_map(move |i| {
+            let v = j * n + i;
+            [v, v + 1, v + n, v + 1, v + n + 1, v + n]
+        })).collect();
+        Pipes {
+            land: render("ground land", &lit, &land_m, "vs_land", Some("fs_land"), &[]),
+            tree: render("ground plants", &lit, &tree_m, "vs_plant", Some("fs_plant"), &plant_buffers),
+            shadows: ["vs_plant_near", "vs_plant_wide"].map(|vs| render("plant shadows", &bare, &tree_m, vs, None, &plant_buffers)),
+            sow: compute_p("sow"),
+            sound: compute_p("sound"),
+            shadow_views,
+            shadow_bg,
+            plants_bg,
+            plants,
+            args,
+            args_reset,
+            firsts,
+            grid_count: grid.len() as u32,
+            grid_indices: buffer_init(device, "ground grid", bytemuck::cast_slice(&grid), U::INDEX),
+            flora_vertices: buffer_init(device, "flora vertices", bytemuck::cast_slice(&f.vertices), U::VERTEX),
+            flora_indices: buffer_init(device, "flora indices", bytemuck::cast_slice(&f.indices), U::INDEX),
+            probe,
+            probe_read,
+            uniforms,
+            layout,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orbit_and_ground_cameras_agree() {
+        let mut p = Preset::default();
+        p.rotation.tilt = 23.0;
+        let mut view = View { rotation: 1.1, ..Default::default() };
+        view.camera.yaw = 0.7;
+        view.camera.pitch = -0.4;
+        view.camera.distance = 1.05;
+        let g = GroundCam::from_orbit(&p, &view);
+        let (yaw, pitch, distance) = g.to_orbit(&p, &view);
+        assert!((yaw - 0.7).abs() < 1e-4 && (pitch + 0.4).abs() < 1e-4 && (distance - 1.05).abs() < 1e-4);
+        // Straight down, the top of the screen where the orbit camera has it.
+        let [eye, fwd, up] = Ground::new().camera(&p, &view, &g).gaze.unwrap();
+        assert!(eye.normalize().dot(fwd) < -0.9999);
+        assert!((up.dot(Vec3::Y) - 0.4f32.cos()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn rising_comes_back_to_the_orbit_view() {
+        let p = Preset::default();
+        let view = View::default();
+        let mut g = GroundCam { dir: [0.6, 0.3, 0.74], altitude: 200.0, heading: 2.0, tilt: 1.0 };
+        let mut lean = -0.4;
+        let mut n = 0;
+        while g.rise(&p, &view, 1.15, &mut lean) {
+            n += 1;
+            assert!(n < 200);
+        }
+        // Straight down, the top of the screen as the orbit camera has it: no jump.
+        let (yaw, pitch, distance) = g.to_orbit(&p, &view);
+        let mut above = view;
+        above.camera = Camera { yaw, pitch, distance, ..view.camera };
+        assert!((GroundCam::from_orbit(&p, &above).heading - g.heading).abs() < 0.02 && g.tilt < 0.02);
+        assert!(distance > GROUND_BELOW);
+    }
+
+    #[test]
+    fn gliding_goes_where_it_says() {
+        let p = Preset::default();
+        let mut g = GroundCam { dir: [0.0, 0.0, 1.0], altitude: 500.0, heading: 0.0, tilt: 0.0 };
+        g.glide(&p, 0.0, 10_000.0);
+        assert!((g.dir[1].asin() * radius(&p) - 10_000.0).abs() < 1.0 && g.heading.abs() < 1e-6);
+    }
+}

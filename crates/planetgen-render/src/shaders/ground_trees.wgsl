@@ -1,0 +1,109 @@
+// Drawing the plants sown by ground_plants.wgsl.
+
+struct PlantIn {
+    @location(0) pos: vec3f,      // the tree is 1 high
+    @location(1) normal: vec3f,
+    @location(2) part: vec2f,     // 0 wood, 1 leaves, 2 stone; light reaching this depth of the crown
+    @location(3) at: vec4f,
+    @location(4) look: vec4f,
+    @location(5) tone: vec4f,     // colour of the ground there, how wooded it is
+}
+
+struct PlantOut {
+    @builtin(position) pos: vec4f,
+    @location(0) normal: vec3f,
+    @location(1) at: vec3f,
+    @location(2) part: vec2f,
+    @location(3) @interpolate(flat) look: vec4f,
+    @location(4) model: vec3f,
+    @location(5) @interpolate(flat) tone: vec4f,
+}
+
+fn stand(i: PlantIn) -> array<vec3f, 2> {
+    let c = cos(i.look.x);
+    let s = sin(i.look.x);
+    // No two of a kind alike: slimmer, broader, leaning a little.
+    let w = 0.85 + 0.35 * fract(i.look.y * 7.3);
+    let v = vec3f(i.pos.x * w + i.pos.y * i.pos.y * (i.look.y - 0.5) * 0.08, i.pos.y, i.pos.z * w);
+    let p = i.at.xyz + vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z) * i.at.w;
+    return array<vec3f, 2>(p, vec3f(c * i.normal.x - s * i.normal.z, i.normal.y, s * i.normal.x + c * i.normal.z));
+}
+
+@vertex
+fn vs_plant(i: PlantIn) -> PlantOut {
+    let pn = stand(i);
+    var o: PlantOut;
+    o.at = pn[0];
+    o.pos = G.view_proj * vec4f(pn[0] - G.eye.xyz, 1.0);
+    o.normal = pn[1];
+    o.part = i.part;
+    o.look = i.look;
+    o.model = i.pos * i.at.w;
+    o.tone = i.tone;
+    return o;
+}
+
+@vertex
+fn vs_plant_near(i: PlantIn) -> @builtin(position) vec4f { return G.shadow[0] * vec4f(stand(i)[0], 1.0); }
+@vertex
+fn vs_plant_wide(i: PlantIn) -> @builtin(position) vec4f { return G.shadow[1] * vec4f(stand(i)[0], 1.0); }
+
+@fragment
+fn fs_plant(i: PlantOut) -> @location(0) vec4f {
+    let rel = i.at - G.eye.xyz;
+    let dist = length(rel);
+    let v = -rel / dist;
+    let fp = dist * u.screen.z;
+    let kind = i32(floor(i.look.x / 10.0));
+    let tint = i.look.y;
+    var n = normalize(i.normal);
+    var alb: vec3f;
+    var through = 0.0;
+    if (i.part.x < 0.5) {
+        alb = vec3f(0.13, 0.095, 0.065);
+    } else if (i.part.x < 1.5) {
+        // The world's own flora: conifers darker and colder, savanna trees dustier.
+        var leaf = G.wood.rgb;
+        if (kind == 0) { leaf = G.wood.rgb * vec3f(0.62, 0.72, 0.78); }
+        if (kind == 2) { leaf = mix(G.trop.rgb, G.wood.rgb, 0.25) * 0.85; }
+        if (kind == 3) { leaf = mix(G.trop.rgb, G.dry.rgb, 0.4) * 0.8; }
+        if (kind == 4) { leaf = mix(G.wood.rgb, G.dry.rgb, 0.1 + 0.3 * tint) * 0.7; }
+        // Close to the colour the place has from above, so that the woods do not change as the
+        // trees take over from it.
+        leaf = mix(leaf * 0.7, i.tone.rgb, (0.45 + 0.35 * i.tone.w) * select(1.0, 0.45, kind == 0));
+        alb = leaf * mix(vec3f(0.72, 0.8, 0.8), vec3f(1.4, 1.22, 0.95), tint);
+        // Clusters of leaves.
+        let show = smoothstep(0.5, 0.12, fp);
+        let coarse = smoothstep(1.3, 0.3, fp);
+        if (coarse > 0.0) {
+            let o = noised(i.model * 0.62 + tint * 47.0, 1024);
+            var a = vec4f(0.0);
+            var b = vec4f(0.0);
+            if (show > 0.0) {
+                a = noised(i.model * 1.9 + tint * 31.0, 1024) * show;
+                b = noised(i.model * 5.1 + tint * 17.0, 1024) * show;
+            }
+            alb *= clamp(1.0 + coarse * 1.1 * o.x + 1.1 * a.x + 1.4 * b.x, 0.12, 2.2);
+            // Sky through the edges of the crown.
+            let edge = 1.0 - abs(dot(n, v));
+            if (kind != 0 && edge + coarse * 0.7 * o.x + 0.75 * a.x + 0.65 * b.x > mix(1.05, 0.8, show)) { discard; }
+            n = normalize(n - coarse * o.yzw * 0.55 - a.yzw * 0.4 - b.yzw * 0.3);
+        }
+        alb *= 0.25 + 0.75 * i.part.y;
+        through = 0.3;
+    } else {
+        let a = noised(i.model * 0.9 + tint * 31.0, 1024);
+        let b = noised(i.model * 3.7, 1024);
+        n = normalize(n - (a.yzw * 0.35 + b.yzw * 0.2) * smoothstep(0.6, 0.1, fp));
+        alb = mix(G.rock.rgb, i.tone.rgb, 0.45) * (0.85 + 0.3 * tint + 0.35 * a.x + 0.3 * b.x);
+    }
+    let snow = smoothstep(0.2, 0.8, i.look.z) * smoothstep(0.0, 0.6, n.y) * 0.85;
+    alb = mix(alb, vec3f(0.82, 0.85, 0.9), snow);
+    let L = light_at(vec3f(0.0, 1.0, 0.0));
+    let nl = dot(n, G.sun.xyz);
+    let lit = max((nl + through) / (1.0 + through), 0.0) + through * 0.35 * pow(max(dot(-v, G.sun.xyz), 0.0), 3.0);
+    let shade = i.look.w * tree_shade(i.at + n * 0.6 + G.sun.xyz * 0.5);
+    let sky = (0.6 + 0.4 * n.y) * (0.35 + 0.65 * i.part.y);
+    let col = alb / PI * L.sun * lit * shade + alb * L.sky * sky;
+    return vec4f(col, max(dist * 1e-3, 1e-6));
+}

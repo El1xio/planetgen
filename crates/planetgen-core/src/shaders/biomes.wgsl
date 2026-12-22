@@ -21,6 +21,10 @@ struct Ground {
 }
 
 var<private> air: vec4f;
+// What the ground is made of, for the ground view (materials_ground): woods, grass, sand and
+// bare rock (shares), then the water balance and the mean temperature (deg C).
+var<private> gr_make: vec4f;
+var<private> gr_life: vec2f = vec2f(1.0, 10.0);
 
 // Temperature and rain at d. The climate's grid is coarse: its lookup is bent by noise, so the
 // belts have the ragged edges of real ones.
@@ -99,6 +103,7 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     var soil = mix(desert, mix(desert, rock * 1.3, 0.35), soils);
     soil = mix(mix(tundra, rock * 1.1, 0.4), soil, hot) * (0.94 + 0.16 * n_mid);
     var normal = nrm;
+    var sand_share = 0.0;
     let arid = smoothstep(0.34, 0.12, m) * hot;
     let flat_g = 1.0 - smoothstep(0.004, 0.03, slope);
     if (arid > 0.0) {
@@ -107,6 +112,7 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
         soil = mix(soil, beach * 0.95, arid * stream * 0.45);
         // Sand gathers in the low basins, far from the slopes that would stop it.
         let sand = arid * smoothstep(0.0, 0.16, n_big + 0.12 * hollow - alt * 1.2) * (1.0 - bare_rock) * (1.0 - smoothstep(0.02, 0.06, slope));
+        sand_share = sand;
         if (sand > 0.01) {
             let df = dune_field(d, t1, t2, s2.yxz);
             soil = mix(soil, mix(desert, beach, 0.35) * (0.82 + 0.36 * df.x), sand * 0.92);
@@ -174,6 +180,9 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     let rim = (0.0004 + 0.0008 * (n_mid * 0.5 + 0.5)) * (1.0 - 0.7 * steep);
     col = mix(mix(beach, col, 0.5 * marsh), col, smoothstep(0.0, rim, e));
 
+    gr_make = vec4f(trees, max(sward, 0.6 * grass), sand_share * (1.0 - sward), bare_rock);
+    gr_life = vec2f(m, tc);
+
     // Hollows in their own shade, crests a little worn.
     col *= 1.0 + 0.14 * curv;
     return Ground(max(col, vec3f(0.0)), normal, pond, forest);
@@ -188,4 +197,18 @@ fn materials_living(@builtin(global_invocation_id) id0: vec3u) {
     textureStore(surface_out, vec2i(id.xy), i32(id.z), m.surface);
     textureStore(albedo_out, vec2i(id.xy), i32(id.z), m.albedo);
     textureStore(material_out, vec2i(id.xy), i32(id.z), m.material);
+}
+
+// The same ground for the ground view (planetgen-render's ground.wgsl), which draws the relief
+// from the heights themselves and grows the plants one by one: in place of the normal, what the
+// ground is made of; in the material, water, snow, water balance and temperature.
+@compute @workgroup_size(8, 8, 1)
+fn materials_ground(@builtin(global_invocation_id) id0: vec3u) {
+    let id = vec3u(id0.x, id0.y + u32(g.v[35].x), id0.z);
+    let n = field_size();
+    if (id.x >= n || id.y >= n) { return; }
+    let m = materials_at(id, n);
+    textureStore(surface_out, vec2i(id.xy), i32(id.z), gr_make);
+    textureStore(albedo_out, vec2i(id.xy), i32(id.z), vec4f(m.albedo.rgb, 0.0));
+    textureStore(material_out, vec2i(id.xy), i32(id.z), vec4f(m.material.x, gr_snow, gr_life));
 }

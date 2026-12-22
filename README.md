@@ -76,6 +76,22 @@ Sur les mondes habitables, la végétation suit le climat au lieu d'un bruit al�
 Les planètes habitables déjà créées en profitent aussi : continents, côtes et fleuves restent en place, le sol change
 d'aspect. Les autres mondes (déserts, glaces, mondes toxiques, villes, lunes, géantes...) restent identiques.
 
+## Descendre jusqu'au sol
+
+![Le même monde habitable depuis 400 km, puis au ras du sol : savane, forêt boréale, aube](docs/images/sol.png)
+
+Sur les mondes habitables, la molette descend sans coupure de l'orbite à 100 m du sol. Le terrain est recalculé autour de
+la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchant.
+
+- **Végétation par climat** : conifères, feuillus, géants tropicaux, acacias et buissons, là où le biome les place, aux
+  couleurs de la flore du monde. Ils projettent leurs ombres.
+- **Terrain** : collines, dunes, éboulis, falaises, mares, vagues et écume, neige, ciel de jour et brume.
+- **Commandes** : glisser pour avancer, clic droit glissé pour regarder autour, double-clic pour revenir en orbite.
+- **Toujours le même endroit** : chaque arbre et chaque rocher dépend de la graine du monde, on les retrouve en revenant.
+
+En ligne de commande : `--altitude 300 --lat -10 --lon 40`, avec `--heading` et `--lean` pour orienter la caméra.
+Les autres types de mondes gardent leur zoom habituel.
+
 ## Failles et canyons creusés
 
 ![Lune glacée et monde rouillé, failles et canyons creusés](docs/images/failles.png)
@@ -310,6 +326,7 @@ cargo run --release -p planetgen-cli -- --print-default
 `--size`, `--resolution` (texels par face du cube), `--yaw`, `--pitch`, `--distance`, `--rotation`,
 `--exposure`, `--seed`, `--ssaa` (suréchantillonnage, 2 par défaut), `--random N`, `--grid`,
 `--map DOSSIER`, `--map-width`, `--projection` (`mercator` ou `equirect`), `--map-mode` (`satellite`, `relief`, `plates`),
+`--altitude M` (vol au-dessus du sol d'un monde habitable, avec `--lat`, `--lon`, `--heading`, `--lean`),
 `--graticule`, `--facts` (données physiques), `--detail` (patch de détail local),
 `--bench N` (mesure le temps GPU moyen de N images de la vue à `--size`, sans écrire d'image),
 `--hd [K]` (relief simulé, force K de 0 à 1, 1 par défaut), `--faults` (failles et canyons creusés),

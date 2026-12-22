@@ -1,0 +1,167 @@
+// The land and the sea of the ground view: nested square grids around the camera, each twice
+// as coarse as the one inside it, whose edges melt into the next one.
+
+struct LandOut {
+    @builtin(position) pos: vec4f,
+    @location(0) q: vec2f,       // tangent point, metres
+    @location(1) rel: vec3f,     // from the eye, metres
+    @location(2) @interpolate(flat) level: u32,
+}
+
+fn grid_centre(s: f32) -> vec2f {
+    // On even vertices of the grid outside, so the two meet.
+    return floor(G.eye.xz / (2.0 * s) + 0.5) * 2.0 * s;
+}
+
+@vertex
+fn vs_land(@builtin(vertex_index) vi: u32, @builtin(instance_index) level: u32) -> LandOut {
+    let n = u32(GRID) + 1u;
+    let ij = vec2f(f32(vi % n), f32(vi / n)) - GRID * 0.5;
+    let s = G.base.w * f32(1u << level);
+    let c = grid_centre(s);
+    var q = c + ij * s;
+    // Odd vertices slide onto their even neighbours towards the edge.
+    let m = max(abs(q.x - G.eye.x), abs(q.y - G.eye.z)) / (GRID * 0.5 * s);
+    let morph = smoothstep(0.72, 0.94, m);
+    q -= fract(ij * 0.5) * 2.0 * s * morph;
+    let fp = s * (1.0 + morph) * 0.8;
+    let e = max(relief(q, fp).x, 0.0);
+    var o: LandOut;
+    o.q = q;
+    // Eye-relative: both are small numbers near the camera.
+    o.rel = place(q, e) - G.eye.xyz;
+    o.pos = G.view_proj * vec4f(o.rel, 1.0);
+    o.level = level;
+    return o;
+}
+
+// The sky mirrored by the water, or behind the haze.
+fn sky_towards(r: vec3f, l: Light) -> vec3f {
+    let z = clamp(r.y, 0.0, 1.0);
+    let e = l.sun + l.sky;
+    return e * mix(mix(vec3f(0.8), sky_tint(), 0.35), sky_tint() * vec3f(0.55, 0.6, 0.7), pow(z, 0.45)) * 0.16 * u.atm2.y;
+}
+
+@fragment
+fn fs_land(in: LandOut) -> @location(0) vec4f {
+    // Where the finer grid already draws the ground.
+    if (in.level > 0u) {
+        let s = G.base.w * f32(1u << (in.level - 1u));
+        let d = abs(in.q - grid_centre(s));
+        if (max(d.x, d.y) < GRID * 0.5 * s) { discard; }
+    }
+    let q = in.q;
+    let dist = length(in.rel);
+    let v = -in.rel / dist;
+    let up_l = normalize(vec3f(q.x / G.t1.w, 1.0, q.y / G.t1.w));
+    // Size of a pixel on the ground, across the view (the finer the relief, the more it shows).
+    let across = dist * u.screen.z;
+    let fp = across / clamp(sqrt(abs(dot(v, up_l))), 0.25, 1.0);
+    let big = macro_relief(q);
+    let soil = soil_at(q, fp);
+    let near = closeness();
+    let L = light_at(up_l);
+    let p = in.rel + G.eye.xyz;
+    var col: vec3f;
+    var h = big.x;
+    var fine = Fine(0.0, vec2f(0.0));
+    if (big.x > 0.0) {
+        fine = fine_relief(q, big, soil.make, fp);
+        h += fine.h * near;
+    }
+    let cs = cloud_shade(q);
+    // Fields coarser than the ground (far away) carry their water in the material alone.
+    let wet = select(0.0, 1.0, h <= 0.0);
+    let lp = lattice(q);
+    // Ponds and marsh pools lie above the sea, at the level of the ground.
+    let pool = smoothstep(0.42, 0.5, soil.mat.x + min(soil.mat.x * 4.0, 1.0) * (0.25 * wave_at(lp + 9.0, 32.0).x + 0.12 * wave_at(lp + 9.0, 8.0).x)) * near * smoothstep(0.25, 0.1, length(big.yz));
+    if (wet > 0.5 || (pool > 0.5 && fp < soil.texel * 2.0)) {
+        // Waves, from swell to ripples, fading into roughness with the distance.
+        var g = vec3f(0.0);
+        let t = u.cam.w;
+        for (var i = 0; i < 6; i++) {
+            let lam = 64.0 / f32(1u << u32(i));
+            let fade = smoothstep(2.0, 5.0, lam / fp);
+            if (fade <= 0.0) { break; }
+            let drift = vec3f(t * sqrt(lam) * 0.6, 0.0, t * sqrt(lam) * 0.35 * (1.0 - 2.0 * f32(i & 1)));
+            g += fade * 0.075 * wave_at(lp + fract(drift / NOISE_PERIOD) * NOISE_PERIOD, lam).yzw;
+        }
+        let calm = select(0.0, smoothstep(0.0, 600.0, -big.x + 40.0), wet > 0.5);
+        let gl = vec2f(dot(g, G.t1.xyz), dot(g, G.t2.xyz)) * mix(0.35, 1.0, calm) * near;
+        let n = normalize(up_l - vec3f(gl.x, 0.0, gl.y));
+        let f = 0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+        let ndl = max(dot(n, G.sun.xyz), 0.0);
+        let shade = cs * mix(1.0, relief_shade(p + up_l, fp), near);
+        // Clear shallows show the sand under them.
+        let deep = select(0.75, 1.0 - exp(big.x / 14.0), wet > 0.5);
+        let body = mix(soil.albedo, mix(G.beach.rgb * vec3f(0.35, 0.6, 0.6), soil.albedo, deep), near);
+        col = body / PI * L.sun * ndl * shade + body * L.sky * 0.8;
+        let r = reflect(-v, n);
+        col = mix(col, sky_towards(r, L) * mix(1.0, cs, 0.3), f * near);
+        let hv = normalize(v + G.sun.xyz);
+        let rough = mix(u.planet.w, max(u.planet.w * 0.45, 0.06), near);
+        let a2 = pow(rough, 4.0) + 1e-5;
+        let ndh = max(dot(n, hv), 0.0);
+        let dd = ndh * ndh * (a2 - 1.0) + 1.0;
+        col += L.sun * ndl * shade * min(a2 / (PI * dd * dd), 60.0) * (0.02 + 0.98 * pow(1.0 - max(dot(v, hv), 0.0), 5.0)) * 0.25;
+        // Surf along the shore.
+        let foam = smoothstep(-2.6, -0.1, big.x + 1.3 * sin(t * 0.7 + wave_at(lp, 64.0).x * 9.0)) * smoothstep(-0.15, 0.3, wave_at(lp, 4.0).x + 0.35 * wave_at(lp, 16.0).x) * smoothstep(12.0, 3.0, fp) * wet;
+        col = mix(col, vec3f(0.8) * (L.sun * shade / PI + L.sky), foam * 0.75 * near);
+        // Pack ice.
+        let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y);
+        col = mix(col, vec3f(0.72, 0.78, 0.84) * (L.sun * shade * max(dot(up_l, G.sun.xyz), 0.0) / PI + L.sky), ice);
+        return vec4f(col, max(dist * 1e-3, 1e-6));
+    }
+
+    // The look from orbit exaggerates the slopes; coming down, they get their own back.
+    let far_g = big.yz * (G.t2.w / G.up.w);
+    let g = mix(far_g, big.yz + fine.g, near);
+    let n = slope_normal(q, g);
+    let slope = length(big.yz + fine.g);
+
+    // The generated colours, then what they are made of as it shows from closer and closer.
+    var alb = soil.albedo;
+    let close = near * smoothstep(1.2, 0.35, fp / max(soil.texel, 6.0) * 0.6);
+    let n64 = wave_at(lp, 64.0).x * smoothstep(1.5, 4.0, 64.0 / fp);
+    let n16 = wave_at(lp + 5.0, 16.0).x * smoothstep(1.5, 4.0, 16.0 / fp);
+    let n4 = wave_at(lp + 11.0, 4.0).x * smoothstep(1.5, 4.0, 4.0 / fp);
+    let n1 = wave_at(lp + 3.0, 1.0).x * smoothstep(1.5, 4.0, 1.0 / fp);
+    let mott = n64 * 0.7 + n16 * 0.6 + n4 * 0.5 + n1 * 0.4;
+    let woods = soil.make.x;
+    let grass = soil.make.y;
+    let warm = smoothstep(14.0, 24.0, soil.mat.w);
+    // Tufts and bare patches between them.
+    let bare = mix(G.beach.rgb, G.rock.rgb, 0.45) * 0.8;
+    let gaps = smoothstep(0.05, 0.4, mott * 0.9 + 0.32 - grass * 0.6) * (1.0 - woods);
+    alb = mix(alb, mix(alb, bare, 0.55), gaps * near);
+    alb *= 1.0 + near * 0.35 * mott;
+    // Steep ground sheds its soil: ledges of rock, scree at their foot.
+    let cliff = smoothstep(0.75, 1.15, slope + mott * 0.25) * near;
+    let ledge = 0.8 + 0.35 * sin(h * 0.35 + n64 * 5.0) * smoothstep(3.0, 0.8, fp) + 0.3 * mott;
+    alb = mix(alb, G.rock.rgb * ledge, cliff * 0.9);
+    // Under the trees, and the canopy itself where they are too far to be drawn one by one.
+    let far_wood = smoothstep(G.beach.w * 0.7, G.beach.w * 0.95, dist);
+    let canopy = woods * near * (1.0 - cliff);
+    if (canopy > 0.0) {
+        let c8 = wave_at(lp, 8.0);
+        let c16 = wave_at(lp + 7.0, 16.0);
+        let show = smoothstep(1.2, 3.5, 8.0 / fp);
+        let crowns = 1.0 + show * (0.55 * c8.x + 0.45 * c16.x);
+        let floor_col = mix(G.wood.rgb * 0.45, bare * 0.35, 0.3 + 0.3 * n4);
+        alb = mix(alb, mix(floor_col, alb * crowns * (0.62 + 0.25 * n64), far_wood), smoothstep(0.1, 0.6, canopy));
+    }
+    // Snow: what the fields hold, and the season's.
+    let cover = seasonal_cover(dir_at(q), max(h, 0.0) / G.up.w);
+    let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);
+    // Fresh and wind-packed snow.
+    alb = mix(alb, vec3f(0.82, 0.85, 0.9) * mix(1.0, 0.8 + 0.14 * mott, near), snow);
+
+    let ndl = max(dot(n, G.sun.xyz), 0.0);
+    // From the relief of the fields, the one the shadows are looked for in: a hollow of the fine
+    // relief alone would seem buried.
+    var shade = cs * mix(1.0, relief_shade(place(q, big.x + 4.0), fp), near);
+    if (near > 0.5) { shade *= tree_shade(p); }
+    let ao = mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
+    col = alb / PI * L.sun * ndl * shade + alb * L.sky * ao;
+    return vec4f(col, max(dist * 1e-3, 1e-6));
+}

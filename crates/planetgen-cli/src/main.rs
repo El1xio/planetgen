@@ -38,6 +38,20 @@ struct Args {
     pitch: f32,
     #[arg(long, default_value_t = 4.2)]
     distance: f32,
+    /// Fly over the ground of a living world, this many metres above it (100 at least), at the
+    /// point under the camera or at --lat/--lon.
+    #[arg(long)]
+    altitude: Option<f64>,
+    #[arg(long, allow_negative_numbers = true)]
+    lat: Option<f64>,
+    #[arg(long, allow_negative_numbers = true)]
+    lon: Option<f64>,
+    /// With --altitude: where the camera looks, degrees clockwise from north, and up from
+    /// straight down (by itself: towards the horizon near the ground).
+    #[arg(long, allow_negative_numbers = true)]
+    heading: Option<f64>,
+    #[arg(long)]
+    lean: Option<f64>,
     /// Spin of the planet about its axis, degrees.
     #[arg(long, default_value_t = 0.0)]
     rotation: f32,
@@ -163,6 +177,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     let view = View {
+        ground: None,
         camera: Camera {
             yaw: args.yaw.to_radians(),
             pitch: args.pitch.to_radians(),
@@ -251,6 +266,25 @@ fn main() -> anyhow::Result<()> {
             }
             _ => None,
         };
+        if let Some(alt) = args.altitude {
+            anyhow::ensure!(planetgen_render::can_land(&preset), "{} n'est pas un monde habitable : pas de vue au sol", preset.name);
+            let mut cam = planetgen_render::GroundCam::from_orbit(&preset, &view);
+            if args.lat.is_some() || args.lon.is_some() {
+                let (la, lo) = (args.lat.unwrap_or(0.0).to_radians(), args.lon.unwrap_or(0.0).to_radians());
+                cam.dir = [la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()];
+            }
+            cam.altitude = alt.max(planetgen_render::LOWEST);
+            cam.heading = args.heading.map_or(cam.heading, f64::to_radians);
+            cam.tilt = args.lean.map_or(planetgen_render::GroundCam::natural_tilt(cam.altitude), f64::to_radians);
+            let t = Instant::now();
+            renderer.update_ground(&gpu.device, &gpu.queue, &generator, &preset, &cam, detail.min(2048), u32::MAX, 0.0);
+            view.ground = Some(cam);
+            // A first frame finds the height of the ground under the camera.
+            render_to_image(&gpu, &mut renderer, &preset, &view, 64)?;
+            renderer.settle_ground(&gpu.device);
+            let d = cam.dir;
+            eprintln!("  sol : {:.0} m d'altitude, latitude {:.3}, longitude {:.3}, {} ms", renderer.ground_elevation(), d[1].asin().to_degrees(), d[0].atan2(d[2]).to_degrees(), t.elapsed().as_millis());
+        }
         if args.facts {
             let f = planetgen_core::facts(&preset);
             eprintln!("  {} : R {:.0} km, {:.3} M⊕, {:.2} g/cm³, {:.2} g, T {:.0}/{:.0}/{:.0} K, P {:?}, plaques {:?}",
