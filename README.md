@@ -14,7 +14,7 @@ Rust · wgpu · compute shaders WGSL — une planète tient dans un code de 12 c
 
 ![Douze presets rendus par planetgen](docs/images/planches.png)
 
-[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v030) · [Relief HD](#relief-simulé-hd) · [Systèmes stellaires](#systèmes-stellaires) ·
+[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v040) · [Relief HD](#relief-simulé-hd) · [Au sol](#descendre-jusquau-sol) · [Systèmes stellaires](#systèmes-stellaires) ·
 [Écuménopolis](#écuménopolis) · [Météo](#météo-et-océans) · [Compiler](#compiler-et-lancer) · [Fonctionnement](#comment-ça-marche)
 
 </div>
@@ -27,23 +27,16 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 
 ![L'éditeur de planète : réglages à gauche, fiche physique à droite, système en médaillon](docs/images/app.png)
 
-## Nouveautés de la v0.3.0
+## Nouveautés de la v0.4.0
 
 | | |
 | --- | --- |
-| 🏔️ **Relief simulé (HD)** | érosion calculée sur toute la planète : vallées, crêtes, strates, plaines de sédiments ; actif sur les nouveaux mondes, activable sur les anciens ([détails](#relief-simulé-hd)) |
-| ⛏️ **Failles et canyons** | creusés dans le relief au lieu d'être peints : fossés d'effondrement, doubles crêtes des lunes glacées, grands rifts ([détails](#failles-et-canyons-creusés)) |
-| 🔭 **Éditeur dans le système** | un monde s'édite à sa place, sur l'horloge du système : étoile, planètes et lunes dans le ciel, éclipses et bouton « Prochaine éclipse » |
-| 📏 **Échelle 1:1** | dézoom libre de la surface au système entier ; planète mère et lunes en 3D, ombres dans les deux sens, clair de planète sur la nuit des lunes |
-| ☀️ **Étoile en HDR** | taille et éclat réels selon la luminosité et la distance, rougie par l'atmosphère, effets de flare en option |
-| 🧭 **Orbites et repères** | orbite tracée, « Suivre l'orbite », noms des autres mondes jusqu'au bord de la vue |
-| 💡 **Lumière relative** | un bouton pour voir tous les mondes sous la lumière de la Terre |
-| 🏙️ **Écuménopolis** | îlots en relief sur plusieurs niveaux, mégastructures en tranchées à murs verticaux, 5120 texels par face, néons allumés le jour en option |
+| 🛬 **Descente jusqu'au sol** | sur les mondes habitables, la molette va sans coupure de l'orbite à 100 m du sol : collines, dunes, forêts et leurs ombres, vagues, ciel de jour et brume ([détails](#descendre-jusquau-sol)) |
+| 🌿 **Biomes tirés du climat** | la végétation suit les pluies portées par les vents, les saisons, la température et le relief : une douzaine de milieux, de la mangrove à la toundra ([détails](#biomes-des-mondes-habitables)) |
+| 🎥 **Vues du sol en ligne de commande** | `--altitude`, `--lat`, `--lon`, `--heading`, `--lean` |
 
-**Tes planètes d'avant** : les codes, presets et systèmes existants gardent leur relief et leurs couleurs ; relief simulé et
-failles restent désactivés tant qu'on ne les demande pas. Seule exception, les **écuménopolis** (`ECU`, `ECT`) : même
-planète, mais la ville a maintenant ses niveaux et ses tranchées. Mettre à 0 « Relief des niveaux » et « Profondeur des
-tranchées » (section Ville) la ramène à un aspect proche de la v0.2.
+**Tes planètes d'avant** : les mondes habitables déjà créés reçoivent les nouveaux biomes ; continents, côtes, relief et
+fleuves restent en place, seul le sol change d'aspect. Tous les autres mondes restent identiques.
 
 Toutes les versions : [releases](https://github.com/El1xio/planetgen/releases).
 
