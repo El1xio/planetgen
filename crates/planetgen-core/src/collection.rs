@@ -1,4 +1,4 @@
-//! One planet of every type, and which types the user calls habitable.
+//! One planet of every type, and which types the user calls habitable or extreme.
 //!
 //! Kept in a small JSON file next to the program, edited from the app's gallery and read by the
 //! command line. It only names planets by their codes: nothing here changes how one is made.
@@ -29,6 +29,15 @@ pub struct Specimen {
     pub code: String,
     /// The user's word on the type, whatever its climate says.
     pub habitable: bool,
+    /// Extreme, by the user's word too; a type may be both. None in the files made before.
+    #[serde(default)]
+    pub extreme: Option<bool>,
+}
+
+impl Specimen {
+    pub fn is_extreme(&self) -> bool {
+        self.extreme == Some(true)
+    }
 }
 
 impl Specimen {
@@ -40,7 +49,7 @@ impl Specimen {
             (_, "Inhabitables") => false,
             _ => p.is_living(),
         };
-        Specimen { prefix: a.prefix.into(), name: a.name.into(), family: a.family.into(), code: p.exact_code(), habitable }
+        Specimen { prefix: a.prefix.into(), name: a.name.into(), family: a.family.into(), code: p.exact_code(), habitable, extreme: Some(matches!(a.family, "Mondes extrêmes" | "Inhabitables")) }
     }
 }
 
@@ -66,6 +75,7 @@ impl Collection {
         for own in &mut all.planets {
             let Some(s) = read.planets.iter().find(|s| s.prefix.eq_ignore_ascii_case(&own.prefix)) else { continue };
             own.habitable = s.habitable;
+            own.extreme = s.extreme.or(own.extreme);
             // A code of another type, or unreadable, would not stand for this one.
             if parse_code(&s.code).is_ok_and(|(a, _)| a.prefix == own.prefix) && Preset::from_code(&s.code).is_ok() {
                 own.code = s.code.clone();
@@ -142,15 +152,21 @@ mod tests {
         let mut c = Collection::default();
         c.get_mut("TER").unwrap().habitable = false;
         c.get_mut("ECU").unwrap().habitable = true;
+        c.get_mut("ECU").unwrap().extreme = Some(true);
+        c.get_mut("LAV").unwrap().extreme = Some(false);
         let before = c.clone();
         c.redraw_all(0xbeef);
-        assert!(c.planets.iter().zip(&before.planets).all(|(a, b)| a.code != b.code && a.habitable == b.habitable));
+        assert!(c.planets.iter().zip(&before.planets).all(|(a, b)| a.code != b.code && a.habitable == b.habitable && a.extreme == b.extreme));
         assert_eq!(Collection::from_json(&serde_json::to_string(&c).unwrap()).unwrap(), c);
     }
 
     #[test]
     fn types_missing_from_the_file_or_with_a_wrong_code_get_their_default() {
-        let c = Collection::from_json(r#"{"planets":[{"prefix":"TER","code":"LAV-00000005","habitable":false}]}"#).unwrap();
+        let c = Collection::from_json(r#"{"planets":[{"prefix":"TER","code":"LAV-00000005","habitable":false},{"prefix":"LAV","code":"LAV-00000005","habitable":true}]}"#).unwrap();
+        // A file made before the extreme mark: the default mark, the rest as it was.
+        let lava = c.get("LAV").unwrap();
+        assert!(lava.is_extreme() && lava.habitable && lava.code == "LAV-00000005");
+        assert!(!c.get("TER").unwrap().is_extreme());
         let d = Collection::default();
         assert_eq!(c.planets.len(), d.planets.len());
         assert_eq!(c.get("TER").unwrap().code, d.get("TER").unwrap().code);

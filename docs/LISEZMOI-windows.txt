@@ -32,7 +32,7 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
     (ex. GAZ-00001234.AQUAAIA_...) et recrée la planète avec ces réglages exacts.
   - "Créer une planète par type…" tire une planète d'un type choisi (familles et vignettes).
   - "Une planète par type" (barre du haut) : une planète de chaque type, à ouvrir d'un clic.
-    La case "Habitable" dit quels types le sont selon toi (les planètes ne changent pas) ; le dé
+    Les cases "Habitable" et "Extrême" disent quels types le sont selon toi (les planètes ne changent pas) ; le dé
     en tire une autre, "Créer une nouvelle planète pour chaque type" les retire toutes.
     Le tout est gardé dans planetes-par-type.json, à côté de l'exe.
   - "Relief simulé (HD)" : érosion calculée sur toute la planète. Coché pour les nouvelles
@@ -61,6 +61,7 @@ planetgen.exe : rendu en PNG sans fenêtre, depuis une invite de commandes.
   planetgen.exe ROU-00000003 --hd --faults -o rouille.png  (+ failles et canyons creusés)
   planetgen.exe --random 9 --grid -o planches.png --size 640
   planetgen.exe --par-type habitables --liste      (types habitables et code de leur planète)
+  planetgen.exe --par-type extremes --liste        (de même pour les types extrêmes)
   planetgen.exe --par-type habitables --grid -o habitables.png --size 320
   planetgen.exe --system SYS-STG-0000B99A          (décrit un système : étoile, zones, corps)
   planetgen-app.exe --system SYS-STG-0000B99A --screenshot planche.png --size 1920x1080

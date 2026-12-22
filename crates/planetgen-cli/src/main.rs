@@ -21,10 +21,10 @@ struct Args {
     #[arg(long, default_value_t = 0)]
     random: u32,
     /// Une planète par type, d'après planetes-par-type.json (la galerie de l'application) :
-    /// `tous`, `habitables` ou `inhabitables`. Le fichier est créé s'il n'existe pas.
+    /// `tous`, `habitables`, `inhabitables` ou `extremes`. Le fichier est créé s'il n'existe pas.
     #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "tous")]
     par_type: Option<ByType>,
-    /// Avec --par-type : écrit la liste (code, habitable, type, famille) au lieu des images.
+    /// Avec --par-type : écrit la liste (code, habitable, extrême, type, famille) au lieu des images.
     #[arg(long, requires = "par_type")]
     liste: bool,
     /// Avec --par-type : un autre fichier que celui à côté du programme.
@@ -157,6 +157,7 @@ enum ByType {
     Tous,
     Habitables,
     Inhabitables,
+    Extremes,
 }
 
 /// The planets of the gallery asked for by --par-type.
@@ -167,7 +168,13 @@ fn by_type(which: ByType, file: Option<PathBuf>) -> anyhow::Result<Vec<planetgen
         all.save(&path)?;
         eprintln!("-> {}", path.display());
     }
-    Ok(all.planets.into_iter().filter(|s| which == ByType::Tous || s.habitable == (which == ByType::Habitables)).collect())
+    let asked = |s: &planetgen_core::Specimen| match which {
+        ByType::Tous => true,
+        ByType::Habitables => s.habitable,
+        ByType::Inhabitables => !s.habitable,
+        ByType::Extremes => s.is_extreme(),
+    };
+    Ok(all.planets.into_iter().filter(asked).collect())
 }
 
 fn main() -> anyhow::Result<()> {
@@ -175,7 +182,8 @@ fn main() -> anyhow::Result<()> {
     let specimens = args.par_type.map(|w| by_type(w, args.collection.clone())).transpose()?.unwrap_or_default();
     if args.liste {
         for s in &specimens {
-            println!("{:<13} {:<4} {:<28} {}", s.code.split('.').next().unwrap_or_default(), if s.habitable { "oui" } else { "non" }, s.name, s.family);
+            let (living, extreme) = (if s.habitable { "habitable" } else { "-" }, if s.is_extreme() { "extrême" } else { "-" });
+            println!("{:<13} {living:<10} {extreme:<8} {:<28} {}", s.code.split('.').next().unwrap_or_default(), s.name, s.family);
         }
         return Ok(());
     }

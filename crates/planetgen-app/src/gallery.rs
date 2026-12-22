@@ -1,4 +1,4 @@
-//! The gallery: one planet of every type, each ticked habitable or not by the user.
+//! The gallery: one planet of every type, each ticked habitable, extreme, both or neither by the user.
 
 use std::path::PathBuf;
 
@@ -7,7 +7,7 @@ use planetgen_core::{ARCHETYPES, COLLECTION_FILE, Collection};
 
 use crate::types::{GROUPS, Icons};
 
-const CARD: egui::Vec2 = egui::vec2(236.0, 66.0);
+const CARD: egui::Vec2 = egui::vec2(246.0, 66.0);
 const PICTURE: f32 = 56.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,6 +15,7 @@ enum Show {
     All,
     Habitable,
     Others,
+    Extreme,
 }
 
 pub struct Gallery {
@@ -87,15 +88,17 @@ impl Gallery {
     fn header(&mut self, ui: &mut egui::Ui, all: &mut Collection, seed: u32) {
         let living = all.planets.iter().filter(|s| s.habitable).count();
         let total = all.planets.len();
-        ui.label("Clique sur une planète pour l'ouvrir. Coche « Habitable » pour les types qui le sont selon toi : les planètes elles-mêmes ne changent pas.");
+        let extreme = all.planets.iter().filter(|s| s.is_extreme()).count();
+        ui.label("Clique sur une planète pour l'ouvrir. Coche « Habitable » ou « Extrême » pour les types qui le sont selon toi : les planètes elles-mêmes ne changent pas.");
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.show, Show::All, format!("Toutes ({total})"));
             ui.selectable_value(&mut self.show, Show::Habitable, format!("Habitables ({living})"));
             ui.selectable_value(&mut self.show, Show::Others, format!("Non habitables ({})", total - living));
+            ui.selectable_value(&mut self.show, Show::Extreme, format!("Extrêmes ({extreme})"));
             ui.separator();
             if ui
                 .button("🎲 Créer une nouvelle planète pour chaque type")
-                .on_hover_text("Tire une autre planète de chaque type ; tes choix d'habitabilité restent")
+                .on_hover_text("Tire une autre planète de chaque type ; tes choix (habitable, extrême) restent")
                 .clicked()
             {
                 self.before = Some(all.clone());
@@ -122,6 +125,7 @@ impl Gallery {
                 Show::All => true,
                 Show::Habitable => habitable,
                 Show::Others => !habitable,
+                Show::Extreme => all.get(prefix).is_some_and(|s| s.is_extreme()),
             }
         };
         let shown: Vec<_> = types.iter().filter(|a| kept(all, a.prefix)).collect();
@@ -131,13 +135,21 @@ impl Gallery {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(family).strong().size(15.0));
-            let count = types.iter().filter(|a| all.get(a.prefix).is_some_and(|s| s.habitable)).count();
-            ui.weak(format!("{count} / {} habitables", types.len()));
-            for (label, value) in [("Tout cocher", true), ("Tout décocher", false)] {
-                if ui.small_button(label).clicked() {
-                    for a in &types {
-                        if let Some(s) = all.get_mut(a.prefix) {
-                            s.habitable = value;
+            let total = types.len();
+            for (what, extreme) in [("habitables", false), ("extrêmes", true)] {
+                let ticked = |a: &&&planetgen_core::Archetype| all.get(a.prefix).is_some_and(|s| if extreme { s.is_extreme() } else { s.habitable });
+                let count = types.iter().filter(ticked).count();
+                ui.add_space(8.0);
+                ui.weak(format!("{count} / {total} {what}"));
+                for (label, value) in [("Tout", true), ("Aucun", false)] {
+                    let hint = format!("{} les {total} types de cette famille comme {what}", if value { "Coche" } else { "Décoche" });
+                    if ui.small_button(label).on_hover_text(hint).clicked() {
+                        for s in all.planets.iter_mut().filter(|s| types.iter().any(|a| a.prefix == s.prefix)) {
+                            if extreme {
+                                s.extreme = Some(value);
+                            } else {
+                                s.habitable = value;
+                            }
                         }
                     }
                 }
@@ -166,7 +178,13 @@ impl Gallery {
                                     ui.small(&short);
                                     again = ui.small_button("🎲").on_hover_text("Une autre planète de ce type").clicked();
                                 });
-                                ui.checkbox(&mut s.habitable, "Habitable");
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut s.habitable, "Habitable");
+                                    let mut extreme = s.is_extreme();
+                                    if ui.checkbox(&mut extreme, "Extrême").changed() {
+                                        s.extreme = Some(extreme);
+                                    }
+                                });
                             });
                         });
                         if again {
