@@ -79,7 +79,9 @@ la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchan
 - **Végétation par climat** : conifères, feuillus, géants tropicaux, acacias et buissons, là où le biome les place, aux
   couleurs de la flore du monde. Ils projettent leurs ombres.
 - **Terrain** : collines, dunes, éboulis, falaises, mares, vagues et écume, neige, ciel de jour et brume.
-- **Commandes** : glisser pour avancer, clic droit glissé pour regarder autour, double-clic pour revenir en orbite.
+- **Commandes** : ZQSD pour se déplacer, Ctrl + molette pour régler la vitesse, molette seule pour monter ou descendre.
+  Glisser déplace aussi la vue, clic droit glissé pour regarder autour, double-clic pour revenir en orbite.
+  ZQSD marche aussi depuis l'orbite, autour de toutes les planètes.
 - **Toujours le même endroit** : chaque arbre et chaque rocher dépend de la graine du monde, on les retrouve en revenant.
 
 En ligne de commande : `--altitude 300 --lat -10 --lon 40`, avec `--heading` et `--lean` pour orienter la caméra.
@@ -300,7 +302,7 @@ planetgen presets/terrestre.json --map cartes --projection equirect --map-width 
 Il faut Rust 1.85 ou plus récent (édition 2024) et un GPU compatible Vulkan, Metal ou DirectX 12.
 
 ```sh
-# Appli interactive : réglages en direct, glisser pour tourner, molette pour zoomer
+# Appli interactive : réglages en direct, glisser ou ZQSD pour tourner, molette pour zoomer
 cargo run --release -p planetgen-app
 
 # Rendu en PNG sans fenêtre

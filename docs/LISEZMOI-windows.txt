@@ -35,9 +35,10 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
     planètes ; les anciennes restent identiques tant qu'on ne le coche pas.
     Pour tout un système : bouton "Passer en HD" de la vue relative.
   - "Failles et canyons creusés" : même principe ; pour un système, bouton "Creuser les failles".
-  - Glisser pour tourner autour, molette pour zoomer.
-  - Mondes habitables : la molette descend jusqu'à 100 m du sol. Glisser pour avancer, clic droit
-    glissé pour regarder autour, double-clic pour revenir en orbite.
+  - Glisser ou ZQSD pour tourner autour, molette pour zoomer, Ctrl + molette pour régler la
+    vitesse des touches ZQSD.
+  - Mondes habitables : la molette descend jusqu'à 100 m du sol. ZQSD ou glisser pour avancer
+    (vitesse : Ctrl + molette), clic droit glissé pour regarder autour, double-clic pour revenir en orbite.
   - "Lecture" fait tourner la planète, la météo et les saisons ; le menu Affichage montre
     les calques du climat (vent, température, humidité, pression, nuages, pluie, courants marins).
   - Écuménopolis (types ECU et ECT) : section "Ville" pour l'urbanisation, les mégastructures

@@ -3,7 +3,7 @@
 //! planetgen-app: interactive planet generator.
 //!
 //! Left panel: presets and the main parameters, regenerated live. Centre: the planet,
-//! drag to orbit, scroll to zoom.
+//! drag to orbit, scroll to zoom, ZQSD to travel over the surface (Ctrl + scroll: its speed).
 
 use std::path::{Path, PathBuf};
 
@@ -62,6 +62,9 @@ struct Args {
     /// held at the screenshot; `--drop` lets it go first.
     drag: Option<[f32; 4]>,
     drop: bool,
+    /// `--touches ZD` or `--touches ZD:N`: those keys held for 30 frames, after N notches of
+    /// Ctrl + wheel over the middle of the window.
+    keys: Option<(String, f32)>,
     /// `--lumiere-relative`: every world under the Earth's light.
     relative_light: bool,
     /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
@@ -110,6 +113,12 @@ fn args() -> Args {
                 a.zoom = next.and_then(|x| {
                     let (k, z) = x.split_once(':')?;
                     Some((k.parse().ok()?, z.parse().ok()?))
+                })
+            }
+            "--touches" | "--keys" => {
+                a.keys = next.map(|x| match x.split_once(':') {
+                    Some((k, n)) => (k.to_owned(), n.parse().unwrap_or(0.0)),
+                    None => (x, 0.0),
                 })
             }
             "--drop" => {
@@ -223,6 +232,10 @@ struct App {
     /// whether its ground is still on the way.
     lean: f64,
     ground_busy: bool,
+    /// Speed of the travel with the keys (within `TRAVEL`), and until when the orbit view
+    /// shows it.
+    travel_speed: f64,
+    travel_shown: f64,
     aspect: f32,
     /// What the viewport image was last rendered from: when nothing has changed (the UI
     /// repaints for a hover, a tooltip...), the image is kept instead of rendered again.
@@ -285,6 +298,8 @@ const MAX_DISTANCE_KM: f64 = 7.5e11;
 const NEIGHBOUR_RESOLUTION: u32 = 1024;
 /// Farthest the 3D renderer is asked for: the planet is then smaller than a pixel.
 const MAX_RENDERED: f32 = 2000.0;
+/// Slowest and fastest travel with the keys, times the pace that suits the altitude.
+const TRAVEL: [f64; 2] = [0.05, 20.0];
 
 /// Another body of the system, in 3D.
 struct Neighbour {
@@ -418,6 +433,8 @@ impl App {
             patch_fade_start: None,
             last_move: 0.0,
             last_camera: [0.0; 5],
+            travel_speed: 1.0,
+            travel_shown: 0.0,
             aspect: 1.5,
             last_render: None,
             scene_serial: 0,
@@ -1678,7 +1695,7 @@ impl App {
             if let Some(g) = self.view.ground {
                 let tall = g.altitude + self.renderer.ground_elevation();
                 let km = |m: f64| if m < 10_000.0 { format!("{:.0} m", m) } else { format!("{:.0} km", m / 1000.0) };
-                let text = format!("{} au-dessus du sol ({} d'altitude)\nglisser : avancer · clic droit : regarder autour", km(g.altitude), km(tall));
+                let text = format!("{} au-dessus du sol ({} d'altitude)\nZQSD : avancer à {} (Ctrl + molette : vitesse) · glisser : se déplacer · clic droit : regarder autour", km(g.altitude), km(tall), speed_text(g.altitude * self.travel_speed));
                 let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
                 let font = egui::FontId::proportional(13.0);
                 ui.painter().text(at + egui::vec2(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), egui::Color32::from_black_alpha(200));
@@ -1687,6 +1704,26 @@ impl App {
             if response.double_clicked() {
                 self.view.ground = None;
                 self.view.camera.distance = framing_distance(&self.preset);
+            }
+            // ZQSD travel over the surface, Ctrl + wheel sets how fast.
+            let notch = if response.hovered() { ctx.input(|i| i.zoom_delta()) as f64 } else { 1.0 };
+            if notch != 1.0 {
+                self.travel_speed = (self.travel_speed * notch).clamp(TRAVEL[0], TRAVEL[1]);
+                self.travel_shown = now + 1.5;
+                ctx.request_repaint();
+            }
+            let travel = travel_keys(&ctx).map(|[right, ahead]| {
+                ctx.request_repaint();
+                let step = self.travel_speed * ctx.input(|i| i.stable_dt).min(0.1) as f64;
+                [right * step, ahead * step]
+            });
+            if self.view.ground.is_none() && now < self.travel_shown {
+                let text = format!("Vitesse ZQSD : × {:.2}", self.travel_speed);
+                let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
+                let font = egui::FontId::proportional(13.0);
+                ui.painter().text(at + egui::vec2(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), egui::Color32::from_black_alpha(200));
+                ui.painter().text(at, egui::Align2::CENTER_BOTTOM, &text, font, egui::Color32::from_white_alpha(220));
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
             }
             let farthest = match self.editing.and_then(|id| self.system.sys.body(id)) {
                 Some(b) => (MAX_DISTANCE_KM / b.info.radius_km.max(1.0)) as f32,
@@ -1702,6 +1739,10 @@ impl App {
                     g.heading += d.x as f64 * 0.005;
                     self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, 1.7) - GroundCam::natural_tilt(g.altitude);
                     g.lean(self.lean);
+                }
+                if let Some([right, ahead]) = travel {
+                    // The height above the ground each second: the same pace on screen at any altitude.
+                    g.glide(&self.preset, right * g.altitude, ahead * g.altitude);
                 }
                 let scroll = if response.hovered() { ctx.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
                 let low = scroll == 0.0 || g.rise(&self.preset, &self.view, (-scroll as f64 * 0.004).exp(), &mut self.lean);
@@ -1725,6 +1766,13 @@ impl App {
                 let d = response.drag_delta();
                 cam.yaw -= d.x * 0.006;
                 cam.pitch = (cam.pitch + d.y * 0.006).clamp(-1.5, 1.5);
+            }
+            if let Some([right, ahead]) = travel {
+                // As over the ground, but no faster than the eye follows once far out.
+                let pace = (cam.distance as f64 - 1.0).min(0.8);
+                let turn = |x: f64| (x * pace).clamp(-0.25, 0.25) as f32;
+                cam.yaw += turn(right) / cam.pitch.cos().max(0.2);
+                cam.pitch = (cam.pitch + turn(ahead)).clamp(-1.5, 1.5);
             }
             if response.hovered() {
                 let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
@@ -2086,6 +2134,25 @@ pub(crate) fn fresh_seed(ui: &egui::Ui) -> u32 {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
     let x = t ^ (ui.ctx().input(|i| i.time).to_bits());
     (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
+}
+
+/// Where the travel keys held lead, to the right and ahead of the view (length 1): Z and S
+/// ahead and back, Q and D to the sides. None while a text is being typed.
+fn travel_keys(ctx: &egui::Context) -> Option<[f64; 2]> {
+    if ctx.text_edit_focused() {
+        return None;
+    }
+    use egui::Key;
+    let axis = |plus, minus| ctx.input(|i| i.key_down(plus) as i32 - i.key_down(minus) as i32) as f64;
+    let (right, ahead) = (axis(Key::D, Key::Q), axis(Key::Z, Key::S));
+    let n = right.hypot(ahead);
+    (n > 0.0).then(|| [right / n, ahead / n])
+}
+
+/// A speed given in metres per second.
+fn speed_text(v: f64) -> String {
+    let kmh = v * 3.6;
+    if kmh < 10_000.0 { format!("{kmh:.0} km/h") } else { format!("{:.0} km/s", v / 1000.0) }
 }
 
 /// Camera distance that shows a body at its apparent size (giants fill the view, moons less).
