@@ -190,6 +190,7 @@ fn main() -> anyhow::Result<()> {
         part: Default::default(),
         eclipse: Default::default(),
         star: None,
+        shine: None,
         sky_turn: 0.0,
     };
 

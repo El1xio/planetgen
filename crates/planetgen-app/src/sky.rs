@@ -12,7 +12,7 @@
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use glam::{DQuat, DVec3, Vec3};
 use planetgen_core::{AU_KM, Preset, Role, StarSystem};
-use planetgen_render::{Camera, Eclipse, StarView};
+use planetgen_render::{Camera, Eclipse, Shine, StarView};
 
 use crate::system_view::{Thumbs, alpha, body_color, star_tint};
 
@@ -546,6 +546,48 @@ impl Sky {
             }
         }
         None
+    }
+
+    /// The light the edited body gets from the neighbour that sends it the most: its planet's
+    /// for a moon. Colour, direction and phase are the true ones (a full planet at the moon's
+    /// midnight, none when it stands before the star); its strength is softened, as the
+    /// starlight of the system is, or it could seldom be seen on a picture exposed for day.
+    pub fn shine(&self, sys: &StarSystem) -> Option<Shine> {
+        let star = self.bodies.iter().find(|b| b.star)?.pos;
+        let mut best: Option<(f64, Shine)> = None;
+        for b in self.bodies.iter().filter(|b| !b.star) {
+            let dist = b.pos.length();
+            let size = (b.radius / dist.max(1e-9)).min(1.0);
+            // Too small to matter (the full Moon in the Earth's sky: 0.0045).
+            if size < 0.004 {
+                continue;
+            }
+            let Some(p) = sys.body(b.id).map(|b| &b.preset) else { continue };
+            // What it reflects: its mean colour, whitened by its clouds.
+            let cloud = if p.gas.enabled { 0.0 } else { (p.clouds.coverage * p.clouds.opacity).clamp(0.0, 1.0) as f64 };
+            let c = [b.color.r(), b.color.g(), b.color.b()].map(|v| {
+                let ground = (v as f64 / 255.0).powf(2.2);
+                ground + (0.7 - ground) * cloud
+            });
+            // Taken as a whole its light is paler than its bands or its ground.
+            let grey = c.iter().sum::<f64>() / 3.0;
+            let c = c.map(|v| v * 0.6 + grey * 0.4);
+            // A matt sphere lit from the star, at phase angle `a`.
+            let a = (star - b.pos).normalize().dot((-b.pos).normalize()).clamp(-1.0, 1.0).acos();
+            let phase = (a.sin() + (std::f64::consts::PI - a) * a.cos()) / std::f64::consts::PI;
+            let share = 2.0 / 3.0 * size * size;
+            let light = share * c.iter().sum::<f64>() / 3.0;
+            // (The phase stays true: only the strength of a full neighbour is softened.)
+            let light = light * phase;
+            if light < 1e-8 || best.as_ref().is_some_and(|b| b.0 >= light) {
+                continue;
+            }
+            let full = (light / phase).powf(0.3);
+            let k = share * phase * full / (1.0 + full) / (light / phase);
+            let shine = Shine { direction: (b.pos / dist).as_vec3().to_array(), size: size as f32, color: c.map(|v| (v * k) as f32) };
+            best = Some((light, shine));
+        }
+        best.map(|b| b.1)
     }
 
     /// Light reaching a point of a body (render frame) past the edited planet (radius 1,

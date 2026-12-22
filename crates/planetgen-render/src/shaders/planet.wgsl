@@ -345,6 +345,17 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     var col = albedo / PI * e * ndl * day * shadow;
     // Faint fill light so the night side is not pure black.
     col += albedo * 0.0015 * u.sun.w;
+    // The light of the planet a moon goes round, seas glinting under it.
+    if (u.shine_color.w > 0.5) {
+        let sl = u.shine.xyz;
+        // As by day, bumps do not catch it past its own horizon.
+        let open = smoothstep(-u.shine.w - 0.02, u.shine.w + 0.1, dot(dw, sl));
+        col += albedo / PI * planetshine(n) * open;
+        if (liquid > 0.0 && u.detail.z > 0.5) {
+            let spec = ggx_specular(n, v, sl, max(u.planet.w, sqrt(u.shine.w) * 0.6), 0.02);
+            col += liquid * spec * planetshine(n) * open;
+        }
+    }
 
     // Cities: glass and metal roofs give the built land a broad, soft sheen around the glint.
     if (u.city.w > 0.0 && liquid < 0.5 && m.g > 0.0) {

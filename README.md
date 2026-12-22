@@ -100,7 +100,8 @@ lumière propres : ouvrir puis appliquer sans retouche ne change pas son code.
 
 Tout y est à l'échelle 1:1 : la molette recule sans limite jusqu'à voir la planète mère, ses lunes, puis tout le système
 (double-clic : recadrer). Le voisin le plus proche (la planète d'une lune, la lune d'une planète) est rendu en 3D par la même
-caméra, avec ses anneaux et les ombres dans les deux sens ; l'orbite d'une lune est tracée autour de sa planète.
+caméra, avec ses anneaux et les ombres dans les deux sens ; la planète mère éclaire la nuit
+de sa lune, selon sa couleur et sa phase ; l'orbite d'une lune est tracée autour de sa planète.
 
 « Orbites et mouvement » fait sentir le voyage : l'orbite est tracée (le chemin parcouru plus clair), la planète
 traverse une fine poussière et, pendant la lecture, la caméra reste immobile dans l'espace, si bien que l'étoile et la

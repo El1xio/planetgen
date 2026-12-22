@@ -254,6 +254,9 @@ fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits
             let hh = (length(p) - sh.x) / H;
             var light = e * ctint * (day * (tl * phase * 4.0 * PI * mix(0.55, 1.0, powder) + tms) / PI)
                 + e * ctint * sky * mix(0.5, 1.0, hh) * day;
+            if (u.shine_color.w > 0.5) {
+                light += ctint * planetshine(tilt_fwd(normalize(p))) * mix(0.35, 0.8, hh) / PI;
+            }
             if (u.city.w > 0.0) {
                 light += city_glow_on_cloud(spin(normalize(p), -rot)) * ctint
                     * exp(-cumulus(p - normalize(p) * H * 0.3, c, tp, false) * H * 0.3 * thick * sigma * 0.8)
@@ -328,6 +331,7 @@ fn march_giant(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32) -> vec4f {
             let powder = 1.0 - exp(-sig * dt * 4.0);
             let light = e * s.alb * day * (tl * phase * 4.0 * PI * mix(0.6, 1.0, powder) + tms) / PI
                 + e * s.alb * ambient / PI
+                + s.alb * planetshine(tilt_fwd(normalize(p))) * 0.7 / PI
                 + glow_light;
             let a = 1.0 - exp(-sig * dt);
             acc += trans * a * light;
@@ -527,7 +531,8 @@ struct Scatter {
     transmittance: vec3f,
 }
 
-fn atmosphere(ro: vec3f, rd: vec3f, t_limit: f32, l: vec3f) -> Scatter {
+// `e`: the light that comes from `l`.
+fn atmosphere(ro: vec3f, rd: vec3f, t_limit: f32, l: vec3f, e: vec3f) -> Scatter {
     var out: Scatter;
     out.inscatter = vec3f(0.0);
     out.transmittance = vec3f(1.0);
@@ -590,7 +595,6 @@ fn atmosphere(ro: vec3f, rd: vec3f, t_limit: f32, l: vec3f) -> Scatter {
     let phase_m = 3.0 / (8.0 * PI) * ((1.0 - g * g) * (1.0 + mu * mu))
         / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
 
-    let e = u.sun.w * u.sun_color.rgb * ecl_view;
     out.inscatter = (sum_r * beta_r * phase_r + sum_m * beta_m * phase_m) * e;
     out.transmittance = exp(-(beta_r * od_r + beta_m * 1.1 * od_m));
     return out;
@@ -681,7 +685,8 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
             let selfshadow = 1.0 - 0.35 * toward * raw;
             let light = smoothstep(-0.1, 0.25, dot(n, l)) * (0.75 + 0.25 * max(dot(n, l), 0.0)) * selfshadow;
             var cc = u.cloud_color.rgb / PI * u.sun.w * u.sun_color.rgb * light * 1.15 * ecl_view
-                + u.cloud_color.rgb * 0.0015 * u.sun.w;
+                + u.cloud_color.rgb * 0.0015 * u.sun.w
+                + u.cloud_color.rgb / PI * planetshine(tilt_fwd(n));
             if (u.city.w > 0.0) {
                 cc += city_glow_on_cloud(spin(n, -rot)) * u.cloud_color.rgb * 0.8;
             }
@@ -759,8 +764,14 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
         }
     }
 
-    let sc = atmosphere(ros, rds, t_limit, ls);
+    let sc = atmosphere(ros, rds, t_limit, ls, u.sun.w * u.sun_color.rgb * ecl_view);
     col = col * sc.transmittance + sc.inscatter;
+    if (u.shine_color.w > 0.5) {
+        // The air catches the neighbour's light too.
+        let sd = tilt_inv(u.shine.xyz);
+        let sh = atmosphere(ros, rds, t_limit, normalize(vec3f(sd.x, sd.y / b, sd.z)), u.shine_color.rgb * u.sun.w * u.sun_color.rgb);
+        col += sh.inscatter;
+    }
 
     // Rings, in front of the planet or against space.
     let rh = ring_hit(ro_w, rd_w);

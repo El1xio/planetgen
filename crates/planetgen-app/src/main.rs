@@ -1410,6 +1410,7 @@ impl App {
             }
             let (beside, layered) = self.update_neighbour(&rs, frame);
             self.view.star = self.sky.as_ref().and_then(|s| s.star_view(&self.view.camera, self.preset.star.intensity, self.lens_flares));
+            self.view.shine = self.sky.as_ref().and_then(|s| s.shine(&self.system.sys));
             let c = &self.view.camera;
             let key = RenderKey {
                 preset: self.preset.to_json(),
@@ -1464,7 +1465,7 @@ impl App {
                             preset.rotation.season = s.season;
                             preset.star.intensity *= s.light;
                             Self::ensure_viewport(&mut self.neighbour_view, &rs, size);
-                            let view = View { camera, transparent: true, eclipse: s.eclipse, star: None, layer: Layer::Normal, part: Part::Whole, rotation: 0.0, ..self.view };
+                            let view = View { camera, transparent: true, eclipse: s.eclipse, star: None, shine: s.shine(sys), layer: Layer::Normal, part: Part::Whole, rotation: 0.0, ..self.view };
                             draw(&mut n.renderer, self.neighbour_view.as_ref().expect("viewport"), &preset, &view);
                         }
                     }

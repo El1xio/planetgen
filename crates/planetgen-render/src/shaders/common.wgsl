@@ -43,6 +43,18 @@ struct Frame {
     star_dir: vec4f,     // the star in the sky: direction from the camera, angular radius (0: not drawn)
     star_color: vec4f,   // linear rgb, glare (1: the Sun from the Earth)
     star_view: vec4f,    // share of the disc in view, temperature (K), lens effects, share left by the planet alone
+    shine: vec4f,        // planetshine: direction to the neighbouring world, sine of its angular radius
+    shine_color: vec4f,  // its light over the star's (linear rgb), 1 when there is some
+}
+
+// Light of the neighbouring world falling on a surface facing `n` (world space). It comes from
+// a wide disc: it fades softly where that disc sinks below the horizon.
+fn planetshine(n: vec3f) -> vec3f {
+    if (u.shine_color.w < 0.5) { return vec3f(0.0); }
+    let mu = dot(n, u.shine.xyz);
+    let w = u.shine.w;
+    let f = select(max(mu, 0.0), (mu + w) * (mu + w) / (4.0 * w), abs(mu) < w);
+    return u.shine_color.rgb * u.sun.w * u.sun_color.rgb * f;
 }
 
 // Eclipses: the share of the star's disc still seen from `p` (world space) past the bodies
