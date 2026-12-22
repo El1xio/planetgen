@@ -14,7 +14,7 @@ Rust · wgpu · compute shaders WGSL — une planète tient dans un code de 12 c
 
 ![Douze presets rendus par planetgen](docs/images/planches.png)
 
-[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v040) · [Relief HD](#relief-simulé-hd) · [Au sol](#descendre-jusquau-sol) · [Systèmes stellaires](#systèmes-stellaires) ·
+[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v050) · [Relief HD](#relief-simulé-hd) · [Au sol](#descendre-jusquau-sol) · [Systèmes stellaires](#systèmes-stellaires) ·
 [Écuménopolis](#écuménopolis) · [Météo](#météo-et-océans) · [Compiler](#compiler-et-lancer) · [Fonctionnement](#comment-ça-marche)
 
 </div>
@@ -25,18 +25,18 @@ Pour Windows : prends le zip de la [dernière release](https://github.com/El1xio
 Il faut une carte graphique compatible DirectX 12 ou Vulkan (la plupart des PC depuis 2016).
 L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la première fois.
 
-![L'éditeur de planète : réglages à gauche, fiche physique à droite, système en médaillon](docs/images/app.png)
+![L'éditeur de planète : menu des types à vignettes et réglages à gauche, fiche physique à droite, système en médaillon](docs/images/app.png)
 
-## Nouveautés de la v0.4.0
+## Nouveautés de la v0.5.0
 
 | | |
 | --- | --- |
-| 🛬 **Descente jusqu'au sol** | sur les mondes habitables, la molette va sans coupure de l'orbite à 100 m du sol : collines, dunes, forêts et leurs ombres, vagues, ciel de jour et brume ([détails](#descendre-jusquau-sol)) |
-| 🌿 **Biomes tirés du climat** | la végétation suit les pluies portées par les vents, les saisons, la température et le relief : une douzaine de milieux, de la mangrove à la toundra ([détails](#biomes-des-mondes-habitables)) |
-| 🎥 **Vues du sol en ligne de commande** | `--altitude`, `--lat`, `--lon`, `--heading`, `--lean` |
+| 🖼️ **Types en images** | « Créer une planète par type… » : tous les types rangés par famille, chacun avec une vignette rendue par le générateur |
+| 📂 **Presets rangés** | « Ouvrir un preset… », à côté de « Enregistrer le preset » : les tiens d'abord, puis les 31 fournis par famille |
+| ⌨️ **Déplacement au clavier** | ZQSD autour de toutes les planètes et au ras du sol, Ctrl + molette pour la vitesse |
+| 🩺 **Rapports de crash** | en cas de crash, un rapport est écrit dans `crashs/` à côté de l'exe ; il reste sur le PC, rien n'est envoyé |
 
-**Tes planètes d'avant** : les mondes habitables déjà créés reçoivent les nouveaux biomes ; continents, côtes, relief et
-fleuves restent en place, seul le sol change d'aspect. Tous les autres mondes restent identiques.
+**Tes planètes d'avant** : la génération n'a pas changé depuis la v0.4.0. Codes, presets et systèmes redonnent les mêmes mondes.
 
 Toutes les versions : [releases](https://github.com/El1xio/planetgen/releases).
 
