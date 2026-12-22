@@ -20,6 +20,7 @@ mod headless;
 mod info;
 mod sky;
 mod system_view;
+mod types;
 mod variants;
 use planetgen_render::{GROUND_BELOW, GroundCam, LOWEST, Layer, Legend, Renderer, View, axis_tilt, detail_patch, spin_angle};
 
@@ -65,6 +66,10 @@ struct Args {
     /// `--touches ZD` or `--touches ZD:N`: those keys held for 30 frames, after N notches of
     /// Ctrl + wheel over the middle of the window.
     keys: Option<(String, f32)>,
+    /// `--clics X,Y:X,Y`: clicks one after the other (menus stay open for the screenshot).
+    clicks: Vec<[f32; 2]>,
+    /// `--icones FILE.png`: renders the sheet of type pictures (see types.rs), then quits.
+    icons: Option<PathBuf>,
     /// `--lumiere-relative`: every world under the Earth's light.
     relative_light: bool,
     /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
@@ -121,6 +126,11 @@ fn args() -> Args {
                     None => (x, 0.0),
                 })
             }
+            "--icones" => a.icons = next.map(PathBuf::from),
+            "--clics" => {
+                let point = |p: &str| p.split_once(',').and_then(|(x, y)| Some([x.parse().ok()?, y.parse().ok()?]));
+                a.clicks = next.map(|x| x.split(':').filter_map(point).collect()).unwrap_or_default();
+            }
             "--drop" => {
                 a.drop = true;
                 i += 1;
@@ -150,6 +160,13 @@ fn args() -> Args {
 
 fn main() -> eframe::Result<()> {
     let a = args();
+    if let Some(path) = &a.icons {
+        if let Err(e) = headless::type_sheet(path) {
+            eprintln!("planche impossible : {e:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     crash::init(a.screenshot.is_none());
     if let Some(kind) = a.test_crash.as_deref().filter(|_| a.screenshot.is_none()) {
         crash::test(kind);
@@ -196,7 +213,9 @@ struct App {
     generated_res: u32,
     dirty: bool,
     presets_dir: PathBuf,
-    presets: Vec<PathBuf>,
+    presets: Vec<types::Saved>,
+    /// Small pictures of the planet types, for the menus.
+    icons: types::Icons,
     viewport: Option<Viewport>,
     status: String,
     /// Text of the planet code field: the exact code of the planet as it is, unless the
@@ -353,7 +372,7 @@ impl App {
     /// The app on a GPU and an egui context (a window's, or an off-screen one).
     fn create(ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> anyhow::Result<Self> {
         let presets_dir = find_presets_dir();
-        let presets = list_presets(&presets_dir);
+        let presets = types::list_presets(&presets_dir);
         let preset = Preset::generate(&ARCHETYPES[0], 0x2c4d2c02).simulated().faulted();
         let code_input = preset.exact_code();
         system_view::install_fonts(ctx);
@@ -419,6 +438,7 @@ impl App {
             dirty: true,
             presets_dir,
             presets,
+            icons: types::Icons::new(ctx)?,
             viewport: None,
             status: String::new(),
             code_input,
@@ -659,7 +679,7 @@ impl App {
             let button = if current.is_some() {
                 button.on_hover_text("Nouvelle planète du même type, avec une autre graine")
             } else {
-                button.on_disabled_hover_text("Ce preset n'a pas de code de type : choisis un type dans « Nouvelle variante de… »")
+                button.on_disabled_hover_text("Ce preset n'a pas de code de type : choisis-en un dans « Créer une planète par type… »")
             };
             if button.clicked() {
                 if let Some(a) = current {
@@ -667,57 +687,12 @@ impl App {
                     self.set_from_code(p);
                 }
             }
-            // Types grouped by family, in catalogue order.
-            let mut pick = None;
-            ui.menu_button("Nouvelle variante de…", |ui| {
-                let mut families: Vec<&str> = Vec::new();
-                for a in ARCHETYPES.iter() {
-                    if !families.contains(&a.family) {
-                        families.push(a.family);
-                    }
-                }
-                for fam in families {
-                    ui.menu_button(fam, |ui| {
-                        egui::ScrollArea::vertical().max_height(500.0).show(ui, |ui| {
-                            for a in ARCHETYPES.iter().filter(|a| a.family == fam) {
-                                if ui.button(a.name).clicked() {
-                                    pick = Some(a);
-                                    ui.close();
-                                }
-                            }
-                        });
-                    });
-                }
-            });
-            if let Some(a) = pick {
+            if let Some(a) = types::type_menu(ui, &self.icons) {
                 let p = Preset::generate(a, fresh_seed(ui)).simulated().faulted();
                 self.set_from_code(p);
             }
         });
 
-        let mut load_path = None;
-        if !self.presets.is_empty() {
-            egui::ComboBox::from_id_salt("preset")
-                .selected_text("Ouvrir un preset enregistré…")
-                .show_ui(ui, |ui| {
-                    for p in &self.presets {
-                        let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                        if ui.selectable_label(false, name).clicked() {
-                            load_path = Some(p.clone());
-                        }
-                    }
-                });
-        }
-        if let Some(p) = load_path {
-            match load(&p) {
-                Ok(preset) => {
-                    self.code_input = preset.exact_code();
-                    self.preset = preset;
-                    self.year = None;
-                }
-                Err(e) => self.status = format!("Erreur : {e}"),
-            }
-        }
         if ui
             .button("🎲 Relancer toutes les couleurs")
             .on_hover_text("Nouvelle palette harmonieuse pour toute la planète, relief et réglages inchangés")
@@ -739,9 +714,24 @@ impl App {
             ui.checkbox(&mut self.preset.terrain.faults, "⛏ Failles et canyons creusés")
                 .on_hover_text("Les fractures et les canyons sont taillés dans le relief : fossés d'effondrement, escarpements, grands rifts, doubles crêtes des lunes glacées. Une ancienne planète garde son aspect tant que la case n'est pas cochée ; le code retient le choix.");
         }
-        if ui.button("Enregistrer le preset").clicked() {
-            self.status = save(&self.presets_dir, &self.preset);
-            self.presets = list_presets(&self.presets_dir);
+        ui.add_space(4.0);
+        let mut load_path = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Enregistrer le preset").clicked() {
+                self.status = save(&self.presets_dir, &self.preset);
+                self.presets = types::list_presets(&self.presets_dir);
+            }
+            load_path = types::preset_menu(ui, &self.icons, &self.presets);
+        });
+        if let Some(p) = load_path {
+            match load(&p) {
+                Ok(preset) => {
+                    self.code_input = preset.exact_code();
+                    self.preset = preset;
+                    self.year = None;
+                }
+                Err(e) => self.status = format!("Erreur : {e}"),
+            }
         }
         if !self.status.is_empty() {
             ui.small(&self.status);
@@ -2335,14 +2325,6 @@ fn find_presets_dir() -> PathBuf {
         .find(|p| p.is_dir())
         .or(beside_exe)
         .unwrap_or_else(|| PathBuf::from("presets"))
-}
-
-fn list_presets(dir: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|it| it.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect())
-        .unwrap_or_default();
-    v.sort();
-    v
 }
 
 fn load(path: &Path) -> anyhow::Result<Preset> {

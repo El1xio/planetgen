@@ -9,7 +9,14 @@ use eframe::egui;
 use eframe::egui_wgpu;
 use eframe::wgpu;
 
-use crate::{App, Args, GroundCam, LOWEST};
+use planetgen_core::{ARCHETYPES, Generator};
+use planetgen_render::Renderer;
+
+use crate::types::{COLUMNS, TILE};
+use crate::{App, Args, GroundCam, LOWEST, system_view};
+
+/// Frames between two clicks of `--clics`.
+const CLICK: u32 = 12;
 
 pub fn run(a: &Args) -> anyhow::Result<()> {
     let path = a.screenshot.clone().expect("screenshot path");
@@ -73,7 +80,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     }
     let [w, h] = a.size.unwrap_or([1600.0, 1000.0]);
     let ppp = a.scale.unwrap_or(1.0).clamp(0.5, 4.0);
-    let min_frames = a.frames.unwrap_or(8).max(if a.drag.is_some() { 18 } else { 0 }).max(if a.keys.is_some() { 60 } else { 0 });
+    let min_frames = a.frames.unwrap_or(8).max(if a.drag.is_some() { 18 } else { 0 }).max(if a.keys.is_some() { 60 } else { 0 }).max(a.clicks.len() as u32 * CLICK + 12);
     let mut t = 0.0;
     for frame in 0..(4000 + min_frames) {
         let mut input = egui::RawInput {
@@ -83,6 +90,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
         input.events = drag_events(a, frame);
+        input.events.extend(click_events(a, frame));
         input.events.extend(key_events(a, frame, egui::pos2(w * 0.5, h * 0.5)));
         t += 1.0 / 30.0;
         let out = ctx.run_ui(input, |ui| app.frame_ui(ui, &rs));
@@ -139,6 +147,19 @@ fn drag_events(a: &Args, frame: u32) -> Vec<egui::Event> {
         3 => vec![button(at(0.0), true)],
         4..=12 => vec![egui::Event::PointerMoved(at((frame - 3) as f32 / 9.0))],
         13 if a.drop => vec![button(at(1.0), false)],
+        _ => Vec::new(),
+    }
+}
+
+/// Pointer events of `--clics` for a frame: there, pressed, let go.
+fn click_events(a: &Args, frame: u32) -> Vec<egui::Event> {
+    let Some(&[x, y]) = a.clicks.get((frame / CLICK) as usize) else { return Vec::new() };
+    let pos = egui::pos2(x, y);
+    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    match frame % CLICK {
+        3 => vec![egui::Event::PointerMoved(pos)],
+        6 => vec![button(true)],
+        7 => vec![button(false)],
         _ => Vec::new(),
     }
 }
@@ -202,6 +223,15 @@ fn paint(
         let mut pass = pass.forget_lifetime();
         er.render(&mut pass, prims, &sd);
     }
+    cmds.push(enc.finish());
+    rs.queue.submit(cmds);
+    read(device, &rs.queue, &target)
+}
+
+/// The pixels of a texture.
+fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> anyhow::Result<image::RgbaImage> {
+    let (w, h) = (texture.width(), texture.height());
+    let mut enc = device.create_command_encoder(&Default::default());
     let row = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("capture readback"),
@@ -210,12 +240,11 @@ fn paint(
         mapped_at_creation: false,
     });
     enc.copy_texture_to_buffer(
-        target.as_image_copy(),
+        texture.as_image_copy(),
         wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
     );
-    cmds.push(enc.finish());
-    rs.queue.submit(cmds);
+    queue.submit([enc.finish()]);
     let slice = readback.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("map capture"));
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -228,4 +257,46 @@ fn paint(
     drop(data);
     readback.unmap();
     Ok(img)
+}
+
+/// `--icones FILE.png`: the picture of every type, side by side on a transparent ground, and
+/// their code prefixes in order in FILE.txt.
+pub fn type_sheet(path: &std::path::Path) -> anyhow::Result<()> {
+    /// Rendered this many times larger, then reduced: smooth edges.
+    const OVER: u32 = 4;
+    let gpu = planetgen_core::Gpu::headless()?;
+    let generator = Generator::new(&gpu.device);
+    let mut renderer = Renderer::new(&gpu.device, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let side = TILE * OVER;
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("type"),
+        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target_view = target.create_view(&Default::default());
+    let mut sheet = image::RgbaImage::new(COLUMNS * TILE, (ARCHETYPES.len() as u32).div_ceil(COLUMNS) * TILE);
+    for (k, a) in ARCHETYPES.iter().enumerate() {
+        let own = a.base().simulated().faulted();
+        let p = &*system_view::drawn(&own, true);
+        let planet = generator.generate(&gpu.device, &gpu.queue, p, 512);
+        renderer.set_planet(&gpu.device, &planet);
+        let view = system_view::portrait(p);
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        renderer.render(&gpu.device, &gpu.queue, &mut enc, &target_view, side, side, p, &view);
+        gpu.queue.submit([enc.finish()]);
+        let img = read(&gpu.device, &gpu.queue, &target)?;
+        let small = image::imageops::resize(&img, TILE, TILE, image::imageops::FilterType::Triangle);
+        let k = k as u32;
+        image::imageops::replace(&mut sheet, &small, (k % COLUMNS * TILE) as i64, (k / COLUMNS * TILE) as i64);
+        eprintln!("{} {}", a.prefix, a.name);
+    }
+    sheet.save(path)?;
+    let order: Vec<&str> = ARCHETYPES.iter().map(|a| a.prefix).collect();
+    std::fs::write(path.with_extension("txt"), order.join("\n") + "\n")?;
+    Ok(())
 }

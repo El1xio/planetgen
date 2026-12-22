@@ -249,6 +249,13 @@ fn fill_for(p: &Preset) -> f32 {
     }
 }
 
+/// The view of a body alone on a transparent ground, filling its picture.
+pub fn portrait(p: &Preset) -> View {
+    let fill = if p.stellar.enabled || p.rings.enabled { fill_for(p) } else { 0.92 };
+    let distance = 1.0 / (fill * 16f32.to_radians().tan()).atan().sin();
+    View { camera: Camera { yaw: 0.0, pitch: THUMB_PITCH, distance, ..Default::default() }, transparent: true, ..Default::default() }
+}
+
 impl Thumbs {
     pub fn new(device: &wgpu::Device) -> Self {
         Thumbs {

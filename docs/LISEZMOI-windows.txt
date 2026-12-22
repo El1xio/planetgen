@@ -30,7 +30,7 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - Coller un code puis "Charger" recrée exactement la même planète.
   - Le code suit chaque réglage : une fois des sliders bougés, il s'allonge
     (ex. GAZ-00001234.AQUAAIA_...) et recrée la planète avec ces réglages exacts.
-  - "Nouvelle variante de…" tire une planète d'un type choisi.
+  - "Créer une planète par type…" tire une planète d'un type choisi (familles et vignettes).
   - "Relief simulé (HD)" : érosion calculée sur toute la planète. Coché pour les nouvelles
     planètes ; les anciennes restent identiques tant qu'on ne le coche pas.
     Pour tout un système : bouton "Passer en HD" de la vue relative.
@@ -44,6 +44,7 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - Écuménopolis (types ECU et ECT) : section "Ville" pour l'urbanisation, les mégastructures
     et leur forme, le pavage hexagonal, l'option "Gros galets colorés", les couleurs.
   - "Enregistrer le preset" écrit un fichier JSON dans le dossier presets\ à côté de l'exe.
+    "Ouvrir un preset…", juste à côté, liste tes presets (les plus récents en haut) et ceux fournis.
 
 planetgen.exe : rendu en PNG sans fenêtre, depuis une invite de commandes.
   planetgen.exe TER-2C4D2C02 -o rendu.png --size 2048

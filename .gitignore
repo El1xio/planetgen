@@ -4,3 +4,4 @@
 *.exe
 *.png
 !docs/images/*.png
+!crates/planetgen-app/assets/*.png
