@@ -162,6 +162,8 @@ planetgen-app --system SYS-STM-00000002 --mode complet --screenshot systeme.png 
 planetgen-app --zoom 0:5 --screenshot tailles.png   # une tranche de la planche zoomée (0 tailles, 1 distances, 2 mondes)
 planetgen-app --system CODE --mode planete --select 7 --eclipse --cap -0.95 --hauteur 0.28 --screenshot eclipse.png
                                                     # le corps 7 dans son système, à sa prochaine éclipse (--jour D : à ce jour)
+planetgen-app --system CODE --lumiere-relative --screenshot mondes.png
+                                                    # tous les mondes sous la lumière de la Terre (bouton « Lumière relative »)
 ```
 
 ## Écuménopolis

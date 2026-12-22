@@ -214,6 +214,22 @@ pub struct Thumbs {
     /// editor, which shades them with their phase; and the bodies waiting for one.
     lit: HashMap<u32, Thumb>,
     wanted_lit: std::cell::RefCell<Vec<u32>>,
+    /// Relative light: every world pictured under the Earth's light.
+    relative: bool,
+}
+
+/// The light the Earth receives, as the renderer takes it (`star_intensity(1.0)`).
+pub const EARTH_LIGHT: f32 = 10.0;
+
+/// A body as it is drawn: under relative light, a world gets the Earth's light whatever its
+/// distance to the star. Display only: the body itself, its code and its fields do not change.
+pub fn drawn(p: &Preset, relative: bool) -> std::borrow::Cow<'_, Preset> {
+    if !relative || p.stellar.enabled || p.star.intensity == EARTH_LIGHT {
+        return std::borrow::Cow::Borrowed(p);
+    }
+    let mut p = p.clone();
+    p.star.intensity = EARTH_LIGHT;
+    std::borrow::Cow::Owned(p)
 }
 
 /// Size of the pictures of lit faces.
@@ -242,6 +258,7 @@ impl Thumbs {
             wanted_hi: Default::default(),
             lit: HashMap::new(),
             wanted_lit: Default::default(),
+            relative: false,
         }
     }
 
@@ -249,7 +266,7 @@ impl Thumbs {
     pub fn sync(&mut self, sys: &StarSystem) {
         self.pending.clear();
         for b in &sys.bodies {
-            let key = b.preset.to_json();
+            let key = drawn(&b.preset, self.relative).to_json();
             if self.map.get(&b.id).is_none_or(|t| t.key != key) {
                 self.pending.push((b.id, key));
             }
@@ -299,7 +316,7 @@ impl Thumbs {
 
     /// The face of a body turned to its star, seen from the star.
     fn render_lit(&mut self, rs: &egui_wgpu::RenderState, generator: &Generator, b: &Body) {
-        let p = &b.preset;
+        let p = &*drawn(&b.preset, self.relative);
         let key = p.to_json();
         if self.lit.get(&b.id).is_some_and(|t| t.key == key) {
             return;
@@ -358,7 +375,7 @@ impl Thumbs {
         if t.levels.first().is_some_and(|l| l.0 >= HI_LEVEL) {
             return;
         }
-        let p = &b.preset;
+        let p = &*drawn(&b.preset, self.relative);
         let res = if p.stellar.enabled || p.gas.enabled { 512 } else { 1536 };
         let planet = generator.generate(&rs.device, &rs.queue, p, res);
         self.renderer.set_planet(&rs.device, &planet);
@@ -391,7 +408,7 @@ impl Thumbs {
     }
 
     fn render(&mut self, rs: &egui_wgpu::RenderState, generator: &Generator, b: &Body, key: String) {
-        let p = &b.preset;
+        let p = &*drawn(&b.preset, self.relative);
         let res = if p.stellar.enabled || p.gas.enabled { 256 } else { 512 };
         let planet = generator.generate(&rs.device, &rs.queue, p, res);
         self.renderer.set_planet(&rs.device, &planet);
@@ -616,6 +633,27 @@ impl SystemUi {
         };
         ui.changed();
         ui
+    }
+
+    /// Whether every world is shown under the Earth's light.
+    pub fn relative_light(&self) -> bool {
+        self.thumbs.relative
+    }
+
+    pub fn set_relative_light(&mut self, on: bool) {
+        if self.thumbs.relative != on {
+            self.thumbs.relative = on;
+            self.thumbs.sync(&self.sys);
+        }
+    }
+
+    /// The button that turns relative light on and off (system views and planet editor).
+    pub fn light_button(&mut self, ui: &mut egui::Ui) {
+        let on = self.relative_light();
+        let hint = "Montre toutes les planètes et les lunes sous la lumière que reçoit la Terre, quelle que soit leur distance à l'étoile. Affichage seulement : les mondes et leurs codes ne changent pas";
+        if ui.add(egui::Button::new("Lumière relative").selected(on)).on_hover_text(hint).clicked() {
+            self.set_relative_light(!on);
+        }
     }
 
     /// After any change to the system: code, pictures, belts.
@@ -2246,4 +2284,23 @@ fn list_json(dir: &Path) -> Vec<PathBuf> {
 fn parse_typed(t: &str) -> Option<f64> {
     let s: String = t.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | 'e' | 'E')).map(|c| if c == ',' { '.' } else { c }).collect();
     s.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_light_is_the_earths_and_only_shown() {
+        assert_eq!(EARTH_LIGHT, planetgen_core::star_intensity(1.0));
+        let sys = StarSystem::generate(0xB99A, Some("STG"));
+        let code = sys.code();
+        for b in &sys.bodies {
+            let own = b.preset.star.intensity;
+            assert_eq!(drawn(&b.preset, false).star.intensity, own);
+            let want = if b.preset.stellar.enabled { own } else { EARTH_LIGHT };
+            assert_eq!(drawn(&b.preset, true).star.intensity, want);
+        }
+        assert_eq!(sys.code(), code);
+    }
 }

@@ -59,6 +59,8 @@ struct Args {
     /// held at the screenshot; `--drop` lets it go first.
     drag: Option<[f32; 4]>,
     drop: bool,
+    /// `--lumiere-relative`: every world under the Earth's light.
+    relative_light: bool,
 }
 
 fn args() -> Args {
@@ -80,6 +82,11 @@ fn args() -> Args {
             "--cap" | "--yaw" => a.yaw = next.and_then(|x| x.parse().ok()),
             "--eclipse" => {
                 a.eclipse = true;
+                i += 1;
+                continue;
+            }
+            "--lumiere-relative" | "--relative-light" => {
+                a.relative_light = true;
                 i += 1;
                 continue;
             }
@@ -270,6 +277,7 @@ fn launch_seed() -> u32 {
 #[derive(PartialEq)]
 struct RenderKey {
     preset: String,
+    relative: bool,
     view: [f32; 13],
     interactive: bool,
     size: [u32; 2],
@@ -313,6 +321,7 @@ impl App {
         let systems_dir = presets_dir.parent().map_or_else(|| PathBuf::from("systemes"), |p| p.join("systemes"));
         let mut system = system_view::SystemUi::new(&rs.device, sys, systems_dir);
         system.selected = a.select;
+        system.set_relative_light(a.relative_light);
         if let Some(d) = a.day {
             system.days = d;
         }
@@ -1009,7 +1018,10 @@ impl App {
                 reroll(ui, p, ColorPart::Rings);
             });
             section(ui, "Étoile et vue", |ui| {
-                slider(ui, &mut p.star.intensity, 1.0..=40.0, "Intensité");
+                // Under relative light the body keeps its own value, but it is not what is seen.
+                ui.add_enabled_ui(!self.system.relative_light(), |ui| slider(ui, &mut p.star.intensity, 1.0..=40.0, "Intensité"))
+                    .response
+                    .on_disabled_hover_text("Sans effet tant que « Lumière relative » est active");
                 color(ui, &mut p.star.color, "Couleur");
                 reroll(ui, p, ColorPart::Star);
                 for (k, name) in ["Direction X", "Direction Y", "Direction Z"].iter().enumerate() {
@@ -1411,9 +1423,13 @@ impl App {
             let (beside, layered) = self.update_neighbour(&rs, frame);
             self.view.star = self.sky.as_ref().and_then(|s| s.star_view(&self.view.camera, self.preset.star.intensity, self.lens_flares));
             self.view.shine = self.sky.as_ref().and_then(|s| s.shine(&self.system.sys));
+            // The star's own glare stays true; the worlds may be shown under the Earth's light.
+            let relative = self.system.relative_light();
+            let shown = system_view::drawn(&self.preset, relative);
             let c = &self.view.camera;
             let key = RenderKey {
-                preset: self.preset.to_json(),
+                preset: shown.to_json(),
+                relative,
                 view: [
                     c.yaw,
                     c.pitch,
@@ -1449,11 +1465,11 @@ impl App {
                     // Space, then the body on its own: what is behind it goes between.
                     Self::ensure_viewport(&mut self.body_view, &rs, size);
                     view.part = Part::Space;
-                    draw(&mut self.renderer, vp, &self.preset, &view);
+                    draw(&mut self.renderer, vp, &shown, &view);
                     view.part = Part::Body;
-                    draw(&mut self.renderer, self.body_view.as_ref().expect("viewport"), &self.preset, &view);
+                    draw(&mut self.renderer, self.body_view.as_ref().expect("viewport"), &shown, &view);
                 } else {
-                    draw(&mut self.renderer, vp, &self.preset, &view);
+                    draw(&mut self.renderer, vp, &shown, &view);
                 }
                 if let (Some(id), Some(n), Some(sky)) = (beside, self.neighbour.as_mut(), self.sky.as_ref()) {
                     // The neighbour under its own sky: its season and light, the shadows of
@@ -1464,6 +1480,7 @@ impl App {
                         if let Some(camera) = sky.camera_at(id, &s, &self.view.camera) {
                             preset.rotation.season = s.season;
                             preset.star.intensity *= s.light;
+                            let preset = system_view::drawn(&preset, relative);
                             Self::ensure_viewport(&mut self.neighbour_view, &rs, size);
                             let view = View { camera, transparent: true, eclipse: s.eclipse, star: None, shine: s.shine(sys), layer: Layer::Normal, part: Part::Whole, rotation: 0.0, ..self.view };
                             draw(&mut n.renderer, self.neighbour_view.as_ref().expect("viewport"), &preset, &view);
@@ -1597,6 +1614,8 @@ impl App {
                         }
                     }
                 }
+                ui.separator();
+                self.system.light_button(ui);
                 if let Some(id) = self.editing {
                     ui.separator();
                     let name = self.system.sys.body(id).map(|b| b.name.clone()).unwrap_or_default();
