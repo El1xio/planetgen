@@ -24,7 +24,7 @@ const ROWS: usize = 12;
 
 /// The families as the menu shows them, from the most to the least hospitable; a line between
 /// groups. (The order of the catalogue itself must not change: bare seeds pick from it.)
-const GROUPS: [&[&str]; 7] = [
+pub const GROUPS: [&[&str]; 7] = [
     &["Mondes classiques", "Gaïa", "Peu communs"],
     &["Humides — continentaux", "Humides — océaniques", "Humides — tropicaux"],
     &["Secs — déserts", "Secs — arides", "Secs — savanes"],
@@ -50,7 +50,7 @@ impl Icons {
     }
 
     /// The picture of a type; an empty one for a type unknown or not on the sheet.
-    fn image(&self, prefix: Option<&str>, side: f32) -> egui::Image<'static> {
+    pub fn image(&self, prefix: Option<&str>, side: f32) -> egui::Image<'static> {
         let at = prefix.and_then(|p| ORDER.split_whitespace().position(|o| o == p)).map(|k| k as u32);
         let image = egui::Image::from_texture((self.texture.id(), egui::Vec2::splat(TILE as f32))).fit_to_exact_size(egui::Vec2::splat(side));
         match at {

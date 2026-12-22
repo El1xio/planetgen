@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clap::Parser;
-use planetgen_core::{Generator, Gpu, MapMaker, MapMode, Preset, Projection};
+use planetgen_core::{Collection, Generator, Gpu, MapMaker, MapMode, Preset, Projection};
 use planetgen_render::{Camera, Layer, Renderer, View};
 
 #[derive(Parser)]
@@ -20,6 +20,16 @@ struct Args {
     /// Also render N random planets (their codes are printed).
     #[arg(long, default_value_t = 0)]
     random: u32,
+    /// Une planète par type, d'après planetes-par-type.json (la galerie de l'application) :
+    /// `tous`, `habitables` ou `inhabitables`. Le fichier est créé s'il n'existe pas.
+    #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "tous")]
+    par_type: Option<ByType>,
+    /// Avec --par-type : écrit la liste (code, habitable, type, famille) au lieu des images.
+    #[arg(long, requires = "par_type")]
+    liste: bool,
+    /// Avec --par-type : un autre fichier que celui à côté du programme.
+    #[arg(long, requires = "par_type")]
+    collection: Option<PathBuf>,
     /// Output PNG. With several presets and no --grid, one file per preset in this folder.
     #[arg(short, long, default_value = "out/planet.png")]
     out: PathBuf,
@@ -142,8 +152,33 @@ struct Args {
     system_json: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum ByType {
+    Tous,
+    Habitables,
+    Inhabitables,
+}
+
+/// The planets of the gallery asked for by --par-type.
+fn by_type(which: ByType, file: Option<PathBuf>) -> anyhow::Result<Vec<planetgen_core::Specimen>> {
+    let path = file.unwrap_or_else(Collection::default_path);
+    let all = Collection::load(&path)?;
+    if !path.exists() {
+        all.save(&path)?;
+        eprintln!("-> {}", path.display());
+    }
+    Ok(all.planets.into_iter().filter(|s| which == ByType::Tous || s.habitable == (which == ByType::Habitables)).collect())
+}
+
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    let specimens = args.par_type.map(|w| by_type(w, args.collection.clone())).transpose()?.unwrap_or_default();
+    if args.liste {
+        for s in &specimens {
+            println!("{:<13} {:<4} {:<28} {}", s.code.split('.').next().unwrap_or_default(), if s.habitable { "oui" } else { "non" }, s.name, s.family);
+        }
+        return Ok(());
+    }
     if let Some(code) = &args.system {
         let sys = if code.ends_with(".json") {
             planetgen_core::StarSystem::from_json(&std::fs::read_to_string(code)?)?
@@ -213,6 +248,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     let mut items = args.presets.clone();
+    items.extend(specimens.into_iter().map(|s| s.code));
     let t0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     for k in 0..args.random {
         let seed = (t0.wrapping_mul(6364136223846793005).wrapping_add(k as u64 * 1442695040888963407) >> 32) as u32;

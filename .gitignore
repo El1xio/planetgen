@@ -5,3 +5,4 @@
 *.png
 !docs/images/*.png
 !crates/planetgen-app/assets/*.png
+/planetes-par-type*.json

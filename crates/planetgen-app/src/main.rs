@@ -17,6 +17,7 @@ use planetgen_core::{
 
 mod crash;
 mod headless;
+mod gallery;
 mod info;
 mod sky;
 mod system_view;
@@ -72,6 +73,8 @@ struct Args {
     icons: Option<PathBuf>,
     /// `--lumiere-relative`: every world under the Earth's light.
     relative_light: bool,
+    /// `--par-type`: the gallery of one planet per type, open.
+    gallery: bool,
     /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
     test_crash: Option<String>,
 }
@@ -97,6 +100,11 @@ fn args() -> Args {
             "--altitude" => a.altitude = next.and_then(|x| x.parse().ok()),
             "--eclipse" => {
                 a.eclipse = true;
+                i += 1;
+                continue;
+            }
+            "--par-type" => {
+                a.gallery = true;
                 i += 1;
                 continue;
             }
@@ -216,6 +224,8 @@ struct App {
     presets: Vec<types::Saved>,
     /// Small pictures of the planet types, for the menus.
     icons: types::Icons,
+    /// One planet per type, and the types the user calls habitable.
+    gallery: gallery::Gallery,
     viewport: Option<Viewport>,
     status: String,
     /// Text of the planet code field: the exact code of the planet as it is, unless the
@@ -397,6 +407,8 @@ impl App {
         if let Some((k, from)) = a.tab {
             system.set_tab(k, from);
         }
+        let mut gallery = gallery::Gallery::new(presets_dir.parent().map(Path::to_path_buf).unwrap_or_default());
+        gallery.open = a.gallery;
         let mode = match a.mode.as_deref() {
             Some("planete" | "planet") => Mode::Planet,
             Some("complet" | "full") => {
@@ -441,6 +453,7 @@ impl App {
             presets_dir,
             presets,
             icons: types::Icons::new(ctx)?,
+            gallery,
             viewport: None,
             status: String::new(),
             code_input,
@@ -1476,6 +1489,17 @@ impl App {
         self.note_state(false);
         self.crash_notice(&ctx);
         self.mode_bar(root);
+        if let Some(code) = self.gallery.window(&ctx, &self.icons, fresh_seed(root)) {
+            match Preset::from_code(&code) {
+                Ok(p) => {
+                    self.set_from_code(p);
+                    self.dirty = true;
+                    self.mode = Mode::Planet;
+                    self.gallery.open = false;
+                }
+                Err(e) => self.status = format!("Erreur : {e}"),
+            }
+        }
         if self.mode == Mode::System {
             self.system_ui(root, &rs);
             // The edited body keeps to the system's clock while the system is shown.
@@ -1870,6 +1894,9 @@ impl App {
                 }
                 ui.separator();
                 self.system.light_button(ui);
+                ui.separator();
+                ui.toggle_value(&mut self.gallery.open, "Une planète par type")
+                    .on_hover_text("Une planète de chaque type, à ouvrir d'un clic, et la liste des types habitables, que tu choisis");
                 if let Some(id) = self.editing {
                     ui.separator();
                     let name = self.system.sys.body(id).map(|b| b.name.clone()).unwrap_or_default();

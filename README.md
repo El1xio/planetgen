@@ -32,6 +32,7 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 | | |
 | --- | --- |
 | 🖼️ **Types en images** | « Créer une planète par type… » : tous les types rangés par famille, chacun avec une vignette rendue par le générateur |
+| 🌱 **Une planète par type** | une galerie avec une planète de chaque type, et une case « Habitable » pour dire lesquels le sont ; en ligne de commande : `planetgen --par-type habitables --liste` |
 | 📂 **Presets rangés** | « Ouvrir un preset… », à côté de « Enregistrer le preset » : les tiens d'abord, puis les 31 fournis par famille |
 | ⌨️ **Déplacement au clavier** | ZQSD autour de toutes les planètes et au ras du sol, Ctrl + molette pour la vitesse |
 | 🩺 **Rapports de crash** | en cas de crash, un rapport est écrit dans `crashs/` à côté de l'exe ; il reste sur le PC, rien n'est envoyé |
