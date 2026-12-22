@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use planetgen_core::{ARCHETYPES, Archetype};
+use planetgen_core::{ARCHETYPES, Archetype, BIOTAS};
 
 const SHEET: &[u8] = include_bytes!("../assets/types.png");
 const ORDER: &str = include_str!("../assets/types.txt");
@@ -64,6 +64,25 @@ impl Icons {
     }
 }
 
+/// Types whose landscape was lately made anew, from orbit to the ground: a yellow glow points
+/// them out. They are the worlds with a flora of their own.
+fn reworked(prefix: &str) -> bool {
+    BIOTAS.contains(&prefix)
+}
+
+/// A yellow glow around the picture (`side` points) at the left of a menu entry.
+fn glow(ui: &egui::Ui, entry: egui::Rect, side: f32) {
+    let centre = egui::pos2(entry.left() + ui.spacing().button_padding.x + side * 0.5, entry.center().y);
+    let painter = ui.painter();
+    // Bright against the disc, fading outwards.
+    const RINGS: usize = 9;
+    for k in 0..RINGS {
+        let t = k as f32 / RINGS as f32;
+        let color = egui::Color32::from_rgb(255, 208, 40).gamma_multiply(0.85 * (1.0 - t) * (1.0 - t));
+        painter.circle_stroke(centre, side * (0.47 + 0.17 * t), egui::Stroke::new(side * 0.03, color));
+    }
+}
+
 /// The families that have something to show, one submenu each, filled by `entries`.
 fn families<T>(ui: &mut egui::Ui, icons: &Icons, items: &[T], type_of: impl Fn(&T) -> &'static Archetype, mut entry: impl FnMut(&mut egui::Ui, &T)) {
     let mut first = true;
@@ -81,7 +100,8 @@ fn families<T>(ui: &mut egui::Ui, icons: &Icons, items: &[T], type_of: impl Fn(&
         }
         for (family, list) in shown {
             let icon = icons.image(Some(type_of(list[0]).prefix), FAMILY_ICON);
-            ui.menu_button((icon, family), |ui| {
+            let lit = list.iter().any(|i| reworked(type_of(i).prefix));
+            let button = ui.menu_button((icon, family), |ui| {
                 ui.horizontal_top(|ui| {
                     for column in list.chunks(ROWS) {
                         ui.vertical(|ui| {
@@ -92,6 +112,9 @@ fn families<T>(ui: &mut egui::Ui, icons: &Icons, items: &[T], type_of: impl Fn(&
                     }
                 });
             });
+            if lit {
+                glow(ui, button.response.rect, FAMILY_ICON);
+            }
         }
     }
 }
@@ -106,7 +129,12 @@ pub fn type_menu(ui: &mut egui::Ui, icons: &Icons) -> Option<&'static Archetype>
     let all: Vec<&'static Archetype> = ARCHETYPES.iter().collect();
     ui.menu_button("Créer une planète par type…", |ui| {
         families(ui, icons, &all, |a| a, |ui, a| {
-            if row(ui, icons, Some(a.prefix), a.name).clicked() {
+            let mut button = row(ui, icons, Some(a.prefix), a.name);
+            if reworked(a.prefix) {
+                glow(ui, button.rect, ICON);
+                button = button.on_hover_text("Refait récemment : paysage propre à ce monde, de l'orbite jusqu'au sol");
+            }
+            if button.clicked() {
                 pick = Some(*a);
                 ui.close();
             }
