@@ -3,7 +3,6 @@
 // Leaves, blossom, caps or fronds of a kind (rank in flora.rs `slots`), `tint` 0..1 for the
 // plant, `tone` the colour of the place from above.
 fn mono_leaf(b: i32, kind: i32, tint: f32, tone: vec3f) -> vec3f {
-    if (b >= ATOLLS) { return tropic_leaf(b, kind, tint, tone); }
     if (b >= CASCADE) { return ocean_leaf(b, kind, tint, tone); }
     let own = fract(tint * 7.31);
     var c = G.wood.rgb;
@@ -80,7 +79,6 @@ fn mono_leaf(b: i32, kind: i32, tint: f32, tone: vec3f) -> vec3f {
 // Bark, or what has become of it. `q` in metres on the plant.
 fn mono_wood(b: i32, kind: i32, tint: f32, q: vec3f, fp: f32) -> vec3f {
     let grain = noised(vec3f(q.x * 2.2, q.y * 0.5, q.z * 2.2) + tint * 41.0, 1024).x * smoothstep(1.2, 0.2, fp);
-    if (b >= ATOLLS) { return tropic_wood(b, kind, q) * (1.0 + 0.9 * grain); }
     if (b >= CASCADE) { return ocean_wood(b, kind, grain, q) * (1.0 + 0.9 * grain); }
     var c = vec3f(0.13, 0.095, 0.065);
     switch (b) {

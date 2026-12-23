@@ -814,10 +814,9 @@ impl Preset {
 
 /// Code prefixes of the worlds with a flora of their own, in the order of `Preset::biota`
 /// (from 1; the shaders know them by this number: only ever add at the end).
-pub const BIOTAS: [&str; 33] = [
+pub const BIOTAS: [&str; 22] = [
     "RET", "FOR", "LAC", "TIE", "MYC", "SAK", "MOU", "MAI", "CRT", "MEG", "PET", // continental
     "CAS", "CRA", "MRC", "BRM", "VAR", "ALG", "COL", "FLA", "BAR", "REC", "ARC", // oceanic
-    "TAT", "MAN", "TEP", "CEN", "FON", "AER", "NEN", "OBS", "ORA", "GEO", "BIO", // tropical
 ];
 
 /// Derives a stable 3D offset in noise space from the seed and a salt, so that

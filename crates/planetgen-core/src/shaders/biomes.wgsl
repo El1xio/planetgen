@@ -46,7 +46,6 @@ fn sat(c: vec3f, k: f32) -> vec3f { return max(mix(vec3f(luma(c)), c, k), vec3f(
 fn living_sea(d: vec3f, depth: f32, temp: f32, col: vec3f) -> vec3f {
     let bio = biota();
     if (bio < CASCADE) { return col; }
-    if (bio >= ATOLLS) { return tropic_sea(bio, d, depth, 35.0 * (temp - g.v[4].w) - 8.0, col); }
     return ocean_sea(bio, d, depth, 35.0 * (temp - g.v[4].w) - 8.0, col);
 }
 
@@ -157,7 +156,7 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
         let at = Place(d, e, m, tc, flat_g, slope, tree_t, plant_t, bare_rock, vec3f(n_big, n_mid, n_fine));
         let usual = Mono(trees, forest, grass, sward, soil, herb, wood, 1.0, 0.0, bare_rock, 0.0);
         var o = usual;
-        if (bio >= ATOLLS) { o = tropic_ground(bio, at, usual, stream); } else if (bio < CASCADE) { o = mono_ground(bio, at, usual); } else { o = ocean_ground(bio, at, usual, stream); }
+        if (bio < CASCADE) { o = mono_ground(bio, at, usual); } else { o = ocean_ground(bio, at, usual, stream); }
         bare_rock = o.bare;
         falls = o.falls;
         trees = o.trees;
@@ -211,7 +210,6 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     var pond_col = mix(g.v[7].rgb, g.v[6].rgb, 0.3) * 0.8;
     // Peat stains the water of the lakes and marshes.
     if (bio == LAKES || bio == MARSH || bio == SILT) { pond_col = pond_col * 0.35 + vec3f(0.008, 0.009, 0.006); }
-    pond_col = mix(pond_col, own_pool.yzw, own_pool.x);
     col = mix(col, pond_col, pond);
 
     // The beach: a thin rim, none under the cliffs nor among the mangroves.
@@ -219,7 +217,6 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     col = mix(mix(beach, col, 0.5 * marsh), col, smoothstep(0.0, rim, e));
 
     gr_make = vec4f(trees, max(sward, 0.6 * grass), sand_share * (1.0 - sward), bare_rock);
-    if (bio >= ATOLLS) { gr_make.z = own_step; ash_left = 0.18; }
     gr_life = vec2f(m, tc);
 
     // Hollows in their own shade, crests a little worn.

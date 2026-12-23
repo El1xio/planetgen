@@ -16,7 +16,6 @@ fn drawn_out(b: i32, kind: i32) -> bool {
         case KELP: { return kind == 1 || kind == 2; }
         case PINKSEA, SILT, TIDES: { return kind == 2; }
         case COLUMNS, SHELLS: { return kind == 1; }
-        case STORMS: { return kind == 0 || kind == 2; }
         default: { return false; }
     }
 }
