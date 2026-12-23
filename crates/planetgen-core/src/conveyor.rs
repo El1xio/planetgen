@@ -223,16 +223,25 @@ impl Grid {
     /// stretch of `a` and the start of one of `b` at the same place.
     fn round_off(&self, a: &mut [Stretch], b: &mut [Stretch]) {
         const N: usize = 9;
-        for a in a.iter_mut() {
-            for b in b.iter_mut() {
-                let n = a.p.len();
-                if n < 3 * N || b.p.len() < 3 * N || dist(a.p[n - 1], b.p[0]) > 1e-4 {
+        for i in 0..a.len() {
+            for j in 0..b.len() {
+                let (n, turn) = (a[i].p.len(), b[j].p[0]);
+                if n < 3 * N || b[j].p.len() < 3 * N || dist(a[i].p[n - 1], turn) > 1e-4 {
                     continue;
                 }
-                let mut bend: Vec<V3> = a.p[n - N..].iter().chain(&b.p[1..N]).copied().collect();
+                let mut bend: Vec<V3> = a[i].p[n - N..].iter().chain(&b[j].p[1..N]).copied().collect();
                 self.relax(&mut bend, 24);
-                a.p[n - N..].copy_from_slice(&bend[..N]);
-                b.p[..N].copy_from_slice(&bend[N - 1..]);
+                a[i].p[n - N..].copy_from_slice(&bend[..N]);
+                b[j].p[..N].copy_from_slice(&bend[N - 1..]);
+                // The branches that share the place follow.
+                for s in a.iter_mut().chain(b.iter_mut()) {
+                    let last = s.p.len() - 1;
+                    for k in [0, last] {
+                        if dist(s.p[k], turn) < 1e-4 {
+                            s.p[k] = bend[N - 1];
+                        }
+                    }
+                }
             }
         }
     }
@@ -529,8 +538,8 @@ fn network(g: &Grid, from: &[u32], to: &[u32], effort: &impl Fn(usize, usize) ->
     let nearest = |q: V3, p: &[V3]| (0..p.len()).min_by(|&a, &b| dist(q, p[a]).total_cmp(&dist(q, p[b]))).unwrap_or(0);
     for (i, &s) in from.iter().enumerate().skip(1) {
         let (cost, back) = g.spread(&[s], effort);
-        // (Not onto its very end, where the water leaves.)
-        let last = net[0].p.len() * 3 / 5;
+        // At the nearest point of it, be it its end, or it would run beside it against the stream.
+        let last = net[0].p.len() - 1;
         let Some(j) = (0..=last).min_by(|&a, &b| cost[cell_of(net[0].p[a], CONVEYOR_GRID)].total_cmp(&cost[cell_of(net[0].p[b], CONVEYOR_GRID)])) else { continue };
         let cell = cell_of(net[0].p[j], CONVEYOR_GRID) as u32;
         if !cost[cell as usize].is_finite() {
@@ -550,8 +559,7 @@ fn network(g: &Grid, from: &[u32], to: &[u32], effort: &impl Fn(usize, usize) ->
         net.push(Stretch { flow: vec![q; p.len()], p, s0 });
     }
     for (i, &t) in to.iter().enumerate().skip(1) {
-        let first = net[0].p.len() * 2 / 5;
-        let starts: Vec<u32> = net[0].p[first..].iter().map(|&q| cell_of(q, CONVEYOR_GRID) as u32).filter(|&c| g.wet[c as usize]).collect();
+        let starts: Vec<u32> = net[0].p.iter().map(|&q| cell_of(q, CONVEYOR_GRID) as u32).filter(|&c| g.wet[c as usize]).collect();
         let (cost, back) = g.spread(&starts, effort);
         if !cost[t as usize].is_finite() {
             continue;
@@ -716,6 +724,32 @@ mod tests {
         assert_eq!(world(1.3, 0.8).strength, 0.0);
         // The same seas always give the same circulation.
         assert!(world(0.95, -0.25).fields == w.fields);
+    }
+
+    /// No two streams of a layer run side by side in opposite ways.
+    #[test]
+    fn branches_go_with_the_stream() {
+        let p = Preset::default();
+        let w = water();
+        let g = grid(&Seas { water: &w, climate: &p.climate, period: 24.0, sun: [0.0, 0.0, 1.0], seed: 7 });
+        let cell = |la: f32, lo: f32| {
+            let ((a, b), (c, d)) = (la.to_radians().sin_cos(), lo.to_radians().sin_cos());
+            cell_of([b * c, a, b * d], CONVEYOR_GRID) as u32
+        };
+        let from = [cell(55.0, -20.0), cell(-60.0, 40.0), cell(50.0, 120.0)];
+        let to = [cell(20.0, 170.0), cell(10.0, -30.0)];
+        let net = network(&g, &from, &to, &|a, b| dist(g.dir[a], g.dir[b]));
+        assert_eq!(net.len(), 4);
+        for b in &net[1..] {
+            for k in 1..b.p.len() - 1 {
+                for j in 1..net[0].p.len() - 1 {
+                    if dist(b.p[k], net[0].p[j]) < 0.03 {
+                        let way = |p: &[V3], i: usize| norm(sub(p[i + 1], p[i - 1]));
+                        assert!(dot(way(&b.p, k), way(&net[0].p, j)) > -0.5);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
