@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::climate;
 use crate::geology::{self, Geology};
-use crate::preset::{BIOTAS, Preset, TROPICAL, seed_offset};
+use crate::preset::{BIOTAS, DESERT, Preset, TROPICAL, seed_offset};
 use crate::random::{BodyClass, body_class};
 use crate::rivers;
 use crate::tectonics::{MAX_PLATES, pack, plates};
@@ -39,7 +39,7 @@ const SHADER_HD: &str = concat!(
 );
 
 macro_rules! living_source {
-    ($last:literal) => {
+    ($($last:literal),+) => {
         concat!(
             include_str!("shaders/noise.wgsl"),
             "\n",
@@ -56,8 +56,7 @@ macro_rules! living_source {
             include_str!("shaders/monobiomes.wgsl"),
             "\n",
             include_str!("shaders/oceanworlds.wgsl"),
-            "\n",
-            include_str!($last)
+            $("\n", include_str!($last)),+
         )
     };
 }
@@ -66,12 +65,15 @@ macro_rules! living_source {
 const SHADER_LIVING: &str = living_source!("shaders/no_tropic.wgsl");
 /// The same for the wet tropical worlds: apart, for they would double the time the driver takes.
 /// Even alone they are long to compile: each is compiled for itself (`living_source`).
-const SHADER_TROPIC: &str = living_source!("shaders/tropicworlds.wgsl");
+const SHADER_TROPIC: &str = living_source!("shaders/rounds.wgsl", "shaders/tropicworlds.wgsl");
+/// And for the deserts.
+const SHADER_DRY: &str = living_source!("shaders/rounds.wgsl", "shaders/dryworlds.wgsl");
 
 /// Materials of the living worlds, by `variant`: compiled when the first one comes.
 type Variants = [OnceLock<wgpu::ComputePipeline>; 1 + BIOTAS.len() + 1 - TROPICAL as usize];
 
-/// Which of them a world of this `Preset::biota` has: 0 for all but the wet tropical ones.
+/// Which of them a world of this `Preset::biota` has: 0 for all but the wet tropical ones
+/// and the deserts.
 fn variant(biota: u32) -> usize {
     if biota < TROPICAL { 0 } else { 1 + (biota - TROPICAL) as usize }
 }
@@ -82,10 +84,11 @@ fn living_source(variant: usize) -> std::borrow::Cow<'static, str> {
     }
     // The one world it is for, known to the compiler: it leaves the others out.
     let which = "fn biota() -> i32 { return i32(g.city[5].w + 0.5); }";
-    debug_assert!(SHADER_TROPIC.contains(which));
-    let source = SHADER_TROPIC.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1));
+    let own = if TROPICAL + variant as u32 > DESERT { SHADER_DRY } else { SHADER_TROPIC };
+    debug_assert!(own.contains(which));
+    let source = own.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1));
     let ash = "vd.y * select(0.8, 0.35, liquid_emission > 0.0)";
-    debug_assert!(SHADER_TROPIC.contains(ash));
+    debug_assert!(own.contains(ash));
     source.replace(ash, "vd.y * 0.8 * ash_left").into()
 }
 
@@ -1340,7 +1343,7 @@ mod tests {
     #[test]
     fn living_shader_is_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for v in [0, variant(TROPICAL), variant(BIOTAS.len() as u32)] {
+        for v in [0, variant(TROPICAL), variant(DESERT - 1), variant(DESERT), variant(BIOTAS.len() as u32)] {
             let text = living_source(v);
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {

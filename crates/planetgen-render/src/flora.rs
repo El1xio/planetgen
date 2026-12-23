@@ -58,14 +58,19 @@ pub enum Form {
     Geyser,
     Terrace,
     Lantern,
+    Tuft,
+    Gum,
+    Spinifex,
+    Mound,
 }
 
-pub const FORMS: [Form; 39] = {
+pub const FORMS: [Form; 43] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
         Cherry, Fern, Snag, Crystal, Palm, Treefern, Windbent, Column, Stack, Kelp, Barnacle, Frill,
         Mangrove, Spikes, Pagoda, Balloon, Floater, Lily, Lotus, Geyser, Terrace, Lantern,
+        Tuft, Gum, Spinifex, Mound,
     ]
 };
 
@@ -107,6 +112,9 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         31 => [Windbent, Broadleaf, Log, Snag, Shrub, Boulder, Fern, Reeds],
         32 => [Tall, Palm, Treefern, Geyser, Shrub, Boulder, Fern, Terrace],
         33 => [Vessel, Lantern, Cluster, Treefern, Frill, Boulder, Coral, Fern],
+        34 => [Acacia, Snag, Palm, Stack, Shrub, Boulder, Tuft, Log],
+        35 => [Palm, Broadleaf, Acacia, Reeds, Shrub, Boulder, Tuft, Fern],
+        36 => [Gum, Acacia, Mound, Snag, Shrub, Boulder, Spinifex, Log],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
 }
@@ -1079,6 +1087,72 @@ fn lantern(far: bool) -> Mesh {
     m.one_high()
 }
 
+/// Tufts of dry grass, a few side by side.
+fn tuft(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for j in 0..6 {
+        let a = j as f32 * 2.4;
+        let ring = if j == 0 { 0.0 } else { 0.9 + 1.5 * rnd(301, j) };
+        let tall = if j == 0 { 1.0 } else { 0.55 + 0.4 * rnd(302, j) };
+        for k in 0..if far { 4 } else { 24 } {
+            let out = tall * (0.25 + 0.55 * rnd(303, j * 40 + k));
+            m.blade([a.cos() * ring, -0.04, a.sin() * ring], k as f32 * 2.4 + rnd(304, k), out, tall * (1.0 + 0.3 * rnd(305, k)), tall * 0.3, if far { 0.12 } else { 0.02 }, if far { 1 } else { 2 });
+        }
+    }
+    m.one_high()
+}
+
+/// A gum tree: a pale trunk that forks low, leaves in loose clumps at the ends of the boughs.
+fn gum(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let mut tips = Vec::new();
+    m.fork([0.0, -0.05, 0.0], norm([0.10, 1.0, 0.04]), 0.36, 0.036, if far { 2 } else { 4 }, 0.52, 0.0, 311, &mut tips);
+    for (k, t) in tips.iter().enumerate() {
+        let r = if far { 0.17 } else { 0.10 + 0.05 * rnd(312, k as u32) };
+        m.ball(add(*t, [0.0, r * 0.2, 0.0]), [r, r * 0.6, r], if far { 0 } else { 1 }, 0.22, 1.0, 1600 + k as u32);
+    }
+    m.one_high()
+}
+
+/// Hummocks of spinifex: domes of needles, wider than high.
+fn spinifex(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for j in 0..6 {
+        let a = j as f32 * 2.4 + 0.5;
+        let ring = if j == 0 { 0.0 } else { 1.8 + 1.7 * rnd(321, j) };
+        let r = if j == 0 { 1.0 } else { 0.5 + 0.45 * rnd(322, j) };
+        let at = [a.cos() * ring, 0.0, a.sin() * ring];
+        m.ball([at[0], r * 0.12, at[2]], [r * 1.05, r * 0.72, r * 1.05], if far { 0 } else { 1 }, 0.10, 5.0, 1700 + j);
+        if !far {
+            for k in 0..34 {
+                let b = k as f32 * 2.4;
+                let up = rnd(323, j * 40 + k);
+                m.blade([at[0] + b.cos() * r * 0.45, r * 0.25, at[2] + b.sin() * r * 0.45], b, r * (0.95 - 0.6 * up), r * (0.25 + 0.6 * up), r * 0.12, r * 0.028, 1);
+            }
+        }
+    }
+    m.one_high()
+}
+
+/// A termite mound: buttressed spires of baked earth leaning on one another.
+fn mound(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for k in 0..if far { 2 } else { 6 } {
+        let a = k as f32 * 2.4;
+        let ring = if k == 0 { 0.0 } else { 0.13 + 0.07 * rnd(331, k) };
+        let h = if k == 0 { 1.0 } else { 0.42 + 0.42 * rnd(332, k) };
+        let r = if k == 0 { 0.21 } else { 0.10 + 0.05 * rnd(333, k) };
+        m.lathe(
+            [a.cos() * ring, 0.0, a.sin() * ring],
+            &[(r * 1.25, -0.06, 2.0, 0.5), (r, h * 0.22, 2.0, 0.65), (r * 0.82, h * 0.5, 2.0, 0.8), (r * 0.52, h * 0.8, 2.0, 0.95), (0.001, h, 2.0, 1.0)],
+            if far { 5 } else { 9 },
+            0.22,
+            334 + k,
+        );
+    }
+    m.one_high()
+}
+
 fn conifer(far: bool) -> Mesh {
     let mut m = Mesh::default();
     let (tiers, n) = if far { (3, 6) } else { (9, 14) };
@@ -1206,6 +1280,10 @@ pub fn flora() -> Flora {
                 Form::Geyser => geyser(far),
                 Form::Terrace => terrace(far),
                 Form::Lantern => lantern(far),
+                Form::Tuft => tuft(far),
+                Form::Gum => gum(far),
+                Form::Spinifex => spinifex(far),
+                Form::Mound => mound(far),
             };
             out.parts.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);

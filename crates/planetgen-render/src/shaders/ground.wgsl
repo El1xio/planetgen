@@ -199,9 +199,9 @@ fn macro_relief_at(q: vec2f, gap: f32) -> vec3f {
     if (left >= 0.002) {
         // Beyond the patches: the whole planet's fields (the sea is flat there).
         let e = G.t1.w * 1.5708 / f32(textureDimensions(surface_tex).x);
-        let h = textureSampleLevel(surface_tex, lin, dir_at(q), 0.0).w;
-        let hx = textureSampleLevel(surface_tex, lin, dir_at(q + vec2f(e, 0.0)), 0.0).w;
-        let hz = textureSampleLevel(surface_tex, lin, dir_at(q + vec2f(0.0, e)), 0.0).w;
+        let h = textureSampleLevel(surface_tex, lin, dir_at(q), 0.0).w + datum();
+        let hx = textureSampleLevel(surface_tex, lin, dir_at(q + vec2f(e, 0.0)), 0.0).w + datum();
+        let hz = textureSampleLevel(surface_tex, lin, dir_at(q + vec2f(0.0, e)), 0.0).w + datum();
         out += left * vec3f(h - 0.0002 * step(h, 0.0), (hx - h) / e, (hz - h) / e);
     }
     return out * G.up.w;
@@ -222,13 +222,17 @@ fn macro_height(q: vec2f) -> f32 {
             let h01 = textureLoad(g_height, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer, 0).r;
             let h11 = textureLoad(g_height, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer, 0).r;
             let m = max(mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y) - G.rock.w, 0.0) * G.up.w;
-            // The table mountains cast their shadows too.
-            if (biota() == TEPUIS) { return m + lift_at(q, 8.0); }
+            // Table mountains and great dunes cast their shadows too.
+            if (towering(biota())) { return m + lift_at(q, 8.0); }
             return m;
         }
     }
-    return max(textureSampleLevel(surface_tex, lin, dir_at(q), 0.0).w, 0.0) * G.up.w;
+    return max(textureSampleLevel(surface_tex, lin, dir_at(q), 0.0).w + datum(), 0.0) * G.up.w;
 }
+
+// What the look from orbit takes for altitude 0 on a world without a sea, above its sea level
+// (generate.wgsl `alt`), units of height.
+fn datum() -> f32 { return select(0.0, 0.5 * (1.0 - smoothstep(-0.45, -0.35, G.rock.w)), G.rock.w < -0.4); }
 
 struct Soil {
     make: vec4f,    // woods, grass, sand, bare rock
@@ -318,6 +322,11 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
         let k = mix(evenness(biota()), 1.0, smoothstep(0.03, 0.2, steep));
         h *= k;
         g *= k;
+    }
+    if (DRY) {
+        let own = dry_fine(p, make0.z, fp);
+        h = h * own.keep + own.h;
+        g = g * own.keep + own.g;
     }
     let sand = smoothstep(0.15, 0.6, make.z);
     if (sand > 0.0) {

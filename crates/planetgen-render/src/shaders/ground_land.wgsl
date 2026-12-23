@@ -82,7 +82,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         h = max(h + lift, 0.05);
     }
     // What the shadows of the relief are looked for from.
-    let base_h = big.x + select(0.0, lift, mono == TEPUIS);
+    let base_h = big.x + select(0.0, lift, towering(mono));
     let cs = cloud_shade(q);
     // Fields coarser than the ground (far away) carry their water in the material alone.
     let wet = select(0.0, 1.0, h <= 0.0);
@@ -165,8 +165,10 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     // Tufts and bare patches between them.
     let bare = mix(G.beach.rgb, G.rock.rgb, 0.45) * 0.8;
     let gaps = smoothstep(0.05, 0.4, mott * 0.9 + 0.32 - grass * 0.6) * (1.0 - woods);
-    alb = mix(alb, mix(alb, bare, 0.55), gaps * near);
-    alb *= 1.0 + near * 0.35 * mott;
+    // (Sand lies smooth.)
+    let rag = near * select(1.0, 1.0 - 0.92 * sandy(soil.make.z), DRY);
+    alb = mix(alb, mix(alb, bare, 0.55), gaps * rag);
+    alb *= 1.0 + rag * 0.35 * mott;
     var own_g = vec2f(0.0);
     if (mono > 0) {
         var fl: Floor;
@@ -178,7 +180,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         own_g = fl.g * k;
     }
     // Steep ground sheds its soil: ledges of rock, scree at their foot.
-    let cliff = smoothstep(0.75, 1.15, slope + mott * 0.25) * near;
+    var cliff = smoothstep(0.75, 1.15, slope + mott * 0.25) * near;
+    if (DRY) { cliff *= 1.0 - sandy(soil.make.z); }
     let ledge = 0.8 + 0.35 * sin(h * 0.35 + n64 * 5.0) * smoothstep(3.0, 0.8, fp) + 0.3 * mott;
     alb = mix(alb, G.rock.rgb * ledge, cliff * 0.9);
     if (mono >= CASCADE && near > 0.0) { alb = mix(alb, ocean_cliff(mono, alb, lp, h, slope, cliff, fp), near); }
@@ -191,11 +194,11 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let c16 = wave_at(lp + 7.0, 16.0);
         let show = smoothstep(1.2, 3.5, 8.0 / fp);
         let crowns = 1.0 + show * (0.55 * c8.x + 0.45 * c16.x);
-        let floor_col = mix(G.wood.rgb * 0.45, bare * 0.35, 0.3 + 0.3 * n4);
+        let floor_col = mix(select(G.wood.rgb * 0.45, vec3f(0.078, 0.055, 0.034), DRY), bare * 0.35, 0.3 + 0.3 * n4);
         alb = mix(alb, mix(floor_col, alb * crowns * (0.62 + 0.25 * n64), far_wood), smoothstep(0.1, 0.6, canopy));
     }
     // Snow: what the fields hold, and the season's.
-    let cover = seasonal_cover(dir_at(q), max(h, 0.0) / G.up.w);
+    let cover = seasonal_cover(dir_at(q), max(h, 0.0) / G.up.w - datum());
     let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);
     // Fresh and wind-packed snow.
     alb = mix(alb, vec3f(0.82, 0.85, 0.9) * mix(1.0, 0.8 + 0.14 * mott, near), snow);

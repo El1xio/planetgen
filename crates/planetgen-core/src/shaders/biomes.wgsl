@@ -114,7 +114,7 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
     var sand_share = 0.0;
     let arid = smoothstep(0.34, 0.12, m) * hot;
     let flat_g = 1.0 - smoothstep(0.004, 0.03, slope);
-    if (arid > 0.0) {
+    if (arid > 0.0 && !DRY) {
         // Stone pavement darkened by its varnish, crossed by the pale beds of dry rivers.
         soil = mix(soil, soil * 0.74 + rock * 0.16, arid * smoothstep(-0.1, 0.3, n_mid) * 0.55);
         soil = mix(soil, beach * 0.95, arid * stream * 0.45);
@@ -169,6 +169,10 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
         wood = o.wood;
         open = o.open;
         own_water = o.pond;
+        if (DRY) {
+            normal = normalize(mix(normal, d, own_bury) - own_lean);
+            m = own_damp;
+        }
     }
 
     var col = mix(soil, herb, sward);

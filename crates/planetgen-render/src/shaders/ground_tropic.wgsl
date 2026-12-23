@@ -2,6 +2,7 @@
 // ground, their water, and the steps of their relief. Appended to ground_ocean.wgsl.
 
 const TROPIC: bool = true;
+const DRY: bool = false;
 const ATOLLS: i32 = 23;
 const MANGROVE: i32 = 24;
 const TEPUIS: i32 = 25;
@@ -17,6 +18,12 @@ const GLOWING: i32 = 33;
 // Whether the third share of the ground's make-up is a step of the relief (tropicworlds.wgsl
 // own_step) and not sand.
 fn stepped(b: i32) -> bool { return b == TEPUIS || b == SINKHOLES; }
+
+// Whether those steps are high enough to cast shadows; the rest is only for the dry worlds.
+fn towering(b: i32) -> bool { return b == TEPUIS; }
+struct Added { keep: f32, h: f32, g: vec3f }
+fn dry_fine(p: vec3f, z: f32, fp: f32) -> Added { return Added(1.0, 0.0, vec3f(0.0)); }
+fn sandy(z: f32) -> f32 { return 0.0; }
 
 // Share of the fine relief left on their plains.
 fn evenness(b: i32) -> f32 {

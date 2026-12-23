@@ -19,26 +19,14 @@ const GLOWING: i32 = 33;
 var<private> own_pool: vec4f = vec4f(0.0);
 // Ground the ground view raises (table mountains) or sinks (cenotes): 0..1 of the way.
 var<private> own_step: f32 = 0.0;
+// (Only the dry worlds lean their own dunes and share out their own water.)
+const DRY: bool = false;
+var<private> own_lean: vec3f;
+var<private> own_bury: f32;
+var<private> own_damp: f32;
 // How much of the volcanoes' ash still lies bare: plants have taken it over (generate.rs puts it
 // into generate.wgsl).
 var<private> ash_left: f32 = 0.10;
-
-// Round things of many sizes, scattered. x: distance to the centre of the nearest one over its
-// radius (9: none near), yz: its two numbers, w: its radius, in cells.
-fn discs(p: vec3f, share: f32, small: f32, large: f32) -> vec4f {
-    let cell = floor(p);
-    var o = vec4f(9.0, 0.5, 0.5, 1.0);
-    for (var k = 0; k < 27; k++) {
-        let id = cell + vec3f(f32(k % 3) - 1.0, f32((k / 3) % 3) - 1.0, f32(k / 9) - 1.0);
-        let h = hash33(id + vec3f(4.7, 11.3, 1.9));
-        if (h.z > share) { continue; }
-        let j = hash33(id);
-        let r = mix(small, large, h.x * h.x);
-        let x = length(p - id - 0.25 - 0.5 * j) / r;
-        if (x < o.x) { o = vec4f(x, h.y, j.x, r); }
-    }
-    return o;
-}
 
 // Rings of coral: x: reef, y: lagoon, z: islets of sand on the reef, w: pale slope around it.
 fn atolls(d: vec3f, s: vec3f) -> vec4f {
@@ -89,21 +77,6 @@ fn tables(d: vec3f, e: f32, s: vec3f) -> vec3f {
             o.z = max(o.z, smoothstep(1.32, 1.05, x) * v);
         }
         f *= 3.4;
-    }
-    return o;
-}
-
-// Pools of every size, round: x: the distance over the radius (9 far from any), y: its number.
-fn round_pools(d: vec3f, s: vec3f, first: f32, share: f32) -> vec2f {
-    var o = vec2f(9.0, 0.5);
-    var f = first;
-    for (var i = 0; i < 6; i++) {
-        if (seen(0.3 / f) < 0.5) { break; }
-        let q = d * f + s.zxy + f32(i) * 6.1;
-        let c = discs(q + warp3(q * 2.2) * 0.035, share, 0.09, 0.34);
-        let x = c.x + 0.05 * noise_at(d, f * 11.0, s, 4.0);
-        if (x < o.x) { o = vec2f(x, c.y); }
-        f *= 3.5;
     }
     return o;
 }

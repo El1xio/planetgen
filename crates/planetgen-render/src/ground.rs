@@ -7,7 +7,7 @@
 //! more than single precision is worked out here.
 
 use glam::{DVec3, Mat4, Vec3, Vec4};
-use planetgen_core::{BIOTAS, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
+use planetgen_core::{BIOTAS, DESERT, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
 use wgpu::util::DeviceExt;
 
 use crate::flora::{self, Flora, KINDS};
@@ -23,6 +23,9 @@ const OCEAN_TONES: &str = include_str!("shaders/ground_ocean_tones.wgsl");
 const TROPIC: &str = include_str!("shaders/ground_tropic.wgsl");
 const TROPIC_SOW: &str = include_str!("shaders/ground_tropic_sow.wgsl");
 const TROPIC_TONES: &str = include_str!("shaders/ground_tropic_tones.wgsl");
+const DRY: &str = include_str!("shaders/ground_dry.wgsl");
+const DRY_SOW: &str = include_str!("shaders/ground_dry_sow.wgsl");
+const DRY_TONES: &str = include_str!("shaders/ground_dry_tones.wgsl");
 const NO_TROPIC: &str = include_str!("shaders/ground_no_tropic.wgsl");
 const NO_TROPIC_SOW: &str = include_str!("shaders/ground_no_tropic_sow.wgsl");
 const NO_TROPIC_TONES: &str = include_str!("shaders/ground_no_tropic_tones.wgsl");
@@ -155,6 +158,24 @@ impl GroundCam {
 /// Planet radius, metres.
 pub fn radius(p: &Preset) -> f64 {
     1000.0 * if p.physical.radius_km > 0.0 { p.physical.radius_km } else { 6371.0 * p.size.max(0.1) } as f64
+}
+
+/// How much the view is that from orbit: 0 near the ground, 1 from high up.
+fn far_look(cam: &GroundCam) -> f64 {
+    smooth(5f64.ln(), 150f64.ln(), (cam.altitude / 1000.0).max(1e-3).ln())
+}
+
+/// Metres per unit of height: real ones near the ground, those of the look from orbit above.
+fn per_height(p: &Preset, cam: &GroundCam) -> f64 {
+    let real = planetgen_core::facts(p).km_per_height as f64 * 1000.0;
+    real + (p.terrain.displacement as f64 * radius(p) - real) * far_look(cam)
+}
+
+/// Height the look from orbit takes for the surface on a world without a sea, above its sea level
+/// (`datum` in ground.wgsl). The air and the clouds are laid out around that surface.
+fn datum(p: &Preset) -> f64 {
+    let level = p.liquid.level as f64;
+    if level < -0.4 { 0.5 * (1.0 - smooth(-0.45, -0.35, level)) } else { 0.0 }
 }
 
 /// Whether the ground view can show this world.
@@ -303,7 +324,7 @@ impl Ground {
         let spin = spin_angle(p, view);
         let world = |v: DVec3| tilt_fwd(p, yrot(v.as_vec3(), spin));
         let (_, up, fwd) = cam.axes();
-        let r = 1.0 + (self.elevation + cam.altitude) / radius(p);
+        let r = 1.0 + (self.elevation + cam.altitude - datum(p) * per_height(p, cam)) / radius(p);
         let eye = world(DVec3::from(cam.dir)).normalize() * r as f32;
         Camera { gaze: Some([eye, world(fwd).normalize(), world(up).normalize()]), distance: r as f32, fov_y: cam.fov() as f32, ..view.camera }
     }
@@ -492,10 +513,9 @@ impl Ground {
         let d0 = nf + right_f * (i0 as f64 * da) + down_f * (j0 as f64 * da);
         let cells = |t: DVec3, k: f64, w: f64| [(d0.dot(t) * k) as f32, (right_f.dot(t) * da * k) as f32, (down_f.dot(t) * da * k) as f32, w as f32];
 
-        let real = planetgen_core::facts(p).km_per_height as f64 * 1000.0;
         let shown = p.terrain.displacement as f64 * r;
-        let far_look = smooth(5f64.ln(), 150f64.ln(), (cam.altitude / 1000.0).max(1e-3).ln());
-        let per_height = real + (shown - real) * far_look;
+        let far_look = far_look(cam);
+        let per_height = per_height(p, cam);
         let base = (anchor * r).to_array().map(|v| v.rem_euclid(PERIOD) as f32);
         let spacing = 2f64.powf((cam.altitude / 180.0).log2().floor().max(0.0));
 
@@ -626,13 +646,18 @@ impl Ground {
     }
 }
 
-/// The parts of the shaders (land, trees, plants), for the wet tropical worlds or the others.
-fn parts(tropic: bool) -> [Vec<&'static str>; 3] {
-    let (own, sow, tones) = if tropic { (TROPIC, TROPIC_SOW, TROPIC_TONES) } else { (NO_TROPIC, NO_TROPIC_SOW, NO_TROPIC_TONES) };
+/// The parts of the shaders (land, trees, plants) of a `variant`.
+fn parts(variant: usize) -> [Vec<&'static str>; 3] {
+    let (own, sow, tones) = match variant {
+        0 => (NO_TROPIC, NO_TROPIC_SOW, NO_TROPIC_TONES),
+        v if v as u32 + TROPICAL > DESERT => (DRY, DRY_SOW, DRY_TONES),
+        _ => (TROPIC, TROPIC_SOW, TROPIC_TONES),
+    };
     [vec![own, SHADE, LAND], vec![own, SHADE, TONES, OCEAN_TONES, tones, TREES], vec![own, SOW, OCEAN_SOW, sow, PLANTS]]
 }
 
-/// Which programs a world has: 0 for all but the wet tropical ones, each of which has its own.
+/// Which programs a world has: 0 for all but the wet tropical ones and the deserts, each of
+/// which has its own.
 fn variant(p: &Preset) -> usize {
     (p.biota() + 1).saturating_sub(TROPICAL) as usize
 }
@@ -725,7 +750,7 @@ impl Arrays {
 
 impl Programs {
     fn new(device: &wgpu::Device, [lit, bare, compute]: &[wgpu::PipelineLayout; 3], variant: usize) -> Self {
-        let [land, trees, plants] = parts(variant > 0);
+        let [land, trees, plants] = parts(variant);
         let texts = [land, trees, plants].map(|p| source(&p, variant));
         let module = |label, text: &str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -913,7 +938,7 @@ mod tests {
     #[test]
     fn shaders_are_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([false, true].into_iter().flat_map(parts)) {
+        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([0, 1, BIOTAS.len() + 1 - TROPICAL as usize].into_iter().flat_map(parts)) {
             let text = source(&parts, 0);
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {

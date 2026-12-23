@@ -1,6 +1,7 @@
 // In place of ground_tropic.wgsl on every other living world.
 
 const TROPIC: bool = false;
+const DRY: bool = false;
 const TEPUIS: i32 = 25;
 const ALOFT: i32 = 28;
 const GLASS: i32 = 30;
@@ -8,6 +9,10 @@ const STORMS: i32 = 31;
 const VENTS: i32 = 32;
 const ATOLLS: i32 = 23;
 
+fn towering(b: i32) -> bool { return false; }
+struct Added { keep: f32, h: f32, g: vec3f }
+fn dry_fine(p: vec3f, z: f32, fp: f32) -> Added { return Added(1.0, 0.0, vec3f(0.0)); }
+fn sandy(z: f32) -> f32 { return 0.0; }
 fn stepped(b: i32) -> bool { return false; }
 fn evenness(b: i32) -> f32 { return 1.0; }
 fn lift_of(b: i32, z: f32, p: vec3f) -> f32 { return 0.0; }

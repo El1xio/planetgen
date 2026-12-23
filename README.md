@@ -140,6 +140,20 @@ altitudes et leurs fleuves. Au ras du sol seulement, les tables des Tepuys et le
 La première visite d'un de ces mondes demande jusqu'à une trentaine de secondes de préparation à la carte graphique ; le résultat est gardé
 dans `cache-shaders`, à côté du programme (ce dossier peut être supprimé sans risque).
 
+### Déserts habitables : un paysage par monde
+
+![Dunes, Oasis et Outback au ras du sol](docs/images/deserts.png)
+
+| Monde | Vu d'orbite | Au sol |
+| --- | --- | --- |
+| Dunes | mers de sable, chacune sous son vent : croissants, longues crêtes, étoiles ; massifs sombres, plaines de pierre, argiles pâles | grandes dunes de 200 m et leurs rides, arêtes taillées par le vent, touffes au pied du sable |
+| Oasis | sources bleues cerclées de vert, vallées, steppes, croûtes de sel | palmeraies autour de l'eau, roseaux, jardins, acacias, dunes basses |
+| Outback | terre rouge, dunes parallèles, lacs de sel roses et blancs, cicatrices de feux, rivières à sec | spinifex, mulga en bandes, gommiers blancs, termitières, amas de blocs, grands rochers isolés |
+
+Les dunes sont les mêmes de l'orbite au sol. Les planètes de ces trois types déjà créées en profitent et gagnent la vue
+au sol ; leur code, leurs côtes, leur relief et leurs fleuves ne changent pas (les dunes et les rochers isolés ne
+prennent du volume que dans la vue au sol).
+
 ## Descendre jusqu'au sol
 
 ![Le même monde habitable depuis 400 km, puis au ras du sol : savane, forêt boréale, aube](docs/images/sol.png)

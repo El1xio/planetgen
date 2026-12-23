@@ -38,7 +38,7 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     let ahead = dot(rough_at, G.fore.xyz);
     let side = dot(rough_at, G.right.xyz);
     let above = dot(rough_at, cross(G.right.xyz, G.fore.xyz));
-    let slack = select(select(90.0, 400.0, mono == GIANT), 900.0, mono == TEPUIS);
+    let slack = select(select(90.0, 400.0, mono == GIANT), 900.0, towering(mono));
     if (ahead < -slack || abs(side) > max(ahead, 0.0) * G.right.w + slack || abs(above) > max(ahead, 0.0) * G.fore.w + slack) { return; }
 
     let soil = soil_at(q, 2.0);
@@ -99,8 +99,8 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     let list = u32(kind) * 2u + select(0u, 1u, dist > G.wood.w * select(select(select(1.0, 0.6, mono > 0), 0.5, kind >= 4 || low), 2.2, giant));
     let n = atomicAdd(&args[list].count, 1u);
     if (n >= lists[list].y) { atomicSub(&args[list].count, 1u); return; }
-    let cover = seasonal_cover(dir_at(q), h / G.up.w).x;
-    let lit = cloud_shade(q) * relief_shade(place(q, max(select(big.x, h, mono == TEPUIS), 0.0) + size * 0.6 + 4.0), 4.0);
+    let cover = seasonal_cover(dir_at(q), h / G.up.w - datum()).x;
+    let lit = cloud_shade(q) * relief_shade(place(q, max(select(big.x, h, towering(mono)), 0.0) + size * 0.6 + 4.0), 4.0);
     plants[lists[list].x + n] = Plant(vec4f(p, size), vec4f(r.x * select(6.2832, 0.8, drawn_out(mono, kind)) + f32(kind) * 10.0, k, max(cover, soil.mat.y), lit), vec4f(soil.albedo, woods));
 }
 

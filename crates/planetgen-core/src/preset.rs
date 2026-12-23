@@ -766,7 +766,9 @@ impl Preset {
         // Hand-made presets have no code to say what they are: a sky redder than blue is that of
         // a toxic or sooty air.
         let clear = !self.code.is_empty() || self.atmosphere.scattering[2] >= self.atmosphere.scattering[0];
-        crate::random::body_class(self) == crate::random::BodyClass::Temperate
+        // A desert is no temperate world, but a few kinds of them live.
+        let class = crate::random::body_class(self);
+        (class == crate::random::BodyClass::Temperate || class == crate::random::BodyClass::Arid && self.atmosphere.enabled && self.flora_of_its_own() >= DESERT)
             && !self.is_city_world()
             && self.liquid.emission <= 0.0
             && (0.35..3.0).contains(&warmest)
@@ -780,6 +782,11 @@ impl Preset {
         if !self.is_living() {
             return 0;
         }
+        self.flora_of_its_own()
+    }
+
+    /// `biota`, going by the code alone.
+    fn flora_of_its_own(&self) -> u32 {
         let prefix = self.code.split('-').next().unwrap_or("");
         BIOTAS.iter().position(|b| b.eq_ignore_ascii_case(prefix)).map_or(0, |i| i as u32 + 1)
     }
@@ -814,14 +821,18 @@ impl Preset {
 
 /// Code prefixes of the worlds with a flora of their own, in the order of `Preset::biota`
 /// (from 1; the shaders know them by this number: only ever add at the end).
-pub const BIOTAS: [&str; 33] = [
+pub const BIOTAS: [&str; 36] = [
     "RET", "FOR", "LAC", "TIE", "MYC", "SAK", "MOU", "MAI", "CRT", "MEG", "PET", // continental
     "CAS", "CRA", "MRC", "BRM", "VAR", "ALG", "COL", "FLA", "BAR", "REC", "ARC", // oceanic
     "TAT", "MAN", "TEP", "CEN", "FON", "AER", "NEN", "OBS", "ORA", "GEO", "BIO", // tropical
+    "DUN", "OAS", "OUT", // deserts
 ];
 
 /// First `Preset::biota` of the wet tropical worlds, whose shaders are apart (tropicworlds.wgsl).
 pub const TROPICAL: u32 = 23;
+
+/// First `Preset::biota` of the living deserts, with shaders of their own too (dryworlds.wgsl).
+pub const DESERT: u32 = 34;
 
 /// Derives a stable 3D offset in noise space from the seed and a salt, so that
 /// each layer gets its own independent random stream.

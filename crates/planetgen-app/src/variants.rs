@@ -48,9 +48,9 @@ pub fn variant_text(prefix: &str) -> Option<&'static str> {
         "GEO" => "Une activité géothermique intense : geysers, sources chaudes et volcans entretiennent une jungle sous une brume chaude. Une rareté.",
         "BIO" => "Ses océans et sa végétation émettent leur propre lumière : la face nocturne luit faiblement. Une rareté.",
         // Secs — déserts
-        "DUN" => "D'immenses mers de sable, les ergs, sculptées en dunes par des vents réguliers.",
-        "OAS" => "Un désert où l'eau affleure par endroits : oasis et lacs entourés de végétation, isolés dans le sable.",
-        "OUT" => "Des étendues rougeâtres et plates, semées de broussailles et de rochers isolés, comme l'arrière-pays australien.",
+        "DUN" => "D'immenses mers de sable, les ergs, sculptées par des vents réguliers en croissants, en longues crêtes parallèles et en étoiles, autour de massifs sombres et de plaines de pierre.",
+        "OAS" => "Un désert où l'eau affleure par endroits : des sources bleues cerclées de palmeraies et de jardins, entre dunes, steppes à acacias et croûtes de sel.",
+        "OUT" => "Des étendues rougeâtres et plates, semées de touffes de spinifex, de termitières et de rochers isolés, avec des lacs de sel et des rivières à sec bordées de gommiers, comme l'arrière-pays australien.",
         "CTE" => "Un désert bordé de mers : des côtes arides où le sable rencontre directement l'océan.",
         "FNG" => "Même dans la sécheresse, des champignons coriaces forment des croûtes colorées sur le sable.",
         "FER" => "Des sables chargés d'oxydes de fer, d'un rouge sombre, sur des déserts entiers.",
