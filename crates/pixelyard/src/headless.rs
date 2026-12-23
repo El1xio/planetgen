@@ -17,7 +17,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     let mut app = App::new(&ctx, a);
     let [w, h] = a.size.unwrap_or([1600.0, 950.0]);
     let ppp = a.scale.unwrap_or(1.0).clamp(0.5, 4.0);
-    for frame in 0..2000 {
+    for frame in 0..60_000 {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
             time: Some(frame as f64 / 30.0),

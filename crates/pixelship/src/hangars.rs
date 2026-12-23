@@ -391,7 +391,7 @@ impl Paint {
         }
     }
 
-    fn lay(&mut self, x: i32, y: i32, z: f32, mat: Mat, lv: f32, low: f32, raw: Option<Rgb>) {
+    pub(crate) fn lay(&mut self, x: i32, y: i32, z: f32, mat: Mat, lv: f32, low: f32, raw: Option<Rgb>) {
         self.put(x, y, z, mat, lv);
         if let Some(i) = self.index(x, y) {
             if self.cells[i].z == z {

@@ -87,6 +87,9 @@ pub(crate) struct Ship {
 pub fn draw(s: &Spec, len: f32) -> Sprite {
     let key = |k: u64| (s.seed as u64) ^ (s.yard as u64 + 1) << 40 ^ (s.class as u64 + 1) << 48 ^ k << 56;
     let wobble = if s.variant == 0 { 0.0 } else { 1.0 };
+    if s.class.carrier() && s.rules > 4 {
+        return crate::carriers::draw(s, len, key(0), key(s.variant as u64 + 1));
+    }
     let (major, minor, pal) = (key(0), key(s.variant as u64 + 1), palette(s.yard, s.livery));
     let giant = s.class.carrier() && s.rules > 3;
     let p = if giant {
@@ -103,7 +106,7 @@ pub fn draw(s: &Spec, len: f32) -> Sprite {
         _ => {}
     }
     match (s.yard, s.class) {
-        _ if giant => b.carrier(),
+        _ if giant => b.carrier4(),
         (_, c) if c.carrier() => b.carrier3(),
         (Yard::Cinabre, c) if c.small() => b.cinabre_small(),
         (Yard::Cinabre, _) => b.cinabre(),
@@ -122,7 +125,7 @@ pub fn draw(s: &Spec, len: f32) -> Sprite {
         b.p.mirror();
     }
     if giant {
-        b.crew();
+        b.crew4();
     } else if s.class.carrier() {
         b.parked3();
     }
@@ -138,6 +141,15 @@ pub fn draw(s: &Spec, len: f32) -> Sprite {
 }
 
 impl Ship {
+    /// A sheet and the manners of a yard, to paint a part of something larger.
+    pub(crate) fn workshop(p: Paint, spec: &Spec) -> Ship {
+        let mut b = Ship { p, class: spec.class, layout: 0, spec: *spec, number_at: None, scheme: 3, ramps: Vec::new() };
+        if spec.yard == Yard::Egide {
+            (b.p.cap, b.p.domes) = (Mat::Metal, false);
+        }
+        b
+    }
+
     /// 0 for the smallest warships, 1 around the cruiser, more for capital ships.
     pub(crate) fn tier(&self) -> f32 {
         self.p.grain / 290.0

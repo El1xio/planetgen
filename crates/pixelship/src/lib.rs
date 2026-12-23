@@ -4,6 +4,8 @@
 
 mod carriers;
 mod carriers3;
+mod carriers4;
+mod colossus;
 mod fighters;
 mod hangars;
 mod jets;
@@ -21,7 +23,11 @@ pub use paint::{Engine, Rgb};
 /// own. 1: fighters of 46 pixels. 2: fighters of 200 pixels, decks with depth and
 /// light. 3: fighters drawn as aircraft, carriers with decks in a V.
 /// 4: carriers built around their hangars, to the scale of the fighters; the rest as in 3.
-pub const RULES: u8 = 4;
+/// 5: carriers of a kilometre and more, in six layouts; the rest as in 3.
+pub const RULES: u8 = 5;
+
+/// Pixels to a metre, for everything the last rules draw.
+pub const SCALE: f32 = 10.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Yard {
@@ -89,7 +95,7 @@ impl Yard {
 
     /// How many different layouts it has for a class; seeds go through them in turn.
     pub fn layouts(self, c: Class) -> u32 {
-        v1::yards::layouts(self, c)
+        if c.carrier() && self.current() { carriers::LAYOUTS.len() as u32 } else { v1::yards::layouts(self, c) }
     }
 }
 
@@ -162,7 +168,7 @@ impl Spec {
         Spec { rules: if yard.current() { RULES } else { 1 }, yard, class, seed, variant: 0, livery: 0 }
     }
 
-    /// `PIX4-CIN-CUI-0000B99A-00-0`: rules, yard, class, seed, variant, livery.
+    /// `PIX5-CIN-CUI-0000B99A-00-0`: rules, yard, class, seed, variant, livery.
     pub fn code(&self) -> String {
         format!("PIX{}-{}-{}-{:08X}-{:02X}-{}", self.rules, self.yard.prefix(), self.class.prefix(), self.seed, self.variant, self.livery)
     }
@@ -171,9 +177,9 @@ impl Spec {
         let up = s.trim().to_uppercase();
         let v: Vec<&str> = up.split('-').collect();
         let [rules, yard, class, seed, variant, livery] = v[..] else {
-            return Err("un code ressemble à PIX4-CIN-CUI-0000B99A-00-0".into());
+            return Err("un code ressemble à PIX5-CIN-CUI-0000B99A-00-0".into());
         };
-        let version = ["PIX1", "PIX2", "PIX3", "PIX4"].iter().position(|r| *r == rules).ok_or(format!("version « {rules} » inconnue"))? as u8 + 1;
+        let version = ["PIX1", "PIX2", "PIX3", "PIX4", "PIX5"].iter().position(|r| *r == rules).ok_or(format!("version « {rules} » inconnue"))? as u8 + 1;
         let spec = Spec {
             rules: version,
             yard: Yard::ALL.into_iter().find(|y| y.prefix() == yard).ok_or(format!("chantier « {yard} » inconnu"))?,
@@ -190,7 +196,13 @@ impl Spec {
 
     /// Which of its yard's layouts this ship follows.
     pub fn layout(&self) -> u32 {
-        (self.seed % 4096 + self.class as u32) % self.yard.layouts(self.class)
+        let n = if self.rules > 4 { self.yard.layouts(self.class) } else { v1::yards::layouts(self.yard, self.class) };
+        (self.seed % 4096 + self.class as u32) % n
+    }
+
+    /// What its layout is called, for those that have a name.
+    pub fn layout_name(&self) -> Option<&'static str> {
+        (self.rules > 4 && self.class.carrier()).then(|| carriers::LAYOUTS[self.layout() as usize])
     }
 
     /// Length in pixels, before the spikes and the guns that stick out.
@@ -201,8 +213,10 @@ impl Spec {
             [200.0, 260.0, 330.0, 430.0, 580.0, 800.0, 1100.0, 950.0, 1400.0]
         } else if self.rules == 3 {
             [260.0, 330.0, 380.0, 480.0, 640.0, 860.0, 1160.0, 1250.0, 1620.0]
-        } else {
+        } else if self.rules == 4 {
             [260.0, 330.0, 380.0, 480.0, 640.0, 860.0, 1160.0, 3600.0, 4700.0]
+        } else {
+            [260.0, 330.0, 380.0, 480.0, 640.0, 860.0, 1160.0, 13000.0, 19000.0]
         };
         l[self.class as usize]
     }
@@ -273,15 +287,20 @@ impl Sprite {
         sum
     }
 
-    /// The flames alone, to lay over the ship: a small sheet, and where its corner goes.
-    pub fn flames(&self, thrust: f32, beat: u32) -> Option<(Sprite, i32, i32)> {
-        let big = self.engines.iter().map(|e| e.w).fold(0.0, f32::max);
-        let pick = |f: fn(f32, f32) -> f32, g: fn(&Engine) -> f32| self.engines.iter().map(g).reduce(f);
+    /// The flames alone, to lay over the ship halved `n` times: a small sheet, and where its
+    /// corner goes. A sprite whose pixels were dropped still has its flames.
+    pub fn flames(&self, thrust: f32, beat: u32, n: usize) -> Option<(Sprite, i32, i32)> {
+        let k = (1 << n) as f32;
+        let engines: Vec<Engine> = self.engines.iter().map(|e| Engine { x: e.x / k, y: e.y / k, w: e.w / k }).collect();
+        let small = Sprite { w: 0, h: 0, axis: (self.axis as f32 / k) as i32, rgba: Vec::new(), engines, flame: self.flame, craft: 0 };
+        let of = |f: fn(f32, f32) -> f32, g: fn(&Engine) -> f32| small.engines.iter().map(g).reduce(f);
+        let big = of(f32::max, |e| e.w)?;
         let reach = (big * 1.5) as i32 + 3;
-        let (x0, x1) = (pick(f32::min, |e| e.x)? as i32 - reach, pick(f32::max, |e| e.x)? as i32 + reach);
-        let (y0, y1) = (pick(f32::min, |e| e.y)? as i32 - reach, (pick(f32::max, |e| e.y)? + big * 4.5) as i32 + 3);
+        let (x0, x1) = (of(f32::min, |e| e.x)? as i32 - reach, of(f32::max, |e| e.x)? as i32 + reach);
+        let (y0, y1) = (of(f32::min, |e| e.y)? as i32 - reach, (of(f32::max, |e| e.y)? + big * 4.5) as i32 + 3);
         let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
-        let sum = self.fire([x0, y0, w, h], thrust, beat);
+        let sum = small.fire([x0, y0, w, h], thrust, beat);
+        let mouth = of(f32::min, |e| e.y)? as i32;
         let mut out = Sprite::sheet(w, h, [0; 4]);
         for (i, v) in sum.iter().enumerate() {
             let v = (v * 16.0).round() / 16.0;
@@ -291,11 +310,25 @@ impl Sprite {
             let hot = ((v - 0.55) / 0.5).clamp(0.0, 1.0);
             let c = self.flame.map(|c| (c as f32 + (255.0 - c as f32) * hot) as u8);
             let (x, y) = (x0 + i as i32 % w, y0 + i as i32 / w);
-            let ship = x >= 0 && y >= 0 && x < self.w && y < self.h && self.rgba[((y * self.w + x) * 4 + 3) as usize] == 255;
+            let (fx, fy) = (x << n, y << n);
+            let ship = if self.rgba.is_empty() { y < mouth } else { fx >= 0 && fy >= 0 && fx < self.w && fy < self.h && self.rgba[(fy as usize * self.w as usize + fx as usize) * 4 + 3] == 255 };
             let a = v.min(1.0) * if ship { 0.5 } else { 1.0 };
             out.rgba[i * 4..i * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], (a * 255.0) as u8]);
         }
         Some((out, x0, y0))
+    }
+
+    /// Size of the sheet that holds the ship and its flames, and the margin on each side.
+    pub fn lit_size(&self) -> (i32, i32, i32) {
+        let big = self.engines.iter().map(|e| e.w).fold(0.0, f32::max);
+        let low = self.engines.iter().map(|e| e.y).fold(0.0, f32::max);
+        let side = (big * 1.6) as i32 + 4;
+        (self.w + 2 * side, self.h + ((low + big * 4.5) as i32 + 4 - self.h).max(0), side)
+    }
+
+    /// The same without its pixels: size, drives, crew.
+    pub fn outline(&self) -> Sprite {
+        Sprite { rgba: Vec::new(), engines: self.engines.clone(), ..*self }
     }
 
     /// The ship with its drives lit, on a larger sheet; also the offset of the ship on it.
@@ -303,6 +336,17 @@ impl Sprite {
     pub fn lit(&self, thrust: f32, beat: u32) -> (Sprite, i32, i32) {
         if thrust <= 0.0 || self.engines.is_empty() {
             return (self.clone(), 0, 0);
+        }
+        if self.w as i64 * self.h as i64 > 60_000_000 {
+            // Too large for a sheet of light: the flames are laid over.
+            let (w, h, side) = self.lit_size();
+            let mut out = Sprite::sheet(w, h, [0; 4]);
+            self.over(&mut out, side, 0);
+            if let Some((f, x, y)) = self.flames(thrust, beat, 0) {
+                f.over(&mut out, side + x, y);
+            }
+            (out.axis, out.engines, out.flame, out.craft) = (self.axis + side, self.engines.clone(), self.flame, self.craft);
+            return (out, side, 0);
         }
         let big = self.engines.iter().map(|e| e.w).fold(0.0, f32::max);
         let low = self.engines.iter().map(|e| e.y).fold(0.0, f32::max);
@@ -339,14 +383,14 @@ impl Sprite {
     /// Half the size, four pixels averaged into one.
     pub fn halved(&self) -> Sprite {
         let (w, h) = ((self.w + 1) / 2, (self.h + 1) / 2);
-        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        let mut rgba = vec![0u8; w as usize * h as usize * 4];
         for y in 0..h {
             for x in 0..w {
                 let mut sum = [0u32; 4];
                 for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let (a, b) = (x * 2 + i, y * 2 + j);
                     if a < self.w && b < self.h {
-                        let p = &self.rgba[((b * self.w + a) * 4) as usize..][..4];
+                        let p = &self.rgba[(b as usize * self.w as usize + a as usize) * 4..][..4];
                         for k in 0..3 {
                             sum[k] += p[k] as u32 * p[3] as u32;
                         }
@@ -354,7 +398,7 @@ impl Sprite {
                     }
                 }
                 if sum[3] > 0 {
-                    let q = &mut rgba[((y * w + x) * 4) as usize..][..4];
+                    let q = &mut rgba[(y as usize * w as usize + x as usize) * 4..][..4];
                     for k in 0..3 {
                         q[k] = (sum[k] / sum[3]) as u8;
                     }
@@ -367,6 +411,9 @@ impl Sprite {
 
     /// Every pixel as a square of `k`.
     pub fn enlarged(&self, k: i32) -> Sprite {
+        if k == 1 {
+            return self.clone();
+        }
         let (w, h) = (self.w * k, self.h * k);
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h {
@@ -383,11 +430,11 @@ impl Sprite {
         for j in 0..self.h {
             for i in 0..self.w {
                 let (a, b) = (x + i, y + j);
-                let s = &self.rgba[((j * self.w + i) * 4) as usize..][..4];
+                let s = &self.rgba[(j as usize * self.w as usize + i as usize) * 4..][..4];
                 if s[3] == 0 || a < 0 || b < 0 || a >= sheet.w || b >= sheet.h {
                     continue;
                 }
-                let d = &mut sheet.rgba[((b * sheet.w + a) * 4) as usize..][..4];
+                let d = &mut sheet.rgba[(b as usize * sheet.w as usize + a as usize) * 4..][..4];
                 let (sa, da) = (s[3] as f32 / 255.0, d[3] as f32 / 255.0);
                 let oa = sa + da * (1.0 - sa);
                 for k in 0..3 {
@@ -399,7 +446,7 @@ impl Sprite {
     }
 
     pub fn sheet(w: i32, h: i32, back: [u8; 4]) -> Sprite {
-        Sprite { w, h, axis: w / 2, rgba: back.repeat((w * h) as usize), engines: Vec::new(), flame: [0; 3], craft: 0 }
+        Sprite { w, h, axis: w / 2, rgba: back.repeat(w as usize * h as usize), engines: Vec::new(), flame: [0; 3], craft: 0 }
     }
 }
 
@@ -410,7 +457,8 @@ mod tests {
     #[test]
     fn every_ship_draws_and_stays_the_same() {
         for yard in Yard::ALL {
-            for class in Class::ALL {
+            // The giants have a test of their own.
+            for class in Class::ALL.into_iter().filter(|c| !c.carrier()) {
                 for seed in 0..yard.layouts(class) {
                     let s = Spec { variant: (seed % 3) as u8, livery: (seed % 4) as u8, ..Spec::new(yard, class, seed) };
                     let a = s.draw();
@@ -424,15 +472,15 @@ mod tests {
     }
 
     #[test]
-    fn carriers_keep_their_squadrons_inside() {
-        for yard in Yard::CURRENT {
-            for seed in 0..3 {
-                // A few outside, the others in the hull.
-                for (class, few) in [(Class::PorteurLeger, 2), (Class::Porteur, 3)] {
-                    let s = Spec::new(yard, class, seed);
-                    assert_eq!(s.draw().craft, few, "{}", s.code());
-                }
-            }
+    fn carriers_are_kilometres_long() {
+        // One of each layout, whatever the yard.
+        for n in 0..6 {
+            let class = if n % 2 == 0 { Class::PorteurLeger } else { Class::Porteur };
+            let s = Spec::new(Yard::CURRENT[n as usize % 5], class, n);
+            let d = s.draw();
+            let least = if n % 2 == 0 { 1.1 } else { 1.7 };
+            assert!(d.h as f32 / SCALE > least * 1000.0, "{} : {} m", s.code(), d.h as f32 / SCALE);
+            assert!(d.craft >= 2 && !d.engines.is_empty(), "{}", s.code());
         }
     }
 
@@ -446,7 +494,7 @@ mod tests {
 
     #[test]
     fn bad_codes_are_refused() {
-        for c in ["", "PIX9-CIN-CUI-0-0-0", "PIX1-XXX-CUI-0-0-0", "PIX1-CIN-CUI-ZZ-0-0", "PIX1-CIN-CUI-0-0-7", "PIX4-ORI-CHA-0-0-0"] {
+        for c in ["", "PIX9-CIN-CUI-0-0-0", "PIX1-XXX-CUI-0-0-0", "PIX1-CIN-CUI-ZZ-0-0", "PIX1-CIN-CUI-0-0-7", "PIX5-ORI-CHA-0-0-0"] {
             assert!(Spec::parse(c).is_err(), "{c}");
         }
     }

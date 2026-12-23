@@ -1,240 +1,301 @@
-//! Carriers, to the scale of their fighters. The hull is made of halls: each ramp of the V
-//! goes down through a gate into its own hangar, a long vault that runs in to the core of the
-//! ship. Few craft are outside; the bulk is where the others are.
+//! Carriers of a kilometre and more. Whatever the layout, a deck is a way into the hull: the
+//! craft land on it, go down the slope, through the gate, and are kept in the halls behind.
 
-use crate::hangars::Ramp;
-use crate::mask::{Mask, Pt};
+use std::f32::consts::PI;
+
+use crate::colossus::{Marks, Runway, Yardman, slab};
+use crate::mask::Pt;
 use crate::paint::{Frame, Mat};
-use crate::yards::Ship;
-use crate::{Class, Spec, Yard};
+use crate::{Class, Spec, Sprite, Yard};
 
-/// Half width of a ramp: room for a fighter's wings; and of the wall beside it.
-const HALF: f32 = 150.0;
-const WALL: f32 = 58.0;
-const RAMP: f32 = 830.0;
+pub(crate) const LAYOUTS: [&str; 6] = ["Duo, deux ponts par côté", "Nef, un seul pont de proue", "Trident, un pont central et deux latéraux", "Pont plat, une piste sur toute la longueur", "Fer à cheval, trois ponts dans une rade", "Croix, deux grands ponts en travers"];
 
-impl Ship {
-    /// A body given in pixels, for the right side or astride the axis.
-    fn mass(&mut self, right: &[Pt], z: f32) -> Mask {
-        let c = self.plating();
-        let m = Mask::sym(right);
-        self.p.armour(&m, z, c);
-        if self.spec.yard == Yard::Ferraille {
-            let n = m.area() as i32 / 90_000 + 1;
-            self.patches(&m, z, n);
-        } else {
-            self.livery(&m, z);
+/// The bow of a hull astride the axis: right side, from the tip to its full width.
+fn bow(yard: Yard, w: f32, end: f32, len: f32) -> Vec<Pt> {
+    let p: &[Pt] = match yard {
+        Yard::Cinabre => &[(0.7, 0.0), (0.92, 0.05), (1.0, 0.3), (1.0, 1.0)],
+        Yard::Egide => &[(0.05, 0.0), (0.4, 0.22), (0.78, 0.6), (1.0, 1.0)],
+        Yard::Orfroi => &[(0.01, 0.0), (0.1, 0.3), (0.46, 0.55), (0.42, 0.65), (0.9, 0.85), (1.0, 1.0)],
+        Yard::Halden => &[(0.82, 0.1), (1.0, 0.14), (1.0, 0.48), (0.74, 0.53), (0.74, 0.64), (1.0, 0.72), (1.0, 1.0)],
+        _ => &[(0.5, 0.05), (0.95, 0.2), (0.7, 0.5), (1.0, 0.8), (1.0, 1.0)],
+    };
+    p.iter().map(|q| (q.0 * w, end - len + q.1 * len)).collect()
+}
+
+/// The front of an arm between two abscissas, from the inner side to the outer.
+fn prow(yard: Yard, a: f32, b: f32, y: f32, len: f32) -> Vec<Pt> {
+    let d = b - a;
+    let p: &[Pt] = match yard {
+        Yard::Cinabre => &[(0.0, 0.5), (0.1, 0.62), (0.9, 0.62), (1.0, 0.5)],
+        Yard::Egide => &[(0.0, 0.7), (0.12, 1.0), (0.5, 0.62), (1.0, 0.0)],
+        Yard::Orfroi => &[(0.0, 0.2), (0.4, 0.5), (0.49, 1.2), (0.51, 1.2), (0.6, 0.5), (1.0, 0.2)],
+        Yard::Halden => &[(0.0, 0.7), (0.5, 0.7), (0.5, 0.4), (1.0, 0.4)],
+        _ => &[(0.0, 0.5), (0.4, 0.8), (1.0, 0.2)],
+    };
+    p.iter().map(|q| (a + q.0 * d, y - q.1 * len)).collect()
+}
+
+struct Plan {
+    /// The great body: its right side when `even`, else a closed shape.
+    hull: Vec<Pt>,
+    even: bool,
+    /// Bodies beside the axis, ahead of the hull or over it.
+    arms: Vec<Vec<Pt>>,
+    /// Decks; those off the axis have a twin.
+    decks: Vec<Runway>,
+    /// The raised core, right side, and the citadel: place, half sizes.
+    core: Vec<Pt>,
+    citadel: (f32, f32, f32, f32),
+    /// Drives: from, to, on each side; the stern.
+    drives: Vec<(f32, f32)>,
+    stern: f32,
+    /// Great guns: abscissa, from, to.
+    guns: Vec<(f32, f32, f32)>,
+}
+
+pub(crate) fn draw(spec: &Spec, len: f32, major: u64, minor: u64) -> Sprite {
+    let mut y = Yardman::new(spec, major, minor);
+    let yard = spec.yard;
+    let l = len * y.v(0.93, 1.07);
+    let k = |p: &[Pt]| -> Vec<Pt> { p.iter().map(|q| (q.0 * l, q.1 * l)).collect() };
+    let straight = |x: f32, at: f32| Frame { x: x * l, y: at * l, ang: 0.0 };
+    // From its root in the hull, outwards.
+    let slanted = |root: Pt, ang: f32, whole: f32| Frame { x: (root.0 + ang.sin() * whole) * l, y: (root.1 - ang.cos() * whole) * l, ang };
+    let deck = |f: Frame, half: f32, len: f32, hall: f32| Runway { f, half: half * l, len: len * l, pad: 0.52, gate: 0.72, hall: hall * l };
+    let plan = match spec.layout() {
+        // Two wide decks on each side.
+        0 => {
+            let (ang, half) = (y.v(0.76, 0.94), y.v(0.036, 0.044));
+            let (len, hall) = (0.18, y.v(0.09, 0.12));
+            let decks: Vec<Runway> = [0.48, 0.785].iter().map(|r| deck(slanted((0.045, *r), ang, len + hall), half, len, hall)).collect();
+            let mut hull = bow(yard, 0.075 * l, 0.2 * l, 0.2 * l);
+            hull.extend(k(&[(0.12, 0.235), (0.2, 0.275), (0.232, 0.35), (0.232, 0.5), (0.205, 0.545), (0.232, 0.63), (0.236, 0.74), (0.205, 0.84), (0.18, 0.89), (0.18, 0.95), (0.15, 0.975), (0.0, 0.975)]));
+            Plan {
+                hull,
+                even: true,
+                arms: vec![],
+                decks,
+                core: k(&[(0.03, 0.13), (0.046, 0.15), (0.05, 0.36), (0.062, 0.4), (0.062, 0.72), (0.075, 0.78), (0.09, 0.86), (0.09, 0.93), (0.0, 0.93)]),
+                citadel: (0.0, 0.55, 0.05, 0.085),
+                drives: vec![(0.005, 0.145)],
+                stern: 0.975,
+                guns: vec![(0.03, 0.02, 0.16)],
+            }
         }
-        m
+        // One deck, as wide as the bow.
+        1 => {
+            let half = y.v(0.058, 0.07);
+            let out = half + 0.018;
+            let arm = {
+                let mut p = prow(yard, out * l, (out + 0.085) * l, 0.05 * l, 0.07 * l);
+                p.extend(k(&[(out + 0.095, 0.24), (out + 0.11, 0.42), (out, 0.42)]));
+                p
+            };
+            Plan {
+                hull: k(&[(out + 0.05, 0.03), (out + 0.075, 0.08), (0.17, 0.25), (0.205, 0.42), (0.215, 0.6), (0.19, 0.74), (0.2, 0.86), (0.185, 0.95), (0.15, 0.975), (0.0, 0.975)]),
+                even: true,
+                arms: vec![arm],
+                decks: vec![deck(straight(0.0, 0.03), half, 0.33, 0.17)],
+                core: k(&[(0.07, 0.53), (0.095, 0.55), (0.105, 0.62), (0.09, 0.7), (0.09, 0.8), (0.11, 0.86), (0.1, 0.93), (0.0, 0.93)]),
+                citadel: (0.0, 0.66, 0.066, 0.09),
+                drives: vec![(0.005, 0.15)],
+                stern: 0.975,
+                guns: vec![],
+            }
+        }
+        // One ahead, one on each side.
+        2 => {
+            let (ang, half) = (y.v(0.88, 1.05), y.v(0.046, 0.056));
+            let (len, hall) = (0.2, y.v(0.1, 0.13));
+            Plan {
+                hull: k(&[(0.05, 0.012), (0.066, 0.03), (0.075, 0.2), (0.11, 0.3), (0.13, 0.4), (0.21, 0.45), (0.275, 0.55), (0.272, 0.68), (0.225, 0.8), (0.19, 0.88), (0.19, 0.95), (0.16, 0.975), (0.0, 0.975)]),
+                even: true,
+                arms: vec![{
+                    let mut p = prow(yard, 0.05 * l, 0.078 * l, 0.03 * l, 0.045 * l);
+                    p.extend(k(&[(0.085, 0.2), (0.05, 0.2)]));
+                    p
+                }],
+                decks: vec![deck(straight(0.0, 0.015), 0.038, 0.21, 0.09), deck(slanted((0.045, 0.72), ang, len + hall), half, len, hall)],
+                core: k(&[(0.035, 0.3), (0.05, 0.33), (0.055, 0.5), (0.068, 0.55), (0.068, 0.74), (0.09, 0.82), (0.1, 0.88), (0.1, 0.93), (0.0, 0.93)]),
+                citadel: (0.0, 0.47, 0.043, 0.09),
+                drives: vec![(0.005, 0.155)],
+                stern: 0.975,
+                guns: vec![],
+            }
+        }
+        // A flat top: one runway from end to end, everything else on its right.
+        3 => {
+            let half = y.v(0.066, 0.078);
+            let mut r = deck(straight(-0.065, 0.012), half, 0.77, 0.11);
+            (r.pad, r.gate) = (0.76, 0.87);
+            let e = -0.065 - half;
+            Plan {
+                hull: k(&[(e - 0.008, 0.004), (0.026, 0.004), (0.075, 0.035), (0.11, 0.1), (0.12, 0.25), (0.175, 0.34), (0.2, 0.45), (0.2, 0.62), (0.165, 0.7), (0.19, 0.79), (0.19, 0.92), (0.15, 0.975), (-0.13, 0.975), (e - 0.045, 0.93), (e - 0.045, 0.62), (e - 0.018, 0.55), (e - 0.018, 0.32), (e - 0.045, 0.25), (e - 0.045, 0.06)]),
+                even: false,
+                arms: vec![],
+                decks: vec![r],
+                core: vec![],
+                citadel: (0.112, 0.52, 0.055, 0.105),
+                drives: vec![(-0.125, 0.145)],
+                stern: 0.975,
+                guns: vec![(0.075, 0.05, 0.24)],
+            }
+        }
+        // Two arms around a harbour, a deck in each and one between them.
+        4 => {
+            let gap = y.v(0.075, 0.1);
+            let out = gap + 0.135;
+            let arm = {
+                let mut p = prow(yard, gap * l, out * l, 0.05 * l, 0.06 * l);
+                p.extend(k(&[(out + 0.012, 0.2), (out + 0.016, 0.44), (gap, 0.44)]));
+                p
+            };
+            Plan {
+                hull: k(&[(out + 0.014, 0.4), (out + 0.028, 0.5), (out + 0.02, 0.66), (0.215, 0.76), (0.21, 0.86), (0.2, 0.95), (0.165, 0.975), (0.0, 0.975)]),
+                even: true,
+                arms: vec![arm],
+                decks: vec![deck(straight(0.0, 0.392), gap * 0.62, 0.17, 0.08), deck(straight(gap + 0.068, 0.045), 0.04, 0.24, 0.17)],
+                core: k(&[(0.07, 0.63), (0.1, 0.65), (0.11, 0.74), (0.1, 0.8), (0.115, 0.87), (0.105, 0.93), (0.0, 0.93)]),
+                citadel: (0.0, 0.74, 0.07, 0.08),
+                drives: vec![(0.005, 0.16)],
+                stern: 0.975,
+                guns: vec![],
+            }
+        }
+        // A long spindle crossed by two huge decks.
+        _ => {
+            let half = y.v(0.062, 0.076);
+            let ang = y.v(1.3, 1.5);
+            let (len, hall) = (0.175, 0.055);
+            let mut hull = bow(yard, 0.062 * l, 0.3 * l, 0.3 * l);
+            let (a, b) = (0.555 - half - 0.075, 0.555 + half + 0.03);
+            hull.extend(k(&[(0.075, 0.34), (0.082, a - 0.03), (0.215, a), (0.245, a + 0.03), (0.25, b - 0.04), (0.225, b), (0.1, b + 0.03), (0.1, 0.79), (0.15, 0.85), (0.165, 0.89), (0.165, 0.95), (0.135, 0.975), (0.0, 0.975)]));
+            Plan {
+                hull,
+                even: true,
+                arms: vec![],
+                decks: vec![deck(slanted((0.042, 0.56), ang, len + hall), half, len, hall)],
+                core: k(&[(0.03, 0.22), (0.043, 0.25), (0.045, 0.42), (0.06, 0.45), (0.06, 0.68), (0.07, 0.8), (0.09, 0.87), (0.085, 0.93), (0.0, 0.93)]),
+                citadel: (0.0, 0.55, 0.048, 0.09),
+                drives: vec![(0.005, 0.13)],
+                stern: 0.975,
+                guns: vec![(0.0, -0.02, 0.21)],
+            }
+        }
+    };
+    build(y, plan, l)
+}
+
+fn build(mut y: Yardman, plan: Plan, l: f32) -> Sprite {
+    let yard = y.spec.yard;
+    let big = y.spec.class == Class::Porteur;
+    let even = plan.even;
+    let accent = if yard == Yard::Cinabre { Mat::Mark } else { Mat::Accent };
+    let slope = if yard == Yard::Halden { 0.0 } else { 0.5 };
+    let start = y.v(0.12, 0.2) * l;
+    let marks = Marks {
+        yard,
+        bands: match yard {
+            Yard::Ferraille => vec![],
+            Yard::Cinabre => vec![(start, 0.012 * l, accent), (start + 0.02 * l, 0.012 * l, accent), (0.84 * l, 0.01 * l, accent)],
+            _ => vec![(start, 0.035 * l, Mat::Second), (start + 0.04 * l, 0.005 * l, accent), (0.8 * l, 0.006 * l, accent), (0.813 * l, 0.2 * l, Mat::Second)],
+        },
+        slope,
+        rim: (yard != Yard::Ferraille).then_some((26.0, 13.0)),
+    };
+    let line = Marks { bands: vec![], ..marks.clone() };
+    // Drives first: the hull covers their roots.
+    let w = 0.0235 * l;
+    for (a, b) in &plan.drives {
+        y.drives(a * l, b * l, plan.stern * l + w * 0.8, w, even);
     }
-
-    pub(crate) fn carrier(&mut self) {
-        let l = self.p.len;
-        let yard = self.spec.yard;
-        let scrap = yard == Yard::Ferraille;
-        let plating = self.plating();
-        let big = self.class == Class::Porteur;
-        let n = if big { 5 } else { 4 };
-        let ang = self.p.v(0.78, 0.86);
-        let (sn, cs) = ang.sin_cos();
-        let pitch = 2.0 * (HALF + WALL) / sn;
-        // Half width of the core.
-        let c = if big { 330.0 } else { 260.0 };
-        let last = l * 0.795;
-        let first = last - pitch * (n - 1) as f32;
-        let base = if big { 470.0 } else { 330.0 };
-        let layout = self.layout;
-        let hall = |t: f32| {
-            base * match layout {
-                0 => 0.45 + 0.85 * t,
-                1 => 0.95,
-                _ => 0.5 + 0.8 * (t * 3.1).sin().max(0.0),
-            }
-        };
-        // Every ramp from its root on the core outwards.
-        let mut ramps: Vec<(f32, Ramp)> = Vec::new();
-        let sides: &[f32] = if scrap { &[1.0, -1.0] } else { &[1.0] };
-        for s in sides {
-            for k in 0..n {
-                let t = k as f32 / (n - 1) as f32;
-                let h = hall(t) * if scrap { self.p.v(0.7, 1.25) } else { 1.0 };
-                let far = RAMP + h;
-                let root = (s * c * 0.72, first + pitch * k as f32);
-                let f = Frame { x: root.0 + s * sn * far, y: root.1 - cs * far, ang: s * ang };
-                ramps.push((*s, Ramp { f, half: HALF, len: RAMP, hall: h }));
-            }
-        }
-        // The hull under it all: bow, flanks a little inside the mouths, a heavy stern.
-        let bow: Vec<Pt> = match yard {
-            Yard::Cinabre => vec![(0.75, 0.0), (0.95, 0.03), (1.0, 0.3), (1.3, 0.42), (1.3, 0.56)],
-            Yard::Egide => vec![(0.1, 0.0), (0.45, 0.1), (0.7, 0.26), (1.1, 0.4), (1.15, 0.55)],
-            Yard::Orfroi => vec![(0.04, -0.06), (0.16, 0.06), (0.5, 0.18), (0.45, 0.25), (0.95, 0.36), (1.0, 0.52)],
-            Yard::Halden => vec![(0.9, 0.02), (1.15, 0.06), (1.15, 0.24), (0.85, 0.28), (0.85, 0.34), (1.35, 0.4), (1.35, 0.56)],
-            _ => vec![(0.6, 0.0), (1.2, 0.08), (0.95, 0.24), (1.4, 0.38), (1.2, 0.55)],
-        };
-        let bow = if layout == 1 { vec![(0.78, 0.0), (0.92, 0.02), (0.92, 0.36), (1.25, 0.5), (1.25, 0.6)] } else { bow };
-        let mut hull: Vec<Pt> = bow.iter().map(|p| (p.0 * c, p.1 * first)).collect();
-        for (_, r) in ramps.iter().take(n) {
-            let q = r.f.world(0.0, 230.0);
-            hull.push((q.0, q.1));
-        }
-        let aft = ramps[n - 1].1.f.world(0.0, 230.0);
-        hull.extend([(aft.0 * 0.97, aft.1 + 420.0), (aft.0 * 0.8, l * 0.86), (c * 2.35, l * 0.9), (c * 2.35, l * 0.955), (c * 1.9, l * 0.985), (0.0, l * 0.985)]);
-        let m = self.mass(&hull, 2.0);
-        self.p.fringe(&m, 0.8, 0.7);
-        // Piers, one around each ramp and its hall, with horns at their outer corners.
-        for (s, r) in &ramps {
-            let w = HALF + WALL;
-            let pier = r.mask(w, -34.0, r.len + r.hall);
-            for q in [-1.0, 1.0] {
-                let a = q * (HALF + WALL * 0.5);
-                let h = WALL * 0.5;
-                let at = |x: f32, y: f32| r.f.world(a + x, y);
-                let horn: Vec<Pt> = match yard {
-                    Yard::Cinabre => vec![at(-h, 60.0), at(-h, -66.0), at(-h * 0.6, -84.0), at(h * 0.6, -84.0), at(h, -66.0), at(h, 60.0)],
-                    Yard::Egide => vec![at(-h, 60.0), at(-h, -40.0), at(0.0, -170.0), at(h * 0.6, -120.0), at(h, -20.0), at(h, 60.0)],
-                    Yard::Orfroi => vec![at(-h, 60.0), at(-h * 0.8, -50.0), at(-2.5, -230.0), at(2.5, -230.0), at(h * 0.8, -50.0), at(h, 60.0)],
-                    Yard::Halden => vec![at(-h, 60.0), at(-h, -30.0), at(-h * 1.5, -40.0), at(-h * 1.5, -110.0), at(h * 1.5, -110.0), at(h * 1.5, -40.0), at(h, -30.0), at(h, 60.0)],
-                    _ => vec![at(-h, 60.0), at(-h * 1.2, -40.0), at(h * 0.2, -120.0), at(h, -70.0), at(h, 60.0)],
-                };
-                let m = Mask::poly(&horn);
-                self.p.armour(&m, 2.2, plating);
-                match yard {
-                    Yard::Cinabre => self.p.colour_all(&m, 2.2, |x, y| r.f.local(x, y).1 as i32 % 34 < -17, Mat::Mark),
-                    Yard::Halden => self.p.colour_all(&m, 2.2, |x, y| r.f.local(x, y).1 < -84.0, Mat::Accent),
-                    _ => self.p.trim(&m, 2.2, 4, 3, 0.0, l * 2.0, Mat::Accent),
+    y.mass(&plan.hull, even, false, 1900.0, 0.0, Some(marks.clone()));
+    for a in &plan.arms {
+        y.mass(a, false, true, 1700.0, 130.0, Some(marks.clone()));
+    }
+    // Decks: the pier that carries one, the way in, the craft, the hall over its end.
+    let sides = |r: &Runway| if r.f.ang != 0.0 || r.f.x != 0.0 && even { vec![1.0f32, -1.0] } else { vec![1.0] };
+    let mut number = 0;
+    let mut decks = plan.decks.clone();
+    decks.sort_by(|a, b| a.f.y.total_cmp(&b.f.y));
+    let strip = crate::yards::palette(yard, y.spec.livery).strip;
+    for r in &decks {
+        let twin = sides(r).len() == 2;
+        if r.f.ang != 0.0 {
+            let side = r.half + 0.017 * l;
+            let q: Vec<Pt> = [(-side, 60.0), (-side + 160.0, -0.009 * l), (side - 160.0, -0.009 * l), (side, 60.0), (side, r.len + r.hall), (-side, r.len + r.hall)].iter().map(|p| r.f.world(p.0, p.1)).collect();
+            y.mass(&q, false, twin, 1500.0, 160.0, Some(line.clone()));
+            // Batteries along its walls.
+            let a = (side - r.half) * 0.5;
+            for i in 0..4 {
+                let b = r.len * (0.06 + 0.26 * i as f32);
+                for s in [-1.0, 1.0] {
+                    let o = r.f.world(s * (r.half + a), b);
+                    let g = (a * 0.3).clamp(26.0, 60.0);
+                    y.turret(o.0, o.1, g, r.f.ang + s * 0.3, twin);
                 }
             }
-            self.p.armour(&pier, 2.4, plating);
-            if scrap {
-                self.patches(&pier, 2.4, 5);
-            }
-            // The rim of the pier in the colour of the yard.
-            self.p.trim(&pier, 2.4, 6, 4, 0.0, l * 2.0, if yard == Yard::Cinabre { Mat::Mark } else { Mat::Accent });
-            self.p.ramp(r);
-            self.p.hall(r, HALF + 26.0, 4.9);
-            // Guns on the walls, beside the ramp and beside the hall.
-            for q in [-1.0, 1.0] {
-                for b in [70.0, 330.0, 590.0] {
-                    let o = r.f.world(q * (HALF + WALL * 0.5), b + if q > 0.0 { 40.0 } else { 0.0 });
-                    let r = if b < 100.0 { 21.0 } else { 14.0 };
-                    self.p.turret(o.0.round(), o.1.round(), r, s * ang + q * 0.5 * (b / 600.0), 2);
+        }
+        y.runway(*r, twin);
+        let lanes = (r.half * 2.0 / 380.0).floor().max(1.0);
+        let lane = r.half * 2.0 / lanes;
+        for s in sides(r) {
+            number += 1;
+            let f = Frame { x: r.f.x * s, y: r.f.y, ang: r.f.ang * s };
+            let dot = (r.half * 0.035).clamp(9.0, 40.0);
+            y.number(f, r.len * r.pad * 0.6, 0.0, number, dot, strip);
+            // Two or three craft on each: one ready to leave, one rolling in, one waiting.
+            let many = if big { 3 } else { 2 + (number % 2) as usize };
+            let shift = y.minor.int(0, lanes as i32 - 1) as f32;
+            for i in 0..many {
+                let a = -r.half + lane * ((i as f32 * (lanes / many as f32).max(1.0).floor() + shift).rem_euclid(lanes) + 0.5);
+                match i {
+                    1 => {
+                        let b = r.len * (r.pad * 0.35 + r.gate * 0.65);
+                        y.craft(0, f.world(a, b), f.ang + PI, Some((f, r.len * r.gate)));
+                    }
+                    0 => y.craft(0, f.world(a, 90.0 + lane * 1.1), f.ang, None),
+                    _ => {
+                        let turn = y.minor.range(-0.06, 0.06);
+                        y.craft(1, f.world(a, r.len * r.pad * 0.8), f.ang + turn, None);
+                    }
                 }
             }
         }
-        // The core rides over the inner end of the halls.
-        let (a, b) = (first * 0.46, l * 0.95);
-        let core: Vec<Pt> = vec![(c * 0.55, a), (c * 0.8, a + 60.0), (c * 0.8, first - 60.0), (c, first + 20.0), (c, l * 0.42), (c * 0.86, l * 0.45), (c * 0.86, l * 0.68), (c, l * 0.71), (c * 1.1, l * 0.82), (c * 1.5, l * 0.87), (c * 1.5, l * 0.93), (c * 1.1, b), (0.0, b)];
-        let runway = layout == 1;
-        let mut core = core;
-        if runway {
-            // A ramp in the bow as well, straight ahead.
-            let r = Ramp { f: Frame { x: 0.0, y: 26.0, ang: 0.0 }, half: HALF, len: RAMP.min(first * 0.9), hall: 240.0 };
-            self.p.ramp(&r);
-            self.p.hall(&r, HALF + 26.0, 4.9);
-            ramps.push((0.0, r));
-            core.retain(|p| p.1 > r.len + 180.0);
-            core.insert(0, (c * 0.6, r.len + 170.0));
-        }
-        self.mass(&core, 6.0);
-        // Along the spine: main guns ahead, the citadel, then what keeps the ship alive.
-        let start = core[0].1;
-        let top = l * if big { 0.42 } else { 0.45 };
-        let mut y = start + 110.0;
-        while y < top - 150.0 {
-            self.p.turret(0.0, y.round(), 46.0, 0.0, 3);
-            self.p.turret((c * 0.62).round(), (y + 70.0).round(), 17.0, 0.5, 2);
-            if scrap {
-                self.p.turret(-(c * 0.62).round(), (y + 60.0).round(), 17.0, -0.5, 2);
-            }
-            y += 215.0;
-        }
-        let w = c * 0.76;
-        let tiers = [(1.0, 0.0, 1.0), (0.78, 0.07, 0.9), (0.6, 0.15, 0.78)];
-        let h = if big { 760.0 } else { 600.0 };
-        for (i, (k, from, to)) in tiers.into_iter().enumerate() {
-            let (a, y0, y1) = (w * k, top + h * from, top + h * to);
-            let shape = vec![(a * 0.45, y0), (a * 0.95, y0 + 70.0), (a, y0 + 130.0), (a, y1 - 90.0), (a * 0.7, y1), (0.0, y1)];
-            let m = Mask::sym(&shape);
-            let z = 7.4 + 1.7 * i as f32;
-            self.p.armour(&m, z, plating);
-            self.p.windows(&m, z);
-            for q in [0.35, 0.7] {
-                self.p.turret((a * 0.8).round(), (y0 + (y1 - y0) * q).round(), 11.0, 0.7, 2);
-            }
-        }
-        self.p.bridge(top + h * 0.2, 170.0, h * 0.44, 12.0);
-        for k in 0..3 {
-            let q = top + h * (0.72 + 0.09 * k as f32);
-            self.p.spike((w * 0.5, q), (w * 0.5 + 150.0, q - 60.0), 2.4, 11.0);
-        }
-        let mut y = top + h + 90.0;
-        let mut i = 0;
-        while y < l * 0.86 {
-            if i % 3 == 1 {
-                self.p.dome(0.0, y, 56.0, Mat::Mark);
-                self.p.module((c * 0.6).round(), y, 44.0, 60.0, 7.2);
-            } else {
-                self.p.module(0.0, y, 74.0, 78.0, 7.2);
-                self.p.module((c * 0.62).round(), y, 40.0, 66.0, 7.2);
-            }
-            if scrap {
-                self.p.module(-(c * 0.6).round(), y, 40.0, 56.0, 7.2);
-            }
-            y += 185.0;
-            i += 1;
-        }
-        self.p.turret(0.0, (l * 0.905).round(), 46.0, 0.0, 3);
-        for s in sides {
-            for (x, y) in [(1.2, 0.9), (1.9, 0.93)] {
-                self.p.turret((s * c * x).round(), (l * y).round(), 32.0, s * 0.8, 3);
-            }
-            if let Some(e) = self.p.edge(l * 0.855) {
-                self.p.turret((s * (e - 70.0)).round(), (l * 0.855).round(), 32.0, s * 0.9, 3);
-            }
-        }
-        // Drives, in number rather than in size.
-        let d = if big { 132.0 } else { 108.0 };
-        let y = l * 0.985 + 96.0;
-        let count = ((c * 1.95) / (d + 5.0)) as i32;
-        for s in sides {
-            for k in 0..count {
-                let x = (k as f32 + 0.5) * (d + 5.0);
-                self.p.engine(s * x, y + if k % 3 == 1 { 16.0 } else { 0.0 } - if k > count - 3 { 26.0 } else { 0.0 }, d, 1.0);
-            }
-        }
-        self.ramps = ramps.into_iter().map(|r| r.1).collect();
     }
-
-    /// Two or three craft, at the size they have in their own pictures; numbers on the ramps.
-    pub(crate) fn crew(&mut self) {
-        let mut ramps = std::mem::take(&mut self.ramps);
-        if self.spec.yard != Yard::Ferraille {
-            let twins: Vec<Ramp> = ramps.iter().filter(|r| r.f.ang != 0.0).map(|r| r.twin()).collect();
-            ramps.extend(twins);
-        }
-        // From bow to stern, odd to starboard.
-        ramps.sort_by(|a, b| a.f.y.total_cmp(&b.f.y).then(b.f.x.total_cmp(&a.f.x)));
-        let strip = self.p.pal.strip;
-        for (i, r) in ramps.iter().enumerate() {
-            self.p.stencil(&r.f, 62.0, i as u32 + 1, 9.0, Some(strip.map(|c| (c as f32 * 0.6) as u8)));
-            let core = if self.class == Class::Porteur { 330.0 } else { 260.0 };
-            if let Some(b) = r.quiet(self.p.seed, core) {
-                self.p.stencil(&r.f, b, i as u32 + 1, 7.0, None);
-            }
-        }
-        let many = if self.class == Class::Porteur { 3 } else { 2 };
-        let start = self.p.minor.int(0, ramps.len() as i32 - 1) as usize;
-        for i in 0..many {
-            let r = &ramps[(start + i * (ramps.len() / many | 1)) % ramps.len()];
-            let s = Spec { class: Class::Chasseur, variant: 0, seed: self.spec.seed.wrapping_add(i as u32 / 2), ..self.spec }.draw();
-            if i == 1 {
-                // Rolling in: the nose is already under the gate.
-                self.p.dock(&s, r.f.world(0.0, r.gate() - 96.0), r.f.ang + std::f32::consts::PI, 1.9, Some((r.f, r.gate() + 1.0)));
-            } else {
-                self.p.dock(&s, r.f.world(0.0, r.pad() * 0.46 + 10.0), r.f.ang, 1.9, None);
-            }
-            self.p.aboard += 1;
+    let mut n = 0;
+    for r in &decks {
+        let twin = sides(r).len() == 2;
+        y.hall(*r, twin, 220.0);
+        for s in sides(r) {
+            n += 1;
+            let f = Frame { x: r.f.x * s, y: r.f.y, ang: r.f.ang * s };
+            y.number(f, r.len + r.hall * 0.45, 0.0, n, (r.half * 0.05).clamp(12.0, 60.0), [236, 232, 222]);
         }
     }
+    // The core, the citadel on it, then everything that lives on the hull.
+    let (cx, cy, ca, cb) = plan.citadel;
+    let (cx, cy, ca, cb) = (cx * l, cy * l, ca * l, cb * l);
+    if !plan.core.is_empty() {
+        y.mass(&plan.core, true, false, 1500.0, 330.0, Some(line.clone()));
+    }
+    for (x, a, b) in &plan.guns {
+        let w = 0.0075 * l;
+        y.take(slab(x * l, (a + b) * 0.5 * l, w, (b - a) * 0.55 * l, 10.0));
+        y.great_gun(x * l, a * l, b * l, w, even && *x != 0.0);
+    }
+    y.citadel(cx, cy, ca, cb, false);
+    let size = if big { 620.0 } else { 520.0 };
+    if !plan.core.is_empty() {
+        y.districts(&plan.core, true, true, if big { 46 } else { 34 }, size * 0.62);
+        let whole = crate::colossus::mirrored(&plan.core);
+        y.take(whole);
+    }
+    for a in &plan.arms {
+        y.districts(a, false, true, 16, size * 0.7);
+        y.take(a.clone());
+    }
+    y.districts(&plan.hull, even, even, if big { 90 } else { 64 }, size);
+    y.districts(&plan.hull, even, even, if big { 130 } else { 90 }, size * 0.42);
+    y.assemble()
 }

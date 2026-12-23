@@ -4,16 +4,18 @@
 //! one you like, export it.
 //!
 //!     chantier-pixel [--code PIX1-…] [--onglet propositions|proches|flotte|vue|favoris]
-//!                    [--screenshot FICHIER.png --size 1600x950 --scale 1 --clics X,Y;X,Y]
+//!                    [--screenshot FICHIER.png --size 1600x950 --scale 1 --clics X,Y;X,Y --zoom 0.5]
 
 mod headless;
 mod shop;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
-use pixelship::{Class, Spec, Sprite, Yard};
-use shop::{PIXELS, Shop, colour_image, level};
+use pixelship::{Class, SCALE, Spec, Sprite, Yard};
+use shop::{PIXELS, Shop, colour_image, giant, level};
 
 const UV: Rect = Rect { min: Pos2::ZERO, max: Pos2 { x: 1.0, y: 1.0 } };
 const VOID: Color32 = Color32::from_rgb(8, 10, 16);
@@ -22,8 +24,11 @@ const CARD: Color32 = Color32::from_rgb(17, 21, 31);
 const EDGE: Color32 = Color32::from_rgb(38, 45, 60);
 const TEXT: Color32 = Color32::from_rgb(206, 212, 222);
 const DIM: Color32 = Color32::from_rgb(126, 136, 154);
-/// Proposals per page.
+/// Proposals per page; for the giants, one of each layout: they take a while.
 const PAGE: u32 = 12;
+const FEW: u32 = 6;
+/// Side of the tiles of a close-up.
+const TILE: i32 = 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -51,6 +56,8 @@ pub struct Args {
     scale: Option<f32>,
     /// Clicks made before the capture.
     clicks: Vec<egui::Pos2>,
+    /// Scale of the close-up.
+    zoom: Option<f32>,
 }
 
 impl Args {
@@ -63,6 +70,7 @@ impl Args {
                 "--code" => a.code = Some(v),
                 "--onglet" => a.tab = Some(v),
                 "--screenshot" => a.screenshot = Some(v.into()),
+                "--zoom" => a.zoom = v.parse().ok(),
                 "--scale" => a.scale = v.parse().ok(),
                 "--clics" => a.clicks = v.split(';').filter_map(|p| p.split_once(',')).filter_map(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?))).collect(),
                 "--size" => a.size = v.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])),
@@ -129,6 +137,13 @@ pub struct App {
     still_view: [Option<(Spec, usize, egui::TextureHandle)>; 2],
     /// Its flames: the beat, the texture, where they go on the ship.
     fire: [Option<(u32, egui::TextureHandle, [i32; 4])>; 2],
+    /// Pieces of a giant seen closely: halvings, column, row; and when each was last seen.
+    tiles: HashMap<(usize, i32, i32), (egui::TextureHandle, u64)>,
+    tiled: Option<Spec>,
+    frame: u64,
+    /// Exports finish on their own.
+    saved: (Sender<String>, Receiver<String>),
+    saving: u32,
     started: std::time::Instant,
     still: bool,
 }
@@ -176,6 +191,11 @@ impl App {
             framed: None,
             still_view: [None, None],
             fire: [None, None],
+            tiles: HashMap::new(),
+            tiled: None,
+            frame: 0,
+            saved: channel(),
+            saving: 0,
             started: std::time::Instant::now(),
             still: args.screenshot.is_some(),
         };
@@ -186,6 +206,9 @@ impl App {
                 Err(e) => a.note = e,
             }
         }
+        if let Some(z) = args.zoom {
+            (a.zoom, a.framed) = (z, Some(a.picked));
+        }
         if let Some(t) = args.tab.as_ref().and_then(|t| TABS.iter().find(|x| x.2 == t)) {
             a.tab = t.0;
         }
@@ -193,7 +216,7 @@ impl App {
     }
 
     pub fn busy(&self) -> bool {
-        self.shop.busy()
+        self.shop.busy() || self.saving > 0
     }
 
     fn accent(&self) -> Color32 {
@@ -215,11 +238,15 @@ impl App {
         self.pick(s);
     }
 
+    fn count(&self) -> u32 {
+        if giant(&Spec::new(self.yard, self.class, 0)) { FEW } else { PAGE }
+    }
+
     /// The proposals of the page.
     fn page(&self) -> Vec<Spec> {
         let mut seed = self.base;
         let mut v = Vec::new();
-        while v.len() < PAGE as usize {
+        while v.len() < self.count() as usize {
             let s = Spec { livery: self.livery, ..Spec::new(self.yard, self.class, seed) };
             if self.layout.is_none_or(|l| s.layout() == l) {
                 v.push(s);
@@ -249,6 +276,11 @@ impl App {
     pub fn show(&mut self, root: &mut egui::Ui) {
         let ctx = root.ctx().clone();
         self.shop.receive(&ctx);
+        self.frame += 1;
+        while let Ok(n) = self.saved.1.try_recv() {
+            self.saving -= 1;
+            self.note = n;
+        }
         let accent = self.accent();
         ctx.global_style_mut(|s| {
             s.visuals.selection.bg_fill = accent.gamma_multiply(0.45);
@@ -412,7 +444,10 @@ impl App {
                 to = Some(None);
             }
             for l in 0..self.yard.layouts(self.class) {
-                if ui.selectable_label(self.layout == Some(l), format!("  {}  ", l + 1)).clicked() {
+                let n = self.yard.layouts(self.class);
+                let name = Spec::new(self.yard, self.class, (l + n - self.class as u32 % n) % n).layout_name();
+                let text = name.map_or(format!("  {}  ", l + 1), |n| n.split(',').next().unwrap_or(n).to_string());
+                if ui.selectable_label(self.layout == Some(l), text).on_hover_text(name.unwrap_or("Forme générale")).clicked() {
                     to = Some(Some(l));
                 }
             }
@@ -429,6 +464,13 @@ impl App {
         let accent = self.accent();
         ui.label(RichText::new(s.name()).size(25.0).strong().color(Color32::WHITE));
         ui.label(RichText::new(format!("{} · {}", s.class.name(), s.yard.name())).size(14.0).color(DIM));
+        if s.rules >= 3 {
+            if let Some(d) = self.shop.get(&s) {
+                let (w, h) = (d.ship.w as f32 / SCALE, d.ship.h as f32 / SCALE);
+                let text = if h > 999.0 { format!("{:.2} km de long, {w:.0} m de large", h / 1000.0).replace('.', ",") } else { format!("{h:.0} m de long, {w:.0} m de large") };
+                ui.label(RichText::new(text).size(14.0).color(TEXT));
+            }
+        }
         if let Some(n) = s.class.capacity().filter(|_| s.rules >= 3) {
             let seen = self.shop.get(&s).map_or(String::new(), |d| format!(" : {} sur les rampes, {} dans les hangars", d.ship.craft, n - d.ship.craft));
             ui.label(RichText::new(format!("{n} chasseurs{seen}")).size(14.0).color(accent));
@@ -438,7 +480,7 @@ impl App {
             ui.add_space(8.0);
             let full = ui.available_width();
             let bold = egui::Button::new(RichText::new("Proposer des proches").size(15.0).strong().color(Color32::from_rgb(12, 14, 20))).fill(accent);
-            if ui.add_sized(vec2(full, 34.0), bold).on_hover_text("Le même vaisseau, redessiné douze fois avec de petites différences").clicked() {
+            if ui.add_sized(vec2(full, 34.0), bold).on_hover_text("Le même vaisseau, redessiné avec de petites différences").clicked() {
                 self.shop.drop_orders();
                 self.tab = Tab::Relatives;
             }
@@ -467,8 +509,8 @@ impl App {
                 if ui.add(egui::Button::new("Exporter le vaisseau").min_size(vec2(half, 28.0))).clicked() {
                     self.export(&[s], &s.code());
                 }
-                if ui.add(egui::Button::new("Exporter la flotte").min_size(vec2(half, 28.0))).on_hover_text("Les neuf classes de l'onglet Flotte sur une planche transparente").clicked() {
-                    let crew = self.crew();
+                if ui.add(egui::Button::new("Exporter la flotte").min_size(vec2(half, 28.0))).on_hover_text("Du chasseur au cuirassé, sur une planche transparente ; les porteurs, trop grands, s'exportent seuls").clicked() {
+                    let crew: Vec<Spec> = self.crew().into_iter().filter(|s| !giant(s)).collect();
                     self.export(&crew, &format!("PIX-FLOTTE-{}-{:08X}-{}", self.yard.prefix(), self.fleet, self.livery));
                 }
             });
@@ -514,7 +556,9 @@ impl App {
         let Some(d) = self.shop.get(&s) else { return false };
         let whole = vec2(d.lit[0] as f32, d.lit[1] as f32);
         let k = scale(whole);
-        let n = level(k);
+        let huge = giant(&s);
+        // A giant is shown from its reductions; closer, tiles are laid over them.
+        let n = if huge { level(k).max(d.plain[0].0) } else { level(k) };
         let shrunk = |mut img: Sprite| {
             for _ in 0..n {
                 img = img.halved();
@@ -522,24 +566,31 @@ impl App {
             img
         };
         if self.still_view[slot].as_ref().is_none_or(|v| (v.0, v.1) != (s, n)) {
-            let img = shrunk(d.ship.clone());
+            let img = if huge { d.plain.iter().rfind(|p| p.0 <= n).unwrap_or(&d.plain[0]).1.clone() } else { shrunk(d.ship.clone()) };
             self.still_view[slot] = Some((s, n, ctx.load_texture("choisi", colour_image(&img), PIXELS)));
             self.fire[slot] = None;
         }
         let corner = at - whole * k / ppp * 0.5;
         let place = |x: i32, y: i32, w: i32, h: i32| snap(Rect::from_min_size(corner + vec2(x as f32, y as f32) * k / ppp, vec2(w as f32, h as f32) * k / ppp), ppp);
-        let side = (d.lit[0] - d.ship.w) / 2;
+        let (side, ship) = ((d.lit[0] - d.ship.w) / 2, [d.ship.w, d.ship.h]);
         if let Some(v) = &self.still_view[slot] {
             // Halving rounds odd sizes up.
             let up = |v: i32| v.div_euclid(1 << n) * (1 << n) + if v % (1 << n) != 0 { 1 << n } else { 0 };
-            q.image(v.2.id(), place(side, 0, up(d.ship.w), up(d.ship.h)), UV, Color32::WHITE);
+            q.image(v.2.id(), place(side, 0, up(ship[0]), up(ship[1])), UV, Color32::WHITE);
         }
-        if self.engines {
+        let known = if self.engines { Some(if huge { d.ship.outline() } else { d.ship.clone() }) } else { None };
+        if huge && level(k) < n {
+            self.lay_tiles(q, &s, level(k), corner + vec2(side as f32 * k / ppp, 0.0), k / ppp);
+        }
+        if let Some(known) = known {
             let beat = if self.still { 1 } else { (self.started.elapsed().as_secs_f32() * 12.0) as u32 };
             if self.fire[slot].as_ref().is_none_or(|f| f.0 != beat) {
-                if let Some((img, x, y)) = d.ship.flames(0.7 + 0.12 * (beat as f32 * 0.21).sin(), beat) {
-                    let size = [img.w, img.h];
-                    let img = colour_image(&shrunk(img));
+                // Those of a giant are never made at full size.
+                let n = if huge { n.max(3) } else { n };
+                if let Some((img, x, y)) = known.flames(0.7 + 0.12 * (beat as f32 * 0.21).sin(), beat, n) {
+                    let size = [img.w << n, img.h << n];
+                    let (x, y) = (x << n, y << n);
+                    let img = colour_image(&img);
                     match &mut self.fire[slot] {
                         Some(f) => {
                             f.1.set(img, PIXELS);
@@ -557,6 +608,57 @@ impl App {
             }
         }
         true
+    }
+
+    /// The part of a giant that is on screen, in tiles, a few new ones per frame.
+    fn lay_tiles(&mut self, q: &egui::Painter, spec: &Spec, n: usize, corner: Pos2, k: f32) {
+        if self.tiled != Some(*spec) {
+            self.tiles.clear();
+            self.tiled = Some(*spec);
+        }
+        let area = q.clip_rect();
+        let Some(whole) = self.shop.whole(spec) else {
+            q.text(area.center_top() + vec2(0.0, 16.0), Align2::CENTER_TOP, "Dessin en pleine résolution…", FontId::proportional(14.0), TEXT);
+            return;
+        };
+        let img = &whole.levels[n.min(whole.levels.len() - 1)];
+        let side = TILE as f32 * (1 << n) as f32 * k;
+        let from = ((area.min - corner) / side).floor().max(Vec2::ZERO);
+        let to = ((area.max - corner) / side).floor();
+        let (cols, rows) = ((img.w - 1) / TILE, (img.h - 1) / TILE);
+        let mut left = 6;
+        for ty in from.y as i32..=(to.y as i32).min(rows) {
+            for tx in from.x as i32..=(to.x as i32).min(cols) {
+                let key = (n, tx, ty);
+                if !self.tiles.contains_key(&key) {
+                    if left == 0 {
+                        q.ctx().request_repaint();
+                        continue;
+                    }
+                    left -= 1;
+                    let mut t = Sprite::sheet(TILE, TILE, [0; 4]);
+                    for y in 0..TILE.min(img.h - ty * TILE) {
+                        let w = TILE.min(img.w - tx * TILE) as usize * 4;
+                        let a = ((ty * TILE + y) as usize * img.w as usize + (tx * TILE) as usize) * 4;
+                        let b = (y * TILE * 4) as usize;
+                        t.rgba[b..b + w].copy_from_slice(&img.rgba[a..a + w]);
+                    }
+                    self.tiles.insert(key, (q.ctx().load_texture("tuile", colour_image(&t), PIXELS), 0));
+                }
+                if let Some(t) = self.tiles.get_mut(&key) {
+                    t.1 = self.frame;
+                    let ppp = q.ctx().pixels_per_point();
+                    let a = corner + vec2(tx as f32, ty as f32) * side;
+                    let round = |v: f32| (v * ppp).round() / ppp;
+                    let r = Rect::from_min_max(pos2(round(a.x), round(a.y)), pos2(round(a.x + side), round(a.y + side)));
+                    q.image(t.0.id(), r, UV, Color32::WHITE);
+                }
+            }
+        }
+        if self.tiles.len() > 90 {
+            let now = self.frame;
+            self.tiles.retain(|_, t| t.1 + 40 > now);
+        }
     }
 
     // ---------------------------------------------------------------- pages
@@ -578,7 +680,7 @@ impl App {
                 if ui.add(b).on_hover_text("Barre d'espace").clicked() {
                     a.renew();
                 }
-                let step = PAGE * a.layout.map_or(1, |_| n);
+                let step = a.count() * a.layout.map_or(1, |_| n);
                 if ui.button("  >  ").on_hover_text("Page suivante").clicked() {
                     a.base = a.base.wrapping_add(step);
                 }
@@ -597,7 +699,7 @@ impl App {
             ui.label(RichText::new(format!("Proches : {}", first.name())).size(20.0).strong().color(Color32::WHITE));
             ui.label(RichText::new("même silhouette, proportions, plaques et équipement redessinés").color(DIM));
         });
-        let v: Vec<Spec> = (0..PAGE as u8).map(|variant| Spec { variant, ..self.picked }).collect();
+        let v: Vec<Spec> = (0..self.count() as u8).map(|variant| Spec { variant, ..self.picked }).collect();
         self.cards(ui, &v, false);
     }
 
@@ -668,7 +770,7 @@ impl App {
                                 }
                             }
                             q.text(rect.left_bottom() + vec2(12.0, -22.0), Align2::LEFT_BOTTOM, s.name(), FontId::proportional(14.5), if on { Color32::WHITE } else { TEXT });
-                            let under = if mixed { format!("{} · {}", s.class.name(), s.yard.name()) } else { format!("silhouette {}", s.layout() + 1) };
+                            let under = if mixed { format!("{} · {}", s.class.name(), s.yard.name()) } else { s.layout_name().map_or(format!("silhouette {}", s.layout() + 1), |n| n.to_string()) };
                             q.text(rect.left_bottom() + vec2(12.0, -8.0), Align2::LEFT_BOTTOM, under, FontId::proportional(11.5), DIM);
                             if self.favourites.contains(s) {
                                 q.circle_filled(rect.right_top() + vec2(-14.0, 14.0), 4.0, accent);
@@ -691,7 +793,7 @@ impl App {
         self.title(ui, |a, ui| {
             ui.label(RichText::new(format!("Flotte {}", a.yard.name())).size(20.0).strong().color(Color32::WHITE));
             if ui.available_width() > 520.0 {
-                ui.label(RichText::new("du chasseur au porteur, tous à la même échelle").color(DIM));
+                ui.label(RichText::new("du chasseur au porteur, les porteurs à part, à leur échelle").color(DIM));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let b = egui::Button::new(RichText::new("Nouvelle flotte").strong().color(Color32::from_rgb(12, 14, 20))).fill(accent).min_size(vec2(150.0, 30.0));
@@ -703,33 +805,61 @@ impl App {
         let crew = self.crew();
         let area = ui.available_rect_before_wrap();
         stars(&ui.painter_at(area), area, Vec2::ZERO);
-        let sizes: Vec<Option<[i32; 2]>> = crew.iter().map(|s| self.shop.get(s).map(|d| d.lit)).collect();
-        if sizes.iter().any(|s| s.is_none()) {
-            ui.painter().text(area.center(), Align2::CENTER_CENTER, "Dessin…", FontId::proportional(18.0), DIM);
-            return;
-        }
-        let sizes: Vec<[i32; 2]> = sizes.into_iter().flatten().collect();
         let ppp = ui.ctx().pixels_per_point();
-        let (rows, w, h) = line_up(&sizes);
-        let k = whole((area.width() * ppp / w as f32).min((area.height() - 20.0) * ppp / h as f32)) / ppp;
-        let at = area.center() - vec2(w as f32, h as f32 + 14.0) * k * 0.5;
-        for (s, spot) in crew.iter().zip(&rows) {
-            let r = Rect::from_min_size(at + vec2(spot.x as f32, spot.y as f32) * k, vec2(spot.w as f32, spot.h as f32) * k);
+        // The giants have their own scale, or nothing else would be seen beside them.
+        let (left, right) = area.split_left_right_at_fraction(0.46);
+        let put = |a: &mut Self, ui: &mut egui::Ui, s: &Spec, r: Rect, k: f32| {
             let hit = ui.interact(r, ui.scope_id().with(s.class), Sense::click());
-            if hit.hovered() || *s == self.picked {
-                ui.painter().rect_stroke(r.expand(3.0), 4.0, Stroke::new(1.0, if *s == self.picked { accent } else { EDGE }), StrokeKind::Outside);
+            if hit.hovered() || *s == a.picked {
+                ui.painter().rect_stroke(r.expand(3.0), 4.0, Stroke::new(1.0, if *s == a.picked { accent } else { EDGE }), StrokeKind::Outside);
             }
-            if let Some(d) = self.shop.get(s) {
+            if let Some(d) = a.shop.get(s) {
                 ui.painter().image(d.at(k * ppp), snap(r, ppp), UV, Color32::WHITE);
             }
             ui.painter().text(r.center_bottom() + vec2(0.0, 5.0), Align2::CENTER_TOP, s.class.name(), FontId::proportional(11.5), DIM);
             if hit.clicked() {
-                self.class = s.class;
-                self.pick(*s);
+                a.class = s.class;
+                a.pick(*s);
             }
             if hit.double_clicked() {
-                self.tab = Tab::Closeup;
+                a.tab = Tab::Closeup;
             }
+        };
+        // A length to compare the two sides by.
+        let ruler = |ui: &egui::Ui, at: Pos2, k: f32, metres: f32, text: &str| {
+            let w = metres * SCALE * k;
+            let line = Stroke::new(1.5, DIM);
+            ui.painter().line_segment([at - vec2(w * 0.5, 0.0), at + vec2(w * 0.5, 0.0)], line);
+            for x in [-0.5, 0.5] {
+                ui.painter().line_segment([at + vec2(w * x, -4.0), at + vec2(w * x, 4.0)], line);
+            }
+            ui.painter().text(at + vec2(0.0, 8.0), Align2::CENTER_TOP, text, FontId::proportional(12.0), TEXT);
+        };
+        let sizes: Vec<Option<[i32; 2]>> = crew.iter().map(|s| self.shop.get(s).map(|d| d.lit)).collect();
+        let small: Vec<[i32; 2]> = sizes[..7].iter().flatten().copied().collect();
+        if small.len() == 7 {
+            let (spots, w, h) = line_up(&small);
+            let k = whole((left.width() * ppp / w as f32).min((left.height() - 50.0) * ppp / h as f32)) / ppp;
+            let at = left.center() - vec2(w as f32, h as f32 + 50.0) * k * 0.5 - vec2(0.0, 14.0);
+            for (s, p) in crew.iter().zip(&spots) {
+                put(self, ui, s, Rect::from_min_size(at + vec2(p.x as f32, p.y as f32) * k, vec2(p.w as f32, p.h as f32) * k), k);
+            }
+            ruler(ui, left.center_bottom() - vec2(0.0, 30.0), k, 50.0, "50 m");
+        } else {
+            ui.painter().text(left.center(), Align2::CENTER_CENTER, "Dessin…", FontId::proportional(18.0), DIM);
+        }
+        if let [Some(a), Some(b)] = sizes[7..] {
+            let room = right.shrink2(vec2(18.0, 40.0));
+            let k = ((room.width() - 30.0) / (a[0] + b[0]) as f32).min(room.height() / a[1].max(b[1]) as f32);
+            let mut x = room.center().x - ((a[0] + b[0]) as f32 * k + 30.0) * 0.5;
+            for (s, z) in crew[7..].iter().zip([a, b]) {
+                let size = vec2(z[0] as f32, z[1] as f32) * k;
+                put(self, ui, s, Rect::from_min_size(pos2(x, room.center().y - size.y * 0.5 - 12.0), size), k);
+                x += size.x + 30.0;
+            }
+            ruler(ui, right.center_bottom() - vec2(0.0, 30.0), k, 500.0, "500 m");
+        } else {
+            ui.painter().text(right.center(), Align2::CENTER_CENTER, "Dessin des porteurs…", FontId::proportional(18.0), DIM);
         }
     }
 
@@ -742,7 +872,7 @@ impl App {
         if r.double_clicked() || self.framed != Some(self.picked) {
             if let Some(d) = self.shop.get(&self.picked) {
                 let fit = (area.width() * ppp / d.lit[0] as f32).min((area.height() - 30.0) * ppp / d.lit[1] as f32);
-                self.zoom = [8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.5, 0.25].into_iter().find(|k| *k <= fit).unwrap_or(0.125);
+                self.zoom = [8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.5, 0.25, 0.125, 0.0625].into_iter().find(|k| *k <= fit).unwrap_or(0.03125);
                 self.pan = Vec2::ZERO;
                 self.framed = Some(self.picked);
             }
@@ -751,7 +881,7 @@ impl App {
             let turn = ui.input(|i| i.smooth_scroll_delta.y);
             if turn != 0.0 {
                 let old = shown(self.zoom);
-                self.zoom = (self.zoom * (turn * 0.004).exp()).clamp(0.125, 12.0);
+                self.zoom = (self.zoom * (turn * 0.004).exp()).clamp(0.03125, 12.0);
                 // The point under the pointer stays there.
                 let from = p - area.center() - self.pan;
                 self.pan -= from * (shown(self.zoom) / old - 1.0);
@@ -760,44 +890,58 @@ impl App {
         stars(&q, area, self.pan * 0.05);
         let k = shown(self.zoom);
         if self.live(1, &q, area.center() + self.pan, |_| k) {
-            let text = format!("×{k}   molette : zoom   glisser : déplacer   double-clic : vue entière");
-            q.text(area.left_bottom() + vec2(14.0, -12.0), Align2::LEFT_BOTTOM, text, FontId::proportional(12.5), DIM);
+            let scale = if k < 1.0 { format!("1/{}", (1.0 / k).round()) } else { format!("×{k}") };
+            let text = format!("{scale}   molette : zoom   glisser : déplacer   double-clic : vue entière");
+            let text = q.layout_no_wrap(text, FontId::proportional(12.5), TEXT);
+            let at = area.left_bottom() + vec2(14.0, -12.0 - text.size().y);
+            q.rect_filled(Rect::from_min_size(at, text.size()).expand2(vec2(8.0, 4.0)), 4.0, VOID.gamma_multiply(0.85));
+            q.galley(at, text, TEXT);
         }
     }
 
     // ---------------------------------------------------------------- files
 
+    /// Draws and writes on a thread of its own: a giant takes a good while.
     fn export(&mut self, specs: &[Spec], name: &str) {
-        let made: Vec<Sprite> = specs
-            .iter()
-            .map(|s| {
-                let d = s.draw();
-                if self.engines { d.lit(0.7, 1).0 } else { d }
-            })
-            .collect();
-        let sheet = if let [one] = &made[..] {
-            one.clone()
-        } else {
-            let sizes: Vec<[i32; 2]> = made.iter().map(|s| [s.w, s.h]).collect();
-            let (spots, w, h) = line_up(&sizes);
-            let mut sheet = Sprite::sheet(w, h, [0; 4]);
-            for (s, p) in made.iter().zip(&spots) {
-                s.over(&mut sheet, p.x, p.y);
-            }
-            sheet
-        };
-        // Most programs open no more than this.
-        let most = (16384 / sheet.w.max(sheet.h)).min((1.3e8 / (sheet.w as f32 * sheet.h as f32)).sqrt() as i32).max(1);
-        let scale = self.export_scale.min(most);
-        let big = sheet.enlarged(scale);
-        let path = folder().join(format!("{name}{}_x{}.png", if self.engines { "_moteurs" } else { "" }, scale));
-        let saved = std::fs::create_dir_all(folder()).map_err(|e| e.to_string()).and_then(|_| {
-            image::save_buffer(&path, &big.rgba, big.w as u32, big.h as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())
+        let (specs, name, engines, wanted, done) = (specs.to_vec(), name.to_string(), self.engines, self.export_scale, self.saved.0.clone());
+        self.saving += 1;
+        self.note = if specs.iter().any(giant) { "Export en cours, une bonne dizaine de secondes…".into() } else { "Export en cours…".into() };
+        std::thread::spawn(move || {
+            let _ = done.send(save(&specs, &name, engines, wanted));
         });
-        self.note = match saved {
-            Ok(()) => format!("Enregistré : {} ({} × {})", path.file_name().unwrap_or_default().to_string_lossy(), big.w, big.h),
-            Err(e) => format!("Export impossible : {e}"),
-        };
+    }
+}
+
+fn save(specs: &[Spec], name: &str, engines: bool, wanted: i32) -> String {
+    let mut made: Vec<Sprite> = specs
+        .iter()
+        .map(|s| {
+            let d = s.draw();
+            if engines { d.lit(0.7, 1).0 } else { d }
+        })
+        .collect();
+    let sheet = if made.len() == 1 {
+        made.remove(0)
+    } else {
+        let sizes: Vec<[i32; 2]> = made.iter().map(|s| [s.w, s.h]).collect();
+        let (spots, w, h) = line_up(&sizes);
+        let mut sheet = Sprite::sheet(w, h, [0; 4]);
+        for (s, p) in made.iter().zip(&spots) {
+            s.over(&mut sheet, p.x, p.y);
+        }
+        sheet
+    };
+    // Most programs open no more than this.
+    let most = (16384 / sheet.w.max(sheet.h)).min((1.3e8 / (sheet.w as f32 * sheet.h as f32)).sqrt() as i32).max(1);
+    let scale = wanted.min(most);
+    let big = if scale == 1 { sheet } else { sheet.enlarged(scale) };
+    let path = folder().join(format!("{name}{}_x{scale}.png", if engines { "_moteurs" } else { "" }));
+    let saved = std::fs::create_dir_all(folder()).map_err(|e| e.to_string()).and_then(|_| {
+        image::save_buffer(&path, &big.rgba, big.w as u32, big.h as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())
+    });
+    match saved {
+        Ok(()) => format!("Enregistré : {} ({} × {})", path.file_name().unwrap_or_default().to_string_lossy(), big.w, big.h),
+        Err(e) => format!("Export impossible : {e}"),
     }
 }
 
@@ -808,8 +952,7 @@ struct Spot {
     h: i32,
 }
 
-/// Places the nine ships of a fleet, all to one scale: the carriers side by side, and beside
-/// them the others on three rows.
+/// Places the seven smaller ships of a fleet, all to one scale, on three rows.
 fn line_up(sizes: &[[i32; 2]]) -> (Vec<Spot>, i32, i32) {
     const GAP: i32 = 90;
     const NAME: i32 = 150;
@@ -817,10 +960,8 @@ fn line_up(sizes: &[[i32; 2]]) -> (Vec<Spot>, i32, i32) {
     let wide = |r: &[usize]| r.iter().map(|i| sizes[*i][0] + GAP).sum::<i32>() + GAP;
     let high = |r: &[usize]| r.iter().map(|i| sizes[*i][1]).max().unwrap_or(0);
     let left = rows.iter().map(|r| wide(r)).max().unwrap_or(0);
-    let stack: i32 = rows.iter().map(|r| high(r) + NAME).sum();
-    let tall = stack.max(high(&[7, 8]) + NAME) + GAP;
     let mut spots: Vec<Spot> = sizes.iter().map(|s| Spot { x: 0, y: 0, w: s[0], h: s[1] }).collect();
-    let mut y = (tall - stack) / 2;
+    let mut y = 0;
     for r in rows {
         // The spare room goes between the ships.
         let spare = (left - wide(r)) / (r.len() as i32 + 1);
@@ -831,25 +972,12 @@ fn line_up(sizes: &[[i32; 2]]) -> (Vec<Spot>, i32, i32) {
         }
         y += high(r) + NAME;
     }
-    let mut x = left;
-    for i in [7, 8] {
-        (spots[i].x, spots[i].y) = (x, (tall - NAME - sizes[i][1]) / 2);
-        x += sizes[i][0] + GAP;
-    }
-    (spots, x, tall)
+    (spots, left, y)
 }
 
-/// The scale shown for a zoom: whole enlargements, or halved up to three times.
+/// The scale shown for a zoom: whole enlargements, or halved again and again.
 fn shown(zoom: f32) -> f32 {
-    if zoom < 0.18 {
-        0.125
-    } else if zoom < 0.36 {
-        0.25
-    } else if zoom < 0.75 {
-        0.5
-    } else {
-        zoom.round()
-    }
+    if zoom >= 0.75 { zoom.round() } else { 2f32.powf(zoom.log2().round()).max(0.03125) }
 }
 
 /// The largest whole enlargement that fits; shrinks only when even ×1 does not.

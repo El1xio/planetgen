@@ -125,6 +125,8 @@ pub struct Paint {
     pub domes: bool,
     /// Splinter camouflage on the skins of aircraft.
     pub camo: bool,
+    /// Machinery only where the plates let it show: for the giants, whose rules came later.
+    pub thrifty: bool,
     /// Places for fighters on the decks.
     /// Fighters set down.
     pub aboard: u32,
@@ -162,9 +164,20 @@ impl Paint {
             cap: Mat::Mark,
             domes: true,
             camo: false,
+            thrifty: false,
             pal,
             seed: minor as u32 ^ (minor >> 32) as u32,
         }
+    }
+
+    /// A window on a larger ship: corner and size, in the coordinates of the ship.
+    pub(crate) fn window([x, y, w, h]: [i32; 4], grain: f32, seed: u64, pal: Palette) -> Self {
+        let mut p = Paint::sized(grain, grain, [0, 0, 1], seed, seed ^ 0x5bd1_e995, 0.0, pal);
+        p.thrifty = true;
+        (p.ox, p.oy, p.w, p.h) = (-x, -y, w, h);
+        p.cells = vec![p.cells[0]; w as usize * h as usize];
+        p.lit = vec![[0.0; 3]; w as usize * h as usize];
+        p
     }
 
     #[inline]
@@ -378,7 +391,9 @@ impl Paint {
     /// Armour cut into plates over the machinery of a body. `axis`: the body straddles the
     /// axis and its cuts mirror themselves.
     pub fn armour(&mut self, m: &Mask, z: f32, c: &Plating) {
-        self.greeble(m, z - 1.6);
+        if !self.thrifty {
+            self.greeble(m, z - 1.6);
+        }
         let axis = m.get(0, m.y0 + m.h / 2) || (m.x0 < 0 && m.x0 + m.w > 1 && (m.x0 + m.w / 2).abs() <= 2);
         // Extents of the rows, smoothed so the lengthwise cuts do not copy every notch.
         let rows: Vec<Option<(i32, i32)>> = (0..m.h).map(|j| m.row(m.y0 + j)).collect();
@@ -520,6 +535,10 @@ impl Paint {
                     }
                 }
             }
+        }
+        if self.thrifty {
+            let bare = Mask::from_fn(m.x0, m.y0, m.x0 + m.w - 1, m.y0 + m.h - 1, |x, y| m.get(x, y) && lab[idx(x, y)] == 0);
+            self.greeble(&bare, z - 1.6);
         }
         // Dark seams: against the outside and the machinery, then once between two plates.
         let mut deep: Vec<i32> = vec![0; lab.len()];
@@ -1633,6 +1652,11 @@ impl Paint {
     // ---------------------------------------------------------------- colours
 
     pub fn finish(self) -> crate::Sprite {
+        self.finish_at().0
+    }
+
+    /// The sprite, and where its corner lies on the ship.
+    pub(crate) fn finish_at(self) -> (crate::Sprite, i32, i32) {
         let p = &self.pal;
         let ramps: [[Rgb; STEPS]; MATS] = [[0; 3], p.prime, p.second, p.accent, p.mark, p.mech, p.metal, p.glass, p.deck].map(ramp);
         let (mut x0, mut y0, mut x1, mut y1) = (self.w, self.h, 0, 0);
@@ -1644,7 +1668,8 @@ impl Paint {
             }
         }
         if x1 < x0 {
-            (x0, y0, x1, y1) = (self.ox, self.oy, self.ox, self.oy);
+            // Nothing painted: one empty pixel.
+            (x0, y0, x1, y1) = (0, 0, 0, 0);
         }
         let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
         let mut rgba = vec![0u8; (w * h * 4) as usize];
@@ -1706,7 +1731,7 @@ impl Paint {
             }
         });
         let engines = self.engines.iter().map(|e| Engine { x: e.x + (self.ox - x0) as f32, y: e.y + (self.oy - y0) as f32, w: e.w }).collect();
-        crate::Sprite { w, h, axis: self.ox - x0, rgba, engines, flame: p.flame, craft: self.aboard }
+        (crate::Sprite { w, h, axis: self.ox - x0, rgba, engines, flame: p.flame, craft: self.aboard }, x0 - self.ox, y0 - self.oy)
     }
 }
 
