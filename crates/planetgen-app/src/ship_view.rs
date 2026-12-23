@@ -83,7 +83,7 @@ pub struct ShipUi {
 
 impl ShipUi {
     pub fn new(dir: PathBuf, fleet: bool) -> ShipUi {
-        let spec = Spec { army: Army::Empire, class: Class::Battleship, seed: 0xB99A };
+        let spec = Spec { army: Army::Union, class: Class::Corvette, seed: 9 };
         ShipUi {
             spec,
             pose: Pose::default(),
@@ -207,7 +207,7 @@ impl ShipUi {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.heading("Space Ship Generator");
-            ui.weak("alpha 0.0.1");
+            ui.weak("alpha 0.0.2");
         });
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.page, Page::Ship, "Vaisseau");
@@ -289,7 +289,7 @@ impl ShipUi {
                 if ui.button("💾 PNG").on_hover_text("Fond transparent, le nez en haut, dans le dossier « vaisseaux »").clicked() {
                     self.save(ui.ctx(), true);
                 }
-                if ui.button("💾 SVG").on_hover_text("Dessin vectoriel simplifié : mêmes pièces, sans blindage détaillé ni salissures").clicked() {
+                if ui.button("💾 SVG").on_hover_text("Dessin vectoriel simplifié : mêmes pièces, sans la machinerie ni l'usure").clicked() {
                     self.save(ui.ctx(), false);
                 }
             });
@@ -428,17 +428,13 @@ fn sheet(ui: &mut egui::Ui, d: &Design) {
     ui.heading(&d.name);
     ui.label(format!("{} — {}", d.spec.class.name(), d.spec.army.name()));
     let [x0, _, x1, _] = d.solid();
-    let (n, barrels) = d.turrets;
     let mut rows = vec![
         ("Longueur", format!("{:.0} m", d.length)),
         ("Largeur", format!("{:.0} m", x1 - x0)),
         ("Équipage", d.crew.to_string()),
         ("Propulseurs", d.plumes.len().to_string()),
     ];
-    if n > 0 {
-        rows.push(("Tourelles", format!("{n} ({barrels} canons)")));
-    }
-    for (label, v) in [("Canons légers", d.light_guns), ("Silos à missiles", d.cells), ("Appareils", d.craft)] {
+    for (label, v) in [("Tourelles doubles", d.turrets), ("Canons fixes", d.guns), ("Tubes à missiles", d.cells), ("Appareils", d.craft), ("Conteneurs", d.cargo)] {
         if v > 0 {
             rows.push((label, v.to_string()));
         }

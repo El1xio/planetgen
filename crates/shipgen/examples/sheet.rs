@@ -22,8 +22,8 @@ fn main() {
         std::fs::write(std::path::Path::new(&a[0]).with_extension("svg"), svg(&build(spec, &pose))).unwrap();
     } else {
         let seed = a.get(1).and_then(|s| s.parse().ok()).unwrap_or(1);
-        const H: u32 = 520;
-        sheet = image::RgbaImage::from_pixel(2300, H * 6, ground);
+        const H: u32 = 620;
+        sheet = image::RgbaImage::from_pixel(4200, H * 6, ground);
         for (j, army) in Army::ALL.into_iter().enumerate() {
             let mut x = 8;
             for class in Class::ALL {

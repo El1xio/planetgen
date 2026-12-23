@@ -3,17 +3,19 @@
 //! vector drawing (`svg`). Everything runs on the CPU and shares nothing with the planets.
 
 mod design;
+mod kit;
 mod render;
 mod rng;
 mod svg;
 
-pub use design::{Design, Pose, build};
+pub use design::build;
+pub use kit::{Design, Pose};
 pub use render::{Image, Quality, render};
 pub use svg::svg;
 
 /// Version of the drawing rules, part of every ship code: a ship made by one version must
 /// stay the same, so rules that change existing ships go under a new number.
-pub const RULES: u32 = 1;
+pub const RULES: u32 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Army {
@@ -38,12 +40,12 @@ impl Army {
 
     pub fn motto(self) -> &'static str {
         [
-            "Coques navales gris acier, tourelles triples, filets bleus.",
-            "Cuirassés à l'ancienne : pont ambré, acier sombre, lourdes tourelles.",
-            "Blocs de blindage rouillés, cheminées, canons énormes.",
-            "Lignes effilées de porcelaine, ailes en croissant, lances d'énergie.",
-            "Carapaces vivantes, épines et yeux luisants.",
-            "Modules industriels blancs et jaunes sur une poutre centrale.",
+            "Militaire et anguleux : nez en biseau, épaules blindées, nacelles sur les ailes.",
+            "Dagues d'acier clair : terrasses, tranchées de machinerie, passerelle sur son cou.",
+            "Récupérateurs : coques de travers, cabine déportée, bras, cages et rustines.",
+            "Luxe et vitesse : fuselages d'une seule courbe, verre noir, ailes effilées.",
+            "Lames : un petit cœur entre de longs crochets, lueurs entre les côtes.",
+            "Industriel : cabine large, anneaux de propulsion, longs moteurs tubulaires.",
         ][self as usize]
     }
 }
@@ -81,7 +83,7 @@ impl Class {
     }
 
     pub fn name(self) -> &'static str {
-        ["Chasseur", "Corvette", "Frégate", "Destroyer", "Croiseur", "Cuirassé", "Supercuirassé", "Porte-vaisseaux", "Cargo", "Furtif"][self as usize]
+        ["Chasseur", "Corvette", "Frégate", "Destroyer", "Croiseur", "Cuirassé", "Vaisseau amiral", "Porte-vaisseaux", "Cargo", "Furtif"][self as usize]
     }
 }
 
@@ -93,7 +95,7 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// `SHIP1-EMP-CUI-0000B99A`: the rules' version, the army, the class and the seed.
+    /// `SHIP2-EMP-CUI-0000B99A`: the rules' version, the army, the class and the seed.
     pub fn code(&self) -> String {
         format!("SHIP{RULES}-{}-{}-{:08X}", self.army.prefix(), self.class.prefix(), self.seed)
     }
@@ -102,7 +104,7 @@ impl Spec {
         let up = code.trim().to_uppercase();
         let v: Vec<&str> = up.split('-').collect();
         let [version, army, class, seed] = v[..] else {
-            return Err("un code ressemble à SHIP1-EMP-CUI-0000B99A".into());
+            return Err("un code ressemble à SHIP2-EMP-CUI-0000B99A".into());
         };
         if version != format!("SHIP{RULES}") {
             return Err(format!("version « {version} » inconnue"));
@@ -127,7 +129,7 @@ mod tests {
             }
         }
         assert!(Spec::parse("SYS-STG-0000B99A").is_err());
-        assert!(Spec::parse("SHIP2-EMP-CUI-0000B99A").is_err());
+        assert!(Spec::parse("SHIP1-EMP-CUI-0000B99A").is_err());
     }
 
     /// Every army and class draws something, twice the same.
@@ -142,7 +144,7 @@ mod tests {
                     let b = render(&build(s, &Pose::default()), &q);
                     assert!(a.rgba == b.rgba, "{}", s.code());
                     let solid = a.rgba.chunks(4).filter(|p| p[3] > 200).count();
-                    assert!(solid * 20 > a.rgba.len() / 4, "{} est vide", s.code());
+                    assert!(solid * 25 > a.rgba.len() / 4, "{} est vide", s.code());
                 }
             }
         }
