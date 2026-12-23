@@ -16,7 +16,7 @@ pub const PIXELS: egui::TextureOptions = egui::TextureOptions {
 };
 
 /// Drawings kept in memory.
-const KEPT: usize = 48;
+const KEPT: usize = 40;
 
 pub struct Drawing {
     /// Without its engines lit.
@@ -63,7 +63,7 @@ impl Shop {
     pub fn open(ctx: &egui::Context) -> Self {
         let queue: Queue = Default::default();
         let (tx, done) = channel();
-        let hands = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2).clamp(1, 6));
+        let hands = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2).clamp(1, 5));
         for _ in 0..hands {
             let (queue, tx, ctx): (Queue, Sender<_>, _) = (queue.clone(), tx.clone(), ctx.clone());
             std::thread::spawn(move || {

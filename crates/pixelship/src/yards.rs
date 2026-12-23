@@ -72,91 +72,123 @@ const SCALES: Plating = Plating { lanes: &[0.4], plate: (13.0, 30.0), slope: -0.
 const GIRDERS: Plating = Plating { lanes: &[0.5], plate: (20.0, 50.0), slope: 0.0, open: 0.45, gap: 4.0, second: 0.3, uneven: 0.4, round: 0.6, fittings: 1.3 };
 const SCRAP: Plating = Plating { lanes: &[0.3, 0.6, 0.85], plate: (12.0, 34.0), slope: 0.0, open: 0.36, gap: 4.0, second: 0.05, uneven: 1.1, round: 0.9, fittings: 1.5 };
 
-/// Length of the fighters shown on the decks, drawn finer than life so that several fit.
-const PARKED: f32 = 96.0;
-
-struct Ship {
-    p: Paint,
-    class: Class,
-    layout: u32,
-    spec: Spec,
+pub(crate) struct Ship {
+    pub(crate) p: Paint,
+    pub(crate) class: Class,
+    pub(crate) layout: u32,
+    pub(crate) spec: Spec,
+    /// Where the number goes, once the ship is mirrored.
+    pub(crate) number_at: Option<(f32, f32)>,
+    /// How its large bodies are painted.
+    pub(crate) scheme: i32,
 }
 
 pub fn draw(s: &Spec, len: f32) -> Sprite {
     let key = |k: u64| (s.seed as u64) ^ (s.yard as u64 + 1) << 40 ^ (s.class as u64 + 1) << 48 ^ k << 56;
     let wobble = if s.variant == 0 { 0.0 } else { 1.0 };
     let p = Paint::new(len, key(0), key(s.variant as u64 + 1), wobble, palette(s.yard, s.livery));
-    let mut b = Ship { p, class: s.class, layout: s.layout(), spec: *s };
+    let mut b = Ship { p, class: s.class, layout: s.layout(), spec: *s, number_at: None, scheme: 0 };
+    b.p.camo = matches!(s.yard, Yard::Egide | Yard::Halden);
+    b.scheme = b.p.major.int(0, 3);
     match s.yard {
         Yard::Egide => (b.p.cap, b.p.domes) = (Mat::Metal, false),
         _ => {}
     }
-    let flat_top = s.class.carrier() && s.yard != Yard::Ferraille && b.layout == 2;
     match (s.yard, s.class) {
-        _ if flat_top => b.flat_top(),
+        (_, c) if c.carrier() => b.carrier(),
         (Yard::Cinabre, c) if c.small() => b.cinabre_small(),
-        (Yard::Cinabre, c) if c.carrier() => b.cinabre_carrier(),
         (Yard::Cinabre, _) => b.cinabre(),
         (Yard::Egide, c) if c.small() => b.egide_small(),
-        (Yard::Egide, c) if c.carrier() => b.egide_carrier(),
         (Yard::Egide, _) => b.egide(),
         (Yard::Orfroi, c) if c.small() => b.orfroi_small(),
-        (Yard::Orfroi, c) if c.carrier() => b.orfroi_carrier(),
         (Yard::Orfroi, _) => b.orfroi(),
         (Yard::Halden, c) if c.small() => b.halden_small(),
-        (Yard::Halden, c) if c.carrier() => b.halden_carrier(),
         (Yard::Halden, _) => b.halden(),
         _ => b.ferraille(),
     }
-    if !s.class.small() && s.yard != Yard::Ferraille {
+    if !s.class.small() && !s.class.carrier() && s.yard != Yard::Ferraille {
         b.extras();
     }
     if s.yard != Yard::Ferraille {
         b.p.mirror();
     }
-    if flat_top {
-        b.island();
-    }
     if s.class.carrier() {
         b.parked();
     }
     b.lamps();
+    if let Some((x, y)) = b.number_at {
+        let n = 10 + s.seed.wrapping_mul(37) % 89;
+        for side in [-1.0f32, 1.0] {
+            // Centred on its place, upright on both sides.
+            b.p.number((x * side) as i32 - 3, y as i32, n, 1, Mat::Mark);
+        }
+    }
     b.p.finish()
 }
 
 impl Ship {
     /// 0 for the smallest warships, 1 around the cruiser, more for capital ships.
-    fn tier(&self) -> f32 {
+    pub(crate) fn tier(&self) -> f32 {
         self.p.len / 290.0
     }
 
     /// Radius of the light and the heavy turrets.
-    fn guns(&self) -> (f32, f32) {
+    pub(crate) fn guns(&self) -> (f32, f32) {
         let t = self.tier();
         ((2.4 + 1.5 * t).min(8.5), (3.2 + 4.2 * t).min(21.0))
     }
 
     /// A body on the axis.
-    fn hull(&mut self, pts: &[Pt], z: f32, c: &Plating, notch: f32) -> Mask {
+    pub(crate) fn hull(&mut self, pts: &[Pt], z: f32, c: &Plating, notch: f32) -> Mask {
         let o = self.p.outline(pts);
         let o = self.p.notched(&o, notch);
         let m = Mask::sym(&o);
         self.p.armour(&m, z, c);
+        self.livery(&m, z);
         m
     }
 
+    /// Large fields of colour, the same way on all the bodies of a ship.
+    pub(crate) fn livery(&mut self, m: &Mask, z: f32) {
+        if self.spec.yard == Yard::Ferraille || self.class.small() || m.h < 120 {
+            return;
+        }
+        let (y, h) = (m.y0 as f32, m.h as f32);
+        let w = self.p.s(7.0);
+        let accent = if self.spec.yard == Yard::Cinabre { Mat::Mark } else { Mat::Accent };
+        match self.scheme {
+            // A dark bow behind a band.
+            0 => {
+                self.p.bands(m, z, y - h, h * 1.2, 1, 0.5, Mat::Second);
+                self.p.bands(m, z, y + h * 0.215, w, 1, 0.5, accent);
+            }
+            // A dark stern.
+            1 => {
+                self.p.bands(m, z, y + h * 0.74, h, 1, -0.5, Mat::Second);
+                self.p.bands(m, z, y + h * 0.7, w, 1, -0.5, accent);
+            }
+            // Chevrons amidships.
+            2 => {
+                self.p.bands(m, z, y + h * 0.42, w * 3.0, 1, 0.7, Mat::Second);
+                self.p.bands(m, z, y + h * 0.42 + w * 4.2, w, 2, 0.7, accent);
+            }
+            _ => {}
+        }
+    }
+
     /// A body beside the axis, its twin comes with the mirror. Closed outline.
-    fn pod(&mut self, pts: &[Pt], z: f32, c: &Plating) -> Mask {
+    pub(crate) fn pod(&mut self, pts: &[Pt], z: f32, c: &Plating) -> Mask {
         let o = self.p.outline(pts);
         let m = Mask::poly(&o);
         self.p.armour(&m, z, c);
+        self.livery(&m, z);
         m
     }
 
     /// Turrets on a body, `u` across it (0 to 1), from `y0` to `y1` along it, where they fit.
-    fn arm(&mut self, m: &Mask, u: f32, y0: f32, y1: f32, n: i32, r: f32, barrels: i32) {
+    pub(crate) fn arm(&mut self, m: &Mask, u: f32, y0: f32, y1: f32, n: i32, r: f32, barrels: i32) {
         let d = m.depth();
-        let axis = m.x0 < 0 && m.x0 + m.w > 1 && u >= 0.0 && m.get(0, m.y0 + m.h / 2);
+        let axis = m.x0 < 0 && m.x0 + m.w > 1 && m.get(0, m.y0 + m.h / 2);
         let room = ((y1 - y0) * m.h as f32 / (r * 3.0 + 3.0)) as i32 + 1;
         let n = if self.class == Class::Corvette { (n + 1) / 2 } else { n };
         let n = n.min(room);
@@ -174,7 +206,7 @@ impl Ship {
         }
     }
 
-    fn plating(&self) -> &'static Plating {
+    pub(crate) fn plating(&self) -> &'static Plating {
         match self.spec.yard {
             Yard::Cinabre => &SLABS,
             Yard::Egide => &FACETS,
@@ -184,54 +216,8 @@ impl Ship {
         }
     }
 
-    /// The great carrier every yard builds its own way: one broad deck from bow to stern, the
-    /// island on its right edge (added by `island` once the hull is mirrored).
-    fn flat_top(&mut self) {
-        let l = self.p.len;
-        let (sr, br) = self.guns();
-        let d = 0.085;
-        let w = d + self.p.v(0.045, 0.065);
-        let f = w + self.p.v(0.02, 0.06);
-        let c = self.plating();
-        let bow = self.p.v(0.02, 0.06);
-        let m = match self.spec.yard {
-            Yard::Cinabre => self.hull(&[(w - 0.02, 0.0), (w, 0.02), (w, 0.3), (w + 0.02, 0.36), (w + 0.02, 0.56), (f + 0.02, 0.68), (f + 0.02, 0.84), (d, 0.95), (0.03, 0.95)], 2.0, c, 0.7),
-            Yard::Egide => self.hull(&[(d + 0.005, bow), (d + 0.03, 0.0), (w, 0.14), (w + 0.01, 0.34), (w - 0.01, 0.44), (f, 0.6), (f + 0.05, 0.82), (f + 0.01, 0.9), (d, 0.95), (0.03, 0.95)], 2.0, c, 0.4),
-            Yard::Orfroi => self.hull(&[(d + 0.005, 0.04), (d + 0.02, 0.0), (w, 0.12), (w - 0.015, 0.2), (w, 0.26), (w, 0.42), (w - 0.015, 0.48), (f, 0.56), (f, 0.74), (w - 0.01, 0.8), (w, 0.88), (0.04, 0.95)], 2.0, c, 0.2),
-            _ => self.hull(&[(w, 0.0), (w, 0.26), (w - 0.02, 0.28), (w - 0.02, 0.33), (w + 0.01, 0.35), (w + 0.01, 0.6), (f + 0.02, 0.64), (f + 0.02, 0.92), (0.04, 0.95)], 2.0, c, 0.8),
-        };
-        match self.spec.yard {
-            Yard::Cinabre => self.white_bands(&m, 2.0, 0.02, 2),
-            Yard::Halden => self.p.bands(&m, 2.0, l * 0.03, self.p.s(7.0), 3, 0.6, Mat::Accent),
-            Yard::Orfroi => self.inlay(&m, 2.0, 0.0, 0.95),
-            _ => self.edging(&m, 2.0, 0.0, 0.6),
-        }
-        self.p.fringe(&m, 0.4, 0.6);
-        let deck = Mask::rect(-(l * d) as i32, (l * 0.03) as i32, (l * d) as i32, (l * 0.8) as i32);
-        self.deck(&deck, 2.8, 3, false);
-        self.arm(&m, 0.84, 0.08, 0.6, 5, sr, 2);
-        self.arm(&m, 0.8, 0.72, 0.86, 2, br, 2);
-        self.arm(&m, 0.35, 0.93, 0.93, 1, br * 0.8, 2);
-        let out = if self.spec.yard == Yard::Orfroi { w - 0.035 } else { f - 0.02 };
-        self.p.drives(l * out, l * 0.96, 2, l * 0.04, 1.0);
-        self.p.drives(0.0, l * 1.0, 4, l * 0.038, 1.0);
-    }
-
-    fn island(&mut self) {
-        let l = self.p.len;
-        let c = self.plating();
-        let (a, b) = (self.p.v(0.38, 0.46), self.p.v(0.66, 0.72));
-        let m = self.pod(&[(0.08, a + 0.02), (0.1, a), (0.14, a + 0.01), (0.16, a + 0.05), (0.16, b - 0.03), (0.14, b), (0.09, b), (0.08, b - 0.02)], 4.0, c);
-        let y = a + 0.09;
-        self.p.bridge_at((l * 0.12).round(), l * y, l * 0.065, l * 0.12, 4.6);
-        self.arm(&m, 0.5, 0.12, 0.12, 1, self.guns().1 * 0.9, 2);
-        self.p.dome((l * 0.12).round(), l * (b - 0.025), l * 0.013, Mat::Mark);
-        // Whatever stood there has left the deck to the island.
-        self.p.pads.retain(|p| !(p.0 > l * 0.03 && p.1 > l * a - 50.0 && p.1 < l * b + 50.0));
-    }
-
     /// One or two modules picked for this ship among those of its yard.
-    fn extras(&mut self) {
+    pub(crate) fn extras(&mut self) {
         let l = self.p.len;
         let (sr, br) = self.guns();
         let c = self.plating();
@@ -297,51 +283,11 @@ impl Ship {
         }
     }
 
-    /// Fighters on the deck, in the ship's own colours.
-    fn parked(&mut self) {
-        let spots = std::mem::take(&mut self.p.pads);
-        for (i, (x, y, z)) in spots.into_iter().enumerate() {
-            if self.p.minor.chance(0.2) {
-                continue;
-            }
-            let class = if i % 5 == 4 { Class::Bombardier } else { Class::Chasseur };
-            let s = Spec { class, variant: 0, ..self.spec };
-            let sprite = draw(&s, if class == Class::Bombardier { PARKED * 1.12 } else { PARKED });
-            self.p.park(&sprite, x as i32, y as i32, z + 0.5);
-        }
-    }
-
-    /// A deck with places for the fighters in `cols` columns, on its flat part.
-    fn deck(&mut self, m: &Mask, z: f32, cols: i32, both: bool) {
-        // Round at the bottom of the ramp.
-        let (half, mid) = (m.w as f32 * 0.5, m.x0 as f32 + m.w as f32 * 0.5 - 0.5);
-        let (r, low) = (half * 0.55, (m.y0 + m.h) as f32);
-        let m = Mask::from_fn(m.x0, m.y0, m.x0 + m.w - 1, m.y0 + m.h - 1, |x, y| {
-            let (dx, dy) = (((x as f32 - mid).abs() - half + r).max(0.0), (y as f32 - low + r).max(0.0));
-            dx.hypot(dy) <= r
-        });
-        self.p.deck(&m, z);
-        let cols = cols.min(m.w / 84).max(1);
-        let end = m.y0 as f32 + m.h as f32 * 0.52;
-        let mut y = m.y0 as f32 + (m.h as f32 * 0.08).max(20.0) + PARKED * 0.6;
-        while y < end {
-            for c in 0..cols {
-                let x = mid + (c as f32 - (cols - 1) as f32 * 0.5) * (m.w as f32 / cols as f32) * 0.94;
-                self.p.pads.push((x, y, z));
-                if both {
-                    self.p.pads.push((-x, y, z));
-                }
-            }
-            y += PARKED * 1.22;
-        }
-    }
-
-
     // ---------------------------------------------------------------- small ships
 
     /// Navigation lamps: red to port, green to starboard, at the outermost points of a small
     /// ship or on the bows of a carrier.
-    fn lamps(&mut self) {
+    pub(crate) fn lamps(&mut self) {
         let l = self.p.len;
         let r = self.p.s(1.8).max(1.4);
         for s in [-1.0f32, 1.0] {
@@ -353,284 +299,15 @@ impl Ship {
         }
     }
 
-    /// A wing: plates, a leading edge, flaps, a thicker root.
-    fn wing(&mut self, pts: &[Pt], z: f32, c: &Plating, edge: Mat) -> Mask {
-        let m = self.pod(pts, z, c);
-        let (l, w) = (self.p.len, self.p.s(3.2).round().max(2.0) as i32);
-        self.p.leading(&m, z, w, edge);
-        let (a, b) = (self.p.v(0.24, 0.36), self.p.v(0.7, 0.88));
-        self.p.flap(&m, z, a, (a + b) * 0.5 - 0.02, l * 0.05);
-        self.p.flap(&m, z, (a + b) * 0.5 + 0.02, b, l * 0.045);
-        let d = m.depth();
-        let u = self.p.v(0.34, 0.5);
-        let inset = self.p.s(6.0) as i32;
-        let root = Mask::from_fn(m.x0, m.y0, m.x0 + m.w, m.y0 + m.h, |x, y| d.get(x, y) > inset && (x - m.x0) as f32 + (y - m.y0) as f32 * 0.12 < m.w as f32 * u);
-        if root.area() > 150 {
-            self.p.armour(&root, z + 0.7, c);
-        }
-        m
-    }
-
-    /// The body of a small ship: nacelles with their intakes, hull, spine, cockpit, drives.
-    fn body(&mut self, nose: &[Pt], c: &Plating, x: f32, intake: f32, cockpit: (f32, f32, f32)) {
-        let l = self.p.len;
-        let heavy = self.class == Class::Bombardier;
-        let w = if heavy { 0.058 } else { 0.05 };
-        let n = self.pod(&[(x - w, intake), (x + w * 0.9, intake + 0.012), (x + w * 1.35, intake + 0.1), (x + w * 1.3, 0.76), (x + w * 0.9, 0.87), (x - w, 0.87)], 2.7, c);
-        self.p.intake(x * l, intake * l, w * 1.5 * l, l * 0.07, 2.9);
-        let _ = n;
-        let m = self.hull(nose, 3.3, c, 0.0);
-        let mut bow = m.clone();
-        // A radome of another tone at the very front.
-        let tip = m.y0 + (l * 0.09) as i32;
-        bow.each_mut(|_, y| y < tip);
-        self.p.colour(&bow, 3.3, Mat::Second);
-        let (y0, h, cw) = cockpit;
-        let end = self.p.v(0.8, 0.88);
-        let k = self.p.v(0.03, 0.045);
-        let from = y0 + h + 0.015;
-        let spine = Mask::sym(&self.p.outline(&[(k * 0.6, from), (k, from + 0.04), (k * 1.1, from + 0.16), (k * 0.7, from + 0.2), (k * 0.8, end - 0.08), (k * 0.4, end)]));
-        self.p.armour(&spine, 4.1, &Plating { plate: (12.0, 26.0), open: 0.5, ..*c });
-        self.p.slots(0, (l * (from + 0.06)) as i32, (l * (end - 0.08)) as i32, 6, self.p.pal.light);
-        self.p.canopy(l * y0, l * (y0 + h), l * cw, 5.6);
-        self.p.jets(l * 0.055, l * (y0 - 0.035), 3.3);
-        self.p.jets(l * (x + w * 0.4), l * 0.8, 2.7);
-        self.p.engine(l * x, l * 0.965, l * w * 2.1, 1.4);
-        if heavy {
-            self.p.engine(0.0, l * 0.985, l * w * 1.8, 1.4);
-            self.p.turret(0.0, (l * (from + 0.12)).round(), l * 0.034, 0.0, 2);
-        }
-    }
-
-    /// What hangs from the wings: guns, missiles or rockets; bombers carry two kinds.
-    fn stores(&mut self, m: &Mask, z: f32) {
-        let l = self.p.len;
-        let first = self.p.major.int(0, 2);
-        let n = if self.class == Class::Bombardier { 2 } else { 1 };
-        for i in 0..n {
-            let u = if i == 0 { self.p.v(0.52, 0.66) } else { 0.26 };
-            let x = (m.x0 as f32 + m.w as f32 * u).round();
-            let col: Vec<i32> = (m.y0..m.y0 + m.h).filter(|y| m.get(x as i32, *y)).collect();
-            let (Some(a), Some(b)) = (col.first(), col.last()) else { continue };
-            let (a, b) = (*a as f32, *b as f32);
-            match (first + i) % 3 {
-                0 => self.p.gunpod(x, a - l * 0.13, b - (b - a) * 0.25, l * 0.045, z + 1.6),
-                1 => {
-                    for q in [-1.0, 1.0] {
-                        self.p.missile((x + q * l * 0.026).round(), (a + b) * 0.5 - l * 0.02 + q * l * 0.012, l * 0.2, z + 1.5);
-                    }
-                }
-                _ => self.p.missiles(x, (a + b) * 0.5, 2, 5),
-            }
-        }
-    }
-
-    fn cinabre_small(&mut self) {
-        let r = self.p.v(0.3, 0.4);
-        let l = self.p.len;
-        let c = &Plating { gap: 2.6, open: 0.24, plate: (20.0, 44.0), ..SLABS };
-        let nose: &[Pt] = &[(0.035, 0.06), (0.075, 0.1), (0.1, 0.22), (0.105, 0.42), (0.13, 0.52), (0.125, 0.7), (0.085, 0.86), (0.04, 0.91)];
-        match self.layout {
-            // Two armoured arms, like a pair of pincers.
-            0 => {
-                let a = self.p.v(0.02, 0.12);
-                self.p.strut((0.0, l * 0.5), (l * r, l * 0.47), l * 0.085, 1.0);
-                self.p.strut((0.0, l * 0.63), (l * r, l * 0.6), l * 0.05, 1.0);
-                let arm = self.pod(&[(r - 0.075, a + 0.2), (r - 0.05, a + 0.06), (r - 0.01, a), (r + 0.045, a + 0.015), (r + 0.085, a + 0.17), (r + 0.1, 0.42), (r + 0.08, 0.66), (r + 0.02, 0.8), (r - 0.05, 0.74), (r - 0.085, 0.56)], 2.0, c);
-                self.p.leading(&arm, 2.0, 3, Mat::Mark);
-                self.white_bands(&arm, 2.0, 0.26, 2);
-                self.p.cannon((l * (r + 0.01)).round(), l * (a - 0.12), l * (a + 0.16), l * 0.034, 2.8, Mat::Second);
-                self.p.missiles((l * (r + 0.01)).round(), l * 0.54, 2, 5);
-                self.p.engine(l * (r + 0.0), l * 0.85, l * 0.07, 1.2);
-                self.p.fringe(&arm, 0.8, 0.5);
-            }
-            // Stub wings around a keel gun.
-            1 => {
-                let w = self.wing(&[(0.08, 0.36), (r - 0.04, 0.46), (r, 0.3), (r + 0.045, 0.28), (r + 0.075, 0.42), (r + 0.07, 0.7), (r + 0.02, 0.77), (r - 0.05, 0.71), (0.08, 0.78)], 2.0, c, Mat::Mark);
-                self.white_bands(&w, 2.0, 0.42, 1);
-                self.p.gunpod((l * (r + 0.035)).round(), l * 0.12, l * 0.6, l * 0.045, 3.2);
-                self.p.cannon(0.0, -l * 0.08, l * 0.16, l * 0.055, 3.8, Mat::Second);
-                self.pod(&[(0.1, 0.74), (0.22, 0.86), (0.23, 0.97), (0.17, 0.96), (0.1, 0.88)], 1.7, c);
-                self.stores(&w, 2.0);
-            }
-            // Broad shoulders swept forward.
-            _ => {
-                let w = self.wing(&[(0.06, 0.32), (r - 0.1, 0.24), (r - 0.05, 0.04), (r - 0.01, 0.0), (r + 0.035, 0.12), (r + 0.06, 0.32), (r + 0.01, 0.5), (0.2, 0.66), (0.1, 0.78)], 2.0, c, Mat::Mark);
-                self.white_bands(&w, 2.0, 0.34, 2);
-                self.p.spike((l * (r - 0.01), l * 0.06), (l * (r - 0.01), -l * 0.08), 1.6, 1.8);
-                self.pod(&[(0.1, 0.7), (0.25, 0.76), (0.27, 0.88), (0.18, 0.93), (0.1, 0.88)], 1.7, c);
-                self.stores(&w, 2.0);
-            }
-        }
-        self.body(nose, c, 0.088, 0.44, (0.17, 0.25, 0.115));
-    }
-
-    fn egide_small(&mut self) {
-        let r = self.p.v(0.36, 0.48);
-        let l = self.p.len;
-        let c = &Plating { gap: 2.2, open: 0.16, plate: (22.0, 48.0), ..FACETS };
-        let nose: &[Pt] = &[(0.018, 0.0), (0.036, 0.07), (0.062, 0.18), (0.08, 0.34), (0.115, 0.44), (0.125, 0.62), (0.095, 0.84), (0.045, 0.92)];
-        match self.layout {
-            // Swept wings, canards, twin tail.
-            0 => {
-                let w = self.wing(&[(0.07, 0.38), (0.15, 0.42), (r - 0.02, 0.68), (r + 0.01, 0.74), (r + 0.012, 0.87), (r - 0.05, 0.85), (r - 0.1, 0.81), (0.1, 0.83)], 2.0, c, Mat::Accent);
-                let canard = self.pod(&[(0.05, 0.2), (0.17, 0.29), (0.18, 0.35), (0.15, 0.355), (0.06, 0.33)], 1.8, c);
-                self.p.leading(&canard, 1.8, 2, Mat::Accent);
-                self.p.missile((l * (r + 0.012)).round(), l * 0.72, l * 0.2, 2.6);
-                self.stores(&w, 2.0);
-                let t = self.pod(&[(0.1, 0.74), (0.135, 0.78), (0.21, 0.94), (0.2, 1.02), (0.15, 0.98), (0.1, 0.9)], 3.0, c);
-                self.p.leading(&t, 3.0, 2, Mat::Accent);
-            }
-            // Blades reaching ahead of the cockpit.
-            1 => {
-                let b = self.wing(&[(0.09, 0.36), (r * 0.58, 0.28), (r * 0.68, 0.06), (r * 0.76, 0.0), (r * 0.86, 0.1), (r, 0.42), (r * 0.97, 0.56), (r * 0.8, 0.72), (0.2, 0.78), (0.1, 0.8)], 2.0, c, Mat::Accent);
-                self.p.gunpod((l * r * 0.62).round(), l * 0.12, l * 0.5, l * 0.04, 3.0);
-                self.stores(&b, 2.0);
-                let t = self.pod(&[(0.1, 0.72), (0.19, 0.82), (0.27, 0.9), (0.24, 1.0), (0.16, 0.95), (0.1, 0.9)], 2.9, c);
-                self.p.leading(&t, 2.9, 2, Mat::Accent);
-            }
-            // A dart, almost one wing.
-            _ => {
-                let w = self.wing(&[(0.04, 0.12), (0.1, 0.28), (0.18, 0.38), (r, 0.7), (r + 0.005, 0.8), (r - 0.12, 0.74), (r - 0.17, 0.9), (0.18, 0.8), (0.08, 0.9)], 2.0, c, Mat::Second);
-                self.p.bands(&w, 2.0, l * 0.62, l * 0.012, 3, 0.5, Mat::Accent);
-                self.stores(&w, 2.0);
-                self.pod(&[(0.06, 0.5), (0.13, 0.54), (0.17, 0.66), (0.16, 0.8), (0.08, 0.84)], 2.5, c);
-            }
-        }
-        self.body(nose, c, 0.08, 0.46, (0.15, 0.25, 0.1));
-    }
-
-    fn orfroi_small(&mut self) {
-        let r = self.p.v(0.26, 0.38);
-        let l = self.p.len;
-        let c = &Plating { gap: 2.2, open: 0.26, plate: (14.0, 30.0), ..SCALES };
-        let nose: &[Pt] = &[(0.017, 0.0), (0.028, 0.08), (0.044, 0.14), (0.045, 0.22), (0.075, 0.3), (0.085, 0.42), (0.07, 0.5), (0.1, 0.6), (0.1, 0.72), (0.07, 0.86), (0.03, 0.93)];
-        match self.layout {
-            // A wasp: wings turned forward at the tips.
-            0 => {
-                let w = self.wing(&[(0.06, 0.46), (r * 0.7, 0.42), (r * 0.94, 0.24), (r + 0.03, 0.16), (r + 0.06, 0.34), (r + 0.05, 0.56), (r - 0.02, 0.7), (r * 0.6, 0.68), (0.07, 0.76)], 2.0, c, Mat::Metal);
-                self.inlay(&w, 2.0, 0.0, 1.0);
-                self.p.cannon((l * (r + 0.02)).round(), l * 0.0, l * 0.36, l * 0.026, 2.9, Mat::Second);
-                self.stores(&w, 2.0);
-            }
-            // A mantis: legs folded along the body.
-            1 => {
-                for i in 0..4 {
-                    let (y, o) = (0.42 + i as f32 * 0.1, r * (0.72 + 0.1 * i as f32));
-                    self.p.strut((l * 0.06, l * (y + 0.04)), (l * o * 0.75, l * (y - 0.02)), l * 0.022, 1.2);
-                    let leg = self.pod(&[(o * 0.72, y - 0.01), (o * 0.8, y - 0.06), (o + 0.02, y - 0.15), (o + 0.035, y - 0.13), (o * 0.98, y - 0.02), (o * 0.82, y + 0.03)], 1.8, c);
-                    self.p.leading(&leg, 1.8, 2, Mat::Accent);
-                }
-                self.p.gunpod((l * 0.15).round(), l * 0.16, l * 0.52, l * 0.04, 2.4);
-                let t = self.pod(&[(0.08, 0.7), (0.18, 0.78), (0.24, 0.94), (0.2, 1.0), (0.14, 0.94), (0.08, 0.88)], 2.0, c);
-                self.inlay(&t, 2.0, 0.0, 1.0);
-            }
-            // An arrow with its feathers behind.
-            _ => {
-                let w = self.wing(&[(0.05, 0.5), (0.14, 0.56), (r, 0.82), (r + 0.05, 0.98), (r + 0.01, 1.0), (r - 0.06, 0.9), (0.18, 0.84), (0.07, 0.88)], 2.0, c, Mat::Metal);
-                self.inlay(&w, 2.0, 0.0, 1.0);
-                let f = self.pod(&[(0.05, 0.24), (0.12, 0.34), (0.2, 0.52), (0.18, 0.56), (0.1, 0.48), (0.05, 0.44)], 1.7, c);
-                self.p.leading(&f, 1.7, 2, Mat::Accent);
-                self.stores(&w, 2.0);
-            }
-        }
-        self.body(nose, c, 0.072, 0.52, (0.2, 0.22, 0.09));
-        let hull = Mask::sym(&[(l * 0.05, l * 0.5), (l * 0.1, l * 0.6), (l * 0.1, l * 0.72), (l * 0.05, l * 0.88)]);
-        self.inlay(&hull, 3.3, 0.0, 1.0);
-    }
-
-    fn halden_small(&mut self) {
-        let r = self.p.v(0.24, 0.33);
-        let l = self.p.len;
-        let c = &Plating { gap: 2.6, open: 0.28, plate: (16.0, 38.0), ..GIRDERS };
-        let nose: &[Pt] = &[(0.07, 0.08), (0.105, 0.12), (0.115, 0.24), (0.1, 0.3), (0.12, 0.36), (0.135, 0.44), (0.135, 0.72), (0.11, 0.8), (0.1, 0.88), (0.04, 0.9)];
-        match self.layout {
-            // A tug: tanks held out on girders.
-            0 => {
-                self.p.strut((0.0, l * 0.44), (l * r, l * 0.44), l * 0.05, 1.0);
-                self.p.strut((0.0, l * 0.68), (l * r, l * 0.68), l * 0.05, 1.0);
-                self.p.tank(&Mask::chamfer(l * (r - 0.065), l * 0.3, l * (r + 0.075), l * 0.82, l * 0.03), 2.0, Mat::Second, 18);
-                let cage = self.pod(&[(r - 0.075, 0.4), (r + 0.09, 0.4), (r + 0.1, 0.44), (r + 0.09, 0.5), (r - 0.075, 0.5)], 2.6, c);
-                self.p.leading(&cage, 2.6, 3, Mat::Accent);
-                self.pod(&[(r - 0.075, 0.64), (r + 0.09, 0.64), (r + 0.1, 0.68), (r + 0.09, 0.73), (r - 0.075, 0.73)], 2.6, c);
-                self.p.gunpod((l * (r + 0.01)).round(), l * 0.06, l * 0.42, l * 0.05, 3.2);
-                self.p.engine((l * (r + 0.005)).round(), l * 0.9, l * 0.08, 1.2);
-            }
-            // Two great guns, a ship between them.
-            1 => {
-                let w = self.wing(&[(0.08, 0.42), (r + 0.09, 0.4), (r + 0.12, 0.46), (r + 0.12, 0.7), (r + 0.07, 0.78), (0.08, 0.78)], 2.0, c, Mat::Accent);
-                self.p.cannon((l * r).round(), -l * 0.02, l * 0.56, l * 0.075, 3.4, Mat::Second);
-                self.p.missiles((l * (r + 0.0)).round(), l * 0.67, 3, 3);
-                self.p.fringe(&w, 1.0, 0.8);
-            }
-            // A forklift: arms ahead, a heavy square stern.
-            _ => {
-                let w = self.wing(&[(0.08, 0.34), (r - 0.05, 0.28), (r - 0.04, 0.1), (r, 0.05), (r + 0.06, 0.06), (r + 0.09, 0.12), (r + 0.1, 0.52), (r + 0.05, 0.66), (0.2, 0.72), (0.08, 0.84)], 2.0, c, Mat::Accent);
-                self.p.bands(&w, 2.0, l * 0.1, l * 0.022, 3, 0.7, Mat::Accent);
-                self.p.missiles((l * (r + 0.03)).round(), l * 0.32, 2, 6);
-                self.stores(&w, 2.0);
-            }
-        }
-        self.body(nose, c, 0.09, 0.5, (0.15, 0.23, 0.125));
-    }
-
-    fn ferraille_small(&mut self, s: f32) {
-        let l = self.p.len;
-        let r = self.p.v(0.24, 0.35);
-        self.p.strut((-l * 0.26, l * 0.55), (l * 0.26, l * 0.52), l * 0.07, 1.0);
-        self.p.strut((-l * 0.24, l * 0.68), (l * 0.24, l * 0.66), l * 0.04, 1.0);
-        let a = self.lump(s, &[(r - 0.08, 0.24), (r - 0.02, 0.1), (r + 0.05, 0.08), (r + 0.1, 0.26), (r + 0.11, 0.56), (r + 0.06, 0.74), (r - 0.05, 0.78), (r - 0.09, 0.6)], 2.0);
-        self.p.fringe(&a, 0.8, 0.6);
-        let x = (s * l * (r + 0.01)).round();
-        match self.layout {
-            0 => {
-                self.lump(-s, &[(0.13, 0.4), (0.26, 0.34), (0.34, 0.42), (0.36, 0.64), (0.27, 0.82), (0.14, 0.84)], 2.0);
-                self.p.cannon((-s * l * 0.25).round(), l * 0.0, l * 0.56, l * 0.06, 3.0, Mat::Metal);
-                self.p.missiles(x, l * 0.42, 2, 6);
-            }
-            1 => {
-                let q = Mask::chamfer(l * 0.15, l * 0.26, l * 0.33, l * 0.86, l * 0.04);
-                let q = if s > 0.0 { Mask::from_fn(-q.x0 - q.w, q.y0, -q.x0, q.y0 + q.h, |i, j| q.get(-i, j)) } else { q };
-                self.p.tank(&q, 2.0, Mat::Accent, 16);
-                self.p.strut((-s * l * 0.14, l * 0.42), (-s * l * 0.35, l * 0.42), 4.0, 2.4);
-                self.p.strut((-s * l * 0.14, l * 0.7), (-s * l * 0.35, l * 0.7), 4.0, 2.4);
-                self.p.gunpod(x, l * 0.0, l * 0.5, l * 0.05, 3.2);
-            }
-            _ => {
-                let w = self.lump(-s, &[(0.08, 0.44), (0.2, 0.52), (0.42, 0.74), (0.44, 0.88), (0.36, 0.9), (0.24, 0.8), (0.1, 0.84)], 2.0);
-                let e = self.p.pal;
-                let _ = (w, e);
-                for q in [0.2, 0.27] {
-                    self.p.missile((-s * l * q).round(), l * (0.52 + q * 0.4), l * 0.22, 3.4);
-                }
-                self.p.gunpod(x, l * 0.02, l * 0.5, l * 0.045, 3.2);
-            }
-        }
-        let c = &Plating { gap: 2.6, plate: (12.0, 30.0), ..SCRAP };
-        self.p.intake(-l * 0.1, l * 0.4, l * 0.09, l * 0.08, 2.9);
-        let m = Mask::sym(&[(l * 0.045, l * 0.08), (l * 0.09, l * 0.13), (l * 0.105, l * 0.3), (l * 0.13, l * 0.42), (l * 0.125, l * 0.74), (l * 0.07, l * 0.9)]);
-        self.p.armour(&m, 3.2, c);
-        self.patches(&m, 3.2, 4);
-        self.p.canopy(l * 0.16, l * 0.4, l * 0.125, 5.6);
-        self.p.dome(-s * (l * 0.05).round(), l * 0.48, l * 0.022, Mat::Metal);
-        if self.class == Class::Bombardier {
-            self.p.turret(0.0, (l * 0.58).round(), l * 0.036, 0.3, 2);
-            self.p.engine((s * l * r).round(), l * 0.86, l * 0.08, 1.2);
-        }
-        self.p.jets(-l * 0.07, l * 0.12, 3.2);
-        self.p.engine(-(l * 0.07).round(), l * 0.965, l * 0.115, 1.4);
-        self.p.engine((l * 0.075).round(), l * 0.99, l * 0.095, 1.4);
-    }
-
     // ---------------------------------------------------------------- Cinabre
 
-    fn white_bands(&mut self, m: &Mask, z: f32, at: f32, n: i32) {
+    pub(crate) fn white_bands(&mut self, m: &Mask, z: f32, at: f32, n: i32) {
         let w = self.p.s(11.0).max(2.0);
         let y = m.y0 as f32 + m.h as f32 * at;
         self.p.bands(m, z, y, w, n, 0.5, Mat::Mark);
     }
 
-    fn cinabre(&mut self) {
+    pub(crate) fn cinabre(&mut self) {
         let l = self.p.len;
         let (sr, br) = self.guns();
         match self.layout {
@@ -645,7 +322,7 @@ impl Ship {
                 self.p.fringe(&m, 0.6, 0.6);
                 self.arm(&m, 0.55, 0.05, 0.34, 5, sr, 2);
                 self.arm(&m, 0.5, 0.42, 0.7, 3, br, 3);
-                self.p.cannon(0.0, -l * 0.06, l * 0.13, l * 0.035, 3.4, Mat::Prime);
+                self.p.cannon(0.0, -l * 0.06, l * 0.13, l * 0.035, 5.2, Mat::Prime);
                 self.p.slots(0, (l * 0.18) as i32, (l * 0.4) as i32, 7, self.p.pal.light);
                 self.p.spike((l * f, l * 0.76), (l * (f + 0.1), l * 0.74), 4.0, 0.5);
                 self.p.bridge(l * 0.5, l * 0.08, l * 0.17, 4.0);
@@ -698,7 +375,7 @@ impl Ship {
                 self.p.spike((l * (w + f * 0.6), l * 0.73), (l * (w + f + 0.05), l * 0.87), 2.0, 0.6);
                 self.arm(&m, 0.0, 0.26, 0.52, 3, br * 1.1, 3);
                 self.arm(&m, 0.7, 0.24, 0.8, 5, sr, 2);
-                self.p.cannon(l * w * 0.5, -l * 0.05, l * 0.14, l * 0.03, 3.4, Mat::Metal);
+                self.p.cannon(l * w * 0.5, -l * 0.05, l * 0.14, l * 0.03, 5.2, Mat::Metal);
                 self.p.bridge(l * 0.6, l * 0.1, l * 0.18, 4.0);
                 self.p.drives(0.0, l * 0.995, 5, l * 0.036, 1.0);
             }
@@ -720,57 +397,15 @@ impl Ship {
         }
     }
 
-    fn cinabre_carrier(&mut self) {
-        let l = self.p.len;
-        let (sr, br) = self.guns();
-        if self.layout == 0 {
-            // Two slabs, the runway between them.
-            let (d, f) = (self.p.v(0.07, 0.082), self.p.v(0.27, 0.33));
-            let w = d + self.p.v(0.08, 0.1);
-            self.hull(&[(d + 0.03, 0.04), (d + 0.03, 0.7), (0.05, 0.86)], 0.6, &SLABS, 0.0);
-            let m = self.pod(&[(d, 0.0), (w - 0.01, 0.0), (w, 0.03), (w, 0.38), (w + 0.02, 0.44), (w + 0.03, 0.58), (f, 0.7), (f + 0.01, 0.84), (f - 0.06, 0.91), (d + 0.08, 0.99), (d + 0.03, 1.0), (d + 0.01, 0.8), (d + 0.02, 0.6), (d, 0.55)], 3.0, &SLABS);
-            self.white_bands(&m, 3.0, 0.07, 2);
-            self.white_bands(&m, 3.0, 0.5, 2);
-            self.p.fringe(&m, 0.6, 0.7);
-            let deck = Mask::rect(-(l * d) as i32, (l * 0.02) as i32, (l * d) as i32, (l * 0.56) as i32);
-            self.deck(&deck, 1.4, 2, false);
-            let c = self.hull(&[(0.03, 0.54), (0.09, 0.6), (0.1, 0.74), (0.06, 0.84), (0.03, 0.92)], 4.0, &SLABS, 0.3);
-            self.arm(&c, 0.0, 0.62, 0.8, 1, br, 3);
-            self.p.bridge(l * 0.58, l * 0.075, l * 0.13, 5.0);
-            self.arm(&m, 0.5, 0.05, 0.42, 5, sr, 2);
-            self.arm(&m, 0.55, 0.5, 0.8, 3, br, 3);
-            self.p.spike((l * f, l * 0.78), (l * (f + 0.09), l * 0.76), 5.0, 0.5);
-            self.p.drives(l * (f - 0.06), l * 0.955, 3, l * 0.03, 1.0);
-            self.p.drives(0.0, l * 0.95, 3, l * 0.03, 1.0);
-        } else {
-            // A broad wing with a bay on each side, the hull behind.
-            let (r, w) = (self.p.v(0.27, 0.32), self.p.v(0.062, 0.072));
-            let wing = self.pod(&[(0.05, 0.14), (r - 0.09, 0.1), (r - 0.05, 0.16), (r + 0.09, 0.18), (r + 0.12, 0.3), (r + 0.1, 0.62), (r + 0.02, 0.7), (r - 0.1, 0.72), (0.12, 0.8), (0.05, 0.8)], 2.0, &SLABS);
-            let tip = self.pod(&[(r + 0.08, 0.02), (r + 0.11, 0.0), (r + 0.13, 0.16), (r + 0.16, 0.26), (r + 0.15, 0.56), (r + 0.11, 0.68), (r + 0.09, 0.4)], 3.0, &SLABS);
-            self.white_bands(&tip, 3.0, 0.12, 2);
-            self.p.fringe(&tip, 0.6, 0.6);
-            let bay = Mask::rect((l * (r - w * 1.0)) as i32, (l * 0.13) as i32, (l * (r + w * 1.0)) as i32, (l * 0.6) as i32);
-            self.deck(&bay, 2.5, 1, true);
-            let m = self.hull(&[(0.03, 0.0), (0.05, 0.05), (0.06, 0.16), (0.1, 0.26), (0.11, 0.6), (0.09, 0.72), (0.12, 0.8), (0.12, 0.92), (0.09, 0.98), (0.04, 0.98)], 3.4, &SLABS, 0.4);
-            self.white_bands(&m, 3.4, 0.3, 1);
-            self.arm(&m, 0.0, 0.62, 0.8, 2, br, 3);
-            self.arm(&m, 0.7, 0.3, 0.7, 3, sr, 2);
-            self.arm(&wing, 0.2, 0.3, 0.8, 3, sr, 2);
-            self.p.bridge(l * 0.34, l * 0.09, l * 0.17, 4.4);
-            self.p.drives(l * (r - 0.02), l * 0.775, 4, l * 0.03, 1.0);
-            self.p.drives(l * 0.05, l * 1.02, 2, l * 0.03, 1.0);
-        }
-    }
-
     // ---------------------------------------------------------------- Égide
 
-    fn edging(&mut self, m: &Mask, z: f32, a: f32, b: f32) {
+    pub(crate) fn edging(&mut self, m: &Mask, z: f32, a: f32, b: f32) {
         let (y, h) = (m.y0 as f32, m.h as f32);
         let w = self.p.s(1.7).round().max(1.0) as i32;
         self.p.trim(m, z, self.p.s(4.0) as i32 + 1, w, y + h * a, y + h * b, Mat::Accent);
     }
 
-    fn egide(&mut self) {
+    pub(crate) fn egide(&mut self) {
         let l = self.p.len;
         let (sr, br) = self.guns();
         match self.layout {
@@ -791,7 +426,7 @@ impl Ship {
                 self.arm(&blade, 0.5, 0.35, 0.8, 2, sr * 0.8, 1);
                 self.arm(&m, 0.62, 0.12, 0.8, 6, sr, 2);
                 self.arm(&m, 0.0, 0.72, 0.9, 1, br, 2);
-                self.p.cannon(0.0, l * 0.03, l * 0.27, l * 0.026, 3.2, Mat::Metal);
+                self.p.cannon(0.0, l * 0.03, l * 0.27, l * 0.026, 5.2, Mat::Metal);
                 self.p.bridge(l * 0.45, l * 0.07, l * 0.15, 4.0);
                 self.p.drives(l * 0.055, l * 0.97, 2, l * 0.036, 1.0);
                 self.p.engine(l * s * 0.8, l * 0.89, l * 0.03, 1.0);
@@ -848,61 +483,17 @@ impl Ship {
         }
     }
 
-    fn egide_carrier(&mut self) {
-        let l = self.p.len;
-        let (sr, br) = self.guns();
-        if self.layout == 0 {
-            // A split wedge: the deck runs out between two armoured prows.
-            let d = self.p.v(0.068, 0.08);
-            let w = d + self.p.v(0.07, 0.1);
-            self.hull(&[(d + 0.02, 0.12), (w, 0.4), (w, 0.86), (0.05, 0.94)], 0.8, &FACETS, 0.0);
-            let m = self.pod(&[(d + 0.01, 0.04), (d + 0.03, 0.0), (d + 0.06, 0.1), (w, 0.3), (w + 0.04, 0.46), (w + 0.03, 0.6), (w + 0.07, 0.72), (w + 0.06, 0.86), (w - 0.02, 0.93), (d, 0.93)], 3.0, &FACETS);
-            self.edging(&m, 3.0, 0.02, 0.5);
-            let deck = Mask::poly(&[(-l * d, l * 0.06), (l * d, l * 0.06), (l * d, l * 0.58), (-l * d, l * 0.58)]);
-            self.deck(&deck, 1.4, 2, false);
-            let c = self.hull(&[(0.04, 0.56), (d + 0.02, 0.6), (d + 0.02, 0.86), (0.04, 0.95)], 3.8, &FACETS, 0.3);
-            let wing = self.pod(&[(w, 0.68), (w + 0.17, 0.8), (w + 0.18, 0.93), (w + 0.1, 0.92), (w, 0.88)], 1.6, &FACETS);
-            self.edging(&wing, 1.6, 0.0, 0.6);
-            self.arm(&wing, 0.75, 0.55, 0.55, 1, br, 2);
-            self.arm(&m, 0.55, 0.14, 0.92, 7, br * 0.85, 2);
-            self.arm(&c, 0.0, 0.66, 0.85, 1, br, 2);
-            self.p.fringe(&m, 0.4, 0.6);
-            self.p.bridge(l * 0.62, l * 0.08, l * 0.14, 4.8);
-            self.p.turret(l * d * 0.8, l * 0.86, sr, 0.6, 2);
-            self.p.drives(l * w, l * 0.985, 3, l * 0.034, 1.0);
-            self.p.drives(0.0, l * 0.995, 3, l * 0.034, 1.0);
-        } else {
-            // A central blade, a flight pod hung on each side.
-            let r = self.p.v(0.19, 0.24);
-            let d = self.p.v(0.06, 0.07);
-            self.p.strut((l * 0.05, l * 0.34), (l * r, l * 0.38), l * 0.045, 1.2);
-            self.p.strut((l * 0.05, l * 0.6), (l * r, l * 0.62), l * 0.05, 1.2);
-            let pod = self.pod(&[(r - d - 0.01, 0.2), (r - d + 0.01, 0.16), (r + d, 0.14), (r + d + 0.05, 0.26), (r + d + 0.055, 0.7), (r + d, 0.82), (r - d, 0.82), (r - d - 0.02, 0.74)], 2.4, &FACETS);
-            self.edging(&pod, 2.4, 0.0, 0.5);
-            let bay = Mask::rect((l * (r - d)) as i32, (l * 0.18) as i32, (l * (r + d)) as i32, (l * 0.66) as i32);
-            self.deck(&bay, 2.8, 1, true);
-            self.p.fringe(&pod, 0.6, 0.6);
-            let m = self.hull(&[(0.012, 0.0), (0.04, 0.06), (0.06, 0.22), (0.09, 0.34), (0.08, 0.5), (0.1, 0.64), (0.1, 0.84), (0.05, 0.94)], 3.2, &FACETS, 0.6);
-            self.arm(&m, 0.0, 0.16, 0.38, 3, br, 2);
-            self.arm(&m, 0.7, 0.3, 0.86, 5, sr, 2);
-            self.arm(&pod, 0.88, 0.2, 0.9, 5, sr, 2);
-            self.p.bridge(l * 0.48, l * 0.09, l * 0.18, 4.4);
-            self.p.drives(l * r, l * 0.88, 3, l * 0.034, 1.0);
-            self.p.drives(0.0, l * 0.985, 3, l * 0.038, 1.0);
-        }
-    }
-
     // ---------------------------------------------------------------- Orfroi
 
     /// Bright inlays: a line inside the rim, lit slots down the spine.
-    fn inlay(&mut self, m: &Mask, z: f32, a: f32, b: f32) {
+    pub(crate) fn inlay(&mut self, m: &Mask, z: f32, a: f32, b: f32) {
         let (y, h) = (m.y0 as f32, m.h as f32);
         let w = self.p.s(3.0).round().max(2.0) as i32;
         self.p.trim(m, z, self.p.s(3.0) as i32 + 1, w, y + h * a, y + h * b, Mat::Accent);
     }
 
     /// Fine booms reaching out sideways.
-    fn ribs(&mut self, y0: f32, y1: f32, n: i32, x: f32, out: f32) {
+    pub(crate) fn ribs(&mut self, y0: f32, y1: f32, n: i32, x: f32, out: f32) {
         let l = self.p.len;
         for i in 0..n {
             let t = i as f32 / (n - 1).max(1) as f32;
@@ -912,7 +503,7 @@ impl Ship {
         }
     }
 
-    fn orfroi(&mut self) {
+    pub(crate) fn orfroi(&mut self) {
         let l = self.p.len;
         let (sr, br) = self.guns();
         match self.layout {
@@ -978,52 +569,9 @@ impl Ship {
         }
     }
 
-    fn orfroi_carrier(&mut self) {
-        let l = self.p.len;
-        let (sr, br) = self.guns();
-        if self.layout == 0 {
-            // A shaft, and two bays folded along the stern half.
-            let (d, x) = (self.p.v(0.055, 0.065), self.p.v(0.15, 0.175));
-            self.p.strut((0.0, l * 0.42), (l * x, l * 0.42), l * 0.03, 1.2);
-            self.p.strut((0.0, l * 0.7), (l * x, l * 0.7), l * 0.03, 1.2);
-            let h = self.pod(&[(x - d - 0.01, 0.3), (x - 0.02, 0.24), (x + d, 0.22), (x + d + 0.03, 0.3), (x + d + 0.04, 0.78), (x + d, 0.86), (x - d, 0.84), (x - d - 0.015, 0.78)], 2.4, &SCALES);
-            self.inlay(&h, 2.4, 0.0, 1.0);
-            let bay = Mask::rect((l * (x - d)) as i32, (l * 0.28) as i32, (l * (x + d)) as i32, (l * 0.72) as i32);
-            self.deck(&bay, 2.8, 1, true);
-            self.p.spike((l * (x + d), l * 0.24), (l * (x + d), l * 0.1), 2.6, 1.0);
-            let m = self.hull(&[(0.005, 0.0), (0.02, 0.05), (0.03, 0.14), (0.05, 0.18), (0.06, 0.32), (0.07, 0.4), (0.055, 0.46), (0.075, 0.54), (0.08, 0.74), (0.06, 0.8), (0.08, 0.86), (0.04, 0.95)], 3.2, &SCALES, 0.2);
-            self.inlay(&m, 3.2, 0.12, 0.42);
-            self.inlay(&m, 3.2, 0.55, 0.95);
-            self.ribs(0.32, 0.76, 7, x + d + 0.02, 0.05);
-            self.arm(&m, 0.0, 0.22, 0.4, 2, br, 2);
-            self.arm(&h, 0.9, 0.15, 0.9, 5, sr, 2);
-            self.p.bridge(l * 0.52, l * 0.075, l * 0.16, 4.4);
-            self.p.drives(l * x, l * 0.905, 3, l * 0.03, 1.0);
-            self.p.drives(0.0, l * 0.985, 3, l * 0.032, 1.0);
-        } else {
-            // A tuning fork: the runway between two blades.
-            let d = self.p.v(0.068, 0.08);
-            let b = self.pod(&[(d + 0.005, 0.1), (d + 0.02, 0.0), (d + 0.045, 0.08), (d + 0.06, 0.26), (d + 0.05, 0.3), (d + 0.08, 0.36), (d + 0.08, 0.56), (d + 0.13, 0.66), (d + 0.12, 0.84), (d + 0.03, 0.92), (d - 0.01, 0.9), (d, 0.5)], 3.0, &SCALES);
-            self.inlay(&b, 3.0, 0.05, 0.95);
-            self.p.fringe(&b, 0.6, 0.4);
-            self.ribs(0.36, 0.56, 5, d + 0.07, 0.07);
-            self.hull(&[(d + 0.02, 0.14), (d + 0.03, 0.6), (0.06, 0.9)], 0.8, &SCALES, 0.0);
-            let deck = Mask::rect(-(l * d) as i32, (l * 0.1) as i32, (l * d) as i32, (l * 0.62) as i32);
-            self.deck(&deck, 1.6, 2, false);
-            let m = self.hull(&[(0.03, 0.58), (d + 0.01, 0.64), (d + 0.015, 0.82), (0.03, 0.96)], 3.8, &SCALES, 0.0);
-            self.inlay(&m, 3.8, 0.0, 0.9);
-            self.arm(&b, 0.55, 0.28, 0.9, 6, sr * 1.1, 2);
-            self.arm(&b, 0.6, 0.74, 0.8, 1, br, 2);
-            self.arm(&m, 0.0, 0.8, 0.8, 1, br * 0.8, 2);
-            self.p.bridge(l * 0.64, l * 0.075, l * 0.14, 4.8);
-            self.p.drives(l * (d + 0.07), l * 0.93, 3, l * 0.03, 1.0);
-            self.p.drives(0.0, l * 0.995, 3, l * 0.032, 1.0);
-        }
-    }
-
     // ---------------------------------------------------------------- Halden
 
-    fn halden(&mut self) {
+    pub(crate) fn halden(&mut self) {
         let l = self.p.len;
         let (sr, br) = self.guns();
         match self.layout {
@@ -1032,7 +580,7 @@ impl Ship {
                 let (g, r) = (self.p.v(0.34, 0.46), self.p.v(0.15, 0.21));
                 let claw = self.pod(&[(0.05, g + 0.12), (r * 0.6, g + 0.04), (r * 0.7, g - 0.1), (r, g - 0.13), (r + 0.03, g), (r + 0.03, 0.72), (r - 0.03, 0.84), (0.05, 0.9)], 2.0, &GIRDERS);
                 self.p.fringe(&claw, 0.6, 0.8);
-                self.p.cannon(0.0, 0.0, l * (g + 0.18), l * 0.06, 3.4, Mat::Second);
+                self.p.cannon(0.0, 0.0, l * (g + 0.18), l * 0.06, 5.2, Mat::Second);
                 self.p.strut((l * 0.05, l * (g * 0.5)), (l * 0.05, l * (g + 0.1)), 4.0, 1.0);
                 let m = self.hull(&[(0.05, g + 0.04), (0.08, g + 0.1), (0.1, 0.66), (0.12, 0.72), (0.12, 0.9), (0.08, 0.94)], 3.0, &GIRDERS, 0.4);
                 self.p.bands(&claw, 2.0, l * (g - 0.08), self.p.s(6.0).max(2.0), 2, 0.6, Mat::Accent);
@@ -1088,57 +636,10 @@ impl Ship {
         }
     }
 
-    fn halden_carrier(&mut self) {
-        let l = self.p.len;
-        let (sr, br) = self.guns();
-        let d = self.p.v(0.068, 0.08);
-        if self.layout == 0 {
-            // A floating yard: runway in a lattice, gantries across.
-            let w = d + self.p.v(0.07, 0.09);
-            let m = self.pod(&[(d + 0.005, 0.04), (w - 0.02, 0.02), (w, 0.06), (w, 0.3), (w + 0.02, 0.34), (w + 0.02, 0.62), (w + 0.07, 0.68), (w + 0.07, 0.86), (w + 0.03, 0.92), (d, 0.92)], 2.6, &GIRDERS);
-            self.p.bands(&m, 2.6, l * 0.05, self.p.s(7.0), 3, 0.6, Mat::Accent);
-            self.p.fringe(&m, 0.6, 0.9);
-            self.hull(&[(d + 0.02, 0.06), (d + 0.02, 0.9)], 0.6, &GIRDERS, 0.0);
-            let deck = Mask::rect(-(l * d) as i32, 0, (l * d) as i32, (l * 0.62) as i32);
-            self.deck(&deck, 1.4, 2, false);
-            for y in [0.2, 0.42] {
-                self.p.strut((0.0, l * y), (l * (w - 0.01), l * y), l * 0.022, 3.6);
-            }
-            for i in 0..3 {
-                let q = Mask::chamfer(l * (d + 0.02), l * (0.24 + i as f32 * 0.06), l * (w - 0.012), l * (0.29 + i as f32 * 0.06), 2.0);
-                self.p.tank(&q, 3.2, Mat::Second, 6);
-            }
-            let c = self.hull(&[(0.05, 0.6), (d + 0.02, 0.64), (d + 0.02, 0.9), (0.05, 0.95)], 3.4, &GIRDERS, 0.0);
-            self.arm(&c, 0.0, 0.72, 0.9, 1, br, 3);
-            self.arm(&m, 0.75, 0.12, 0.6, 5, sr, 2);
-            self.arm(&m, 0.7, 0.76, 0.92, 2, br, 2);
-            self.p.bridge(l * 0.64, l * 0.09, l * 0.14, 4.4);
-            self.p.drives(l * w, l * 0.975, 3, l * 0.044, 1.0);
-            self.p.drives(0.0, l * 1.0, 3, l * 0.04, 1.0);
-        } else {
-            // A spine carrying flat cradles on both sides.
-            let x = d + 0.075;
-            for (i, y) in [0.2, 0.46].into_iter().enumerate() {
-                let h = self.pod(&[(0.05, y), (x + d, y - 0.02), (x + d + 0.03, y + 0.01), (x + d + 0.03, y + 0.2), (x + d, y + 0.235), (0.05, y + 0.23)], 1.8, &GIRDERS);
-                self.p.bands(&h, 1.8, l * (y - 0.02), self.p.s(5.0), 2 - i as i32, 0.0, Mat::Accent);
-                let bay = Mask::rect((l * (x - d * 0.85)) as i32, (l * (y + 0.015)) as i32, (l * (x + d * 0.95)) as i32, (l * (y + 0.21)) as i32);
-                self.deck(&bay, 2.2, 1, true);
-                self.p.fringe(&h, 0.4, 0.8);
-            }
-            let m = self.hull(&[(0.05, 0.02), (0.08, 0.06), (0.08, 0.18), (0.06, 0.22), (0.06, 0.68), (0.13, 0.72), (0.18, 0.74), (0.18, 0.9), (0.1, 0.95)], 3.0, &GIRDERS, 0.3);
-            self.p.cannon(l * 0.045, -l * 0.04, l * 0.1, l * 0.025, 3.4, Mat::Metal);
-            self.arm(&m, 0.0, 0.26, 0.62, 3, br * 0.9, 2);
-            self.arm(&m, 0.75, 0.82, 0.9, 1, br, 3);
-            self.p.bridge(l * 0.76, l * 0.1, l * 0.15, 4.4);
-            self.p.dome(0.0, l * 0.09, l * 0.03, Mat::Mark);
-            self.p.drives(l * 0.1, l * 1.0, 3, l * 0.044, 1.0);
-        }
-    }
-
     // ---------------------------------------------------------------- Ferraille
 
     /// Loud sheets of the other colour, bolted anywhere.
-    fn patches(&mut self, m: &Mask, z: f32, n: i32) {
+    pub(crate) fn patches(&mut self, m: &Mask, z: f32, n: i32) {
         for _ in 0..n {
             let x = m.x0 as f32 + self.p.minor.f() * m.w as f32;
             let y = m.y0 as f32 + self.p.minor.f() * m.h as f32;
@@ -1161,7 +662,7 @@ impl Ship {
     }
 
     /// A free body anywhere, `s` its side.
-    fn lump(&mut self, s: f32, pts: &[Pt], z: f32) -> Mask {
+    pub(crate) fn lump(&mut self, s: f32, pts: &[Pt], z: f32) -> Mask {
         let o: Vec<Pt> = self.p.outline(pts).into_iter().map(|q| (q.0 * s, q.1)).collect();
         let m = Mask::poly(&o);
         self.p.armour(&m, z, &SCRAP);
@@ -1174,49 +675,12 @@ impl Ship {
         m
     }
 
-    fn ferraille(&mut self) {
+    pub(crate) fn ferraille(&mut self) {
         let l = self.p.len;
         let (sr, br) = self.guns();
         let s = if self.p.major.chance(0.5) { 1.0 } else { -1.0 };
         if self.class.small() {
             return self.ferraille_small(s);
-        }
-        if self.class.carrier() {
-            let d = 0.075;
-            if self.layout == 0 {
-                // A runway stolen from somewhere, a hull welded to one side.
-                let deck = Mask::rect((-s * l * 0.1 - l * d) as i32, (l * 0.02) as i32, (-s * l * 0.1 + l * d) as i32, (l * 0.78) as i32);
-                let frame = Mask::rect(deck.x0 - 20, deck.y0 + 12, deck.x0 + deck.w + 19, deck.y0 + deck.h + 20);
-                self.p.greeble(&frame, 1.0);
-                self.deck(&deck, 1.8, 2, false);
-                let m = self.lump(s, &[(-0.03, 0.12), (0.03, 0.04), (0.12, 0.08), (0.17, 0.24), (0.15, 0.44), (0.22, 0.56), (0.2, 0.84), (0.1, 0.94), (-0.03, 0.92)], 3.0);
-                let t = self.lump(-s, &[(0.02, 0.76), (0.2, 0.74), (0.24, 0.84), (0.16, 0.95), (0.0, 0.94)], 3.0);
-                self.p.fringe(&m, 0.4, 0.8);
-                self.arm(&m, 0.72, 0.2, 0.85, 5, br * 0.9, 2);
-                self.arm(&t, 0.6, 0.5, 0.5, 1, br, 3);
-                self.arm(&m, 0.3, 0.14, 0.4, 2, sr, 2);
-                self.p.missiles(s * l * 0.1, l * 0.4, 4, 5);
-                self.p.bridge_at(s * l * 0.08, l * 0.55, l * 0.09, l * 0.16, 4.4);
-                self.p.drives(s * l * 0.08, l * 0.99, 3, l * 0.05, 1.0);
-                self.p.drives(-s * l * 0.12, l * 0.99, 2, l * 0.04, 1.0);
-            } else {
-                // A great claw closed on its two bays.
-                let m = self.lump(s, &[(0.02, 0.2), (0.1, 0.02), (0.24, 0.06), (0.32, 0.26), (0.3, 0.6), (0.2, 0.84), (0.02, 0.92)], 2.4);
-                let t = self.lump(-s, &[(0.0, 0.3), (0.12, 0.2), (0.26, 0.28), (0.24, 0.72), (0.14, 0.88), (0.0, 0.9)], 2.4);
-                for (x, a, b) in [(s * 0.17, 0.1, 0.52), (-s * 0.14, 0.27, 0.64)] {
-                    let q = Mask::rect((l * (x - d)) as i32, (l * a) as i32, (l * (x + d)) as i32, (l * b) as i32);
-                    self.deck(&q, 2.9, 1, false);
-                }
-                self.p.fringe(&m, 0.4, 0.7);
-                self.p.bridge_at(s * l * 0.02, l * 0.52, l * 0.1, l * 0.17, 4.4);
-                self.arm(&m, 0.85, 0.2, 0.8, 4, sr, 2);
-                self.arm(&m, 0.5, 0.74, 0.86, 1, br, 3);
-                self.arm(&t, 0.3, 0.75, 0.9, 1, br, 2);
-                self.p.cannon(0.0, l * 0.06, l * 0.4, l * 0.035, 3.4, Mat::Metal);
-                self.p.drives(s * l * 0.12, l * 0.96, 3, l * 0.05, 1.0);
-                self.p.drives(-s * l * 0.08, l * 0.95, 2, l * 0.05, 1.0);
-            }
-            return;
         }
         match self.layout {
             // A slab hull, unrelated pods bolted to its sides.

@@ -2,18 +2,23 @@
 //! armour, colours), a class the size and the fittings, a seed the ship itself; a variant
 //! redraws the same ship a little differently. All on the CPU, sharing nothing with the planets.
 
+mod carriers;
+mod fighters;
+mod jets;
 mod mask;
 mod paint;
 mod rng;
 mod v1;
+mod v2;
 mod yards;
 
 pub use paint::{Engine, Rgb};
 
 /// Version of the drawing rules, part of every code: a code must always draw the same ship, so
 /// changes to existing ships go under a new number, the old rules stay in a module of their
-/// own. 1: fighters of 46 pixels. 2: fighters of 200 pixels, decks with depth and light.
-pub const RULES: u8 = 2;
+/// own. 1: fighters of 46 pixels. 2: fighters of 200 pixels, decks with depth and
+/// light. 3: fighters drawn as aircraft, carriers with decks in a V.
+pub const RULES: u8 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Yard {
@@ -116,7 +121,16 @@ impl Class {
     }
 
     pub fn name(self) -> &'static str {
-        ["Chasseur", "Bombardier", "Corvette", "Frégate", "Destroyer", "Croiseur", "Cuirassé", "Porteur léger", "Porte-vaisseaux"][self as usize]
+        ["Chasseur", "Bombardier", "Corvette", "Frégate", "Destroyer", "Croiseur", "Cuirassé", "Porteur léger", "Porteur"][self as usize]
+    }
+
+    /// Fighters carried, on the decks and in the hangars under them.
+    pub fn capacity(self) -> Option<u32> {
+        match self {
+            Class::PorteurLeger => Some(300),
+            Class::Porteur => Some(500),
+            _ => None,
+        }
     }
 
     pub fn carrier(self) -> bool {
@@ -145,7 +159,7 @@ impl Spec {
         Spec { rules: if yard.current() { RULES } else { 1 }, yard, class, seed, variant: 0, livery: 0 }
     }
 
-    /// `PIX2-CIN-CUI-0000B99A-00-0`: rules, yard, class, seed, variant, livery.
+    /// `PIX3-CIN-CUI-0000B99A-00-0`: rules, yard, class, seed, variant, livery.
     pub fn code(&self) -> String {
         format!("PIX{}-{}-{}-{:08X}-{:02X}-{}", self.rules, self.yard.prefix(), self.class.prefix(), self.seed, self.variant, self.livery)
     }
@@ -154,9 +168,9 @@ impl Spec {
         let up = s.trim().to_uppercase();
         let v: Vec<&str> = up.split('-').collect();
         let [rules, yard, class, seed, variant, livery] = v[..] else {
-            return Err("un code ressemble à PIX2-CIN-CUI-0000B99A-00-0".into());
+            return Err("un code ressemble à PIX3-CIN-CUI-0000B99A-00-0".into());
         };
-        let version = ["PIX1", "PIX2"].iter().position(|r| *r == rules).ok_or(format!("version « {rules} » inconnue"))? as u8 + 1;
+        let version = ["PIX1", "PIX2", "PIX3"].iter().position(|r| *r == rules).ok_or(format!("version « {rules} » inconnue"))? as u8 + 1;
         let spec = Spec {
             rules: version,
             yard: Yard::ALL.into_iter().find(|y| y.prefix() == yard).ok_or(format!("chantier « {yard} » inconnu"))?,
@@ -165,7 +179,7 @@ impl Spec {
             variant: u8::from_str_radix(variant, 16).map_err(|_| format!("variante « {variant} » illisible"))?,
             livery: livery.parse().ok().filter(|l| *l < 4).ok_or(format!("livrée « {livery} » inconnue"))?,
         };
-        if spec.rules == 2 && !spec.yard.current() {
+        if spec.rules > 1 && !spec.yard.current() {
             return Err(format!("le chantier {} n'existe qu'en PIX1", spec.yard.name()));
         }
         Ok(spec)
@@ -180,14 +194,20 @@ impl Spec {
     pub fn length(&self) -> f32 {
         let l = if self.rules == 1 {
             [46.0, 64.0, 96.0, 140.0, 200.0, 290.0, 410.0, 290.0, 450.0]
-        } else {
+        } else if self.rules == 2 {
             [200.0, 260.0, 330.0, 430.0, 580.0, 800.0, 1100.0, 950.0, 1400.0]
+        } else {
+            [260.0, 330.0, 380.0, 480.0, 640.0, 860.0, 1160.0, 1250.0, 1620.0]
         };
         l[self.class as usize]
     }
 
     pub fn draw(&self) -> Sprite {
-        if self.rules == 1 { v1::yards::draw(self, self.length()) } else { yards::draw(self, self.length()) }
+        match self.rules {
+            1 => v1::yards::draw(self, self.length()),
+            2 => v2::yards::draw(self, self.length()),
+            _ => yards::draw(self, self.length()),
+        }
     }
 
     pub fn name(&self) -> String {
@@ -205,6 +225,8 @@ pub struct Sprite {
     pub rgba: Vec<u8>,
     pub engines: Vec<Engine>,
     pub flame: Rgb,
+    /// Fighters to be seen on its decks.
+    pub craft: u32,
 }
 
 impl Sprite {
@@ -276,7 +298,7 @@ impl Sprite {
                 q.copy_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, (a * 255.0) as u8]);
             }
         }
-        (Sprite { w, h, axis: self.axis + side, rgba, engines: self.engines.clone(), flame: self.flame }, side, 0)
+        (Sprite { w, h, axis: self.axis + side, rgba, engines: self.engines.clone(), flame: self.flame, craft: self.craft }, side, 0)
     }
 
     /// Half the size, four pixels averaged into one.
@@ -305,7 +327,7 @@ impl Sprite {
                 }
             }
         }
-        Sprite { w, h, axis: self.axis / 2, rgba, engines: Vec::new(), flame: self.flame }
+        Sprite { w, h, axis: self.axis / 2, rgba, engines: Vec::new(), flame: self.flame, craft: self.craft }
     }
 
     /// Every pixel as a square of `k`.
@@ -318,7 +340,7 @@ impl Sprite {
                 rgba.extend_from_slice(&self.rgba[i..i + 4]);
             }
         }
-        Sprite { w, h, axis: self.axis * k, rgba, engines: Vec::new(), flame: self.flame }
+        Sprite { w, h, axis: self.axis * k, rgba, engines: Vec::new(), flame: self.flame, craft: self.craft }
     }
 
     /// Lays the sprite over another one.
@@ -342,7 +364,7 @@ impl Sprite {
     }
 
     pub fn sheet(w: i32, h: i32, back: [u8; 4]) -> Sprite {
-        Sprite { w, h, axis: w / 2, rgba: back.repeat((w * h) as usize), engines: Vec::new(), flame: [0; 3] }
+        Sprite { w, h, axis: w / 2, rgba: back.repeat((w * h) as usize), engines: Vec::new(), flame: [0; 3], craft: 0 }
     }
 }
 
@@ -367,6 +389,19 @@ mod tests {
     }
 
     #[test]
+    fn carriers_show_their_squadrons() {
+        for yard in Yard::CURRENT {
+            for seed in 0..3 {
+                for (class, least) in [(Class::PorteurLeger, 150), (Class::Porteur, 280)] {
+                    let s = Spec::new(yard, class, seed);
+                    let n = s.draw().craft;
+                    assert!(n >= least && n <= class.capacity().unwrap(), "{} : {n}", s.code());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_the_scrapyard_is_lopsided() {
         for yard in Yard::CURRENT.into_iter().filter(|y| *y != Yard::Ferraille) {
             let s = Spec::new(yard, Class::Fregate, 1).draw();
@@ -376,7 +411,7 @@ mod tests {
 
     #[test]
     fn bad_codes_are_refused() {
-        for c in ["", "PIX9-CIN-CUI-0-0-0", "PIX1-XXX-CUI-0-0-0", "PIX1-CIN-CUI-ZZ-0-0", "PIX1-CIN-CUI-0-0-7", "PIX2-ORI-CHA-0-0-0"] {
+        for c in ["", "PIX9-CIN-CUI-0-0-0", "PIX1-XXX-CUI-0-0-0", "PIX1-CIN-CUI-ZZ-0-0", "PIX1-CIN-CUI-0-0-7", "PIX3-ORI-CHA-0-0-0"] {
             assert!(Spec::parse(c).is_err(), "{c}");
         }
     }

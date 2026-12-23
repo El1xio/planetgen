@@ -426,6 +426,10 @@ impl App {
         let accent = self.accent();
         ui.label(RichText::new(s.name()).size(25.0).strong().color(Color32::WHITE));
         ui.label(RichText::new(format!("{} · {}", s.class.name(), s.yard.name())).size(14.0).color(DIM));
+        if let Some(n) = s.class.capacity().filter(|_| s.rules >= 3) {
+            let seen = self.shop.get(&s).map_or(String::new(), |d| format!(", dont {} sur les ponts", d.ship.craft));
+            ui.label(RichText::new(format!("{n} chasseurs embarqués{seen}")).size(14.0).color(accent));
+        }
         ui.add_space(6.0);
         egui::Panel::bottom("actions").frame(egui::Frame::NONE).resizable(false).show(ui, |ui| {
             ui.add_space(8.0);
@@ -665,7 +669,7 @@ impl App {
         self.title(ui, |a, ui| {
             ui.label(RichText::new(format!("Flotte {}", a.yard.name())).size(20.0).strong().color(Color32::WHITE));
             if ui.available_width() > 520.0 {
-                ui.label(RichText::new("du chasseur au porte-vaisseaux, chacun à sa résolution").color(DIM));
+                ui.label(RichText::new("du chasseur au porteur, chacun à sa résolution").color(DIM));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let b = egui::Button::new(RichText::new("Nouvelle flotte").strong().color(Color32::from_rgb(12, 14, 20))).fill(accent).min_size(vec2(150.0, 30.0));

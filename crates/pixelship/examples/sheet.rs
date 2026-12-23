@@ -17,7 +17,18 @@ fn main() {
                 None => Class::ALL.into_iter().map(|c| Spec::new(y, c, 0)).collect(),
             }
         };
-        rows.push(specs.iter().map(|s| s.draw().lit(0.6, 0).0).collect());
+        rows.push(
+            specs
+                .iter()
+                .map(|s| {
+                    let d = s.draw();
+                    if d.craft > 0 {
+                        println!("{} : {} chasseurs visibles, {} x {}", s.code(), d.craft, d.w, d.h);
+                    }
+                    d.lit(0.6, 0).0
+                })
+                .collect(),
+        );
     }
     let w = rows.iter().map(|r| r.iter().map(|s| s.w + 8).sum::<i32>()).max().unwrap() + 8;
     let h = rows.iter().map(|r| r.iter().map(|s| s.h).max().unwrap() + 10).sum::<i32>() + 10;

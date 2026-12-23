@@ -114,17 +114,6 @@ impl Mask {
         }
     }
 
-    /// Keeps only the pixels that pass.
-    pub fn each_mut(&mut self, keep: impl Fn(i32, i32) -> bool) {
-        for y in self.y0..self.y0 + self.h {
-            for x in self.x0..self.x0 + self.w {
-                if self.get(x, y) && !keep(x, y) {
-                    self.set(x, y, false);
-                }
-            }
-        }
-    }
-
     /// Steps to the nearest pixel outside, 1 along the edge.
     pub fn depth(&self) -> Depth {
         let (w, h) = (self.w + 2, self.h + 2);

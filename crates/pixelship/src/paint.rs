@@ -42,13 +42,13 @@ pub struct Palette {
 }
 
 #[derive(Clone, Copy)]
-struct Cell {
-    mat: Mat,
-    z: f32,
-    lv: f32,
+pub(crate) struct Cell {
+    pub(crate) mat: Mat,
+    pub(crate) z: f32,
+    pub(crate) lv: f32,
     /// How much deeper than `z` it lies, for the shadows only: the floor of a bay.
-    low: f32,
-    raw: Option<Rgb>,
+    pub(crate) low: f32,
+    pub(crate) raw: Option<Rgb>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -79,12 +79,35 @@ pub struct Plating {
     pub fittings: f32,
 }
 
+/// A direction on the sheet: `local` gives the distance across and along it.
+#[derive(Clone, Copy)]
+pub(crate) struct Frame {
+    pub x: f32,
+    pub y: f32,
+    /// Where it opens: 0 ahead, positive to the right.
+    pub ang: f32,
+}
+
+impl Frame {
+    /// Across, and in from the mouth.
+    pub fn local(&self, x: f32, y: f32) -> (f32, f32) {
+        let (s, c) = self.ang.sin_cos();
+        let (dx, dy) = (x - self.x, y - self.y);
+        (dx * c + dy * s, -dx * s + dy * c)
+    }
+
+    pub fn world(&self, across: f32, along: f32) -> Pt {
+        let (s, c) = self.ang.sin_cos();
+        (self.x + across * c - along * s, self.y + across * s + along * c)
+    }
+}
+
 pub struct Paint {
     ox: i32,
     oy: i32,
     pub w: i32,
     pub h: i32,
-    cells: Vec<Cell>,
+    pub(crate) cells: Vec<Cell>,
     /// Coloured light received by every pixel.
     lit: Vec<[f32; 3]>,
     /// Shape of the ship; the same for all its variants.
@@ -97,10 +120,14 @@ pub struct Paint {
     /// Manners of the bridge: material of its cap, sensor domes.
     pub cap: Mat,
     pub domes: bool,
+    /// Splinter camouflage on the skins of aircraft.
+    pub camo: bool,
     /// Places for fighters on the decks.
-    pub pads: Vec<(f32, f32, f32)>,
+    /// Fighters set down.
+    pub aboard: u32,
+    pub pads: Vec<(f32, f32, f32, f32)>,
     pub pal: Palette,
-    seed: u32,
+    pub(crate) seed: u32,
 }
 
 impl Paint {
@@ -120,16 +147,18 @@ impl Paint {
             lit: vec![[0.0; 3]; (w * h) as usize],
             engines: Vec::new(),
             len,
+            aboard: 0,
             pads: Vec::new(),
             cap: Mat::Mark,
             domes: true,
+            camo: false,
             pal,
             seed: minor as u32 ^ (minor >> 32) as u32,
         }
     }
 
     #[inline]
-    fn at(&self, x: i32, y: i32) -> Option<usize> {
+    pub(crate) fn at(&self, x: i32, y: i32) -> Option<usize> {
         let (i, j) = (x + self.ox, y + self.oy);
         (i >= 0 && j >= 0 && i < self.w && j < self.h).then(|| (j * self.w + i) as usize)
     }
@@ -138,6 +167,10 @@ impl Paint {
     pub fn put(&mut self, x: i32, y: i32, z: f32, mat: Mat, lv: f32) {
         if let Some(i) = self.at(x, y) {
             if z >= self.cells[i].z {
+                // What is laid well above does not keep the light that fell below it.
+                if z > self.cells[i].z + 1.0 {
+                    self.lit[i] = [0.0; 3];
+                }
                 self.cells[i] = Cell { mat, z, lv, low: 0.0, raw: None };
             }
         }
@@ -151,7 +184,7 @@ impl Paint {
         }
     }
 
-    fn shade(&mut self, x: i32, y: i32, d: f32) {
+    pub(crate) fn shade(&mut self, x: i32, y: i32, d: f32) {
         if let Some(i) = self.at(x, y) {
             self.cells[i].lv += d;
         }
@@ -166,7 +199,7 @@ impl Paint {
     }
 
     /// Height of the tallest thing under a round fitting, so that it stands on it whole.
-    fn seat(&self, x: f32, y: f32, r: f32) -> f32 {
+    pub(crate) fn seat(&self, x: f32, y: f32, r: f32) -> f32 {
         let mut z = self.height(x as i32, y as i32).max(0.0);
         for k in 0..16 {
             let (s, c) = (k as f32 * std::f32::consts::TAU / 16.0).sin_cos();
@@ -521,10 +554,11 @@ impl Paint {
                 // Lit from the front.
                 let up = deep[idx(x, y - 1)] == 0;
                 let down = deep[idx(x, y + 1)] == 0;
-                body + tone + if up { 1.9 } else if down { -1.1 } else { 0.7 }
+                body + tone + if up { 1.9 } else if down { -1.1 } else { 0.7 } + if fine && hash(x.abs() / 2, y / 2, k + 9) > 0.93 { 1.3 } else { 0.0 }
             } else {
                 let step = if d == 2 && fine { if deep[idx(x, y - 1)] == 1 { 0.7 } else if deep[idx(x, y + 1)] == 1 { -0.5 } else { 0.0 } } else { 0.0 };
-                let grain = step + (noise(x as f32, y as f32, 7.0, k) - 0.5) * 1.1 + (noise(x as f32, y as f32, 2.4, k + 1) - 0.5) * 0.7;
+                let streak = if fine { (noise(x.abs() as f32, y as f32 * 0.09, 3.0, k + 5) - 0.5) * 0.9 } else { 0.0 };
+                let grain = step + streak + (noise(x as f32, y as f32, 7.0, k) - 0.5) * 1.1 + (noise(x as f32, y as f32, 2.4, k + 1) - 0.5) * 0.7;
                 body + tone + grain
             };
             self.put(x, y, z, mat, v);
@@ -537,9 +571,9 @@ impl Paint {
     }
 
     /// Raised blocks with plates of their own, on the largest bodies.
-    fn casemates(&mut self, m: &Mask, d: &Depth, z: f32, c: &Plating) {
+    pub(crate) fn casemates(&mut self, m: &Mask, d: &Depth, z: f32, c: &Plating) {
         let small = Plating { lanes: &[0.5], plate: (c.plate.0 * 0.45, c.plate.1 * 0.45), open: c.open * 0.6, gap: c.gap * 0.5, ..*c };
-        for _ in 0..(m.area() as f32 / self.s(52.0).powi(2)) as i32 {
+        for _ in 0..(m.area() as f32 / self.s(36.0).powi(2)) as i32 {
             let x = m.x0 + (self.minor.f() * m.w as f32) as i32;
             let y = m.y0 + (self.minor.f() * m.h as f32) as i32;
             let a = scaled(self.len, self.minor.range(9.0, 17.0)).min(d.get(x, y) as f32 - self.s(7.0));
@@ -547,6 +581,8 @@ impl Paint {
                 continue;
             }
             let b = a * self.minor.range(1.2, 2.6);
+            // On the axis or well off it: the mirror would cut it otherwise.
+            let x = if m.x0 < 0 && m.x0 + m.w > 1 && (x.abs() as f32) < a + 3.0 { 0 } else { x };
             let (x, y, t) = (x as f32, y as f32, self.minor.range(0.45, 0.85));
             let q = match self.minor.int(0, 2) {
                 0 => Mask::chamfer(x - a, y - b, x + a, y + b, a * 0.5),
@@ -555,14 +591,123 @@ impl Paint {
             };
             let mut fits = true;
             q.each(|i, j| fits &= d.get(i, j) > 3 && self.height(i, j) <= z + 0.8 && self.at(i, j).is_some_and(|n| self.cells[n].low == 0.0));
-            if fits {
+            if fits && self.minor.chance(0.55) {
+                self.module(x, y, a, b.min(a * 1.8), z + 1.2);
+            } else if fits {
                 self.armour(&q, z + 1.7, &small);
             }
         }
     }
 
+    /// A piece of equipment on its bed plate, half sizes `a` by `b`.
+    pub(crate) fn module(&mut self, x: f32, y: f32, a: f32, b: f32, z: f32) {
+        let bed = Mask::chamfer(x - a, y - b, x + a, y + b, a * 0.35);
+        self.block(&bed, z, Mat::Second, -0.6);
+        let (light, strip, hot) = (self.pal.light, self.pal.strip, self.pal.hot);
+        let (ia, ib) = (a - 3.0, b - 3.0);
+        match self.minor.int(0, 6) {
+            // Launch cells, some of them open.
+            0 => {
+                let c = (a * 0.42).clamp(5.0, 11.0);
+                let (n, m) = ((ia * 2.0 / c) as i32, (ib * 2.0 / c) as i32);
+                for j in 0..m {
+                    for i in 0..n {
+                        let (p, q) = (x + (i as f32 - (n - 1) as f32 * 0.5) * c, y + (j as f32 - (m - 1) as f32 * 0.5) * c);
+                        let open = self.minor.chance(0.2);
+                        let lid = Mask::rect((p - c * 0.42) as i32, (q - c * 0.42) as i32, (p + c * 0.34) as i32, (q + c * 0.34) as i32);
+                        self.block(&lid, z + 0.4, if open { Mat::Mech } else { Mat::Prime }, if open { -2.2 } else { 0.3 });
+                        if open {
+                            Mask::disc(p, q, c * 0.18, c * 0.18).each(|u, v| self.put(u, v, z + 0.5, Mat::Accent, 1.0));
+                        }
+                    }
+                }
+            }
+            // Radiators: hot slots between the fins.
+            1 => {
+                for j in (y - ib) as i32..=(y + ib) as i32 {
+                    for i in (x - ia) as i32..=(x + ia) as i32 {
+                        let q = (j - (y - ib) as i32) % 5;
+                        self.put(i, j, z + 0.4, Mat::Metal, [0.8, -0.6, -1.6, -4.4, -4.4][q as usize]);
+                        if q == 3 && (i - x as i32).abs() as f32 % 9.0 > 0.5 {
+                            self.glow(i, j, hot.map(|c| (c as f32 * 0.55) as u8));
+                        }
+                    }
+                }
+                self.shine(x, y, a * 1.3, hot, 0.22);
+            }
+            // A shield emitter: rings around a bright core.
+            2 => {
+                let r = ia.min(ib);
+                Mask::disc(x, y, r, r).each(|i, j| {
+                    let (dx, dy) = (i as f32 - x, j as f32 - y);
+                    let d = dx.hypot(dy) / r;
+                    let (mat, v) = if d > 0.94 {
+                        (Mat::Mech, -4.6)
+                    } else if d > 0.74 {
+                        (Mat::Metal, 0.4 - 1.8 * dy / r)
+                    } else if d > 0.66 {
+                        (Mat::Mech, -4.6)
+                    } else if d > 0.42 {
+                        (Mat::Metal, if ((dy.atan2(dx) * 3.82) as i32) % 2 == 0 { 0.6 } else { -2.4 })
+                    } else {
+                        (Mat::Mech, -4.0)
+                    };
+                    self.put(i, j, z + 0.6, mat, v);
+                    if d < 0.36 {
+                        let q = 1.0 - d / 0.36;
+                        self.glow(i, j, light.map(|c| (c as f32 * (0.55 + 0.45 * q) + (255.0 - c as f32) * (q - 0.4).max(0.0)).min(255.0) as u8));
+                    }
+                });
+                self.shine(x, y, r * 1.7, light, 0.6);
+            }
+            // A cargo hatch, striped all round.
+            3 => {
+                let m = Mask::rect((x - ia) as i32, (y - ib) as i32, (x + ia) as i32, (y + ib) as i32);
+                let d = m.depth();
+                m.each(|i, j| {
+                    let e = d.get(i, j);
+                    let (mat, v) = if e == 1 || e == 5 {
+                        (Mat::Mech, -4.2)
+                    } else if e < 5 {
+                        if (i + j).rem_euclid(8) < 4 { (Mat::Accent, 0.4) } else { (Mat::Mech, -1.8) }
+                    } else {
+                        let beam = (j - y as i32).abs() < 2 || (i - x as i32).abs() < 1;
+                        (Mat::Second, if beam { -2.6 } else { 0.5 - (j as f32 - y) / b })
+                    };
+                    self.put(i, j, z + 0.4, mat, v);
+                });
+            }
+            // Fans of the reactor vents.
+            4 => {
+                let r = ia.min(ib * 0.48);
+                for s in [-1.0, 1.0] {
+                    self.fan(x, y + s * (ib - r), r - 1.0, z + 0.5);
+                }
+            }
+            // Antenna farm.
+            5 => {
+                for k in 0..4 {
+                    let q = y - ib + ib * 2.0 * (k as f32 + 0.5) / 4.0;
+                    let r = ia * [0.9, 0.6, 0.8, 0.45][k as usize];
+                    self.bar((x - r, q), (x + r, q), 2.0, z + 0.7, Mat::Metal, 0.2);
+                    self.glow((x + r) as i32, q as i32, strip);
+                    self.glow((x - r) as i32, q as i32, strip);
+                }
+                self.bar((x, y - ib), (x, y + ib), 3.0, z + 0.9, Mat::Metal, 0.4);
+            }
+            // Tanks side by side.
+            _ => {
+                let w = (ia * 0.62).max(3.0);
+                for s in [-1.0, 1.0] {
+                    let q = x + s * ia * 0.5;
+                    self.tank(&Mask::chamfer(q - w * 0.7, y - ib, q + w * 0.7, y + ib, w * 0.5), z + 0.6, Mat::Metal, (ib * 0.7).max(4.0) as i32);
+                }
+            }
+        }
+    }
+
     /// Smaller plates bolted on top of the large ones.
-    fn appliques(&mut self, m: &Mask, d: &Depth, z: f32) {
+    pub(crate) fn appliques(&mut self, m: &Mask, d: &Depth, z: f32) {
         for _ in 0..(m.area() as f32 / self.s(30.0).powi(2)) as i32 {
             let x = m.x0 + (self.minor.f() * m.w as f32) as i32;
             let y = m.y0 + (self.minor.f() * m.h as f32) as i32;
@@ -600,7 +745,7 @@ impl Paint {
     }
 
     /// Panel lines, hatches, vents and rivets, where the plates leave room.
-    fn fittings(&mut self, m: &Mask, d: &Depth, z: f32, much: f32) {
+    pub(crate) fn fittings(&mut self, m: &Mask, d: &Depth, z: f32, much: f32) {
         let mut used = Mask::new(m.x0, m.y0, m.w, m.h);
         let fine = self.len > 300.0;
         let reach = self.s(70.0) as i32;
@@ -723,7 +868,7 @@ impl Paint {
 
     // ---------------------------------------------------------------- marks
 
-    fn painted(&mut self, x: i32, y: i32, to: Mat, z: f32) {
+    pub(crate) fn painted(&mut self, x: i32, y: i32, to: Mat, z: f32) {
         if let Some(i) = self.at(x, y) {
             let c = &mut self.cells[i];
             if matches!(c.mat, Mat::Prime | Mat::Second) && c.lv > -3.0 && (c.z - z).abs() < 0.01 {
@@ -778,7 +923,7 @@ impl Paint {
 
     // ---------------------------------------------------------------- fittings
 
-    fn bar(&mut self, a: Pt, b: Pt, w: f32, z: f32, mat: Mat, lv: f32) {
+    pub(crate) fn bar(&mut self, a: Pt, b: Pt, w: f32, z: f32, mat: Mat, lv: f32) {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let l = dx.hypot(dy).max(0.01);
         let (ux, uy) = (dx / l, dy / l);
@@ -1070,43 +1215,6 @@ impl Paint {
         }
     }
 
-    /// The cockpit: a sill, the glass on its frame, the pilot under it, a reflection.
-    pub fn canopy(&mut self, y0: f32, y1: f32, w: f32, z: f32) {
-        let h = y1 - y0;
-        let shape = |g: f32| Mask::sym(&[(w * 0.1 + g * 0.5, y0 - g), (w * 0.33 + g, y0 + h * 0.16), (w * 0.5 + g, y0 + h * 0.42), (w * 0.47 + g, y0 + h * 0.62), (w * 0.33 + g, y0 + h * 0.86), (w * 0.16 + g * 0.5, y1 + g)]);
-        let sill = (w * 0.12).max(1.5);
-        self.block(&shape(sill), z - 0.6, Mat::Second, -0.6);
-        let m = shape(0.0);
-        let d = m.depth();
-        let (head, r) = (y0 + h * 0.52, w * 0.15);
-        m.each(|x, y| {
-            let (t, u) = ((y as f32 - y0) / h, x as f32 / (w * 0.5));
-            let k = d.get(x, y);
-            let rib = [0.3, 0.7].iter().any(|r| (t - r + u * u * 0.06).abs() * h < 0.9);
-            // Consoles, seat and helmet, dimmed by the glass.
-            let away = (x as f32).hypot((y as f32 - head) * 0.9);
-            let mut v = -1.0 - 2.4 * t - 1.0 * u * u;
-            if k == 2 {
-                // The rim of the glass catches the light ahead.
-                v += if t < 0.4 { 3.0 } else { 1.0 };
-            } else if away < r {
-                v = 0.9 - (y as f32 - head) / r * 1.8;
-            } else if away < r + 1.2 || (t > 0.5 && t < 0.74 && u.abs() < 0.42) {
-                v = -4.4;
-            } else if t < 0.31 && t > 0.2 && u.abs() < 0.5 {
-                // Lit instruments.
-                v = if (x + 40) % 3 == 0 && y % 2 == 0 { 2.8 } else { -3.6 };
-            }
-            // A long thin reflection down the panes.
-            if (u.abs() - 0.62 + (t - 0.4) * 0.25).abs() < 0.07 && t > 0.16 && t < 0.6 {
-                v = 3.4 - 2.0 * t;
-            }
-            let (mat, v) = if k == 1 { (Mat::Mech, -4.4) } else if rib { (Mat::Metal, 0.2) } else { (Mat::Glass, v) };
-            self.put(x, y, z, mat, v);
-        });
-        self.shine(0.0, y0 + h * 0.3, w * 0.8, self.pal.glass, 0.18);
-    }
-
     /// Nozzle of a drive, its mouth at `y`.
     pub fn engine(&mut self, x: f32, y: f32, w: f32, z: f32) {
         let h = (w * 1.1).max(4.0);
@@ -1148,71 +1256,6 @@ impl Paint {
         self.engines.push(Engine { x, y, w });
     }
 
-    /// Paints a whole region of the armour.
-    pub fn colour(&mut self, m: &Mask, z: f32, mat: Mat) {
-        m.each(|x, y| self.painted(x, y, mat, z));
-    }
-
-    /// The leading edge of a wing, in another material.
-    pub fn leading(&mut self, m: &Mask, z: f32, wide: i32, mat: Mat) {
-        let d = m.depth();
-        m.each(|x, y| {
-            let k = d.get(x, y);
-            if k <= wide + 1 && (1..=wide * 3).any(|q| !m.get(x, y - q)) && self.height(x, y) == z && self.mat(x, y) != Mat::Mech {
-                let v = if k == 1 { -4.6 } else if k > wide { -4.0 } else { 1.8 - 1.4 * (k - 2) as f32 / wide as f32 };
-                self.put(x, y, z, mat, v);
-            }
-        });
-    }
-
-    /// A control surface along the trailing edge, between two shares of the width.
-    pub fn flap(&mut self, m: &Mask, z: f32, u0: f32, u1: f32, deep: f32) {
-        let (a, b) = (m.x0 + (m.w as f32 * u0) as i32, m.x0 + (m.w as f32 * u1) as i32);
-        for x in a..=b {
-            let Some(end) = (m.y0..m.y0 + m.h).rev().find(|y| m.get(x, *y)) else { continue };
-            let from = end - deep as i32;
-            for y in from..=end {
-                if self.height(x, y) != z || !m.get(x, y) {
-                    continue;
-                }
-                let v = if y == end { -4.6 } else if y == from || x == a || x == b { -4.2 } else if y == from + 1 { 1.0 } else { -0.5 - (y - from) as f32 / deep * 1.4 };
-                self.put(x, y, z, Mat::Second, v);
-            }
-        }
-    }
-
-    /// The mouth of an air intake: a bright lip, vanes in the dark.
-    pub fn intake(&mut self, x: f32, y: f32, w: f32, h: f32, z: f32) {
-        let m = Mask::poly(&[(x - w * 0.46, y), (x + w * 0.46, y + h * 0.1), (x + w * 0.52, y + h * 0.7), (x + w * 0.3, y + h), (x - w * 0.36, y + h), (x - w * 0.5, y + h * 0.7)]);
-        let d = m.depth();
-        m.each(|i, j| {
-            let k = d.get(i, j);
-            let t = (j as f32 - y) / h;
-            let (mat, v) = if k == 1 {
-                (Mat::Mech, -4.8)
-            } else if k == 2 {
-                (Mat::Metal, 1.6 - 2.6 * t)
-            } else if (i - x as i32).rem_euclid(3) == 0 {
-                (Mat::Metal, -1.8 - 1.6 * t)
-            } else {
-                (Mat::Mech, -4.6)
-            };
-            self.put(i, j, z + 0.4, mat, v);
-        });
-    }
-
-    /// Manoeuvring jets: four small holes in a plate.
-    pub fn jets(&mut self, x: f32, y: f32, z: f32) {
-        let (x, y) = (x.round() as i32, y.round() as i32);
-        if [-4, 4].iter().any(|i| !matches!(self.mat(x + i, y), Mat::Prime | Mat::Second)) {
-            return;
-        }
-        self.block(&Mask::chamfer(x as f32 - 3.0, y as f32 - 3.0, x as f32 + 3.0, y as f32 + 3.0, 1.0), z + 0.3, Mat::Metal, 0.0);
-        for (i, j) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
-            self.put(x + i, y + j, z + 0.4, Mat::Mech, -4.8);
-        }
-    }
-
     /// A gun in its own fairing, the barrel from `y0`.
     pub fn gunpod(&mut self, x: f32, y0: f32, y1: f32, w: f32, z: f32) {
         let mid = y0 + (y1 - y0) * 0.46;
@@ -1243,6 +1286,16 @@ impl Paint {
             let ring = [0.2, 0.62].iter().any(|r| (t - r).abs() * len < 0.6);
             let mat = if t < 0.18 { Mat::Accent } else { Mat::Mark };
             self.put(i, j, z + 0.3, mat, if u.abs() > 0.99 { -4.2 } else { 0.8 - 2.6 * u * u - if ring { 2.4 } else { 0.0 } - if t > 0.94 { 3.0 } else { 0.0 } });
+        });
+    }
+
+    /// One hatch of a bomb bay, a warhead showing.
+    pub(crate) fn missiles_at(&mut self, x: f32, y: f32) {
+        let z = self.height(x as i32, y as i32) + 0.2;
+        let r = self.s(3.0).max(2.0);
+        Mask::disc(x, y, r, r).each(|i, j| {
+            let d = (i as f32 - x).hypot(j as f32 - y) / r;
+            self.put(i, j, z, if d > 0.75 { Mat::Mech } else { Mat::Accent }, if d > 0.75 { -4.4 } else { 1.0 - 2.4 * (j as f32 - y) / r });
         });
     }
 
@@ -1289,15 +1342,13 @@ impl Paint {
         self.shine(x, y, r * 7.0 + 4.0, c, 0.9);
     }
 
-    /// A flight deck sunk in the hull. Flat ahead, then it goes down by steps under the
-    /// stern: each step has a lit edge that throws its light on the plates before it, and the
-    /// last one opens on the hangar. A launch tube runs down the middle.
-    pub fn deck(&mut self, m: &Mask, z: f32) {
+    /// A flight deck sunk in the hull, along `f`: flat from its mouth, open on space, then
+    /// down by steps under the hull. Each step has a lit edge that throws its light on the
+    /// plates before it, and the last one opens on the hangar. A launch tube runs down the
+    /// middle. `h` its length, `half` its half width.
+    pub(crate) fn deck(&mut self, m: &Mask, z: f32, f: &Frame, h: f32, half: f32) {
         let k = self.seed;
-        let g = self.s(1.0).max(0.8);
-        let mid = (m.x0 * 2 + m.w - 1) as f32 * 0.5;
-        let (y0, h) = (m.y0 as f32, m.h as f32);
-        let half = m.w as f32 * 0.5;
+        let g = self.s(1.0).clamp(0.8, 1.9) * (half / 60.0).clamp(0.6, 1.3);
         // The bay is cut out of whatever was there.
         m.each(|x, y| {
             if let Some(i) = self.at(x, y) {
@@ -1306,39 +1357,50 @@ impl Paint {
             }
         });
         let d = m.depth();
-        let lip = (g * 3.2).round().max(2.0) as i32;
-        let flat = 0.56;
+        let lip = (g * 2.6).round().max(2.0) as i32;
+        let flat = 0.62;
         let steps = 3;
         let fall = |t: f32| ((t - flat) / (1.0 - flat)).clamp(0.0, 1.0);
+        let wide = half - lip as f32;
         // The ramp narrows as it goes away.
-        let room = |t: f32| (half - lip as f32) * (1.0 - 0.3 * fall(t).powf(0.8));
+        let room = |t: f32| wide * (1.0 - 0.3 * fall(t).powf(0.8));
         let bow = half * 0.42;
-        // Height of a step's edge at a distance from the middle: an arc, deepest in the middle.
-        let edge = |n: usize, u: f32| y0 + h * (flat + 0.02 + (0.34 / steps as f32) * n as f32) + bow * (1.0 - u * u).max(0.0).sqrt();
-        let mouth = y0 + h * 0.93;
+        // Where a step breaks at a distance from the middle: an arc, deepest in the middle.
+        let edge = |n: usize, u: f32| h * (flat + 0.02 + (0.3 / steps as f32) * n as f32) + bow * (1.0 - u * u).max(0.0).sqrt();
+        let mouth = h * 0.93;
         let (strip, hot) = (self.pal.strip, self.pal.hot);
-        let tube = (half * 0.17).max(3.0 * g);
-        let (tube0, tube1) = (y0 + h * 0.07, y0 + h * 0.5);
+        let tube = (half * 0.13).max(2.0);
+        let (tube0, tube1) = (h * 0.05, h * 0.56);
+        let seg = (half / 3.2).max(9.0);
+        let reach = 24.0 * g;
+        let thick = (2.2 * g).max(2.0);
+        let light = |p: &mut Paint, x: i32, y: i32, c: Rgb, v: f32| p.shine_at(x, y, c, v);
         m.each(|x, y| {
-            let (fx, fy) = (x as f32 - mid, y as f32);
-            let t = (fy - y0) / h;
+            let (fx, fy) = f.local(x as f32, y as f32);
+            let t = fy / h;
             let e = d.get(x, y);
             let r = room(t);
-            let u = fx / (half - lip as f32);
+            let u = fx / wide;
             let mut mat = Mat::Deck;
             let mut low = 1.6;
             let mut raw = None;
             let mut v;
-            if e <= lip {
-                // The coaming: a metal kerb.
+            let mut add: Vec<(Rgb, f32)> = Vec::new();
+            // The rim, except at the mouth.
+            let rim = e <= lip && fy > lip as f32 * 1.5;
+            if rim {
                 low = 0.0;
-                mat = if (((y as f32 + fx.abs()) / (6.0 * g)) as i32) % 2 == 0 && t < 0.06 { Mat::Accent } else { Mat::Metal };
-                v = if e == 1 { -4.8 } else if e == lip { -3.0 } else if e == 2 { 0.9 } else { -0.5 };
+                mat = Mat::Metal;
+                v = if e == 1 { -4.8 } else if e == lip { -3.0 } else { 0.9 };
+            } else if fy < lip as f32 * 1.5 {
+                // The sill of the mouth, striped.
+                mat = if ((fx + half) / (5.0 * g)) as i32 % 2 == 0 { Mat::Accent } else { Mat::Metal };
+                low = 0.6;
+                v = if e == 1 { -4.8 } else { 0.4 };
             } else if fx.abs() > r {
-                // Side wall of the ramp, ribbed, in the shade.
-                let out = (fx.abs() - r) / (half - lip as f32 - r).max(1.0);
+                let out = (fx.abs() - r) / (wide - r).max(1.0);
                 v = -1.4 - 2.2 * fall(t) + out * 1.6;
-                if (y - m.y0) % (7.0 * g) as i32 == 0 {
+                if fy.rem_euclid(7.0 * g) < 1.0 {
                     v -= 2.0;
                 }
                 if fx.abs() - r < 1.0 {
@@ -1348,33 +1410,79 @@ impl Paint {
             } else {
                 let n = (0..steps).filter(|n| fy > edge(*n, u)).count();
                 low += n as f32 * 1.2;
-                v = -0.2 - 1.05 * n as f32 + (noise(fx, fy, 9.0 * g, k) - 0.5) * 1.0 + (noise(fx, fy, 2.2, k + 3) - 0.5) * 0.5;
+                v = 0.0 - 1.05 * n as f32 + (noise(fx, fy, 9.0 * g, k) - 0.5) * 1.0 + (noise(fx, fy, 2.2, k + 3) - 0.5) * 0.5;
                 // Long plates, their seams meeting far away.
-                let far = fx * (half - lip as f32) / r;
-                let lane = (half / 6.0).max(6.0);
-                let seam = (far / lane).rem_euclid(1.0) * lane;
+                let lane = (half / 5.0).max(6.0);
+                let seam = (fx * wide / r / lane).rem_euclid(1.0) * lane;
                 if seam < 1.0 {
-                    v -= 1.7;
+                    v -= 1.6;
                 } else if seam < 2.0 {
-                    v += 0.6;
+                    v += 0.5;
                 }
-                let row = (fy - y0).rem_euclid(26.0 * g);
+                let row = fy.rem_euclid(26.0 * g);
                 if row < 1.0 {
                     v -= 1.4;
                 } else if row < 2.0 {
                     v += 0.5;
-                } else if (seam - lane * 0.5).abs() < 0.6 && (row - 13.0 * g).abs() < 0.6 {
-                    raw = Some([200, 206, 200]);
                 }
-                // A step is dark just past its edge: the plates fall away.
                 for q in 0..steps {
                     let past = fy - edge(q, u);
                     if past > 0.0 {
                         v -= 2.6 * (1.0 - past / (15.0 * g)).max(0.0);
+                    } else if -past < reach && u.abs() < 0.97 {
+                        // Lit edge, in segments, and its light on the plates before it.
+                        let before = -past;
+                        let gap = ((fx + seg * 0.5).rem_euclid(seg) - seg * 0.5).abs() < 1.4 * g;
+                        let slant = (1.0 - u * u).sqrt().max(0.25);
+                        if before * slant < thick && !gap {
+                            let core = before * slant < thick * 0.6;
+                            raw = Some(strip.map(|v| if core { (v as f32 * 0.6 + 102.0) as u8 } else { v }));
+                        } else {
+                            add.push((strip, 0.75 * (1.0 - before / reach).powi(2) * if gap { 0.25 } else { 1.0 }));
+                        }
                     }
                 }
+                // Painted dashes, edge lamps.
+                let side = (fx.abs() - half * 0.3).abs();
+                if t < flat && side < 0.6 && (fy / (7.0 * g)) as i32 % 3 != 2 {
+                    raw = Some(strip.map(|c| (c as f32 * 0.42) as u8));
+                }
+                let lamp = (fy.rem_euclid(16.0 * g) - 8.0 * g).hypot(r - 3.0 * g - fx.abs());
+                if t < 0.9 && lamp < 0.9 {
+                    raw = Some([255, 250, 226]);
+                } else if t < 0.9 && lamp < 8.0 * g {
+                    add.push((strip, 0.5 * (1.0 - lamp / (8.0 * g)).powi(2)));
+                }
+                // The launch tube, red hot at its breech.
+                if fy > tube0 && fy < tube1 && fx.abs() < tube + 2.0 {
+                    let q = (fy - tube0) / (tube1 - tube0);
+                    let i = tube + 2.0 - fx.abs();
+                    (mat, v, raw) = if i < 1.0 {
+                        (Mat::Mech, -4.6, None)
+                    } else if i < 2.0 {
+                        (Mat::Metal, 1.4, None)
+                    } else if q > 0.95 {
+                        (Mat::Mech, 0.0, Some(hot.map(|c| (c as f32 * 0.7 + 76.0) as u8)))
+                    } else if (fx.abs() - tube * 0.45).abs() < 0.6 && q > 0.1 {
+                        (Mat::Mech, 0.0, Some(hot.map(|c| (c as f32 * (0.16 + 0.84 * q * q)) as u8)))
+                    } else {
+                        add.push((hot, 1.5 * q.powi(4)));
+                        (Mat::Mech, -2.6 - 1.2 * q, None)
+                    };
+                }
+                let breech = fx.hypot(fy - tube1) / (tube * 3.4);
+                if breech < 1.0 {
+                    add.push((hot, 0.5 * (1.0 - breech).powi(2)));
+                }
+                // The hangar at the bottom, and its glow up the ramp.
                 if fy > mouth {
-                    v = -4.8;
+                    let q = (fy - mouth) / (h * 0.07);
+                    let bar = (fy - mouth).rem_euclid(4.0 * g) < 1.0 || (fx / (r / 2.5)).abs().fract() < 0.12;
+                    let b = if bar { 0.2 } else { 0.35 + 0.65 * q };
+                    raw = Some(hot.map(|c| (c as f32 * b + 60.0 * (q - 0.6).max(0.0)).min(255.0) as u8));
+                } else if fy > mouth - h * 0.13 {
+                    let q = 1.0 - (mouth - fy) / (h * 0.13);
+                    add.push((hot, 0.8 * q * q));
                 }
             }
             self.put(x, y, z, mat, v);
@@ -1384,127 +1492,58 @@ impl Paint {
                     self.cells[i].raw = raw;
                 }
             }
+            for (c, v) in add {
+                light(self, x, y, c, v);
+            }
         });
-        let ours = |p: &Paint, x: i32, y: i32| p.height(x, y) == z && d.get(x, y) > lip;
-        // Lit edges of the steps, in segments, and what they light.
-        let seg = (half / 3.2).max(12.0);
-        let reach = 24.0 * g;
-        let thick = (2.2 * g).max(2.0);
-        for n in 0..steps {
-            m.each(|x, y| {
-                let fx = x as f32 - mid;
-                let t = (y as f32 - y0) / h;
-                let u = fx / (half - lip as f32);
-                if fx.abs() > room(t) - 1.0 || !ours(self, x, y) {
-                    return;
-                }
-                let before = edge(n, u) - y as f32;
-                // Nearly upright, the arc would smear on the flanks.
-                if before < 0.0 || before > reach || u.abs() > 0.97 {
-                    return;
-                }
-                let gap = ((fx + seg * 0.5).rem_euclid(seg) - seg * 0.5).abs() < 1.6 * g;
-                let slant = (1.0 - u * u).sqrt().max(0.25);
-                if before * slant < thick && !gap {
-                    let hot = before * slant < thick * 0.6;
-                    self.glow(x, y, strip.map(|v| if hot { (v as f32 * 0.6 + 102.0) as u8 } else { v }));
-                } else {
-                    let f = (1.0 - before / reach).powi(2) * if gap { 0.25 } else { 1.0 };
-                    self.shine_at(x, y, strip, 0.75 * f);
-                }
-            });
-        }
-        // The hangar at the bottom: slats of warm light, spilling back up the ramp.
-        let r = room(0.94) * 0.92;
-        for y in mouth as i32..m.y0 + m.h - lip {
-            for x in (mid - r) as i32..=(mid + r) as i32 {
-                if ours(self, x, y) {
-                    let f = (y as f32 - mouth) / (h * 0.07);
-                    let bar = (y - mouth as i32) % (4.0 * g) as i32 == 0;
-                    let pillar = ((x as f32 - mid) / (r / 3.0)).abs().fract() < 0.1;
-                    let b = if bar || pillar { 0.2 } else { 0.35 + 0.65 * f };
-                    self.glow(x, y, hot.map(|c| (c as f32 * b + 60.0 * (f - 0.6).max(0.0)).min(255.0) as u8));
-                }
-            }
-        }
-        for y in (mouth - h * 0.13) as i32..mouth as i32 {
-            for x in (mid - r * 1.2) as i32..=(mid + r * 1.2) as i32 {
-                if ours(self, x, y) {
-                    let f = 1.0 - (mouth - y as f32) / (h * 0.13);
-                    self.shine_at(x, y, hot, 0.8 * f * f);
-                }
-            }
-        }
-        // The launch tube: a slot between two rails, red hot at its breech.
-        for y in tube0 as i32..=tube1 as i32 {
-            let f = (y as f32 - tube0) / (tube1 - tube0);
-            let w = tube.round() as i32;
-            for i in -w - 2..=w + 2 {
-                let x = mid.round() as i32 + i;
-                if !ours(self, x, y) {
-                    continue;
-                }
-                let v = match w + 2 - i.abs() {
-                    0 => -4.6,
-                    1 => 1.6,
-                    2 => -4.6,
-                    _ => -2.6 - 1.2 * f,
-                };
-                self.put(x, y, z, if w + 2 - i.abs() == 1 { Mat::Metal } else { Mat::Mech }, v);
-                let line = (i.abs() - w / 2).abs() < 1;
-                let breech = f > 0.95;
-                if w - i.abs() > 0 && breech {
-                    self.glow(x, y, hot.map(|c| (c as f32 * 0.7 + 76.0) as u8));
-                } else if line && f > 0.12 {
-                    self.glow(x, y, hot.map(|c| (c as f32 * (0.16 + 0.84 * f * f)) as u8));
-                } else if w - i.abs() > 0 {
-                    self.shine_at(x, y, hot, 1.5 * f.powi(4));
-                }
-            }
-        }
-        self.shine(mid, tube1, tube * 3.2, hot, 0.5);
-        // Faint paint: dashes along the runway, bars at its start.
-        let side = half * 0.62;
-        for y in (y0 + h * 0.05) as i32..(y0 + h * flat) as i32 {
-            let on = ((y as f32 - y0) / (9.0 * g)) as i32 % 3 != 2;
-            for s in [-1.0, 1.0] {
-                for q in 0..(1.6 * g).round().max(1.0) as i32 {
-                    let x = (mid + s * side) as i32 + q;
-                    if on && ours(self, x, y) {
-                        self.glow(x, y, strip.map(|c| (c as f32 * 0.42) as u8));
-                    }
-                }
-            }
-        }
-        // Edge lamps with their pools of light.
-        let every = (17.0 * g) as i32;
-        for y in (m.y0 + lip + 6..(y0 + h * 0.9) as i32).step_by(every.max(8) as usize) {
-            let t = (y as f32 - y0) / h;
-            for s in [-1.0, 1.0] {
-                let x = mid + s * (room(t) - 2.0 * g);
-                if ours(self, x as i32, y) {
-                    for i in 0..(1.7 * g).round().max(1.0) as i32 {
-                        self.glow(x as i32, y + i, [255, 250, 226]);
-                    }
-                    self.shine(x, y as f32, 9.0 * g, strip, 0.5);
-                }
-            }
-        }
     }
 
-    /// A drawn sprite set down on the deck, with its shadow.
-    pub fn park(&mut self, s: &crate::Sprite, x: i32, y: i32, z: f32) {
-        let (cx, cy) = (s.axis, s.h / 2);
-        let solid = |i: i32, j: i32| i >= 0 && j >= 0 && i < s.w && j < s.h && s.rgba[((j * s.w + i) * 4 + 3) as usize] > 0;
-        for j in 0..s.h + 3 {
-            for i in 0..s.w + 2 {
-                let (a, b) = (x + i - cx, y + j - cy);
-                if solid(i, j) {
-                    let q = ((j * s.w + i) * 4) as usize;
-                    self.put(a, b, z, Mat::Metal, 0.0);
-                    self.glow(a, b, [s.rgba[q], s.rgba[q + 1], s.rgba[q + 2]]);
-                } else if solid(i - 1, j - 2) || solid(i, j - 2) || solid(i - 1, j) {
-                    self.shade(a, b, -2.0);
+    /// A parking apron on the hull: deck plates, a painted rim, bays marked out.
+    pub(crate) fn apron(&mut self, m: &Mask, z: f32, f: &Frame, pitch: f32) {
+        let d = m.depth();
+        let k = self.seed;
+        let c = self.pal.strip;
+        m.each(|x, y| {
+            let (fx, fy) = f.local(x as f32, y as f32);
+            let e = d.get(x, y);
+            let v = if e == 1 { -4.6 } else { -0.4 + (noise(fx, fy, 7.0, k) - 0.5) * 0.9 - if fy.rem_euclid(9.0) < 1.0 { 0.9 } else { 0.0 } };
+            self.put(x, y, z, if e == 2 { Mat::Metal } else { Mat::Deck }, v);
+            if e > 2 && fy.rem_euclid(pitch) < 1.0 && fx.abs() > 4.0 {
+                self.glow(x, y, c.map(|v| (v as f32 * 0.5) as u8));
+            }
+        });
+    }
+
+    /// A drawn sprite, reduced and turned, set down on the deck with its shadow. `s` has been
+    /// halved already until it is no more than a few times larger.
+    pub(crate) fn park(&mut self, s: &crate::Sprite, x: f32, y: f32, len: f32, ang: f32, z: f32) {
+        let k = s.h as f32 / len;
+        let r = (len * 0.62) as i32 + 2;
+        let (sn, cs) = ang.sin_cos();
+        let (cx, cy) = (s.axis as f32 + 0.5, s.h as f32 * 0.5);
+        let look = |dx: f32, dy: f32| -> Option<[f32; 3]> {
+            let (a, b) = ((dx * cs + dy * sn) * k + cx, (-dx * sn + dy * cs) * k + cy);
+            if a < 0.0 || b < 0.0 || a >= s.w as f32 || b >= s.h as f32 {
+                return None;
+            }
+            let q = ((b as i32 * s.w + a as i32) * 4) as usize;
+            (s.rgba[q + 3] > 90).then(|| [s.rgba[q] as f32, s.rgba[q + 1] as f32, s.rgba[q + 2] as f32])
+        };
+        let (px, py) = (x.round() as i32, y.round() as i32);
+        for j in -r..=r {
+            for i in -r..=r {
+                let (mut n, mut sum) = (0, [0.0f32; 3]);
+                for (a, b) in [(-0.33, -0.33), (0.0, -0.33), (0.33, -0.33), (-0.33, 0.0), (0.0, 0.0), (0.33, 0.0), (-0.33, 0.33), (0.0, 0.33), (0.33, 0.33)] {
+                    if let Some(c) = look(i as f32 + a, j as f32 + b) {
+                        n += 1;
+                        (0..3).for_each(|q| sum[q] += c[q]);
+                    }
+                }
+                if n >= 4 {
+                    self.put(px + i, py + j, z, Mat::Metal, 0.0);
+                    self.glow(px + i, py + j, sum.map(|v| (v / n as f32 * 1.22).min(255.0) as u8));
+                } else if look(i as f32 - 1.6, j as f32 - 2.4).is_some() || n > 0 {
+                    self.shade(px + i, py + j, -1.8);
                 }
             }
         }
@@ -1616,7 +1655,7 @@ impl Paint {
             }
         }
         let engines = self.engines.iter().map(|e| Engine { x: e.x + (self.ox - x0) as f32, y: e.y + (self.oy - y0) as f32, w: e.w }).collect();
-        crate::Sprite { w, h, axis: self.ox - x0, rgba, engines, flame: p.flame }
+        crate::Sprite { w, h, axis: self.ox - x0, rgba, engines, flame: p.flame, craft: self.aboard }
     }
 }
 

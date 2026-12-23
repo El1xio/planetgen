@@ -1099,7 +1099,7 @@ impl Paint {
             }
         }
         let engines = self.engines.iter().map(|e| Engine { x: e.x + (self.ox - x0) as f32, y: e.y + (self.oy - y0) as f32, w: e.w }).collect();
-        crate::Sprite { w, h, axis: self.ox - x0, rgba, engines, flame: p.flame }
+        crate::Sprite { w, h, axis: self.ox - x0, rgba, engines, flame: p.flame, craft: 0 }
     }
 }
 
