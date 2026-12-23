@@ -28,6 +28,7 @@ impl Gpu {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("planetgen"),
+                required_features: crate::pipelines::cache_features(&adapter),
                 ..Default::default()
             })
             .await

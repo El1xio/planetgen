@@ -73,6 +73,16 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         if (G.flora.x > 0.5) { h = max(h, 0.05); }
     }
     let mono = biota();
+    // Table mountains and sinkholes: their own height, and slope.
+    var lift = 0.0;
+    var lift_g = vec2f(0.0);
+    if (stepped(mono) && big.x > 0.0) {
+        lift = lift_of(mono, soil.make.z, lattice(q)) * near;
+        lift_g = lift_slope(q, lift, soil.texel, fp);
+        h = max(h + lift, 0.05);
+    }
+    // What the shadows of the relief are looked for from.
+    let base_h = big.x + select(0.0, lift, mono == TEPUIS);
     let cs = cloud_shade(q);
     // Fields coarser than the ground (far away) carry their water in the material alone.
     let wet = select(0.0, 1.0, h <= 0.0);
@@ -97,13 +107,18 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let ndl = max(dot(n, G.sun.xyz), 0.0);
         // (Shadows are looked for over the broad relief: a flat pond may lie under it.)
         var over = p + up_l;
-        if (mono > 0 && wet < 0.5) { over = place(q, big.x + 4.0); }
+        if (mono > 0 && wet < 0.5) { over = place(q, base_h + 4.0); }
         let shade = cs * mix(1.0, relief_shade(over, fp), near);
         // Clear shallows show the sand under them.
         let deep = select(0.75, 1.0 - exp(big.x / 14.0), wet > 0.5);
         var body = mix(soil.albedo, mix(G.beach.rgb * vec3f(0.35, 0.6, 0.6), soil.albedo, deep), near);
         var matte = 0.0;
-        if (mono >= CASCADE && wet > 0.5) {
+        if (TROPIC) {
+            var w = vec4f(0.0);
+            if (wet > 0.5) { w = tropic_water(mono, body, lp, -big.x, soil.make, fp); } else { w = tropic_pool(mono, soil.albedo, lp, fp); }
+            body = mix(body, w.rgb, near);
+            matte = w.a * near;
+        } else if (mono >= CASCADE && wet > 0.5) {
             let w = ocean_water(mono, body, lp, -big.x, soil.make.x, fp);
             body = mix(body, w.rgb, near);
             matte = w.a * near;
@@ -123,7 +138,9 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         // Pack ice.
         let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y);
         col = mix(col, vec3f(0.72, 0.78, 0.84) * (L.sun * shade * max(dot(up_l, G.sun.xyz), 0.0) / PI + L.sky), ice);
-        if (mono == MISTS) { col = mix(col, fog_light(L), fog_bank(mono, in.rel, max(h, 0.0), lp)); }
+        let night = night_life(mono);
+        if (night > 0.0) { col += sea_glow(mono, lp, soil.make.x * wet, foam * wet, smoothstep(0.0, 0.30, length(gl))) * night * (1.0 - ice); }
+        if (foggy(mono)) { col = mix(col, fog_light(L), fog_bank(mono, in.rel, max(h, 0.0), lp)); }
     return vec4f(col, max(dist * 1e-3, 1e-6));
     }
 
@@ -131,7 +148,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let far_g = big.yz * (G.t2.w / G.up.w);
     let g = mix(far_g, big.yz + fine.g, near);
     var n = slope_normal(q, g);
-    let slope = length(big.yz + fine.g);
+    let slope = length(big.yz + fine.g + lift_g);
+    if (stepped(mono)) { n = slope_normal(q, g + lift_g); }
 
     // The generated colours, then what they are made of as it shows from closer and closer.
     var alb = soil.albedo;
@@ -152,7 +170,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     var own_g = vec2f(0.0);
     if (mono > 0) {
         var fl: Floor;
-        if (mono >= CASCADE) { fl = ocean_floor(mono, alb, lp, h, soil, mott, fp); } else { fl = mono_floor(mono, alb, lp, h, soil, mott, fp); }
+        if (TROPIC) { fl = tropic_floor(mono, alb, lp, h, soil, mott, fp); } else if (mono >= CASCADE) { fl = ocean_floor(mono, alb, lp, h, soil, mott, fp); } else { fl = mono_floor(mono, alb, lp, h, soil, mott, fp); }
         // Neither over the canopy that hides it from afar, nor on bare rock.
         let hidden = woods * smoothstep(G.beach.w * 0.5, G.beach.w * 0.9, dist);
         let k = near * smoothstep(40.0, 8.0, fp) * (1.0 - hidden) * (1.0 - 0.85 * smoothstep(0.2, 0.7, soil.make.w));
@@ -164,7 +182,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let ledge = 0.8 + 0.35 * sin(h * 0.35 + n64 * 5.0) * smoothstep(3.0, 0.8, fp) + 0.3 * mott;
     alb = mix(alb, G.rock.rgb * ledge, cliff * 0.9);
     if (mono >= CASCADE && near > 0.0) { alb = mix(alb, ocean_cliff(mono, alb, lp, h, slope, cliff, fp), near); }
-    if (mono > 0) { n = slope_normal(q, g + own_g * (1.0 - cliff)); }
+    if (mono > 0) { n = slope_normal(q, g + lift_g + own_g * (1.0 - cliff)); }
     // Under the trees, and the canopy itself where they are too far to be drawn one by one.
     let far_wood = smoothstep(G.beach.w * 0.7, G.beach.w * 0.95, dist);
     let canopy = woods * near * (1.0 - cliff);
@@ -185,10 +203,13 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let ndl = max(dot(n, G.sun.xyz), 0.0);
     // From the relief of the fields, the one the shadows are looked for in: a hollow of the fine
     // relief alone would seem buried.
-    var shade = cs * mix(1.0, relief_shade(place(q, big.x + 4.0), fp), near);
+    var shade = cs * mix(1.0, relief_shade(place(q, base_h + 4.0), fp), near);
     if (near > 0.5) { shade *= tree_shade(p); }
     let ao = mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
     col = alb / PI * L.sun * ndl * shade + alb * L.sky * ao;
-    if (mono == MISTS) { col = mix(col, fog_light(L), fog_bank(mono, in.rel, max(h, 0.0), lp)); }
+    if (mono == GLASS) { col += glass_shine(n, v, L, smoothstep(0.3, 0.7, soil.make.z) * (1.0 - woods) * near * (1.0 - snow) * 0.8, shade); }
+    let night = night_life(mono);
+    if (night > 0.0) { col += alb * u.bio.rgb * night * 0.012; col += ground_glow(lp, soil, fp) * night * (1.0 - snow) * (1.0 - cliff); }
+    if (foggy(mono)) { col = mix(col, fog_light(L), fog_bank(mono, in.rel, max(h, 0.0), lp)); }
     return vec4f(col, max(dist * 1e-3, 1e-6));
 }

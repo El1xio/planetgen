@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::climate;
 use crate::geology::{self, Geology};
-use crate::preset::{Preset, seed_offset};
+use crate::preset::{BIOTAS, Preset, TROPICAL, seed_offset};
 use crate::random::{BodyClass, body_class};
 use crate::rivers;
 use crate::tectonics::{MAX_PLATES, pack, plates};
@@ -38,24 +38,56 @@ const SHADER_HD: &str = concat!(
     include_str!("shaders/no_life.wgsl")
 );
 
+macro_rules! living_source {
+    ($last:literal) => {
+        concat!(
+            include_str!("shaders/noise.wgsl"),
+            "\n",
+            include_str!("shaders/generate.wgsl"),
+            "\n",
+            include_str!("shaders/faults.wgsl"),
+            "\n",
+            include_str!("shaders/no_city.wgsl"),
+            "\n",
+            include_str!("shaders/geology.wgsl"),
+            "\n",
+            include_str!("shaders/biomes.wgsl"),
+            "\n",
+            include_str!("shaders/monobiomes.wgsl"),
+            "\n",
+            include_str!("shaders/oceanworlds.wgsl"),
+            "\n",
+            include_str!($last)
+        )
+    };
+}
+
 /// The materials of the living worlds, simulated relief or not: a module of their own too.
-const SHADER_LIVING: &str = concat!(
-    include_str!("shaders/noise.wgsl"),
-    "\n",
-    include_str!("shaders/generate.wgsl"),
-    "\n",
-    include_str!("shaders/faults.wgsl"),
-    "\n",
-    include_str!("shaders/no_city.wgsl"),
-    "\n",
-    include_str!("shaders/geology.wgsl"),
-    "\n",
-    include_str!("shaders/biomes.wgsl"),
-    "\n",
-    include_str!("shaders/monobiomes.wgsl"),
-    "\n",
-    include_str!("shaders/oceanworlds.wgsl")
-);
+const SHADER_LIVING: &str = living_source!("shaders/no_tropic.wgsl");
+/// The same for the wet tropical worlds: apart, for they would double the time the driver takes.
+/// Even alone they are long to compile: each is compiled for itself (`living_source`).
+const SHADER_TROPIC: &str = living_source!("shaders/tropicworlds.wgsl");
+
+/// Materials of the living worlds, by `variant`: compiled when the first one comes.
+type Variants = [OnceLock<wgpu::ComputePipeline>; 1 + BIOTAS.len() + 1 - TROPICAL as usize];
+
+/// Which of them a world of this `Preset::biota` has: 0 for all but the wet tropical ones.
+fn variant(biota: u32) -> usize {
+    if biota < TROPICAL { 0 } else { 1 + (biota - TROPICAL) as usize }
+}
+
+fn living_source(variant: usize) -> std::borrow::Cow<'static, str> {
+    if variant == 0 {
+        return SHADER_LIVING.into();
+    }
+    // The one world it is for, known to the compiler: it leaves the others out.
+    let which = "fn biota() -> i32 { return i32(g.city[5].w + 0.5); }";
+    debug_assert!(SHADER_TROPIC.contains(which));
+    let source = SHADER_TROPIC.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1));
+    let ash = "vd.y * select(0.8, 0.35, liquid_emission > 0.0)";
+    debug_assert!(SHADER_TROPIC.contains(ash));
+    source.replace(ash, "vd.y * 0.8 * ash_left").into()
+}
 
 /// The data fields of a generated planet: 6-layer textures, one layer per cube face,
 /// in the WebGPU cube map layout.
@@ -295,7 +327,7 @@ pub struct Generator {
     /// Worlds with a simulated relief: compiled when the first one comes.
     hd: Arc<OnceLock<Hd>>,
     /// Materials of the living worlds: compiled when the first one comes.
-    living: Arc<OnceLock<wgpu::ComputePipeline>>,
+    living: Arc<Variants>,
     /// The same for the ground view (materials_ground).
     ground: Arc<OnceLock<GroundPipes>>,
     /// Climate of the last one, its key and texture.
@@ -549,7 +581,7 @@ impl Generator {
             uniforms,
             nearest,
             hd: Arc::new(OnceLock::new()),
-            living: Arc::new(OnceLock::new()),
+            living: Default::default(),
             ground: Arc::new(OnceLock::new()),
             climate: Mutex::new(None),
             seas: Mutex::new(None),
@@ -566,7 +598,10 @@ impl Generator {
         });
         let (living, dev) = (self.living.clone(), device.clone());
         std::thread::spawn(move || {
-            living.get_or_init(|| living_pipeline(&dev, "materials_living", SHADER_LIVING));
+            // The first one serves all worlds but the wet tropical ones.
+            for (v, pipeline) in living.iter().enumerate() {
+                pipeline.get_or_init(|| living_pipeline(&dev, "materials_living", v));
+            }
         });
     }
 
@@ -752,7 +787,8 @@ impl Generator {
                 let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("relief"), bind_group_layouts: &[Some(&self.relief_bgl)], ..Default::default() });
                 GroundPipes::new(device, &layout, self.hd(device))
             });
-            job.materials = pipes.materials.clone();
+            let v = variant(preset.biota());
+            job.materials = pipes.materials[v].get_or_init(|| living_pipeline(device, "materials_ground", v)).clone();
             job.relief = if sim.is_some() { &pipes.relief_hd } else { &pipes.relief }.clone();
             // Thirty metres on the Earth, in texels.
             let sigma = 4.4e-6 / (2.0 * spec.half_tan / spec.size as f32);
@@ -949,7 +985,8 @@ impl Generator {
             relief_bg = self.relief_bindings(device, &h, rivers);
         }
         if let Some(air) = air {
-            materials = self.living.get_or_init(|| living_pipeline(device, "materials_living", SHADER_LIVING)).clone();
+            let v = variant(uniforms.city[5][3] as u32);
+            materials = self.living[v].get_or_init(|| living_pipeline(device, "materials_living", v)).clone();
             mat_entries.truncate(6);
             // Without a simulated relief its texture reads as nothing.
             let (s, g) = sim.map_or((&self.no_rivers, &self.no_rivers), |s| (&s.sim, &s.slope));
@@ -1136,7 +1173,7 @@ fn upload_cube(device: &wgpu::Device, queue: &wgpu::Queue, data: &[u16], size: u
 struct GroundPipes {
     relief: wgpu::ComputePipeline,
     relief_hd: wgpu::ComputePipeline,
-    materials: wgpu::ComputePipeline,
+    materials: Variants,
     smooth: wgpu::ComputePipeline,
 }
 
@@ -1178,7 +1215,6 @@ impl GroundPipes {
         std::thread::scope(|s| {
             let a = s.spawn(|| make(SHADER, relief, "relief_main"));
             let b = s.spawn(|| make(SHADER_HD, &hd_layout, "relief_hd"));
-            let materials = living_pipeline(device, "materials_ground", &exact(SHADER_LIVING));
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("planetgen smooth"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/smooth.wgsl").into()) });
             let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
             let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1198,7 +1234,7 @@ impl GroundPipes {
                 compilation_options: Default::default(),
                 cache: None,
             });
-            GroundPipes { smooth, relief: a.join().expect("relief"), relief_hd: b.join().expect("relief hd"), materials }
+            GroundPipes { smooth, relief: a.join().expect("relief"), relief_hd: b.join().expect("relief hd"), materials: Default::default() }
         })
     }
 }
@@ -1233,10 +1269,12 @@ fn smoothing(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::Comput
 }
 
 /// The materials pass of the living worlds (biomes.wgsl).
-fn living_pipeline(device: &wgpu::Device, entry_point: &str, source: &str) -> wgpu::ComputePipeline {
+fn living_pipeline(device: &wgpu::Device, entry_point: &str, variant: usize) -> wgpu::ComputePipeline {
+    let source = living_source(variant);
+    let source = if entry_point == "materials_ground" { exact(&source) } else { source.into_owned() };
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("planetgen living"),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
+        source: wgpu::ShaderSource::Wgsl(source.as_str().into()),
     });
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
     let tex = |filterable, view_dimension| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension, multisampled: false };
@@ -1268,13 +1306,15 @@ fn living_pipeline(device: &wgpu::Device, entry_point: &str, source: &str) -> wg
         bind_group_layouts: &[Some(&bgl)],
         ..Default::default()
     });
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("materials living"),
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some(entry_point),
-        compilation_options: Default::default(),
-        cache: None,
+    crate::pipelines::with_cache(device, &format!("{entry_point}-{variant}"), &source, |cache| {
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("materials living"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some(entry_point),
+            compilation_options: Default::default(),
+            cache,
+        })
     })
 }
 
@@ -1300,9 +1340,12 @@ mod tests {
     #[test]
     fn living_shader_is_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        let m = wgsl::parse_str(SHADER_LIVING).unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER_LIVING)));
-        if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
-            panic!("{}", e.emit_to_string(SHADER_LIVING));
+        for v in [0, variant(TROPICAL), variant(BIOTAS.len() as u32)] {
+            let text = living_source(v);
+            let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+            if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
+                panic!("{}", e.emit_to_string(&text));
+            }
         }
     }
 

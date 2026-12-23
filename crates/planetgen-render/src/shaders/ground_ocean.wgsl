@@ -145,8 +145,13 @@ fn ocean_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp:
 // The banks of fog of the misty world: they lie on the sea and in the woods, some ninety metres
 // deep. How much of what is at `rel` from the eye they hide, `h1` metres above the sea.
 fn fog_bank(b: i32, rel: vec3f, h1: f32, p: vec3f) -> f32 {
-    if (b != MISTS) { return 0.0; }
-    let deep = 90.0;
+    if (b != MISTS && b != VENTS && b != STORMS && b != ALOFT) { return 0.0; }
+    var deep = 90.0;
+    var thick = 1.0;
+    // Steam lying over the hot ground; rain that never stops; damp air under the floating meadows.
+    if (b == VENTS) { deep = 45.0; thick = 0.22; }
+    if (b == STORMS) { deep = 900.0; thick = 0.09; }
+    if (b == ALOFT) { deep = 260.0; thick = 0.13; }
     let h0 = locate(G.eye.xyz).z;
     let base = max(macro_height(G.eye.xz) - 20.0, 0.0);
     let a = max(h0 - base, 0.0) / deep;
@@ -154,13 +159,16 @@ fn fog_bank(b: i32, rel: vec3f, h1: f32, p: vec3f) -> f32 {
     // Mean density along the way.
     let mean = select((exp(-z) - exp(-a)) / (a - z), exp(-a), abs(a - z) < 0.01);
     let bank = 0.35 + 1.1 * smoothstep(-0.25, 0.3, wave_at(p + 501.0, 1024.0).x + 0.5 * wave_at(p + 77.0, 256.0).x);
-    return (1.0 - exp(-length(rel) * mean * bank / 750.0)) * 0.88 * G.dry.w;
+    return (1.0 - exp(-length(rel) * mean * bank * thick / 750.0)) * 0.88 * G.dry.w;
 }
+
+fn foggy(b: i32) -> bool { return b == MISTS || b == VENTS || b == STORMS || b == ALOFT; }
 
 fn fog_light(L: Light) -> vec3f { return (L.sun * 0.5 / PI + L.sky) * vec3f(0.62, 0.65, 0.67); }
 
 // Steep rock: the flanks of the columns, or what clings to the cliffs. `alb`: as on any world.
 fn ocean_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp: f32) -> vec3f {
+    if (TROPIC) { return tropic_cliff(b, alb, p, h, slope, cliff, fp); }
     let n = wave_at(p + 63.0, 32.0).x;
     if (b == COLUMNS) {
         let steep = smoothstep(0.3, 0.6, slope);

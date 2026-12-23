@@ -116,6 +116,30 @@ Ici la mer change autant que la terre :
 Les planètes de ces types déjà créées en profitent aussi ; leur code, leurs côtes, leur relief et leurs fleuves ne
 changent pas.
 
+### Mondes humides tropicaux : un milieu par monde
+
+![Les onze mondes humides tropicaux au ras du sol](docs/images/flores-tropicales.png)
+
+| Monde | Terres | Mer et eaux |
+| --- | --- | --- |
+| Atoll tropical | cocoteraies, sable de corail, couloirs couchés par les cyclones | des milliers d'atolls : anneaux, lagons, passes, îlots à palmiers |
+| Mangrove | palétuviers sur leurs échasses, vasières, chenaux, tannes | la forêt continue dans la mer, eaux chargées de limon |
+| Tepuys | tables de grès aux parois verticales de plusieurs centaines de mètres, forêt profonde, savanes | rivières noires, cascades |
+| Cénotes | forêt basse sur calcaire, dalles nues | puits d'eau turquoise et bleue en contrebas, trous bleus au large |
+| Fongique tropicale | forêts de chapeaux et de pagodes, réseaux de moisissures | traînées de spores rousses |
+| Aérienne | arbres pâles, ballons amarrés, jardins qui flottent dans les airs | radeaux vivants au-dessus des vagues |
+| Nénuphars | prairies noyées, papyrus, arbres inondés | colonies rondes de nénuphars géants et leurs fleurs |
+| Obsidienne | coulées de verre noir hérissées de lames, jungle sur les anciennes | coulées sous l'eau, sable noir |
+| Orageuse | forêts peignées par le vent, troncs couchés, plaines inondées, pluie | panaches de boue, écume en longues traînées |
+| Géothermique | sources chaudes cerclées d'arc-en-ciel, geysers, terrasses blanches, sols ocre | sources sous-marines laiteuses |
+| Bioluminescente | bois sarcelle et violets, lanternes ; tout luit la nuit, jusqu'au sol | efflorescences de plancton |
+
+Comme pour les deux autres familles, les planètes déjà créées en profitent et gardent leur code, leurs côtes, leurs
+altitudes et leurs fleuves. Au ras du sol seulement, les tables des Tepuys et les puits des Cénotes prennent du volume.
+
+La première visite d'un de ces mondes demande jusqu'à une trentaine de secondes de préparation à la carte graphique ; le résultat est gardé
+dans `cache-shaders`, à côté du programme (ce dossier peut être supprimé sans risque).
+
 ## Descendre jusqu'au sol
 
 ![Le même monde habitable depuis 400 km, puis au ras du sol : savane, forêt boréale, aube](docs/images/sol.png)

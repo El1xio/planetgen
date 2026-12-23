@@ -198,8 +198,19 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    // The device egui would ask for, with the cache of compiled shaders besides.
+    let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup {
+        let usual = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut d = usual(adapter);
+            d.required_features |= planetgen_core::pipelines::cache_features(adapter);
+            d
+        });
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options,
         viewport: egui::ViewportBuilder::default()
             .with_title("planetgen")
             .with_inner_size(a.size.unwrap_or([1500.0, 940.0])),

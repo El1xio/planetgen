@@ -7,7 +7,7 @@
 //! more than single precision is worked out here.
 
 use glam::{DVec3, Mat4, Vec3, Vec4};
-use planetgen_core::{Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset};
+use planetgen_core::{BIOTAS, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
 use wgpu::util::DeviceExt;
 
 use crate::flora::{self, Flora, KINDS};
@@ -20,6 +20,12 @@ const TONES: &str = include_str!("shaders/ground_tones.wgsl");
 const OCEAN: &str = include_str!("shaders/ground_ocean.wgsl");
 const OCEAN_SOW: &str = include_str!("shaders/ground_ocean_sow.wgsl");
 const OCEAN_TONES: &str = include_str!("shaders/ground_ocean_tones.wgsl");
+const TROPIC: &str = include_str!("shaders/ground_tropic.wgsl");
+const TROPIC_SOW: &str = include_str!("shaders/ground_tropic_sow.wgsl");
+const TROPIC_TONES: &str = include_str!("shaders/ground_tropic_tones.wgsl");
+const NO_TROPIC: &str = include_str!("shaders/ground_no_tropic.wgsl");
+const NO_TROPIC_SOW: &str = include_str!("shaders/ground_no_tropic_sow.wgsl");
+const NO_TROPIC_TONES: &str = include_str!("shaders/ground_no_tropic_tones.wgsl");
 const LAND: &str = include_str!("shaders/ground_land.wgsl");
 const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
@@ -212,12 +218,21 @@ enum Reading {
     Mapping,
 }
 
-struct Pipes {
+/// The passes of the ground view. The wet tropical worlds have shaders of their own, one set
+/// each: all in one would double the time the driver takes the first time.
+struct Programs {
     land: wgpu::RenderPipeline,
     tree: wgpu::RenderPipeline,
     shadows: [wgpu::RenderPipeline; 2],
     sow: wgpu::ComputePipeline,
     sound: wgpu::ComputePipeline,
+}
+
+struct Pipes {
+    /// By `variant`, compiled when needed.
+    programs: [std::cell::OnceCell<Programs>; 1 + BIOTAS.len() + 1 - TROPICAL as usize],
+    /// Pipeline layouts: lit by the shadows, bare, compute.
+    layouts: [wgpu::PipelineLayout; 3],
     shadow_views: [wgpu::TextureView; 2],
     shadow_bg: wgpu::BindGroup,
     plants_bg: wgpu::BindGroup,
@@ -531,12 +546,13 @@ impl Ground {
 
     /// Draws the ground into the HDR target; the distance (km) goes in its alpha.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, view: &View, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, aspect: f32) {
+    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, view: &View, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, aspect: f32) {
         if self.pipes.is_none() || self.arrays.is_none() {
             return;
         }
         let u = self.uniforms(p, view, cam, aspect as f64);
         let (pipes, arrays) = (self.pipes.as_ref().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
+        let programs = pipes.programs(device, variant(p));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
         queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&draws(&pipes.parts, p.biota())));
         let plants = u.cell[2] > 0 && u.beach[3] > 50.0;
@@ -546,11 +562,11 @@ impl Ground {
             pass.set_bind_group(1, &arrays.bg, &[]);
             pass.set_bind_group(2, &pipes.plants_bg, &[]);
             if plants {
-                pass.set_pipeline(&pipes.sow);
+                pass.set_pipeline(&programs.sow);
                 let g = (u.cell[2] as u32).div_ceil(8);
                 pass.dispatch_workgroups(g, g, 1);
             }
-            pass.set_pipeline(&pipes.sound);
+            pass.set_pipeline(&programs.sound);
             pass.dispatch_workgroups(1, 1, 1);
         }
         if self.reading == Reading::Idle {
@@ -576,7 +592,7 @@ impl Ground {
                 ..Default::default()
             });
             if plants {
-                pass.set_pipeline(&pipes.shadows[k]);
+                pass.set_pipeline(&programs.shadows[k]);
                 pass.set_bind_group(0, planet_bg, &[]);
                 pass.set_bind_group(1, &arrays.bg, &[]);
                 sow(&mut pass);
@@ -601,22 +617,36 @@ impl Ground {
         pass.set_bind_group(1, &arrays.bg, &[]);
         pass.set_bind_group(2, &pipes.shadow_bg, &[]);
         if plants {
-            pass.set_pipeline(&pipes.tree);
+            pass.set_pipeline(&programs.tree);
             sow(&mut pass);
         }
-        pass.set_pipeline(&pipes.land);
+        pass.set_pipeline(&programs.land);
         pass.set_index_buffer(pipes.grid_indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..pipes.grid_count, 0, 0..GRIDS);
     }
 }
 
-const LAND_PARTS: [&str; 2] = [SHADE, LAND];
-const TREE_PARTS: [&str; 4] = [SHADE, TONES, OCEAN_TONES, TREES];
-const PLANT_PARTS: [&str; 3] = [SOW, OCEAN_SOW, PLANTS];
+/// The parts of the shaders (land, trees, plants), for the wet tropical worlds or the others.
+fn parts(tropic: bool) -> [Vec<&'static str>; 3] {
+    let (own, sow, tones) = if tropic { (TROPIC, TROPIC_SOW, TROPIC_TONES) } else { (NO_TROPIC, NO_TROPIC_SOW, NO_TROPIC_TONES) };
+    [vec![own, SHADE, LAND], vec![own, SHADE, TONES, OCEAN_TONES, tones, TREES], vec![own, SOW, OCEAN_SOW, sow, PLANTS]]
+}
+
+/// Which programs a world has: 0 for all but the wet tropical ones, each of which has its own.
+fn variant(p: &Preset) -> usize {
+    (p.biota() + 1).saturating_sub(TROPICAL) as usize
+}
 
 /// A shader of the ground view: what they all share, then its own parts.
-fn source(parts: &[&str]) -> String {
-    format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"))
+fn source(parts: &[&str], variant: usize) -> String {
+    let text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"));
+    if variant == 0 {
+        return text;
+    }
+    // The one world it is for, known to the compiler: it leaves the others out.
+    let which = "fn biota() -> i32 { return i32(G.flora.x + 0.5); }";
+    debug_assert!(text.contains(which));
+    text.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1))
 }
 
 /// The draw commands of a world's plants, none sown yet: list by list, the mesh of its flora.
@@ -693,7 +723,73 @@ impl Arrays {
     }
 }
 
+impl Programs {
+    fn new(device: &wgpu::Device, [lit, bare, compute]: &[wgpu::PipelineLayout; 3], variant: usize) -> Self {
+        let [land, trees, plants] = parts(variant > 0);
+        let texts = [land, trees, plants].map(|p| source(&p, variant));
+        let module = |label, text: &str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(text.into()),
+            })
+        };
+        let land_m = module("ground land", &texts[0]);
+        let tree_m = module("ground trees", &texts[1]);
+        let plants_m = module("ground plants", &texts[2]);
+        planetgen_core::pipelines::with_cache(device, &format!("ground-{variant}"), &texts.concat(), |cache| {
+            let mesh = wgpu::VertexBufferLayout {
+                array_stride: 32,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
+            };
+            let each = wgpu::VertexBufferLayout { array_stride: 48, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4] };
+            let hdr = [Some(HDR_FORMAT.into())];
+            let render = |label, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, vs, fs: Option<&str>, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: Default::default(), buffers },
+                    fragment: fs.map(|f| wgpu::FragmentState { module: m, entry_point: Some(f), compilation_options: Default::default(), targets: &hdr }),
+                    primitive: Default::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(if fs.is_some() { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Less }),
+                        stencil: Default::default(),
+                        bias: if fs.is_some() { Default::default() } else { wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 } },
+                    }),
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache,
+                })
+            };
+            let plant_buffers = [Some(mesh), Some(each)];
+            let compute_p = |entry_point| {
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(entry_point),
+                    layout: Some(compute),
+                    module: &plants_m,
+                    entry_point: Some(entry_point),
+                    compilation_options: Default::default(),
+                    cache,
+                })
+            };
+            Programs {
+                land: render("ground land", lit, &land_m, "vs_land", Some("fs_land"), &[]),
+                tree: render("ground plants", lit, &tree_m, "vs_plant", Some("fs_plant"), &plant_buffers),
+                shadows: ["vs_plant_near", "vs_plant_wide"].map(|vs| render("plant shadows", bare, &tree_m, vs, None, &plant_buffers)),
+                sow: compute_p("sow"),
+                sound: compute_p("sound"),
+            }
+        })
+    }
+}
+
 impl Pipes {
+    fn programs(&self, device: &wgpu::Device, variant: usize) -> &Programs {
+        self.programs[variant].get_or_init(|| Programs::new(device, &self.layouts, variant))
+    }
+
     fn new(device: &wgpu::Device) -> Self {
         let layout0 = crate::planet_layout(device, true);
         let all = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
@@ -717,59 +813,12 @@ impl Pipes {
             label: Some("plants"),
             entries: &[entry(0, c, storage), entry(1, c, storage), entry(2, c, uniform), entry(3, c, storage)],
         });
-        let module = |label, parts: &[&str]| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(source(parts).into()),
-            })
-        };
-        let land_m = module("ground land", &LAND_PARTS);
-        let tree_m = module("ground trees", &TREE_PARTS);
-        let plants_m = module("ground plants", &PLANT_PARTS);
         let pl = |third: Option<&wgpu::BindGroupLayout>| {
             let mut l = vec![Some(&layout0), Some(&layout)];
             l.extend(third.map(Some));
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ground"), bind_group_layouts: &l, ..Default::default() })
         };
         let (lit, bare, compute) = (pl(Some(&shadow_layout)), pl(None), pl(Some(&plants_layout)));
-        let mesh = wgpu::VertexBufferLayout {
-            array_stride: 32,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
-        };
-        let each = wgpu::VertexBufferLayout { array_stride: 48, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4] };
-        let hdr = [Some(HDR_FORMAT.into())];
-        let render = |label, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, vs, fs: Option<&str>, buffers: &[Option<wgpu::VertexBufferLayout>]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: Default::default(), buffers },
-                fragment: fs.map(|f| wgpu::FragmentState { module: m, entry_point: Some(f), compilation_options: Default::default(), targets: &hdr }),
-                primitive: Default::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(if fs.is_some() { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Less }),
-                    stencil: Default::default(),
-                    bias: if fs.is_some() { Default::default() } else { wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 } },
-                }),
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let plant_buffers = [Some(mesh), Some(each)];
-        let compute_p = |entry_point| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry_point),
-                layout: Some(&compute),
-                module: &plants_m,
-                entry_point: Some(entry_point),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
-
         let f: Flora = flora::flora();
         let mut firsts = Vec::new();
         let mut lists = Vec::new();
@@ -835,11 +884,8 @@ impl Pipes {
             [v, v + 1, v + n, v + 1, v + n + 1, v + n]
         })).collect();
         Pipes {
-            land: render("ground land", &lit, &land_m, "vs_land", Some("fs_land"), &[]),
-            tree: render("ground plants", &lit, &tree_m, "vs_plant", Some("fs_plant"), &plant_buffers),
-            shadows: ["vs_plant_near", "vs_plant_wide"].map(|vs| render("plant shadows", &bare, &tree_m, vs, None, &plant_buffers)),
-            sow: compute_p("sow"),
-            sound: compute_p("sound"),
+            programs: Default::default(),
+            layouts: [lit, bare, compute],
             shadow_views,
             shadow_bg,
             plants_bg,
@@ -867,8 +913,8 @@ mod tests {
     #[test]
     fn shaders_are_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for (name, parts) in [("land", &LAND_PARTS[..]), ("trees", &TREE_PARTS[..]), ("plants", &PLANT_PARTS[..])] {
-            let text = source(parts);
+        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([false, true].into_iter().flat_map(parts)) {
+            let text = source(&parts, 0);
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
                 panic!("{name}: {}", e.emit_to_string(&text));

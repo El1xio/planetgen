@@ -1677,7 +1677,7 @@ impl Renderer {
 
         if let Some(cam) = &view.ground {
             let low_bg = self.low_bg.as_ref().expect("planet bind group");
-            self.ground.draw(queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, width as f32 / height.max(1) as f32);
+            self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, width as f32 / height.max(1) as f32);
         } else {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("planet layer"),

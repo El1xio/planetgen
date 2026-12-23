@@ -14,6 +14,7 @@ mod preset;
 mod physics;
 mod random;
 mod rivers;
+pub mod pipelines;
 pub mod system;
 pub mod tectonics;
 mod weather;

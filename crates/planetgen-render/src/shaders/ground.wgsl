@@ -221,7 +221,10 @@ fn macro_height(q: vec2f) -> f32 {
             let h10 = textureLoad(g_height, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), vec2<i32>(n - 1)), s.layer, 0).r;
             let h01 = textureLoad(g_height, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer, 0).r;
             let h11 = textureLoad(g_height, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer, 0).r;
-            return max(mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y) - G.rock.w, 0.0) * G.up.w;
+            let m = max(mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y) - G.rock.w, 0.0) * G.up.w;
+            // The table mountains cast their shadows too.
+            if (biota() == TEPUIS) { return m + lift_at(q, 8.0); }
+            return m;
         }
     }
     return max(textureSampleLevel(surface_tex, lin, dir_at(q), 0.0).w, 0.0) * G.up.w;
@@ -290,8 +293,11 @@ struct Fine { h: f32, g: vec2f }
 
 // What the fields cannot hold: hills, spurs, ledges and boulders on rough ground, almost
 // nothing on the plains, dunes in the sand seas. `fp`: the smallest size to draw, metres.
-fn fine_relief(q: vec2f, big: vec3f, make: vec4f, fp: f32) -> Fine {
+fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
     let p = lattice(q);
+    // (On the wet tropical worlds the third share is something else than sand.)
+    var make = make0;
+    if (TROPIC) { make.z = 0.0; }
     let steep = length(big.yz);
     let rough = 0.3 + 0.9 * make.w + 0.8 * smoothstep(0.08, 0.6, steep);
     var h = 0.0;
@@ -306,6 +312,12 @@ fn fine_relief(q: vec2f, big: vec3f, make: vec4f, fp: f32) -> Fine {
         h += k * lam * n.x;
         g += k * n.yzw;
         lam *= 0.5;
+    }
+    if (TROPIC) {
+        // Lands full of pools lie flat, or the water would stand above its banks.
+        let k = mix(evenness(biota()), 1.0, smoothstep(0.03, 0.2, steep));
+        h *= k;
+        g *= k;
     }
     let sand = smoothstep(0.15, 0.6, make.z);
     if (sand > 0.0) {
@@ -326,6 +338,7 @@ fn relief(q: vec2f, fp: f32) -> vec3f {
     if (big.x <= 0.0) { return big; }
     let soil = soil_at(q, fp);
     let f = fine_relief(q, big, soil.make, fp);
+    if (stepped(biota())) { return vec3f(big.x + settle(f.h, soil.mat.x) * closeness() + lift_at(q, fp * 5.0), big.yz + f.g * closeness()); }
     if (G.flora.x > 0.5) { return vec3f(big.x + settle(f.h, soil.mat.x) * closeness(), big.yz + f.g * closeness()); }
     return vec3f(big.x + f.h * closeness(), big.yz + f.g * closeness());
 }
