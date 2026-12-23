@@ -259,7 +259,7 @@ pub fn render(d: &Design, q: &Quality) -> Image {
                     let seam = (d.plate * 0.016).max(px * 0.8);
                     let show = (d.plate * 0.016 / px).min(1.0);
                     let (a, s) = plating(wx.abs(), wy, d.plate * 0.55, seam, key);
-                    tone *= (1.0 + own(1) * 0.16 + a * 0.06) * (1.0 - s * 0.5 * show);
+                    tone *= (1.0 + own(1) * 0.2 + a * 0.08) * (1.0 - s * 0.5 * show);
                     tilt = [own(2) * 0.05, own(3) * 0.05];
                     rough = (rough + own(4) * 0.16).clamp(0.12, 1.0);
                 }
@@ -275,7 +275,7 @@ pub fn render(d: &Design, q: &Quality) -> Image {
                 }
                 Tex::Plain => tone *= 1.0 + own(1) * 0.08,
             }
-            tone *= 1.0 + (speck - 0.5) * 0.12;
+            tone *= 1.0 + (speck - 0.5) * 0.06;
             for a in &mut c {
                 *a *= tone * (1.0 - dirt * wear * 0.55);
             }
@@ -403,6 +403,9 @@ pub fn render(d: &Design, q: &Quality) -> Image {
                     }
                 }
             }
+            // Film is less vivid than paint.
+            let grey = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+            let c = c.map(|a| grey + (a - grey) * 0.74);
             let s = 1.0 / (over * over) as f32;
             let bright = air.iter().cloned().fold(0.0, f32::max) * s;
             let alpha = (cover * s + (1.0 - (-bright * 1.6).exp()) * (1.0 - cover * s)).clamp(0.0, 1.0);

@@ -207,7 +207,7 @@ impl ShipUi {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.heading("Space Ship Generator");
-            ui.weak("alpha 0.0.2");
+            ui.weak("alpha 0.0.3");
         });
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.page, Page::Ship, "Vaisseau");

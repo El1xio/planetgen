@@ -3,10 +3,12 @@
 //! vector drawing (`svg`). Everything runs on the CPU and shares nothing with the planets.
 
 mod design;
+mod fleet;
 mod kit;
 mod render;
 mod rng;
 mod svg;
+mod yard;
 
 pub use design::build;
 pub use kit::{Design, Pose};
@@ -15,7 +17,7 @@ pub use svg::svg;
 
 /// Version of the drawing rules, part of every ship code: a ship made by one version must
 /// stay the same, so rules that change existing ships go under a new number.
-pub const RULES: u32 = 2;
+pub const RULES: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Army {
@@ -40,12 +42,12 @@ impl Army {
 
     pub fn motto(self) -> &'static str {
         [
-            "Militaire et anguleux : nez en biseau, épaules blindées, nacelles sur les ailes.",
-            "Dagues d'acier clair : terrasses, tranchées de machinerie, passerelle sur son cou.",
-            "Récupérateurs : coques de travers, cabine déportée, bras, cages et rustines.",
-            "Luxe et vitesse : fuselages d'une seule courbe, verre noir, ailes effilées.",
-            "Lames : un petit cœur entre de longs crochets, lueurs entre les côtes.",
-            "Industriel : cabine large, anneaux de propulsion, longs moteurs tubulaires.",
+            "Militaire : fuselages facettés, blocs moteurs carrés, double coque ou canon de proue.",
+            "Lames d'anthracite et d'ambre, longues coques parallèles tenues par des bras.",
+            "Récupérateurs : coques de travers, cabine déportée, soutes ouvertes, grues.",
+            "Luxe et vitesse : courbes blanches, verre noir, coques en anneau ou en pétales.",
+            "Vivants : crochets, pinces, côtes, jamais tout à fait symétriques.",
+            "Industriel : modules, anneau de propulsion, tambours, quais latéraux.",
         ][self as usize]
     }
 }
@@ -95,7 +97,7 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// `SHIP2-EMP-CUI-0000B99A`: the rules' version, the army, the class and the seed.
+    /// `SHIP3-EMP-CUI-0000B99A`: the rules' version, the army, the class and the seed.
     pub fn code(&self) -> String {
         format!("SHIP{RULES}-{}-{}-{:08X}", self.army.prefix(), self.class.prefix(), self.seed)
     }
@@ -104,7 +106,7 @@ impl Spec {
         let up = code.trim().to_uppercase();
         let v: Vec<&str> = up.split('-').collect();
         let [version, army, class, seed] = v[..] else {
-            return Err("un code ressemble à SHIP2-EMP-CUI-0000B99A".into());
+            return Err("un code ressemble à SHIP3-EMP-CUI-0000B99A".into());
         };
         if version != format!("SHIP{RULES}") {
             return Err(format!("version « {version} » inconnue"));
@@ -129,7 +131,7 @@ mod tests {
             }
         }
         assert!(Spec::parse("SYS-STG-0000B99A").is_err());
-        assert!(Spec::parse("SHIP1-EMP-CUI-0000B99A").is_err());
+        assert!(Spec::parse("SHIP2-EMP-CUI-0000B99A").is_err());
     }
 
     /// Every army and class draws something, twice the same.
@@ -145,6 +147,43 @@ mod tests {
                     assert!(a.rgba == b.rgba, "{}", s.code());
                     let solid = a.rgba.chunks(4).filter(|p| p[3] > 200).count();
                     assert!(solid * 25 > a.rgba.len() / 4, "{} est vide", s.code());
+                }
+            }
+        }
+    }
+
+    /// Nothing floats beside its ship.
+    #[test]
+    fn ships_are_in_one_piece() {
+        for army in Army::ALL {
+            for class in Class::ALL {
+                for seed in 0..12 {
+                    let s = Spec { army, class, seed };
+                    let q = Quality { height: 420, over: 1 };
+                    let i = render(&build(s, &Pose { thrust: 0.0, ..Pose::default() }), &q);
+                    let w = i.width as usize;
+                    let mut solid: Vec<bool> = i.rgba.chunks(4).map(|p| p[3] == 255).collect();
+                    let mut sizes = Vec::new();
+                    for k in 0..solid.len() {
+                        let mut todo = if solid[k] { vec![k] } else { continue };
+                        solid[k] = false;
+                        let mut n = 0;
+                        while let Some(k) = todo.pop() {
+                            n += 1;
+                            for d in [-1i64, 1, w as i64, -(w as i64), w as i64 + 1, w as i64 - 1, 1 - w as i64, -1 - w as i64] {
+                                let q = k as i64 + d;
+                                if q >= 0 && (q as usize) < solid.len() && solid[q as usize] {
+                                    solid[q as usize] = false;
+                                    todo.push(q as usize);
+                                }
+                            }
+                        }
+                        sizes.push(n);
+                    }
+                    sizes.sort();
+                    let main = sizes.pop().unwrap_or(0);
+                    let loose: usize = sizes.iter().sum();
+                    assert!(loose * 400 < main, "{} : {loose} points à côté de {main}", s.code());
                 }
             }
         }
