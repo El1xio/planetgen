@@ -78,8 +78,8 @@ struct Args {
     relative_light: bool,
     /// `--par-type`: the gallery of one planet per type, open.
     gallery: bool,
-    /// `--mode vaisseau` or `--mode flotte`: the ship generator; `--vaisseau CODE`: that ship;
-    /// `--visee A`: its turrets turned A degrees.
+    /// `--mode vaisseau` or `--mode propositions`: the ship generator; `--vaisseau CODE`: that
+    /// ship; `--visee A`: its turrets turned A degrees; `--zoom 0:Z`: closer.
     ship: Option<String>,
     aim: Option<f32>,
     /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
@@ -424,7 +424,7 @@ impl App {
         gallery.open = a.gallery;
         let mode = match a.mode.as_deref() {
             Some("planete" | "planet") => Mode::Planet,
-            Some("vaisseau" | "flotte") => Mode::Ships,
+            Some("vaisseau" | "propositions") => Mode::Ships,
             Some("complet" | "full") => {
                 system.mode = system_view::SysMode::Full;
                 Mode::System
@@ -432,7 +432,7 @@ impl App {
             _ => Mode::System,
         };
         let ships_dir = presets_dir.parent().map_or_else(|| PathBuf::from("vaisseaux"), |d| d.join("vaisseaux"));
-        let ships = ship_view::ShipUi::new(ships_dir, a.mode.as_deref() == Some("flotte"));
+        let ships = ship_view::ShipUi::new(ships_dir, a.mode.as_deref() != Some("vaisseau") && a.ship.is_none());
         let generator = Generator::new(&rs.device);
         generator.prepare(&rs.device);
         Ok(App {

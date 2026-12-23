@@ -87,6 +87,9 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     if let Some(aim) = a.aim {
         app.ships.pose.aim = aim;
     }
+    if let Some((_, z)) = a.zoom.filter(|_| app.mode == crate::Mode::Ships) {
+        app.ships.set_zoom(z);
+    }
     let [w, h] = a.size.unwrap_or([1600.0, 1000.0]);
     let ppp = a.scale.unwrap_or(1.0).clamp(0.5, 4.0);
     let min_frames = a.frames.unwrap_or(8).max(if a.drag.is_some() { 18 } else { 0 }).max(if a.keys.is_some() { 60 } else { 0 }).max(a.clicks.len() as u32 * CLICK + 12);

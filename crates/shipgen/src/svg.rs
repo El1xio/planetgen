@@ -23,23 +23,24 @@ pub fn svg(d: &Design) -> String {
     for p in d.plumes.iter().filter(|p| p.len > 0.0) {
         let _ = write!(s, "<path fill=\"url(#plume)\" opacity=\".7\" d=\"M{:.2} {:.2}L{:.2} {:.2}L{:.2} {:.2}Z\"/>\n", p.x - p.r, p.y, p.x + p.r, p.y, p.x, p.y + p.len);
     }
-    for p in &d.parts {
+    for p in d.parts.iter().filter(|p| !matches!(p.shape, Shape::Dots(..))) {
         let mut path = String::new();
         for (i, q) in p.outline().iter().enumerate() {
             let _ = write!(path, "{}{:.2} {:.2}", if i == 0 { 'M' } else { 'L' }, q[0], q[1]);
         }
         path.push('Z');
         // A plate stops short of its outline: the gap is drawn over its edge.
-        let inset = if let Shape::Poly(_, i) = p.shape { i * 2.0 } else { 0.0 };
+        let inset = if let Shape::Poly(_, i) = p.shape { i.max(0.0) * 2.0 } else { 0.0 };
+        let clear = if p.op == Op::Glass { " fill-opacity=\".55\"" } else { "" };
         let edge = match p.op {
             Op::Paint => String::new(),
-            _ => format!(" stroke=\"#0b0d10\" stroke-opacity=\".6\" stroke-width=\"{:.3}\"", inset.max(d.plate * 0.02)),
+            _ => format!(" stroke=\"#0b0d10\" stroke-opacity=\".6\" stroke-width=\"{:.3}\"", inset.max(d.seam * 0.6)),
         };
-        if p.op == Op::Add && p.z0 > 0.0 {
-            let o = ((p.z1 - p.z0) * 0.5).min(d.beam * 0.1);
+        if p.op == Op::Add && p.z1 > p.z0 {
+            let o = ((p.z1 - p.z0) * 0.5).min(d.length * 0.008);
             let _ = write!(s, "<path opacity=\".35\" transform=\"translate({o:.2} {o:.2})\" d=\"{path}\"/>\n");
         }
-        let _ = write!(s, "<path fill=\"url(#m{})\"{edge} d=\"{path}\"/>\n", p.mat as usize);
+        let _ = write!(s, "<path fill=\"url(#m{})\"{clear}{edge} d=\"{path}\"/>\n", p.mat as usize);
     }
     s.push_str("</svg>\n");
     s
