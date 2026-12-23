@@ -452,6 +452,7 @@ suivante au lieu de revenir à leur place. La carte « Vent » trace des lignes 
 | --- | --- |
 | `planetgen-core` | Presets, codes, bruit, tectonique, rivières, génération GPU des champs (hauteur, normales, albédo, masque de liquide), systèmes stellaires (`system.rs`). Sans fenêtre. |
 | `planetgen-render` | Rendu : surface déplacée, liquide, ombres des nuages et des anneaux, simulation météo, composition (étoiles, nuages, atmosphère, anneaux, tonemapping ACES). |
+| `shipgen` | Vaisseaux spatiaux vus du dessus, indépendant des planètes (CPU, sans dépendance) : pièces avec hauteurs (`design.rs`), éclairage en image (`render.rs`), dessin vectoriel (`svg.rs`). Codes `SHIP1-ARMÉE-CLASSE-GRAINE`. |
 | `planetgen-cli` | Rendu de presets et de codes en PNG, cartes du monde, mesures. Sans fenêtre. |
 | `planetgen-app` | Appli eframe/egui : vues du système (planche relative, système complet), éditeur de planète avec réglages, caméra orbitale, variantes, presets ; captures hors écran (`--screenshot`). |
 

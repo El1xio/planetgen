@@ -18,6 +18,7 @@ use planetgen_core::{
 mod crash;
 mod headless;
 mod gallery;
+mod ship_view;
 mod info;
 mod sky;
 mod system_view;
@@ -77,6 +78,10 @@ struct Args {
     relative_light: bool,
     /// `--par-type`: the gallery of one planet per type, open.
     gallery: bool,
+    /// `--mode vaisseau` or `--mode flotte`: the ship generator; `--vaisseau CODE`: that ship;
+    /// `--visee A`: its turrets turned A degrees.
+    ship: Option<String>,
+    aim: Option<f32>,
     /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
     test_crash: Option<String>,
 }
@@ -90,6 +95,8 @@ fn args() -> Args {
         match v[i].as_str() {
             "--system" => a.system = next,
             "--mode" => a.mode = next,
+            "--vaisseau" | "--ship" => a.ship = next,
+            "--visee" | "--aim" => a.aim = next.and_then(|x| x.parse().ok()),
             "--test-crash" => a.test_crash = next,
             "--select" => a.select = next.and_then(|x| x.parse().ok()),
             "--screenshot" => a.screenshot = next.map(PathBuf::from),
@@ -276,6 +283,8 @@ struct App {
     scene_serial: u64,
     /// The star system (the default view) or the planet editor.
     mode: Mode,
+    /// The spaceship generator, on its own: it shares nothing with the planets.
+    ships: ship_view::ShipUi,
     system: system_view::SystemUi,
     /// The system body being edited in the planet editor, if any.
     editing: Option<u32>,
@@ -320,6 +329,7 @@ struct App {
 enum Mode {
     System,
     Planet,
+    Ships,
 }
 
 /// Farthest the editor's camera goes: for a planet alone, in its radii; in a system, 5 000 AU
@@ -414,16 +424,20 @@ impl App {
         gallery.open = a.gallery;
         let mode = match a.mode.as_deref() {
             Some("planete" | "planet") => Mode::Planet,
+            Some("vaisseau" | "flotte") => Mode::Ships,
             Some("complet" | "full") => {
                 system.mode = system_view::SysMode::Full;
                 Mode::System
             }
             _ => Mode::System,
         };
+        let ships_dir = presets_dir.parent().map_or_else(|| PathBuf::from("vaisseaux"), |d| d.join("vaisseaux"));
+        let ships = ship_view::ShipUi::new(ships_dir, a.mode.as_deref() == Some("flotte"));
         let generator = Generator::new(&rs.device);
         generator.prepare(&rs.device);
         Ok(App {
             mode,
+            ships,
             system,
             editing: None,
             neighbour: None,
@@ -1419,7 +1433,9 @@ impl eframe::App for App {
 impl App {
     /// Whether pictures are still being rendered (an off-screen capture waits for them).
     fn busy(&self) -> bool {
-        if self.mode == Mode::System {
+        if self.mode == Mode::Ships {
+            self.ships.busy()
+        } else if self.mode == Mode::System {
             self.system.thumbs.busy() || self.system.thumbs.wants_more()
         } else {
             let sky = self.editing.is_some() && (self.system.thumbs.busy() || self.system.thumbs.wants_more());
@@ -1438,6 +1454,7 @@ impl App {
         let c = &self.view.camera;
         let view = match self.mode {
             Mode::Planet => "éditeur de planète",
+            Mode::Ships => "générateur de vaisseaux",
             Mode::System if self.system.mode == system_view::SysMode::Full => "système complet",
             Mode::System => "vue relative",
         };
@@ -1453,6 +1470,7 @@ impl App {
             ("Altitude", self.view.ground.map_or("en orbite".to_owned(), |g| format!("{:.0} m", g.altitude))),
             ("Lecture", format!("{}, vitesse {}, heures simulées {:.3}", self.playing, self.sim_speed, self.view.sim_hours)),
             ("Carte du monde ouverte", self.map.open.to_string()),
+            ("Vaisseau", self.ships.spec.code()),
         ];
         crash::state(fields, now || moved);
         if moved {
@@ -1502,6 +1520,10 @@ impl App {
                 }
                 Err(e) => self.status = format!("Erreur : {e}"),
             }
+        }
+        if self.mode == Mode::Ships {
+            self.ships.ui(root);
+            return;
         }
         if self.mode == Mode::System {
             self.system_ui(root, &rs);
@@ -1886,6 +1908,7 @@ impl App {
                     ("Vue relative", Mode::System, Some(SysMode::Relative)),
                     ("Système complet", Mode::System, Some(SysMode::Full)),
                     ("Éditeur de planète", Mode::Planet, None),
+                    ("🚀 Space Ship Generator", Mode::Ships, None),
                 ] {
                     let on = self.mode == want && sm.is_none_or(|m| m == sys_mode);
                     if ui.selectable_label(on, egui::RichText::new(label).size(15.0)).clicked() {
@@ -1894,6 +1917,9 @@ impl App {
                             self.system.mode = m;
                         }
                     }
+                }
+                if self.mode == Mode::Ships {
+                    return;
                 }
                 ui.separator();
                 self.system.light_button(ui);

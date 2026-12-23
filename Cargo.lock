@@ -1950,6 +1950,7 @@ dependencies = [
  "planetgen-core",
  "planetgen-render",
  "serde_json",
+ "shipgen",
  "windows-sys 0.61.2",
 ]
 
@@ -2323,6 +2324,13 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "shipgen"
+version = "0.0.1"
+dependencies = [
+ "image",
 ]
 
 [[package]]

@@ -81,6 +81,12 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         app.playing = true;
         app.sim_speed = v;
     }
+    if let Some(code) = &a.ship {
+        app.ships.open_code(code);
+    }
+    if let Some(aim) = a.aim {
+        app.ships.pose.aim = aim;
+    }
     let [w, h] = a.size.unwrap_or([1600.0, 1000.0]);
     let ppp = a.scale.unwrap_or(1.0).clamp(0.5, 4.0);
     let min_frames = a.frames.unwrap_or(8).max(if a.drag.is_some() { 18 } else { 0 }).max(if a.keys.is_some() { 60 } else { 0 }).max(a.clicks.len() as u32 * CLICK + 12);
@@ -101,6 +107,10 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             let t0 = std::time::Instant::now();
             let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
             eprintln!("SYNC frame {frame} {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        if app.mode == crate::Mode::Ships && app.busy() {
+            // Drawn by other threads: give them time rather than run out of frames.
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let done = frame > min_frames && !app.busy();
         let mut er = rs.renderer.write();
