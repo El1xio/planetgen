@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use pixelship::{Class, Spec, Sprite, Yard};
-use shop::{PIXELS, Shop, colour_image};
+use shop::{PIXELS, Shop, colour_image, level};
 
 const UV: Rect = Rect { min: Pos2::ZERO, max: Pos2 { x: 1.0, y: 1.0 } };
 const VOID: Color32 = Color32::from_rgb(8, 10, 16);
@@ -92,7 +92,7 @@ fn main() -> eframe::Result {
     let side = s.w.max(s.h);
     let mut icon = Sprite::sheet(side, side, [0; 4]);
     s.over(&mut icon, (side - s.w) / 2, (side - s.h) / 2);
-    let icon = icon.enlarged(3);
+    let icon = icon.halved();
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
@@ -123,8 +123,10 @@ pub struct App {
     export_scale: i32,
     zoom: f32,
     pan: Vec2,
-    /// The picked ship with its engines running: what it was made from, texture, size, offset.
-    running: Option<(Spec, u32, egui::TextureHandle, [i32; 2])>,
+    /// The ship the close-up was last framed on.
+    framed: Option<Spec>,
+    /// The picked ship with its engines running: what it was made from, texture, size, halvings.
+    running: Option<(Spec, u32, egui::TextureHandle, [i32; 2], usize)>,
     started: std::time::Instant,
     still: bool,
 }
@@ -166,9 +168,10 @@ impl App {
             code: String::new(),
             note: String::new(),
             engines: true,
-            export_scale: 4,
+            export_scale: 1,
             zoom: 2.0,
             pan: Vec2::ZERO,
+            framed: None,
             running: None,
             started: std::time::Instant::now(),
             still: args.screenshot.is_some(),
@@ -191,8 +194,7 @@ impl App {
     }
 
     fn accent(&self) -> Color32 {
-        let p = self.yard.palette(self.livery);
-        let c = if self.yard == Yard::Cinabre && self.livery == 0 { [222, 84, 76] } else { p.accent };
+        let c = if self.yard == Yard::Cinabre && self.livery == 0 { [222, 84, 76] } else { self.yard.colours(self.livery)[2] };
         // Readable on the dark panels whatever the scheme.
         let l = c[0] as f32 * 0.3 + c[1] as f32 * 0.59 + c[2] as f32 * 0.11;
         rgb(if l < 95.0 { c.map(|v| (v as f32 + 80.0).min(255.0) as u8) } else { c })
@@ -344,21 +346,21 @@ impl App {
 
     fn yards(&mut self, ui: &mut egui::Ui) {
         heading(ui, "STYLE");
-        for y in Yard::ALL {
+        for y in Yard::CURRENT {
             let on = y == self.yard;
-            let p = y.palette(if on { self.livery } else { 0 });
-            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
+            let prime = y.colours(if on { self.livery } else { 0 })[0];
+            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click());
             let q = ui.painter();
-            q.rect_filled(rect, 4.0, if on { CARD.lerp_to_gamma(rgb(p.prime), 0.35) } else if r.hovered() { Color32::from_rgb(26, 31, 43) } else { CARD });
-            q.rect_filled(Rect::from_min_size(rect.min, vec2(4.0, rect.height())), 2.0, rgb(p.prime));
-            q.text(rect.min + vec2(14.0, 8.0), Align2::LEFT_TOP, y.name(), FontId::proportional(16.0), if on { Color32::WHITE } else { TEXT });
-            q.text(rect.min + vec2(14.0, 29.0), Align2::LEFT_TOP, y.spirit(), FontId::proportional(11.5), if on { TEXT } else { DIM });
+            q.rect_filled(rect, 4.0, if on { CARD.lerp_to_gamma(rgb(prime), 0.35) } else if r.hovered() { Color32::from_rgb(26, 31, 43) } else { CARD });
+            q.rect_filled(Rect::from_min_size(rect.min, vec2(4.0, rect.height())), 2.0, rgb(prime));
+            q.text(rect.min + vec2(14.0, 13.0), Align2::LEFT_TOP, y.name(), FontId::proportional(16.0), if on { Color32::WHITE } else { TEXT });
+            q.text(rect.min + vec2(14.0, 35.0), Align2::LEFT_TOP, y.spirit(), FontId::proportional(11.5), if on { TEXT } else { DIM });
             let s = Spec { livery: if on { self.livery } else { 0 }, ..Spec::new(y, Class::Chasseur, 0) };
             if let Some(d) = self.shop.get(&s) {
                 let ppp = ui.ctx().pixels_per_point();
-                let size = vec2(d.lit[0] as f32, d.lit[1] as f32) / ppp;
-                let at = Rect::from_center_size(rect.right_center() - vec2(28.0, 0.0), size);
-                ui.painter().with_clip_rect(rect).image(d.texture.id(), snap(at, ppp), UV, Color32::WHITE);
+                let size = vec2(d.lit[0] as f32, d.lit[1] as f32) * 0.25;
+                let at = Rect::from_center_size(rect.right_center() - vec2(32.0, -3.0), size);
+                ui.painter().with_clip_rect(rect).image(d.at(0.25 * ppp), snap(at, ppp), UV, Color32::WHITE);
             }
             if r.on_hover_text(y.about()).clicked() && !on {
                 self.yard = y;
@@ -384,10 +386,9 @@ impl App {
         heading(ui, "LIVRÉE");
         ui.horizontal(|ui| {
             for (i, name) in self.yard.liveries().into_iter().enumerate() {
-                let p = self.yard.palette(i as u8);
                 let (rect, r) = ui.allocate_exact_size(vec2(52.0, 30.0), Sense::click());
                 let w = rect.width() / 4.0;
-                for (k, c) in [p.prime, p.second, p.accent, p.flame].into_iter().enumerate() {
+                for (k, c) in self.yard.colours(i as u8).into_iter().enumerate() {
                     ui.painter().rect_filled(Rect::from_min_size(rect.min + vec2(k as f32 * w, 0.0), vec2(w, rect.height())), 0.0, rgb(c));
                 }
                 let on = i as u8 == self.livery;
@@ -449,7 +450,7 @@ impl App {
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Export PNG").color(DIM));
-                for k in [1, 2, 4, 8] {
+                for k in [1, 2, 3, 4] {
                     ui.selectable_value(&mut self.export_scale, k, format!("×{k}"));
                 }
                 ui.checkbox(&mut self.engines, "Moteurs");
@@ -486,10 +487,11 @@ impl App {
         if r.on_hover_text("Cliquer pour voir de près").clicked() {
             self.tab = Tab::Closeup;
         }
-        if let Some((id, size)) = self.live(ui.ctx()) {
-            let ppp = ui.ctx().pixels_per_point();
-            let room = (rect.size() - vec2(20.0, 20.0)) * ppp;
-            let k = whole((room.x / size.x).min(room.y / size.y));
+        let ppp = ui.ctx().pixels_per_point();
+        let room = (rect.size() - vec2(20.0, 20.0)) * ppp;
+        let fit = move |size: Vec2| whole((room.x / size.x).min(room.y / size.y));
+        if let Some((id, size)) = self.live(ui.ctx(), fit) {
+            let k = fit(size);
             q.image(id, snap(Rect::from_center_size(rect.center(), size * k / ppp), ppp), UV, Color32::WHITE);
             let (w, h) = self.shop.get(&s).map_or((0, 0), |d| (d.ship.w, d.ship.h));
             q.text(rect.left_bottom() + vec2(8.0, -6.0), Align2::LEFT_BOTTOM, format!("{w} × {h} pixels"), FontId::monospace(11.0), DIM);
@@ -498,12 +500,15 @@ impl App {
         }
     }
 
-    /// Texture of the picked ship, its drives running, and its size in pixels.
-    fn live(&mut self, ctx: &egui::Context) -> Option<(egui::TextureId, Vec2)> {
+    /// Texture of the picked ship, its drives running, for a scale; and its whole size.
+    fn live(&mut self, ctx: &egui::Context, scale: impl Fn(Vec2) -> f32) -> Option<(egui::TextureId, Vec2)> {
         let s = self.picked;
-        let beat = if !self.engines { u32::MAX } else if self.still { 1 } else { (self.started.elapsed().as_secs_f32() * 14.0) as u32 };
-        if self.running.as_ref().is_none_or(|r| r.0 != s || r.1 != beat) {
-            let d = self.shop.get(&s)?;
+        let d = self.shop.get(&s)?;
+        // The largest ones flicker more slowly: they take longer to light.
+        let pace = if d.lit[0] * d.lit[1] > 700_000 { 8.0 } else { 14.0 };
+        let beat = if !self.engines { u32::MAX } else if self.still { 1 } else { (self.started.elapsed().as_secs_f32() * pace) as u32 };
+        let half = level(scale(vec2(d.lit[0] as f32, d.lit[1] as f32)));
+        if self.running.as_ref().is_none_or(|r| (r.0, r.1, r.4) != (s, beat, half)) {
             // Same sheet with the engines off, so that the ship does not move.
             let (mut img, dx, dy) = d.ship.lit(0.7 + 0.12 * (beat as f32 * 0.21).sin(), beat);
             if !self.engines {
@@ -511,16 +516,19 @@ impl App {
                 d.ship.over(&mut img, dx, dy);
             }
             let size = [img.w, img.h];
+            for _ in 0..half {
+                img = img.halved();
+            }
             match &mut self.running {
                 Some(r) => {
                     r.2.set(colour_image(&img), PIXELS);
-                    (r.0, r.1, r.3) = (s, beat, size);
+                    (r.0, r.1, r.3, r.4) = (s, beat, size, half);
                 }
-                None => self.running = Some((s, beat, ctx.load_texture("choisi", colour_image(&img), PIXELS), size)),
+                None => self.running = Some((s, beat, ctx.load_texture("choisi", colour_image(&img), PIXELS), size, half)),
             }
         }
         if self.engines && !self.still {
-            ctx.request_repaint_after(std::time::Duration::from_millis(70));
+            ctx.request_repaint_after(std::time::Duration::from_secs_f32(1.0 / pace));
         }
         self.running.as_ref().map(|r| (r.2.id(), vec2(r.3[0] as f32, r.3[1] as f32)))
     }
@@ -591,11 +599,15 @@ impl App {
     fn cards(&mut self, ui: &mut egui::Ui, specs: &[Spec], mixed: bool) {
         let ppp = ui.ctx().pixels_per_point();
         let accent = self.accent();
-        let biggest = specs.iter().map(|s| s.class.length()).fold(0.0, f32::max);
-        // Whole enlargements only: a pixel stays a pixel.
-        let k = ((330.0 * ppp / (biggest * 1.35)).floor()).clamp(1.0, 5.0 * ppp.ceil());
+        let biggest = specs.iter().map(|s| s.length()).fold(0.0, f32::max);
+        // A pixel stays a pixel when there is room; the largest ships are reduced, by half
+        // when that is close enough.
+        // Flames are long next to a small ship.
+        let tall = if specs.iter().any(|s| s.class.small()) { 1.56 } else { 1.34 };
+        let k = 630.0 * ppp / (biggest * tall);
+        let k = if k >= 1.0 { k.floor().min(4.0) } else if (0.42..0.72).contains(&k) { 0.5 } else { k };
         let wide = if mixed { 0.8 } else { 1.0 };
-        let shape = if specs.iter().any(|s| s.class.small()) { 1.15 } else { 0.8 };
+        let shape = if specs.iter().any(|s| s.class.small()) { 0.95 } else { 0.72 };
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 10, top: 6, bottom: 16 }).show(ui, |ui| {
                 let gap = 10.0;
@@ -603,7 +615,7 @@ impl App {
                 let across = ui.available_width();
                 let cols = (((across + gap) / (want + gap)).floor() as usize).clamp(1, 6);
                 let w = (across - gap * (cols - 1) as f32) / cols as f32;
-                let h = biggest * 1.3 * k / ppp + 46.0;
+                let h = biggest * tall * k / ppp + 50.0;
                 ui.spacing_mut().item_spacing = vec2(gap, gap);
                 for row in specs.chunks(cols) {
                     ui.horizontal(|ui| {
@@ -622,7 +634,7 @@ impl App {
                                     let size = vec2(d.lit[0] as f32, d.lit[1] as f32);
                                     let fit = (room.width() * ppp / size.x).min(room.height() * ppp / size.y);
                                     let k = if fit >= k { k } else { whole(fit) };
-                                    q.image(d.texture.id(), snap(Rect::from_center_size(room.center(), size * k / ppp), ppp), UV, Color32::WHITE);
+                                    q.image(d.at(k), snap(Rect::from_center_size(room.center(), size * k / ppp), ppp), UV, Color32::WHITE);
                                 }
                                 None => {
                                     q.text(room.center(), Align2::CENTER_CENTER, "…", FontId::proportional(24.0), DIM);
@@ -652,7 +664,7 @@ impl App {
         self.title(ui, |a, ui| {
             ui.label(RichText::new(format!("Flotte {}", a.yard.name())).size(20.0).strong().color(Color32::WHITE));
             if ui.available_width() > 520.0 {
-                ui.label(RichText::new("du chasseur au porte-vaisseaux, à la même échelle").color(DIM));
+                ui.label(RichText::new("du chasseur au porte-vaisseaux, chacun à sa résolution").color(DIM));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let b = egui::Button::new(RichText::new("Nouvelle flotte").strong().color(Color32::from_rgb(12, 14, 20))).fill(accent).min_size(vec2(150.0, 30.0));
@@ -685,7 +697,7 @@ impl App {
                 ui.painter().rect_stroke(r.expand(3.0), 4.0, Stroke::new(1.0, if *s == self.picked { accent } else { EDGE }), StrokeKind::Outside);
             }
             if let Some(d) = self.shop.get(s) {
-                ui.painter().image(d.texture.id(), snap(r, ppp), UV, Color32::WHITE);
+                ui.painter().image(d.at(k * ppp), snap(r, ppp), UV, Color32::WHITE);
             }
             ui.painter().text(r.center_bottom() + vec2(0.0, 5.0), Align2::CENTER_TOP, s.class.name(), FontId::proportional(11.5), DIM);
             if hit.clicked() {
@@ -702,25 +714,31 @@ impl App {
         let (r, q) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let area = r.rect;
         self.pan += r.drag_delta();
-        if r.double_clicked() {
-            self.pan = Vec2::ZERO;
+        let ppp = ui.ctx().pixels_per_point();
+        // Another ship, or a double click: as large as fits.
+        if r.double_clicked() || self.framed != Some(self.picked) {
+            if let Some(d) = self.shop.get(&self.picked) {
+                let fit = (area.width() * ppp / d.lit[0] as f32).min((area.height() - 30.0) * ppp / d.lit[1] as f32);
+                self.zoom = [8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.5].into_iter().find(|k| *k <= fit).unwrap_or(0.25);
+                self.pan = Vec2::ZERO;
+                self.framed = Some(self.picked);
+            }
         }
         if let Some(p) = r.hover_pos() {
             let turn = ui.input(|i| i.smooth_scroll_delta.y);
             if turn != 0.0 {
-                let old = self.zoom;
-                self.zoom = (self.zoom * (turn * 0.004).exp()).clamp(1.0, 16.0);
+                let old = shown(self.zoom);
+                self.zoom = (self.zoom * (turn * 0.004).exp()).clamp(0.25, 12.0);
                 // The point under the pointer stays there.
                 let from = p - area.center() - self.pan;
-                self.pan -= from * (self.zoom.round() / old.round() - 1.0);
+                self.pan -= from * (shown(self.zoom) / old - 1.0);
             }
         }
         stars(&q, area, self.pan * 0.05);
-        let ppp = ui.ctx().pixels_per_point();
-        if let Some((id, size)) = self.live(ui.ctx()) {
-            let k = self.zoom.round();
+        let k = shown(self.zoom);
+        if let Some((id, size)) = self.live(ui.ctx(), |_| k) {
             q.image(id, snap(Rect::from_center_size(area.center() + self.pan, size * k / ppp), ppp), UV, Color32::WHITE);
-            let text = format!("×{k}   molette : zoom   glisser : déplacer   double-clic : recentrer");
+            let text = format!("×{k}   molette : zoom   glisser : déplacer   double-clic : vue entière");
             q.text(area.left_bottom() + vec2(14.0, -12.0), Align2::LEFT_BOTTOM, text, FontId::proportional(12.5), DIM);
         }
     }
@@ -746,8 +764,11 @@ impl App {
             }
             sheet
         };
-        let big = sheet.enlarged(self.export_scale);
-        let path = folder().join(format!("{name}{}_x{}.png", if self.engines { "_moteurs" } else { "" }, self.export_scale));
+        // Most programs open no more than this.
+        let most = (16384 / sheet.w.max(sheet.h)).max(1);
+        let scale = self.export_scale.min(most);
+        let big = sheet.enlarged(scale);
+        let path = folder().join(format!("{name}{}_x{}.png", if self.engines { "_moteurs" } else { "" }, scale));
         let saved = std::fs::create_dir_all(folder()).map_err(|e| e.to_string()).and_then(|_| {
             image::save_buffer(&path, &big.rgba, big.w as u32, big.h as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())
         });
@@ -767,8 +788,8 @@ struct Spot {
 
 /// Places the nine ships on one or two rows, small ones first, centred on each row.
 fn line_up(sizes: &[[i32; 2]], rows: usize) -> (Vec<Spot>, i32, i32) {
-    const GAP: i32 = 22;
-    const NAME: i32 = 26;
+    const GAP: i32 = 60;
+    const NAME: i32 = 90;
     let cut = if rows == 1 { sizes.len() } else { sizes.len().saturating_sub(3) };
     let parts = [&sizes[..cut], &sizes[cut..]];
     let width = |p: &[[i32; 2]]| p.iter().map(|s| s[0] + GAP).sum::<i32>() + GAP;
@@ -786,6 +807,17 @@ fn line_up(sizes: &[[i32; 2]], rows: usize) -> (Vec<Spot>, i32, i32) {
         y += h + NAME;
     }
     (spots, w, y)
+}
+
+/// The scale shown for a zoom: whole enlargements, a half or a quarter.
+fn shown(zoom: f32) -> f32 {
+    if zoom < 0.36 {
+        0.25
+    } else if zoom < 0.75 {
+        0.5
+    } else {
+        zoom.round()
+    }
 }
 
 /// The largest whole enlargement that fits; shrinks only when even ×1 does not.

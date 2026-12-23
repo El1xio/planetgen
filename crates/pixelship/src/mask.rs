@@ -114,6 +114,17 @@ impl Mask {
         }
     }
 
+    /// Keeps only the pixels that pass.
+    pub fn each_mut(&mut self, keep: impl Fn(i32, i32) -> bool) {
+        for y in self.y0..self.y0 + self.h {
+            for x in self.x0..self.x0 + self.w {
+                if self.get(x, y) && !keep(x, y) {
+                    self.set(x, y, false);
+                }
+            }
+        }
+    }
+
     /// Steps to the nearest pixel outside, 1 along the edge.
     pub fn depth(&self) -> Depth {
         let (w, h) = (self.w + 2, self.h + 2);
@@ -176,18 +187,4 @@ impl Depth {
         let (i, j) = (x - self.x0, y - self.y0);
         if i >= 0 && j >= 0 && i < self.w && j < self.h { self.d[(j * self.w + i) as usize] } else { 0 }
     }
-}
-
-/// A smooth line through the points, for the yards that draw curves.
-pub fn smooth(p: &[Pt]) -> Vec<Pt> {
-    let mut out = vec![p[0]];
-    for i in 0..p.len() - 1 {
-        let (a, b, c, d) = (p[i.saturating_sub(1)], p[i], p[i + 1], p[(i + 2).min(p.len() - 1)]);
-        for k in 1..=8 {
-            let t = k as f32 / 8.0;
-            let f = |a: f32, b: f32, c: f32, d: f32| 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t);
-            out.push((f(a.0, b.0, c.0, d.0), f(a.1, b.1, c.1, d.1)));
-        }
-    }
-    out
 }

@@ -16,21 +16,40 @@ pub const PIXELS: egui::TextureOptions = egui::TextureOptions {
 };
 
 /// Drawings kept in memory.
-const KEPT: usize = 220;
+const KEPT: usize = 48;
 
 pub struct Drawing {
     /// Without its engines lit.
     pub ship: Sprite,
     pub lit: [i32; 2],
-    pub texture: egui::TextureHandle,
+    /// Whole, half and quarter size.
+    textures: [egui::TextureHandle; 3],
     seen: u64,
+}
+
+impl Drawing {
+    /// The texture for a drawing shown at this many screen pixels per pixel.
+    pub fn at(&self, scale: f32) -> egui::TextureId {
+        self.textures[level(scale)].id()
+    }
+}
+
+/// How many times to halve a drawing before showing it at a scale.
+pub fn level(scale: f32) -> usize {
+    if scale > 0.72 {
+        0
+    } else if scale > 0.36 {
+        1
+    } else {
+        2
+    }
 }
 
 type Queue = Arc<(Mutex<Vec<Spec>>, Condvar)>;
 
 pub struct Shop {
     queue: Queue,
-    done: Receiver<(Spec, Sprite, Sprite)>,
+    done: Receiver<(Spec, Sprite, [Sprite; 3])>,
     asked: HashSet<Spec>,
     kept: HashMap<Spec, Drawing>,
     clock: u64,
@@ -44,7 +63,7 @@ impl Shop {
     pub fn open(ctx: &egui::Context) -> Self {
         let queue: Queue = Default::default();
         let (tx, done) = channel();
-        let hands = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2).clamp(1, 8));
+        let hands = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2).clamp(1, 6));
         for _ in 0..hands {
             let (queue, tx, ctx): (Queue, Sender<_>, _) = (queue.clone(), tx.clone(), ctx.clone());
             std::thread::spawn(move || {
@@ -61,6 +80,9 @@ impl Shop {
                     };
                     let ship = spec.draw();
                     let lit = ship.lit(0.55, 0).0;
+                    let half = lit.halved();
+                    let quarter = half.halved();
+                    let lit = [lit, half, quarter];
                     if tx.send((spec, ship, lit)).is_err() {
                         return;
                     }
@@ -76,8 +98,8 @@ impl Shop {
         self.clock += 1;
         while let Ok((spec, ship, lit)) = self.done.try_recv() {
             self.asked.remove(&spec);
-            let texture = ctx.load_texture(spec.code(), colour_image(&lit), PIXELS);
-            self.kept.insert(spec, Drawing { ship, lit: [lit.w, lit.h], texture, seen: self.clock });
+            let textures = [0, 1, 2].map(|i| ctx.load_texture(spec.code(), colour_image(&lit[i]), PIXELS));
+            self.kept.insert(spec, Drawing { ship, lit: [lit[0].w, lit[0].h], textures, seen: self.clock });
         }
         if self.kept.len() > KEPT {
             let old = self.clock.saturating_sub(120);
