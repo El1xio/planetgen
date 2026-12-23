@@ -453,6 +453,8 @@ suivante au lieu de revenir à leur place. La carte « Vent » trace des lignes 
 | `planetgen-core` | Presets, codes, bruit, tectonique, rivières, génération GPU des champs (hauteur, normales, albédo, masque de liquide), systèmes stellaires (`system.rs`). Sans fenêtre. |
 | `planetgen-render` | Rendu : surface déplacée, liquide, ombres des nuages et des anneaux, simulation météo, composition (étoiles, nuages, atmosphère, anneaux, tonemapping ACES). |
 | `shipgen` | Vaisseaux spatiaux vus du dessus, indépendant des planètes (CPU, sans dépendance) : six modèles faits à la main en mètres (`ships.rs`, outils dans `model.rs` et `kit.rs`), éclairés à n'importe quelle échelle (`render.rs`) ou dessinés en SVG (`svg.rs`). Codes `SHIP4-MODÈLE-GRAINE`. |
+| `pixelship` | Vaisseaux en pixel art vus du dessus, indépendant des planètes et de `shipgen` (CPU, sans dépendance) : sept chantiers × neuf classes, du chasseur au porte-vaisseaux (`yards.rs`), plaques de blindage posées sur de la mécanique et ombrées par paliers (`paint.rs`). Codes `PIX1-CHANTIER-CLASSE-GRAINE-VARIANTE-LIVRÉE` : un code dessine toujours le même vaisseau, tout changement de dessin passe par un nouveau numéro. Planche : `cargo run --release -p pixelship --example sheet -- out/x.png 1 CIN CIN-POR-3`. |
+| `pixelyard` | `chantier-pixel.exe`, l'application qui propose ces vaisseaux : propositions, proches, flotte, vue rapprochée, favoris, export PNG. `--screenshot` la dessine hors écran. |
 | `planetgen-cli` | Rendu de presets et de codes en PNG, cartes du monde, mesures. Sans fenêtre. |
 | `planetgen-app` | Appli eframe/egui : vues du système (planche relative, système complet), éditeur de planète avec réglages, caméra orbitale, variantes, presets ; captures hors écran (`--screenshot`). |
 
