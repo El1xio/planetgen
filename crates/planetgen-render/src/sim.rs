@@ -2,6 +2,8 @@
 //! GPU, that remembers its own state, so weather can organise itself rather than follow a
 //! script. The render layers read it as two filterable cubes (shaders/sim_view.wgsl).
 
+use planetgen_core::{CONVEYOR_LAYERS, Conveyor};
+
 /// Cells per cube face side.
 pub const SIM_CELLS: u32 = 128;
 /// Values read back for each cell (Atmosphere::read), and which one is the air's temperature
@@ -88,13 +90,17 @@ pub struct Atmosphere {
     /// Where the air over each place was at the weather keyframes: a cube array, a cube per
     /// phase (sim_lag.wgsl).
     pub lag_view: wgpu::TextureView,
-    /// The state as the render layers read it: the air, and the sea (a cube array of three, with the ground).
+    /// The state as the render layers read it: the air, and the sea (a cube array of five, with the
+    /// ground and the ribbons of the great overturning).
     pub view_a: wgpu::TextureView,
     pub view_b: wgpu::TextureView,
     /// Wind of the upper layer.
     pub view_c: wgpu::TextureView,
     /// The states (a, b, c) of each parity, for reading back.
     state_tex: [[wgpu::Texture; 3]; 2],
+    /// The great overturning of the seas (planetgen_core::Conveyor), and how strong it is.
+    conveyor: wgpu::Buffer,
+    conveyor_strength: f32,
     cur: usize,
     /// Simulated time of the state, hours, and what it was started for.
     t: f64,
@@ -107,6 +113,17 @@ impl Atmosphere {
     /// Simulated time the state has reached, hours.
     pub fn time(&self) -> f64 {
         self.t
+    }
+
+    /// Whether advancing with this key starts another planet's atmosphere: set_conveyor first.
+    pub fn is_new(&self, key: &str) -> bool {
+        key != self.key
+    }
+
+    /// Hands over the great overturning of the planet's seas, SIM_CELLS a side.
+    pub fn set_conveyor(&mut self, queue: &wgpu::Queue, c: &Conveyor) {
+        self.conveyor_strength = c.strength;
+        queue.write_buffer(&self.conveyor, 0, bytemuck::cast_slice(&c.fields));
     }
 
     pub fn new(device: &wgpu::Device, layout0: &wgpu::BindGroupLayout, sim_src: String, view_src: String, lag_src: String) -> Self {
@@ -130,14 +147,20 @@ impl Atmosphere {
             },
             count: None,
         };
-        // Inputs a, b, c at 0, 1, 4; outputs at 2, 3, 5.
+        let belt = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        // Inputs a, b, c at 0, 1, 4; outputs at 2, 3, 5; the great overturning at 6.
         let step_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("atmosphere state"),
-            entries: &[sampled(0), sampled(1), storage(2, STATE_FORMAT), storage(3, STATE_FORMAT), sampled(4), storage(5, STATE_FORMAT)],
+            entries: &[sampled(0), sampled(1), storage(2, STATE_FORMAT), storage(3, STATE_FORMAT), sampled(4), storage(5, STATE_FORMAT), belt(6)],
         });
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("atmosphere view"),
-            entries: &[sampled(0), sampled(1), storage(2, VIEW_FORMAT), storage(3, VIEW_FORMAT), sampled(4), storage(5, VIEW_FORMAT)],
+            entries: &[sampled(0), sampled(1), storage(2, VIEW_FORMAT), storage(3, VIEW_FORMAT), sampled(4), storage(5, VIEW_FORMAT), belt(6)],
         });
         let lag_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cloud trajectories"),
@@ -211,8 +234,9 @@ impl Atmosphere {
         // Written by the passes that have no use for some of their outputs.
         let (scratch, _) = fields(device, "atmosphere scratch", STATE_FORMAT, 6);
         let (scratch2, _) = field(device, "atmosphere scratch 2", STATE_FORMAT);
-        // The air (layers 0..5), the sea (6..11) and the ground (12..17).
-        let (va, va_tex) = fields(device, "atmosphere view a", VIEW_FORMAT, 3);
+        // The air (layers 0..5), the sea (6..11), the ground (12..17) and the ribbons of the
+        // great overturning (18..29).
+        let (va, va_tex) = fields(device, "atmosphere view a", VIEW_FORMAT, 5);
         let (vb, vb_tex) = field(device, "atmosphere view b", VIEW_FORMAT);
         let (vc, vc_tex) = field(device, "atmosphere view c", VIEW_FORMAT);
         let (l0, _) = fields(device, "cloud trajectories a", STATE_FORMAT, 2);
@@ -221,10 +245,22 @@ impl Atmosphere {
         let cube = |t: &wgpu::Texture| {
             t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::Cube), ..Default::default() })
         };
+        // The great overturning of the seas, worked out on the CPU for each planet.
+        // (A buffer: the passes already read as many textures as a device must allow.)
+        let conveyor = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("great overturning"),
+            size: (SIM_CELLS * SIM_CELLS * CONVEYOR_LAYERS * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         // [in a, in b, out a, out b, in c, out c]
         let group = |layout: &wgpu::BindGroupLayout, label, v: [&wgpu::TextureView; 6]| {
-            let entries: Vec<wgpu::BindGroupEntry> =
-                (0..6).map(|i| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v[i]) }).collect();
+            let entries: Vec<wgpu::BindGroupEntry> = v
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) })
+                .chain([wgpu::BindGroupEntry { binding: 6, resource: conveyor.as_entire_binding() }])
+                .collect();
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
         };
         let (a, b, c) = ([&a0.view, &a1.view], [&b0.view, &b1.view], [&c0.view, &c1.view]);
@@ -288,6 +324,8 @@ impl Atmosphere {
             view_b: cube(&vb_tex),
             view_c: cube(&vc_tex),
             state_tex: [[a0t, b0t, c0t], [a1t, b1t, c1t]],
+            conveyor,
+            conveyor_strength: 0.0,
             cur: 0,
             t: 0.0,
             key: String::new(),
@@ -352,7 +390,7 @@ impl Atmosphere {
             self.t = hours - spinup();
             self.key = key.to_string();
             self.epoch += 1;
-            params.push([self.t as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+            params.push([self.t as f32, 0.0, 0.0, 0.0, 0.0, 0.0, self.conveyor_strength, 0.0]);
         }
         // (Restarting there would show the same newborn weather over and over at the fastest
         // paces.) The sea makes up for some of the time passed over, and the clouds'
@@ -385,7 +423,7 @@ impl Atmosphere {
             let ocean = if restart { OCEAN_SPINUP } else { (skipped / (DT_MAX * MAX_STEPS as f64)).clamp(1.0, OCEAN_SPINUP as f64) as f32 };
             // Its circulation is first balanced basin by basin, then finer and finer.
             let reach = if restart { (8.0 * (1.0 - 1.5 * i as f32 / steps as f32)).max(1.0) } else { 1.0 };
-            params.push([t1 as f32, dt as f32, reset, since, ocean, reach, 0.0, 0.0]);
+            params.push([t1 as f32, dt as f32, reset, since, ocean, reach, self.conveyor_strength, 0.0]);
         }
         if params.is_empty() {
             return false;

@@ -47,7 +47,8 @@ struct Step {
     // Spacing of the sea's circulation solver, cells: wide at the start of a spin-up (the
     // basins settle as a whole), 1 once running.
     reach: f32,
-    pad1: f32,
+    // How strong the great overturning of the seas is (0: none).
+    conveyor: f32,
     pad2: f32,
 }
 
@@ -57,6 +58,18 @@ struct Step {
 @group(1) @binding(3) var out_b: texture_storage_2d_array<rgba32float, write>;
 @group(1) @binding(4) var in_c: texture_2d_array<f32>;
 @group(1) @binding(5) var out_c: texture_storage_2d_array<rgba32float, write>;
+// The great overturning (conveyor.rs): layers 0..5 its surface current xyz (1: full speed) and
+// the departure of the sea's temperature it keeps up, 6..11 its deep current xyz and the water
+// coming up (> 0) or sinking (< 0).
+@group(1) @binding(6) var<storage, read> conveyor: array<vec4f>;
+
+// One of its fields (0 or 6: its first layer) in the cell n lies in.
+fn conveyor_at(base: u32, n: vec3f) -> vec4f {
+    let cells = u32(textureDimensions(in_a).x);
+    let fc = cube_coords(n);
+    let p = vec2u(clamp((fc.yz * 0.5 + 0.5) * f32(cells), vec2f(0.0), vec2f(f32(cells) - 1.0)));
+    return conveyor[((base + u32(fc.x)) * cells + p.y) * cells + p.x];
+}
 // State D, in layers 6..11 of state A: convective cloud water (cumulus, storms), cirrus ice,
 // soil moisture of the land (0..1), convective vigour (0..1, diagnostic).
 const D: i32 = 6;
@@ -156,7 +169,7 @@ fn init_main(@builtin(global_invocation_id) id: vec3u) {
     let bs = basis(n);
     let cd = coast_dir(n, bs);
     // The surface currents start at rest: the winds set them going.
-    textureStore(out_a, vec2i(id.xy), OS + i32(id.z), vec4f(0.0, 0.0, 0.0, tr));
+    textureStore(out_a, vec2i(id.xy), OS + i32(id.z), vec4f(0.0, 0.0, 0.0, tr + conveyor_at(0u, n).w * sea));
     textureStore(out_a, vec2i(id.xy), OW + i32(id.z), vec4f(0.0));
     textureStore(out_a, vec2i(id.xy), GT + i32(id.z), vec4f(tr, tr, 0.0, 0.0));
     textureStore(out_a, vec2i(id.xy), OD + i32(id.z), vec4f(deep_flow(n, bs, cd) * sea, 0.0));
@@ -482,12 +495,19 @@ fn stream_flow(n: vec3f, bs: mat2x3f, d: f32) -> vec3f {
     return cross(n, bs[0] * gx + bs[1] * gy) / (2.0 * d);
 }
 
-// The deep overturning (radians per hour): from the cold high latitudes back towards the
-// equator, hugging the western boundaries of the basins.
+// The great overturning: speed of its surface current and of the deep one (radians per hour;
+// the deep one far faster than life, so that its water is felt), and how fast the deep water
+// comes up where it does (per hour).
+const SEA_BELT: f32 = 0.00036;
+const SEA_DEEP: f32 = 0.00014;
+const SEA_WELL: f32 = 0.0004;
+
+// The deep currents (radians per hour): those of the great overturning, over a slow drift from
+// the high latitudes back towards the equator, hugging the western boundaries of the basins.
 fn deep_flow(n: vec3f, bs: mat2x3f, cd: vec4f) -> vec3f {
     let lat = asin(clamp(n.y, -1.0, 1.0));
     let v = -bs[1] * sign(lat) * SEA_VMAX * 0.12 * smoothstep(0.05, 0.6, abs(lat)) * (1.0 - smoothstep(1.1, 1.45, abs(lat)));
-    return along_coast(n, v, cd, -1.0);
+    return along_coast(n, v, cd, -1.0) * (1.0 - 0.7 * stp.conveyor) + conveyor_at(6u, n).xyz * SEA_DEEP;
 }
 
 // Temperature of the deep water: as cold as the polar seas get (settings' scale; sea water
@@ -539,7 +559,8 @@ fn sea_step(id: vec3u, n: vec3f, bs: mat2x3f, d: f32, dt: f32, w1: vec3f, tr: f3
     let gx = snoise(nq + bs[0] * e * 7.0) - h0;
     let gy = snoise(nq + bs[1] * e * 7.0) - h0;
     let swirl = (bs[1] * gx - bs[0] * gy) / e * SEA_VMAX * 0.012;
-    let aim = stream_flow(n, bs, d) + drift + swirl * (0.3 + length(s0.xyz) / SEA_VMAX);
+    let belt = conveyor_at(0u, n);
+    let aim = stream_flow(n, bs, d) + drift + belt.xyz * SEA_BELT + swirl * (0.3 + length(s0.xyz) / SEA_VMAX);
     // Settles towards it in a couple of days.
     v += (aim - v) * min(dt / 40.0, 1.0);
     // Nothing flows into the land.
@@ -555,12 +576,13 @@ fn sea_step(id: vec3u, n: vec3f, bs: mat2x3f, d: f32, dt: f32, w1: vec3f, tr: f3
         + dot(load_in(in_a, OS, normalize(n + bs[1] * d)).xyz, bs[1]) - dot(load_in(in_a, OS, normalize(n - bs[1] * d)).xyz, bs[1])) / (2.0 * d);
     let div_d = (dot(load_in(in_a, OD, normalize(n + bs[0] * d)).xyz, bs[0]) - dot(load_in(in_a, OD, normalize(n - bs[0] * d)).xyz, bs[0])
         + dot(load_in(in_a, OD, normalize(n + bs[1] * d)).xyz, bs[1]) - dot(load_in(in_a, OD, normalize(n - bs[1] * d)).xyz, bs[1])) / (2.0 * d);
-    let upw = clamp(div_s * 2.5 - div_d * 1.5, 0.0, 1.0 / 30.0);
+    let upw = clamp(div_s * 2.5 - div_d * 1.5, 0.0, 1.0 / 30.0) + max(conveyor_at(6u, n).w, 0.0) * SEA_WELL;
     // The sea's warmth: towards what the star gives it, over weeks (the sea stores heat), a
     // little towards the air above it (cold outbreaks chill it, the heat it gives the storms),
     // chilled by the deep water welling up and by the storms' winds churning up the cooler
     // water below (the cold wake a cyclone leaves).
-    sst += (tr - sst) * min(dt / 300.0, 1.0);
+    // (With the warmth the great overturning brings, or takes away, year in, year out.)
+    sst += (tr + belt.w - sst) * min(dt / 300.0, 1.0);
     sst += (air - sst) * min(dt / 700.0, 1.0);
     let tdeep = deep_temp();
     sst += (tdeep - sst) * min(dt * upw * 0.5, 1.0);

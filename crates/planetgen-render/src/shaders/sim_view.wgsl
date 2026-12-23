@@ -10,6 +10,7 @@
 @group(1) @binding(3) var view_b: texture_storage_2d_array<rgba16float, write>;
 @group(1) @binding(4) var in_c: texture_2d_array<f32>;
 @group(1) @binding(5) var view_c: texture_storage_2d_array<rgba16float, write>;
+@group(1) @binding(6) var<storage, read> conveyor: array<vec4f>;
 
 @compute @workgroup_size(8, 8, 1)
 fn view_main(@builtin(global_invocation_id) id: vec3u) {
@@ -28,5 +29,9 @@ fn view_main(@builtin(global_invocation_id) id: vec3u) {
     textureStore(view_b, vec2i(id.xy), i32(id.z), vec4f(b.xyz, dd.y));
     textureStore(view_c, vec2i(id.xy), i32(id.z), vec4f(textureLoad(in_c, vec2i(id.xy), i32(id.z), 0).xyz, dd.x));
     // The sea: surface current, surface temperature (layers 12.. of state A).
+    // The ribbons of the great overturning (layers 12.. of its fields, conveyor.rs).
+    for (var k = 0; k < 2; k++) {
+        textureStore(view_a, vec2i(id.xy), 18 + 6 * k + i32(id.z), conveyor[((12u + 6u * u32(k) + id.z) * n_cells + id.y) * n_cells + id.x]);
+    }
     textureStore(view_a, vec2i(id.xy), 6 + i32(id.z), textureLoad(in_a, vec2i(id.xy), 12 + i32(id.z), 0));
 }

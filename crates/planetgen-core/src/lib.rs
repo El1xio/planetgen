@@ -6,6 +6,7 @@
 mod climate;
 mod code;
 mod collection;
+mod conveyor;
 mod generate;
 mod geology;
 mod gpu;
@@ -19,6 +20,7 @@ mod weather;
 mod map;
 
 pub use collection::{COLLECTION_FILE, Collection, Specimen};
+pub use conveyor::{CONVEYOR_GRID, CONVEYOR_LAYERS, Conveyor, Seas};
 pub use generate::{Generator, PatchJob, PatchSpec, PatchTextures, PlanetTextures};
 pub use map::{MapImage, MapMaker, MapMode, MapStats, Projection};
 pub use physics::{EARTH_MASS_KG, EARTH_RADIUS_KM, Facts, JUPITER_MASS_KG, JUPITER_RADIUS_KM, SUN_MASS_KG, SUN_RADIUS_KM, facts, kelvin};

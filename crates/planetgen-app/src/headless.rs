@@ -68,6 +68,9 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     if let Some(p) = a.pitch {
         app.view.camera.pitch = p;
     }
+    if let Some(l) = a.layer.and_then(|k| planetgen_render::Layer::ALL.get(k)) {
+        app.view.layer = *l;
+    }
     if let Some(m) = a.altitude {
         let mut g = GroundCam::from_orbit(&app.preset, &app.view);
         g.altitude = m.max(LOWEST);

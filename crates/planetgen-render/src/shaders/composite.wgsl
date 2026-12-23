@@ -965,6 +965,16 @@ fn climate_layer(nf: vec3f, fp: f32, px: vec2f) -> vec4f {
         let dash = 0.45 + 0.55 * fract(along * 2.0 - u.cam.w * (0.8 + spd * 0.06));
         let arrow = clamp(max(shaft * dash, head), 0.0, 1.0) * step(vscale * 0.0125, spd);
         c = mix(c, vec3f(1.0), arrow);
+    } else if (mode == 9) {
+        // The great overturning of the seas: its deep, cold ribbon, and over it the warm one at
+        // the surface, with arrows that move along them.
+        a = 1.0;
+        c = mix(hexc(0x215b86u), hexc(0xb5e4f2u), smoothstep(0.35, 0.65, sea));
+        let cold = hexc(0x5cabbdu);
+        let warm = hexc(0xf0834au);
+        c = ribbon(c, textureSampleLevel(sim_a, lin, nf, 4, 0.0), textureSampleLevel(sim_a, lin, nf, 3, 0.0).w, cold, warm, hexc(0x0f4450u), fp, 0.012);
+        let top = textureSampleLevel(sim_a, lin, nf, 3, 0.0);
+        c = ribbon(c, top, top.w, warm, cold, hexc(0x6b1d0cu), fp, 0.04);
     } else if (mode == 2) {
         // Temperature, degrees Celsius, isotherms every 10.
         let tc = slider_kelvin(layer_temp(nf, t, sp)) - 273.15;
@@ -1039,6 +1049,24 @@ fn climate_layer(nf: vec3f, fp: f32, px: vec2f) -> vec4f {
     }
     c = mix(c, vec3f(0.05), coast * 0.7);
     return vec4f(c, max(a, coast * 0.6));
+}
+
+// A ribbon of the great overturning over the colour c. r: distance to it (radians), cosine and
+// sine of the place between two arrows; ends: how near it is to where the water sinks or comes
+// up, and turns from one colour to the other. speed: arrows passed per second.
+fn ribbon(c: vec3f, r: vec4f, ends: f32, own: vec3f, other: vec3f, ink: vec3f, fp: f32, speed: f32) -> vec3f {
+    let w = max(0.021, fp * 2.5);
+    let aa = max(fp, 0.0015);
+    let on = 1.0 - smoothstep(w - aa, w + aa, r.x);
+    let rim = 1.0 - smoothstep(w * 1.3 - aa, w * 1.3 + aa, r.x);
+    var col = mix(c, vec3f(0.93, 0.97, 0.98), rim * 0.75);
+    col = mix(col, mix(own, other, 0.5 * ends), on);
+    let place = atan2(r.z, r.y) / 6.2831853 - u.cam.w * speed;
+    // (Half a period of 0.42 radians either side of the arrow's middle: PERIOD in conveyor.rs.)
+    let along = (fract(place + 0.5) - 0.5) * 0.42;
+    let shaft = step(abs(along + 0.015), 0.07) * (1.0 - smoothstep(0.0055, 0.0055 + aa, r.x));
+    let head = step(0.04, along) * step(along, 0.085) * (1.0 - smoothstep(0.0, aa, r.x - (0.085 - along) * 0.38));
+    return mix(col, ink, max(shaft, head) * smoothstep(0.012, 0.004, fp));
 }
 
 // Cell of a grid on the cube faces around the planet-fixed direction nf, about `spacing`

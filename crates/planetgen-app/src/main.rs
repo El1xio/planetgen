@@ -54,6 +54,8 @@ struct Args {
     /// `--cap Y` and `--hauteur P`: the editor's camera turned to that yaw and pitch (radians).
     yaw: Option<f32>,
     pitch: Option<f32>,
+    /// `--calque K`: the display layer, by its place in the menu (0: none).
+    layer: Option<usize>,
     /// `--altitude M`: flying M metres over the ground (living worlds).
     altitude: Option<f64>,
     /// `--eclipse`: the editor's clock moved on to the next eclipse.
@@ -97,6 +99,7 @@ fn args() -> Args {
             "--lecture" | "--play" => a.play = next.and_then(|x| x.parse().ok()),
             "--jour" | "--day" => a.day = next.and_then(|x| x.parse().ok()),
             "--cap" | "--yaw" => a.yaw = next.and_then(|x| x.parse().ok()),
+            "--calque" | "--layer" => a.layer = next.and_then(|x| x.parse().ok()),
             "--altitude" => a.altitude = next.and_then(|x| x.parse().ok()),
             "--eclipse" => {
                 a.eclipse = true;
@@ -2247,6 +2250,10 @@ fn legend(ui: &mut egui::Ui, lg: &Legend) {
     }
     ui.painter().add(egui::Shape::mesh(mesh));
     ui.horizontal(|ui| {
+        if let Some([a, b]) = lg.ends {
+            ui.small(format!("{a}  →  {b}"));
+            return;
+        }
         let v = |x: f32| if x.fract() == 0.0 { format!("{x:.0}") } else { format!("{x:.1}") };
         ui.small(format!("{} {}", v(lg.min), lg.unit));
         ui.add_space(8.0);

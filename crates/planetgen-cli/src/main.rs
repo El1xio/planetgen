@@ -144,7 +144,7 @@ struct Args {
     /// Hours the atmosphere runs before the image (diagnostics; default 72, at most 1000).
     #[arg(long)]
     sim_spinup: Option<f64>,
-    /// Climate layer over the globe: vent, temperature, humidite, pression, nuages, pluie, courants.
+    /// Climate layer over the globe: vent, temperature, humidite, pression, nuages, pluie, courants, circulation (la grande boucle des océans).
     #[arg(long)]
     layer: Option<String>,
     /// Décrit un système stellaire (code SYS-XXXXXXXX, SYS2-… binaire, SYS3-… ternaire, ou
@@ -247,6 +247,7 @@ fn main() -> anyhow::Result<()> {
             Some("nuages" | "clouds") => Layer::Clouds,
             Some("pluie" | "rain") => Layer::Rain,
             Some("courants" | "currents") => Layer::Currents,
+            Some("circulation" | "overturning") => Layer::Overturning,
             _ => Layer::Normal,
         },
         layer_opacity: 0.85,
@@ -421,6 +422,12 @@ fn main() -> anyhow::Result<()> {
         eprintln!("{:<24} {:<14} {:>6} ms", preset.name, preset.code, start.elapsed().as_millis());
         if args.sim_stats {
             let cells = renderer.atmosphere_cells(&gpu.device, &gpu.queue)?;
+            if let Some(c) = renderer.overturning() {
+                // Latitude and longitude (eastwards) of the places where the water sinks and rises.
+                let at = |v: &[[f32; 3]]| v.iter().map(|d| format!("({:.0}, {:.0})", d[1].asin().to_degrees(), d[0].atan2(d[2]).to_degrees())).collect::<Vec<_>>().join(" ");
+                let warm = |pick: fn(f32, f32) -> f32| c.fields[..cells.len()].iter().map(|f| f[3] * 30.0).fold(0.0, pick);
+                println!("  grande boucle : force {:.2}, plongées {}, remontées {}, mer de {:+.1} à {:+.1} °C", c.strength, at(&c.sinks), at(&c.wells), warm(f32::min), warm(f32::max));
+            }
             let names = ["T", "q", "c", "p", "vent", "jet", "conv", "cirr", "sol", "vig", "hr", "cour", "sst", "prof", "remo"];
             // Saturation vapour as sim.wgsl has it (qsat, slider_kelvin in common.wgsl).
             let qsat = |t: f32| {

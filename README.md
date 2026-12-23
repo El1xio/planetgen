@@ -349,11 +349,14 @@ Sur les mondes solides, l'atmosphère est une simulation qui tourne sur le GPU p
 - **Les courants marins naissent des vents** : de grandes boucles remplissent les bassins, avec des courants étroits et
   rapides le long de leurs rives ouest, comme le Gulf Stream ; s'y ajoutent la dérive d'Ekman et des remontées d'eau
   froide. L'air y prend sa chaleur et son humidité : orages sur les courants chauds, brumes sur les eaux froides.
+- **Une grande boucle relie les océans** (circulation thermohaline) : l'eau froide et salée plonge près des glaces, longe
+  le fond d'un bassin à l'autre, remonte au loin et revient en surface, chaude. Elle adoucit les mers froides où elle
+  arrive. Chaque planète a la sienne, d'après la forme de ses mers ; les mondes sans mer froide n'en ont pas.
 - **Les saisons défilent** au rythme de l'orbite ; la limite des neiges descend les pentes en hiver, la banquise
   couvre les mers polaires puis se disloque en été. La lumière reçue dépend de la distance à l'étoile.
 
 Le menu Affichage superpose les calques : vent (lignes de courant animées), température, humidité, pression, nuages,
-pluie, courants marins.
+pluie, courants marins, circulation océanique (la grande boucle : en orange l'eau de surface, en bleu celle du fond).
 
 ## Codes planète
 
@@ -402,7 +405,7 @@ cargo run --release -p planetgen-cli -- --print-default
 heures : rotation, nuages, éruptions), `--anim` (horloge d'animation en secondes, nécessaire aux
 éclairs), `--tilt` (remplace l'inclinaison de l'axe du preset, degrés), `--play` (avec `--bench` :
 la simulation tourne pendant la mesure), `--layer` (carte du climat simulé sur le globe : `vent`,
-`temperature`, `humidite`, `pression`, `nuages`, `pluie`, `courants`), `--sim-stats` (statistiques de
+`temperature`, `humidite`, `pression`, `nuages`, `pluie`, `courants`, `circulation`), `--sim-stats` (statistiques de
 l'atmosphère simulée), `--sim-spinup H` (durée de mise en route de l'atmosphère, 72 h par défaut),
 `--frames N --frame-step H` (N images d'une même simulation, espacées de H heures, avec l'écart
 entre deux images successives : pour repérer les sauts ; avec `--still-ground`, la caméra suit le sol,
@@ -435,7 +438,9 @@ vents des deux couches, température de la colonne, vapeur, eau nuageuse, pressi
 et les dépressions des latitudes moyennes y naissent d'eux-mêmes (instabilité barocline), et la météo
 est chaotique. Les courants marins de surface suivent une fonction de courant, relaxée à chaque pas vers l'équilibre
 entre le rotationnel de la poussée moyenne des vents, la rotation de la planète et le frottement (Sverdrup, Stommel).
-Seul le retour profond des eaux polaires reste prescrit. Les nuages et les cartes du menu Affichage en dépendent à chaque pas (≤ 9 min simulées).
+La grande boucle des océans, qui met un millier d'années à faire un tour, est calculée à l'équilibre pour chaque
+planète (`conveyor.rs`) : lieux de plongée et de remontée, chemins de moindre effort entre eux, puis courants et chaleur
+transportée, que la simulation lit. Elle ne touche ni au relief ni aux textures. Les nuages et les cartes du menu Affichage en dépendent à chaque pas (≤ 9 min simulées).
 Les nuages sont transportés par les vents simulés (`sim_lag.wgsl`) : pour chaque point, on remonte
 la trajectoire de l'air jusqu'aux deux dernières images clés de la météo (toutes les 3 h), et on y lit
 les nuages. Ils s'enroulent dans les dépressions et s'étirent le long des jets, sans saut d'une image clé

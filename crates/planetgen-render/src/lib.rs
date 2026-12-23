@@ -4,7 +4,7 @@
 //! composite with stars, clouds, single-scattering atmosphere and ACES tonemapping.
 
 use glam::{Mat4, Vec3};
-use planetgen_core::{Generator, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
+use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
 
 pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, radius};
 
@@ -194,6 +194,7 @@ pub enum Layer {
     Rain,
     WindHigh,
     Currents,
+    Overturning,
 }
 
 /// The colour scale of a layer, for a legend (the same stops as composite.wgsl).
@@ -205,10 +206,12 @@ pub struct Legend {
     pub unit: &'static str,
     /// What the lines drawn on the layer mean, if any.
     pub note: &'static str,
+    /// Words under the two ends of the scale, instead of its figures.
+    pub ends: Option<[&'static str; 2]>,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 9] = [
+    pub const ALL: [Layer; 10] = [
         Layer::Normal,
         Layer::Wind,
         Layer::WindHigh,
@@ -218,6 +221,7 @@ impl Layer {
         Layer::Clouds,
         Layer::Rain,
         Layer::Currents,
+        Layer::Overturning,
     ];
 
     pub fn name(self) -> &'static str {
@@ -231,6 +235,7 @@ impl Layer {
             Layer::Clouds => "Couverture nuageuse",
             Layer::Rain => "Précipitations",
             Layer::Currents => "Courants marins",
+            Layer::Overturning => "Circulation océanique",
         }
     }
 
@@ -244,6 +249,7 @@ impl Layer {
                 max: 80.0,
                 unit: "m/s",
                 note: "Courants-jets ; flèches : direction, les tirets avancent avec le vent",
+                ends: None,
             },
             Layer::Wind => Legend {
                 title: "Vitesse du vent",
@@ -252,6 +258,7 @@ impl Layer {
                 max: 40.0,
                 unit: "m/s",
                 note: "Flèches : direction du vent, les tirets avancent avec lui",
+                ends: None,
             },
             Layer::Temperature => Legend {
                 title: "Température de l'air",
@@ -260,6 +267,7 @@ impl Layer {
                 max: 40.0,
                 unit: "°C",
                 note: "Isothermes tous les 10 °C",
+                ends: None,
             },
             Layer::Humidity => Legend {
                 title: "Humidité relative",
@@ -268,6 +276,7 @@ impl Layer {
                 max: 100.0,
                 unit: "%",
                 note: "",
+                ends: None,
             },
             Layer::Pressure => Legend {
                 title: "Pression au niveau de la mer",
@@ -276,6 +285,7 @@ impl Layer {
                 max: 1040.0,
                 unit: "hPa",
                 note: "Isobares tous les 4 hPa ; bleu : dépressions, rouge : anticyclones",
+                ends: None,
             },
             Layer::Clouds => Legend {
                 title: "Couverture nuageuse",
@@ -284,6 +294,7 @@ impl Layer {
                 max: 100.0,
                 unit: "%",
                 note: "",
+                ends: None,
             },
             Layer::Rain => Legend {
                 title: "Précipitations",
@@ -292,6 +303,7 @@ impl Layer {
                 max: 20.0,
                 unit: "mm/h",
                 note: "",
+                ends: None,
             },
             Layer::Currents => Legend {
                 title: "Température de la mer",
@@ -300,6 +312,16 @@ impl Layer {
                 max: 30.0,
                 unit: "°C",
                 note: "Flèches : courants de surface, les tirets avancent avec l'eau",
+                ends: None,
+            },
+            Layer::Overturning => Legend {
+                title: "Grande boucle des océans",
+                stops: [0x5cabbd, 0x5cabbd, 0xa69784, 0xf0834a, 0xf0834a],
+                min: 0.0,
+                max: 1.0,
+                unit: "",
+                note: "Flèches : sens de l'eau. Pas de boucle sans mer froide",
+                ends: Some(["au fond, froide", "en surface, chaude"]),
             },
         })
     }
@@ -687,6 +709,9 @@ pub struct Renderer {
     targets: Option<Targets>,
     /// Views of the current planet's cube fields, and of the detail patch (or 1-texel stand-ins).
     planet_views: Option<[wgpu::TextureView; 3]>,
+    /// Where the planet's seas lie, for the great overturning of their water.
+    seas: std::sync::Arc<Vec<f32>>,
+    overturning: Option<Conveyor>,
     /// Cloud cover calibration: pipeline, and the threshold measured for the current planet
     /// and cloud settings (with the key it was measured for).
     calibrate: wgpu::ComputePipeline,
@@ -974,6 +999,8 @@ impl Renderer {
             low_bg: None,
             targets: None,
             planet_views: None,
+            seas: Default::default(),
+            overturning: None,
             calibrate,
             calib_layout,
             bake_cube,
@@ -1021,6 +1048,7 @@ impl Renderer {
     /// A new planet also drops the detail patch, which belonged to the previous one.
     pub fn set_planet(&mut self, device: &wgpu::Device, planet: &PlanetTextures) {
         self.planet_views = Some([planet.surface_cube.clone(), planet.albedo_cube.clone(), planet.material_cube.clone()]);
+        self.seas = planet.seas.clone();
         self.ground.reset();
         self.patch_views = None;
         // Land and sea steer the weather: a new planet needs a new cloud calibration.
@@ -1039,6 +1067,23 @@ impl Renderer {
         self.patch_views = patch.map(|p| ([p.surface_view.clone(), p.albedo_view.clone(), p.material_view.clone()], p.spec));
         self.weather_patch = None;
         self.rebind(device);
+    }
+
+    /// The great overturning of the planet's seas, once a frame of it has been drawn.
+    pub fn overturning(&self) -> Option<&Conveyor> {
+        self.overturning.as_ref()
+    }
+
+    /// Works out the great overturning of the planet's seas, from where its water lies.
+    fn overturn(&self, p: &Preset, view: &View) -> Conveyor {
+        // (Seas of water only, as the simulated ones.)
+        let built_over = p.is_city_world() && p.city.oceans > 0.5;
+        if p.liquid.emission > 0.0 || p.liquid.level < -0.4 || built_over || self.seas.is_empty() {
+            return Conveyor::none(sim::SIM_CELLS);
+        }
+        let sun = yrot(tilt_inv(p, Vec3::from(p.star.direction).normalize_or(Vec3::Z)), -spin_angle(p, view));
+        let seas = Seas { water: &self.seas, climate: &p.climate, period: p.rotation.period, sun: sun.to_array(), seed: p.seed };
+        Conveyor::new(&seas, sim::SIM_CELLS)
     }
 
     /// The stateful atmosphere's cells, read back (see sim::Atmosphere::read): diagnostics.
@@ -1598,6 +1643,11 @@ impl Renderer {
                     "{} {:?} {:?} {:?} {} {}",
                     self.planet_serial, p_climate(preset), spin_key(preset), preset.star.direction, preset.liquid.level, preset.liquid.emission
                 );
+                if self.atmos.is_new(&key) {
+                    let c = self.overturn(preset, view);
+                    self.atmos.set_conveyor(queue, &c);
+                    self.overturning = Some(c);
+                }
                 let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("atmosphere") });
                 if self.atmos.advance(queue, &mut enc, &bg, &key, view.sim_hours.max(0.0) as f64) {
                     queue.submit([enc.finish()]);
@@ -1724,7 +1774,7 @@ fn planet_layout(device: &wgpu::Device, low: bool) -> wgpu::BindGroupLayout {
             array(7),
             cube(8),
             cube(10),
-            // The atmosphere's air and sea: a cube array of two.
+            // The atmosphere's air and sea: a cube array.
             wgpu::BindGroupLayoutEntry {
                 binding: 11,
                 visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,

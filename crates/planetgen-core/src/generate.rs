@@ -72,6 +72,9 @@ pub struct PlanetTextures {
     pub surface_cube: wgpu::TextureView,
     pub albedo_cube: wgpu::TextureView,
     pub material_cube: wgpu::TextureView,
+    /// Share of each cell below the sea level (6 faces of CONVEYOR_GRID a side), from the
+    /// relief at a set size: the same whatever `resolution`. Empty on worlds without ground.
+    pub seas: std::sync::Arc<Vec<f32>>,
 }
 
 /// Where a local detail patch sits: a square on the tangent plane at `center`, `half_tan`
@@ -297,6 +300,8 @@ pub struct Generator {
     ground: Arc<OnceLock<GroundPipes>>,
     /// Climate of the last one, its key and texture.
     climate: Mutex<Option<(String, wgpu::TextureView)>>,
+    /// Where the seas of the last planet lie (PlanetTextures::seas), and what they were made for.
+    seas: Mutex<Option<(String, std::sync::Arc<Vec<f32>>)>>,
     /// The simulation of the last such planet, its key and textures.
     simulated: Mutex<Option<(String, geology::SimTextures)>>,
 }
@@ -547,6 +552,7 @@ impl Generator {
             living: Arc::new(OnceLock::new()),
             ground: Arc::new(OnceLock::new()),
             climate: Mutex::new(None),
+            seas: Mutex::new(None),
             simulated: Mutex::new(None),
         }
     }
@@ -632,6 +638,33 @@ impl Generator {
         Some(view)
     }
 
+    /// Where the seas of `preset` lie, cached like its rivers (see PlanetTextures::seas).
+    fn seas(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> std::sync::Arc<Vec<f32>> {
+        if preset.gas.enabled || preset.stellar.enabled {
+            return Default::default();
+        }
+        let key = format!("{} {}", rivers::key(preset), preset.liquid.level);
+        let mut cache = self.seas.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, v)) = cache.as_ref() {
+            if *k == key {
+                return v.clone();
+            }
+        }
+        let Some(height) = self.coarse_heights(device, queue, preset) else { return Default::default() };
+        let (n, m) = (rivers::COARSE as usize, crate::conveyor::CONVEYOR_GRID as usize);
+        let r = n / m;
+        let mut v = vec![0.0f32; 6 * m * m];
+        for (i, &h) in height.iter().enumerate() {
+            if h < preset.liquid.level {
+                let (f, j, i) = (i / (n * n), i / n % n, i % n);
+                v[(f * m + j / r) * m + i / r] += 1.0 / (r * r) as f32;
+            }
+        }
+        let v = std::sync::Arc::new(v);
+        *cache = Some((key, v.clone()));
+        v
+    }
+
     fn relief_bindings(&self, device: &wgpu::Device, height: &wgpu::TextureView, rivers: (&wgpu::TextureView, &wgpu::TextureView)) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("relief"),
@@ -668,6 +701,7 @@ impl Generator {
             })
         };
         PlanetTextures {
+            seas: self.seas(device, queue, preset),
             resolution,
             surface_cube: cube(&f.surface),
             albedo_cube: cube(&f.albedo),
