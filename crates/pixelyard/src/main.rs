@@ -545,10 +545,10 @@ impl App {
                     a.renew();
                 }
                 let step = PAGE * a.layout.map_or(1, |_| n);
-                if ui.button("▶").on_hover_text("Page suivante").clicked() {
+                if ui.button("  >  ").on_hover_text("Page suivante").clicked() {
                     a.base = a.base.wrapping_add(step);
                 }
-                if ui.button("◀").on_hover_text("Page précédente").clicked() {
+                if ui.button("  <  ").on_hover_text("Page précédente").clicked() {
                     a.base = a.base.wrapping_sub(step);
                 }
             });
