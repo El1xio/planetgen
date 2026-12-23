@@ -632,7 +632,8 @@ impl App {
                             match self.shop.get(s) {
                                 Some(d) => {
                                     let size = vec2(d.lit[0] as f32, d.lit[1] as f32);
-                                    let fit = (room.width() * ppp / size.x).min(room.height() * ppp / size.y);
+                                    // The halo of the engines may run past the sides.
+                                    let fit = (room.width() * ppp / (d.ship.w + 8) as f32).min(room.height() * ppp / size.y);
                                     let k = if fit >= k { k } else { whole(fit) };
                                     q.image(d.at(k), snap(Rect::from_center_size(room.center(), size * k / ppp), ppp), UV, Color32::WHITE);
                                 }
