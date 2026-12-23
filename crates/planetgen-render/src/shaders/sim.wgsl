@@ -142,7 +142,9 @@ fn p_equilibrium(n: vec3f, sp: vec3f, warm: f32) -> f32 {
     return p - SIM_HEAT_LOW * warm;
 }
 
-// East (the way the planet turns) and north at n.
+// East (the way the planet turns) and north at n. Every planet turns towards -x at +z (spin() in
+// common.wgsl), leftwards seen with the north up: east x north points down, not up, and the spin
+// turns the winds to the left in the north, to the right in the south.
 fn basis(n: vec3f) -> mat2x3f {
     var up = vec3f(0.0, 1.0, 0.0);
     if (abs(n.y) > 0.995) { up = vec3f(1.0, 0.0, 0.0); }
@@ -214,7 +216,7 @@ fn wind_step(tex: texture_2d_array<f32>, id: vec3u, n: vec3f, bs: mat2x3f, d: f3
     w += dt * SIM_DIV_DAMP * div_grad(tex, n, bs, d);
     // An exact rotation, so fast spinners stay stable.
     let omega = 6.2831853 / max(u.clim2.w, 0.05);
-    let ang = -2.0 * omega * n.y * dt;
+    let ang = 2.0 * omega * n.y * dt;
     w = w * cos(ang) + cross(n, w) * sin(ang);
     w /= 1.0 + dt * drag;
     let s = length(w);
@@ -316,7 +318,7 @@ fn synoptic(n: vec3f, hours: f32) -> vec3f {
             let rho = sqrt(ex * ex + ny * ny);
             let th = atan2(ny, ex);
             let wind_up = mix(1.2, 3.2, x);
-            let arm = cos(th - 1.4 - wind_up * log(rho + 0.15) + fract(h.x * 31.0) * 0.8);
+            let arm = cos(th + wind_up * log(rho + 0.15) + fract(h.x * 31.0) * 0.8);
             let band = smoothstep(0.1, 0.85, arm) * exp(-rho * 0.55) * smoothstep(0.15, 0.6, rho);
             let head = exp(-((ex + 0.25) * (ex + 0.25) + (ny - 0.35) * (ny - 0.35)) * 1.8);
             let slot = smoothstep(0.2, 0.9, -arm) * exp(-rho * 0.8) * smoothstep(0.2, 0.6, rho);
@@ -367,7 +369,7 @@ fn synoptic(n: vec3f, hours: f32) -> vec3f {
             let ex = dot(n - c, b[0]) / r;
             let ny = dot(n - c, b[1]) / r * hemi;
             let rho = sqrt(ex * ex + ny * ny);
-            let arm = cos(2.0 * atan2(ny, ex) - 3.5 * log(rho + 0.1) + h.y * 6.28);
+            let arm = cos(2.0 * atan2(ny, ex) + 3.5 * log(rho + 0.1) + h.y * 6.28);
             let bands = smoothstep(-0.1, 0.8, arm) * exp(-rho * 0.45) * smoothstep(0.25, 0.7, rho);
             let wall = exp(-pow((rho - 0.45) / 0.22, 2.0));
             let eye = 1.0 - smoothstep(0.12, 0.3, rho);
@@ -411,7 +413,7 @@ const SIM_ORO: f32 = 0.6;
 // Streams), and runs right round the planet where no land stands in its way. That circulation
 // is kept as a stream function, brought nearer to balance with the winds at each step; the
 // currents run along its contours, so no water piles up and none crosses a coast. On top, the
-// drift each passing storm's winds push (to the right of the wind in the north, the left in
+// drift each passing storm's winds push (to the left of the wind in the north, the right in
 // the south: Ekman), and slow meanders and eddies. At depth, the slow overturning: water
 // cooled at high latitudes sinks and creeps back towards the equator along the deep western
 // boundaries, coming up again where the surface waters part (along the equator, off the
@@ -468,10 +470,10 @@ fn stress_at(x: vec3f) -> vec3f { return load_in(in_a, OW, x).xyz; }
 
 // The stream function at n after a step: r lap(psi) + beta d(psi)/dx = curl of the stress,
 // relaxed towards. (The planet's rotation carries the answer westward: the slope along x is
-// taken on the eastern side, which also keeps the relaxation stable.)
+// taken on the eastern side, bs[0]'s, which also keeps the relaxation stable. xe and xw are the
+// two sides as the curl counts them, the right-handed way.)
 fn stream_step(n: vec3f, bs: mat2x3f, d: f32, psi0: f32, sea: f32, dt: f32) -> f32 {
     let e = d * max(stp.reach, 1.0);
-    // (bs[0] points west: the planet turns towards -bs[0].)
     let xe = normalize(n - bs[0] * e);
     let xw = normalize(n + bs[0] * e);
     let xn = normalize(n + bs[1] * e);
@@ -483,7 +485,7 @@ fn stream_step(n: vec3f, bs: mat2x3f, d: f32, psi0: f32, sea: f32, dt: f32) -> f
     // The sphere's own axes at each neighbour: components, not vectors, are compared.
     let curl = ((dot(stress_at(xe), basis(xe)[1]) - dot(stress_at(xw), basis(xw)[1]))
         + (dot(stress_at(xn), basis(xn)[0]) - dot(stress_at(xs), basis(xs)[0]))) / (2.0 * e) * SEA_PUSH * sea;
-    let balance = (beta * psi.x + dot(k, psi) - curl) / (beta + k.x + k.y + k.z + k.w);
+    let balance = (beta * psi.y + dot(k, psi) - curl) / (beta + k.x + k.y + k.z + k.w);
     // (Within a couple of hours: far quicker than the stress it answers changes.)
     return mix(psi0, balance, clamp(dt / 1.5, 0.0, 0.9));
 }
@@ -546,9 +548,9 @@ fn sea_step(id: vec3u, n: vec3f, bs: mat2x3f, d: f32, dt: f32, w1: vec3f, tr: f3
     let k = min(dt * SIM_NU * 0.6 / (d * d), 0.1);
     v += k * (ln.xyz - 4.0 * s0.xyz);
     sst += k * (ln.w - 4.0 * s0.w);
-    // The wind's drag: a few percent of the wind, turned to the right of it in the north,
-    // to the left in the south (along it at the equator, where the spin does not turn it).
-    let ek = -0.7 * smoothstep(0.0, 0.25, abs(n.y)) * sign(n.y);
+    // The wind's drag: a few percent of the wind, turned to the left of it in the north,
+    // to the right in the south (along it at the equator, where the spin does not turn it).
+    let ek = 0.7 * smoothstep(0.0, 0.25, abs(n.y)) * sign(n.y);
     let drift = (w1 * cos(ek) + cross(n, w1) * sin(ek)) * 0.015;
     // Slow meanders and eddies: a swirling flow that drifts and turns over in weeks, the
     // stronger where the current runs fast.

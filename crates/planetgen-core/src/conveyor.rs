@@ -58,10 +58,10 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// East (the way every planet turns, in its own frame) and north at n.
+/// East (the way every planet turns, in its own frame: spin() in common.wgsl) and north at n.
 fn axes(n: V3) -> (V3, V3) {
     let l = (n[0] * n[0] + n[2] * n[2]).sqrt().max(1e-3);
-    let east = [n[2] / l, 0.0, -n[0] / l];
+    let east = [-n[2] / l, 0.0, n[0] / l];
     (east, [-n[0] * n[1] / l, l, -n[2] * n[1] / l])
 }
 

@@ -428,6 +428,21 @@ fn main() -> anyhow::Result<()> {
                 let warm = |pick: fn(f32, f32) -> f32| c.fields[..cells.len()].iter().map(|f| f[3] * 30.0).fold(0.0, pick);
                 println!("  grande boucle : force {:.2}, plongées {}, remontées {}, mer de {:+.1} à {:+.1} °C", c.strength, at(&c.sinks), at(&c.wells), warm(f32::min), warm(f32::max));
             }
+            // Mean wind towards where the planet turns (its east) by bands of 10 degrees of
+            // latitude, near the ground and aloft: against it in the trade winds, with it in the
+            // westerlies. (The shorter the day, the narrower the bands.)
+            let side = (cells.len() as f64 / 6.0).sqrt() as u32;
+            for (name, at) in [("au sol", 4), ("en altitude", 8)] {
+                let mut bands = [(0.0f32, 0.0f32); 9];
+                for (k, c) in cells.iter().enumerate() {
+                    let d = planetgen_core::cell_dir(k, side);
+                    let b = &mut bands[((d[1].asin().to_degrees().abs() / 10.0) as usize).min(8)];
+                    b.0 += (c[at + 2] * d[0] - c[at] * d[2]) / (d[0] * d[0] + d[2] * d[2]).sqrt();
+                    b.1 += 1.0;
+                }
+                let line: Vec<String> = bands.iter().map(|b| format!("{:+.1}", b.0 / b.1 * 1000.0)).collect();
+                println!("  vent vers l'est {name}, de l'équateur aux pôles (mrad/h, jour de {:.0} h) : {}", preset.rotation.period, line.join(" "));
+            }
             let names = ["T", "q", "c", "p", "vent", "jet", "conv", "cirr", "sol", "vig", "hr", "cour", "sst", "prof", "remo"];
             // Saturation vapour as sim.wgsl has it (qsat, slider_kelvin in common.wgsl).
             let qsat = |t: f32| {

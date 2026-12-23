@@ -87,7 +87,8 @@ pub(crate) fn cell_of(d: V3, n: u32) -> usize {
     f * (n * n) as usize + j * n as usize + i
 }
 
-pub(crate) fn cell_dir(c: usize, n: u32) -> V3 {
+/// Direction of cell c of a cube of n x n cells a face, in the planet's own frame.
+pub fn cell_dir(c: usize, n: u32) -> V3 {
     let nn = (n * n) as usize;
     let f = c / nn;
     let r = c % nn;

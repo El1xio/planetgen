@@ -343,7 +343,7 @@ Sur les mondes solides, l'atmosphère est une simulation qui tourne sur le GPU p
   reliefs et foehn sous le vent, cumulus de l'après-midi, amas orageux, cirrus d'enclume.
 - **Transportés par les vents**, ils s'enroulent dans les dépressions et s'étirent le long des jets, sans saut.
 - **Les vents tournent** : dépressions, anticyclones et ondes planétaires les font changer d'un jour à l'autre aux
-  latitudes moyennes ; seuls les alizés restent réguliers, comme sur Terre.
+  latitudes moyennes ; seuls les alizés restent réguliers, comme sur Terre. Les alizés soufflent à contresens de la rotation, les courants-jets dans son sens.
 - **Les températures vivent** : après-midi chauds et nuits froides (surtout dans les déserts, moins sous les nuages),
   coups de froid et de chaud apportés par les vents, mers plus douces que les terres.
 - **Les courants marins naissent des vents** : de grandes boucles remplissent les bassins, avec des courants étroits et

@@ -95,7 +95,8 @@ pub fn climate_field(p: &Preset, height: &[f32]) -> Vec<u16> {
     let star = norm(p.star.direction);
     // The slower a world turns, the wider its cells of air: one per hemisphere at the limit.
     let wide = (p.rotation.period.max(1.0) / 24.0).powf(0.35).clamp(0.7, 2.6);
-    let retro = if p.rotation.tilt > 90.0 { -1.0 } else { 1.0 };
+    // (Past 90 degrees the axis is upside down, but in its own frame the planet turns, and its
+    // winds blow, as all the others.)
     let tilt = if p.rotation.tilt > 90.0 { 180.0 - p.rotation.tilt } else { p.rotation.tilt };
     // How far the rain belts follow the sun (never quite still: the seas lag behind).
     let swing = if locked { 0.0 } else { (tilt * 0.45).clamp(4.0, 16.0) };
@@ -121,9 +122,10 @@ pub fn climate_field(p: &Preset, height: &[f32]) -> Vec<u16> {
                 let phi = lat - lat0;
                 let a = (phi.abs() / wide).min(90.0);
                 let s = (std::f32::consts::PI * a / 30.0).sin();
-                let u = (-s - 0.35 * gauss(a / 9.0)) * retro;
+                let u = -s - 0.35 * gauss(a / 9.0);
                 let v = -phi.signum() * 0.55 * s;
                 let l = (d[0] * d[0] + d[2] * d[2]).sqrt().max(1e-3);
+                // (The way the planet turns, as in sim.wgsl.)
                 let east = [-d[2] / l, 0.0, d[0] / l];
                 let north = [-d[0] * d[1] / l, l, -d[2] * d[1] / l];
                 wind = norm([east[0] * u + north[0] * v, north[1] * v, east[2] * u + north[2] * v]);
@@ -250,6 +252,7 @@ mod tests {
                 if la.abs() < 35.0 && lo.abs() < 30.0 { 0.02 + 0.25 * gauss((lo - 12.0) / 4.0) } else { -0.2 }
             })
             .collect();
+        let mut q = p.clone();
         let f = climate_field(&p, &h);
         let rain = |lo: f32| {
             let (s, c) = lo.to_radians().sin_cos();
@@ -257,5 +260,8 @@ mod tests {
         };
         assert!(rain(14.0) > 1.5 * rain(0.0), "{} {}", rain(14.0), rain(0.0));
         assert!(rain(24.0) > rain(-20.0), "{} {}", rain(24.0), rain(-20.0));
+        // Upside down, a planet still turns the same way in its own frame.
+        (p.rotation.tilt, q.rotation.tilt) = (170.0, 10.0);
+        assert!(climate_field(&p, &h) == climate_field(&q, &h));
     }
 }

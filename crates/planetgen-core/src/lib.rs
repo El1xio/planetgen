@@ -28,6 +28,7 @@ pub use physics::kind_of as physics_kind;
 pub use gpu::Gpu;
 pub use system::{AU_KM, BeltKind, Belt, Body, BodyInfo, LIGHT_YEAR_KM, Orbit, Role, StarInfo, StarSystem, SYSTEM_LIGHT, Zone, light_color, role_label, star_intensity, Spin};
 pub use preset::*;
+pub use rivers::cell_dir;
 pub use random::{ARCHETYPES, Archetype, BodyClass, ColorPart, Style, body_class, parse_code, planet_code, styles};
 
 /// Simplex noise, fBm and cube-face helpers in WGSL, shared with render layers.
