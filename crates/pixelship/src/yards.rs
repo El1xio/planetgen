@@ -81,13 +81,21 @@ pub(crate) struct Ship {
     pub(crate) number_at: Option<(f32, f32)>,
     /// How its large bodies are painted.
     pub(crate) scheme: i32,
+    pub(crate) ramps: Vec<crate::hangars::Ramp>,
 }
 
 pub fn draw(s: &Spec, len: f32) -> Sprite {
     let key = |k: u64| (s.seed as u64) ^ (s.yard as u64 + 1) << 40 ^ (s.class as u64 + 1) << 48 ^ k << 56;
     let wobble = if s.variant == 0 { 0.0 } else { 1.0 };
-    let p = Paint::new(len, key(0), key(s.variant as u64 + 1), wobble, palette(s.yard, s.livery));
-    let mut b = Ship { p, class: s.class, layout: s.layout(), spec: *s, number_at: None, scheme: 0 };
+    let (major, minor, pal) = (key(0), key(s.variant as u64 + 1), palette(s.yard, s.livery));
+    let giant = s.class.carrier() && s.rules > 3;
+    let p = if giant {
+        let half = if s.class == Class::Porteur { 1640 } else { 1330 };
+        Paint::sized(len, 1500.0, [half, 170, len as i32 + 420], major, minor, wobble, pal)
+    } else {
+        Paint::new(len, major, minor, wobble, pal)
+    };
+    let mut b = Ship { p, class: s.class, layout: s.layout(), spec: *s, number_at: None, scheme: 0, ramps: Vec::new() };
     b.p.camo = matches!(s.yard, Yard::Egide | Yard::Halden);
     b.scheme = b.p.major.int(0, 3);
     match s.yard {
@@ -95,7 +103,8 @@ pub fn draw(s: &Spec, len: f32) -> Sprite {
         _ => {}
     }
     match (s.yard, s.class) {
-        (_, c) if c.carrier() => b.carrier(),
+        _ if giant => b.carrier(),
+        (_, c) if c.carrier() => b.carrier3(),
         (Yard::Cinabre, c) if c.small() => b.cinabre_small(),
         (Yard::Cinabre, _) => b.cinabre(),
         (Yard::Egide, c) if c.small() => b.egide_small(),
@@ -112,8 +121,10 @@ pub fn draw(s: &Spec, len: f32) -> Sprite {
     if s.yard != Yard::Ferraille {
         b.p.mirror();
     }
-    if s.class.carrier() {
-        b.parked();
+    if giant {
+        b.crew();
+    } else if s.class.carrier() {
+        b.parked3();
     }
     b.lamps();
     if let Some((x, y)) = b.number_at {
@@ -129,7 +140,7 @@ pub fn draw(s: &Spec, len: f32) -> Sprite {
 impl Ship {
     /// 0 for the smallest warships, 1 around the cruiser, more for capital ships.
     pub(crate) fn tier(&self) -> f32 {
-        self.p.len / 290.0
+        self.p.grain / 290.0
     }
 
     /// Radius of the light and the heavy turrets.
@@ -643,7 +654,7 @@ impl Ship {
         for _ in 0..n {
             let x = m.x0 as f32 + self.p.minor.f() * m.w as f32;
             let y = m.y0 as f32 + self.p.minor.f() * m.h as f32;
-            let (a, b) = (scaled(self.p.len, self.p.minor.range(6.0, 16.0)), scaled(self.p.len, self.p.minor.range(8.0, 26.0)));
+            let (a, b) = (scaled(self.p.grain, self.p.minor.range(6.0, 16.0)), scaled(self.p.grain, self.p.minor.range(8.0, 26.0)));
             let k = self.p.minor.range(-0.3, 0.3);
             let mat = self.p.minor.pick(&[Mat::Second, Mat::Second, Mat::Second, Mat::Metal, Mat::Prime, Mat::Accent]);
             let q = Mask::poly(&[(x - a, y - b + a * k), (x + a, y - b - a * k), (x + a + b * k, y + b), (x - a + b * k, y + b * 0.9)]);

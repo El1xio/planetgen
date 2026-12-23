@@ -1666,6 +1666,8 @@ var<private> hd_alt: f32 = 0.0;
 var<private> hd_cut: Breaks;
 // Snow and ice on the ground, for the ground view of the living worlds (biomes.wgsl).
 var<private> gr_snow: f32 = 0.0;
+// How much of the volcanoes' ash still lies bare (tropicworlds.wgsl: plants take it over).
+var<private> ash_left: f32 = 1.0;
 
 @compute @workgroup_size(8, 8, 1)
 fn materials_main(@builtin(global_invocation_id) id0: vec3u) {
@@ -2047,7 +2049,7 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
             // Molten worlds: dark tephra or pale ash fall, not coloured stains.
             let ash = mix(rock * 0.55, mix(beach, snow, 0.4) * 0.9, step(0.5, vd.z));
             let tint = select(mix(mix(beach, snow, 0.5), g.v[20].rgb, step(0.5, vd.z)), ash, liquid_emission > 0.0);
-            col = mix(col, tint * (0.9 + 0.2 * mottle), vd.y * select(0.8, 0.35, liquid_emission > 0.0));
+            col = mix(col, tint * (0.9 + 0.2 * mottle), vd.y * select(0.8, 0.35, liquid_emission > 0.0) * ash_left);
             col = mix(col, rock * 0.35, vd.x * 0.85);
         }
 

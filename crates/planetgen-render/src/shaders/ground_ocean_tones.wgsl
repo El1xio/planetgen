@@ -109,6 +109,7 @@ fn ocean_wood(b: i32, kind: i32, grain: f32, q: vec3f) -> vec3f {
 
 // Stone: `alb` as a boulder of any world, `n` its fine noise, `q` metres on it, `h` above the sea.
 fn ocean_stone(b: i32, kind: i32, alb: vec3f, tint: f32, n: f32, q: vec3f, h: f32, up: f32) -> vec3f {
+    if (b >= ATOLLS) { return tropic_stone(b, kind, alb, tint, n, q, h, up); }
     var c = alb;
     let pillar = kind < 4 || kind == 7;
     if (b == COLUMNS) {

@@ -3,7 +3,7 @@
 //! most, the ones its flora is made of (`slots`).
 
 /// Position, normal, part (0 wood, 1 leaves, 2 stone, 3 flesh of a fungus, 4 its gills, 5 moss,
-/// 6 blades of grass and fronds, 7 crystal) and light reaching there.
+/// 6 blades of grass and fronds, 7 crystal, 8 steam, 9 bladders and lanterns) and light reaching there.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -48,13 +48,24 @@ pub enum Form {
     Kelp,
     Barnacle,
     Frill,
+    Mangrove,
+    Spikes,
+    Pagoda,
+    Balloon,
+    Floater,
+    Lily,
+    Lotus,
+    Geyser,
+    Terrace,
+    Lantern,
 }
 
-pub const FORMS: [Form; 29] = {
+pub const FORMS: [Form; 39] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
         Cherry, Fern, Snag, Crystal, Palm, Treefern, Windbent, Column, Stack, Kelp, Barnacle, Frill,
+        Mangrove, Spikes, Pagoda, Balloon, Floater, Lily, Lotus, Geyser, Terrace, Lantern,
     ]
 };
 
@@ -85,6 +96,17 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         20 => [Barnacle, Windbent, Acacia, Stack, Shrub, Boulder, Cushion, Barnacle],
         21 => [Palm, Broadleaf, Coral, Tall, Shrub, Boulder, Cushion, Fern],
         22 => [Palm, Broadleaf, Tall, Stack, Shrub, Boulder, Fern, Log],
+        23 => [Palm, Broadleaf, Coral, Windbent, Shrub, Boulder, Fern, Log],
+        24 => [Mangrove, Tall, Palm, Snag, Shrub, Boulder, Fern, Spikes],
+        25 => [Tall, Broadleaf, Treefern, Stack, Shrub, Boulder, Fern, Frill],
+        26 => [Broadleaf, Tall, Palm, Snag, Shrub, Boulder, Fern, Log],
+        27 => [Mushroom, Pagoda, Cluster, Treefern, Cushion, Boulder, Coral, Frill],
+        28 => [Broadleaf, Treefern, Balloon, Floater, Shrub, Boulder, Fern, Frill],
+        29 => [Lily, Lotus, Reeds, Cypress, Shrub, Boulder, Palm, Fern],
+        30 => [Tall, Treefern, Crystal, Broadleaf, Shrub, Boulder, Fern, Crystal],
+        31 => [Windbent, Broadleaf, Log, Snag, Shrub, Boulder, Fern, Reeds],
+        32 => [Tall, Palm, Treefern, Geyser, Shrub, Boulder, Fern, Terrace],
+        33 => [Vessel, Lantern, Cluster, Treefern, Frill, Boulder, Coral, Fern],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
 }
@@ -829,6 +851,234 @@ fn frill(far: bool) -> Mesh {
     m.one_high()
 }
 
+/// A tree on stilts: roots arching out of the trunk into the mud, a dense low crown.
+fn mangrove(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    if !far {
+        m.limb([0.0, 0.24, 0.0], [0.02, 0.72, 0.0], 0.034, 0.018, 6);
+        for k in 0..13 {
+            let (s, c) = (k as f32 * 2.4).sin_cos();
+            let from = 0.2 + 0.2 * rnd(211, k);
+            let out = 0.2 + 0.2 * rnd(212, k);
+            // Up a little, out, then straight down.
+            let arch = |t: f32| [c * out * (1.0 - (1.0 - t) * (1.0 - t)), from + 0.07 * t - (from + 0.12) * t * t * t, s * out * (1.0 - (1.0 - t) * (1.0 - t))];
+            for j in 0..4 {
+                m.bough(arch(j as f32 / 4.0), arch((j + 1) as f32 / 4.0), 0.012, 0.011, 4, 0.0, 0.75);
+            }
+        }
+    } else {
+        for k in 0..4 {
+            let (s, c) = (k as f32 * 1.57 + 0.4).sin_cos();
+            m.bough([0.0, 0.36, 0.0], [c * 0.25, -0.05, s * 0.25], 0.026, 0.02, 3, 0.0, 0.6);
+        }
+    }
+    let n = if far { 5 } else { 15 };
+    for k in 0..n {
+        let a = k as f32 * 2.4;
+        let ring = 0.4 * (k as f32 / n as f32).sqrt();
+        let r = if far { 0.27 } else { 0.14 + 0.07 * rnd(213, k) };
+        let at = [a.cos() * ring, 0.8 - 0.5 * ring * ring + 0.08 * (rnd(214, k) - 0.5), a.sin() * ring];
+        if !far && k % 2 == 1 {
+            m.bough([0.015, 0.52, 0.0], at, 0.013, 0.005, 3, 0.0, 0.55);
+        }
+        m.ball(at, [r, r * 0.62, r], if far { 0 } else { 1 }, 0.2, 1.0, 1100 + k);
+    }
+    m.one_high()
+}
+
+/// Roots that come up out of the mud to breathe: a bed of pencils, some six across.
+fn spikes(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for k in 0..if far { 9 } else { 60 } {
+        let a = k as f32 * 2.4;
+        let ring = 3.0 * (k as f32 / if far { 9.0 } else { 60.0 }).sqrt();
+        let at = [a.cos() * ring, -0.05, a.sin() * ring];
+        let h = 0.4 + 0.6 * rnd(221, k);
+        let r = if far { 0.13 } else { 0.07 };
+        m.bough(at, [at[0] + 0.1 * (rnd(222, k) - 0.5), h, at[2]], r, r * 0.3, 3, 0.0, 0.85);
+    }
+    m.one_high()
+}
+
+/// Caps one above the other on a single stem, a torn veil hanging from each.
+fn pagoda(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let n = if far { 6 } else { 18 };
+    m.lathe([0.0; 3], &[(0.075, -0.06, 3.0, 0.4), (0.045, 0.2, 3.0, 0.5), (0.03, 0.9, 3.0, 0.5)], if far { 4 } else { 8 }, 0.06, 231);
+    for (k, &(y, r)) in [(0.36f32, 0.33f32), (0.6, 0.27), (0.8, 0.2), (0.93, 0.115)].iter().enumerate() {
+        let d = r * 0.36;
+        let seed = 232 + k as u32;
+        if far {
+            m.lathe([0.0; 3], &[(r, y, 3.0, 0.8), (0.001, y + d, 3.0, 1.0)], n, 0.05, seed);
+            continue;
+        }
+        m.lathe([0.0; 3], &[(0.035, y + d * 0.1, 4.0, 0.25), (r * 0.97, y - d * 0.1, 4.0, 0.5), (r, y, 3.0, 0.8), (r * 0.8, y + d * 0.5, 3.0, 0.95), (r * 0.4, y + d * 0.85, 3.0, 1.0), (0.001, y + d, 3.0, 1.0)], n, 0.06, seed);
+        for j in 0..9u32 {
+            let a = j as f32 * std::f32::consts::TAU / 9.0 + rnd(seed, j);
+            let at = [a.cos() * r * 0.93, y, a.sin() * r * 0.93];
+            m.blade(at, a, 0.02, 0.0, 0.05 + 0.08 * rnd(seed + 9, j), 0.022, 2);
+        }
+    }
+    m.one_high()
+}
+
+/// Bladders of gas on a long stalk moored in the ground, tendrils hanging from them.
+fn balloon(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let stalk = |t: f32| [0.035 * (t * 7.0).sin() * t, -0.05 + 0.78 * t, 0.03 * (t * 5.0 + 1.0).sin() * t];
+    let seg = if far { 2 } else { 7 };
+    for k in 0..seg {
+        let (a, b) = (k as f32 / seg as f32, (k + 1) as f32 / seg as f32);
+        m.bough(stalk(a), stalk(b), 0.013 - 0.007 * a, 0.013 - 0.007 * b, if far { 3 } else { 6 }, 0.0, 0.8);
+    }
+    let top = stalk(1.0);
+    for (k, &(x, y, z, r)) in [(0.0f32, 0.11f32, 0.0f32, 0.12f32), (0.11, 0.02, 0.03, 0.062), (-0.08, 0.03, 0.08, 0.055), (-0.03, 0.0, -0.1, 0.05)].iter().enumerate() {
+        if far && k > 1 {
+            break;
+        }
+        m.ball(add(top, [x, y, z]), [r, r * 1.1, r], if far { 0 } else { 2 }, 0.03, 9.0, 1200 + k as u32);
+    }
+    if !far {
+        for k in 0..10 {
+            let a = k as f32 * 2.4;
+            let r = 0.05 + 0.08 * rnd(241, k);
+            m.blade(add(top, [a.cos() * r, 0.02, a.sin() * r]), a, 0.03, 0.0, 0.12 + 0.2 * rnd(242, k), 0.008, 3);
+        }
+        for k in 0..5 {
+            m.frond(stalk(0.25 + 0.13 * k as f32), k as f32 * 2.4, 0.1, 0.04, 0.07, 0.03, 6);
+        }
+    }
+    m.one_high()
+}
+
+/// A garden adrift: a raft of bladders high up, with nothing under it but its tendrils.
+fn floater(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let n = if far { 5 } else { 13 };
+    for k in 0..n {
+        let a = k as f32 * 2.4;
+        let ring = 0.25 * (k as f32 / n as f32).sqrt();
+        let r = if far { 0.12 } else { 0.06 + 0.055 * rnd(251, k) } * (1.15 - ring);
+        let at = [a.cos() * ring * 1.3, 0.87 + 0.04 * rnd(252, k) - ring * 0.12, a.sin() * ring];
+        m.ball(at, [r * 1.2, r * 0.75, r * 1.2], if far { 0 } else { 2 }, 0.04, 9.0, 1300 + k);
+        if !far {
+            m.blade(add(at, [0.0, -r * 0.5, 0.0]), a, 0.05, 0.0, 0.18 + 0.32 * rnd(253, k), 0.010, 4);
+            // The plants it carries.
+            if k % 3 == 0 {
+                for j in 0..4 {
+                    m.frond(add(at, [0.0, r * 0.65, 0.0]), j as f32 * 1.6 + a, 0.07, 0.05, 0.05, 0.02, 4);
+                }
+            }
+        }
+    }
+    m.one_high()
+}
+
+/// A pad lying on the water, its edge turned up, one notch to the middle: some sixteen across.
+fn lily(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let n = if far { 9 } else { 30 };
+    let rings: &[(f32, f32, f32)] = if far { &[(0.0, 0.12, 0.8), (7.6, 0.16, 0.9), (8.0, 1.0, 0.6)] } else { &[(0.0, 0.10, 0.8), (3.0, 0.16, 0.9), (6.2, 0.14, 1.0), (7.6, 0.2, 0.9), (7.95, 0.62, 0.6), (8.1, 1.0, 0.45)] };
+    let base = m.v.len() as u32;
+    for &(r, y, light) in rings {
+        for k in 0..=n {
+            // The notch: a wedge left open.
+            let a = 0.09 + (k as f32 / n as f32) * (std::f32::consts::TAU - 0.18);
+            let (s, c) = a.sin_cos();
+            let q = r * (1.0 + 0.03 * (rnd(261, k % n) - 0.5));
+            m.v.push(Vertex { pos: [c * q, y, s * q], normal: norm([-c * if y > 0.5 { 0.8 } else { 0.05 }, 1.0, -s * if y > 0.5 { 0.8 } else { 0.05 }]), part: [6.0, light] });
+        }
+    }
+    let w = n + 1;
+    for j in 0..rings.len() as u32 - 1 {
+        for k in 0..n {
+            let (a, b) = (base + j * w, base + (j + 1) * w);
+            m.i.extend([a + k, a + k + 1, b + k, a + k + 1, b + k + 1, b + k]);
+        }
+    }
+    m
+}
+
+/// A great flower held over the water: a stem, three crowns of petals.
+fn lotus(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    m.bough([0.0, -0.1, 0.0], [0.03, 0.55, 0.0], 0.025, 0.02, if far { 3 } else { 6 }, 0.0, 0.7);
+    for (ring, &(n, out, up)) in [(9u32, 0.42f32, 0.24f32), (8, 0.3, 0.36), (6, 0.16, 0.42)].iter().enumerate() {
+        if far && ring == 1 {
+            continue;
+        }
+        for k in 0..if far { 5 } else { n } {
+            let a = k as f32 * std::f32::consts::TAU / if far { 5.0 } else { n as f32 } + ring as f32 * 0.35;
+            m.blade([0.03, 0.55, 0.0], a, out, up * 1.25, up * 0.25, if far { 0.16 } else { 0.105 }, if far { 2 } else { 5 });
+        }
+    }
+    m.one_high()
+}
+
+/// A cone of sinter, a column of water and steam above it.
+fn geyser(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let n = if far { 6 } else { 18 };
+    m.lathe([0.0; 3], &[(0.3, -0.03, 2.0, 0.7), (0.2, 0.012, 2.0, 0.85), (0.1, 0.05, 2.0, 0.95), (0.055, 0.1, 2.0, 1.0), (0.035, 0.09, 2.0, 0.6)], n, 0.18, 271);
+    let k_max = if far { 5 } else { 15 };
+    for k in 0..k_max {
+        let t = (k as f32 + 0.3) / k_max as f32;
+        // Narrow and fast, then billowing and leaning with the wind.
+        let r = 0.026 + 0.15 * t.powf(1.5);
+        let (s, c) = (k as f32 * 2.4).sin_cos();
+        let off = r * 0.55 * t;
+        m.ball([c * off + 0.13 * t * t, 0.1 + 0.8 * t, s * off], [r, r * 1.15 + 0.028, r], if far { 0 } else { 1 }, 0.12, 8.0, 1400 + k);
+    }
+    m.one_high()
+}
+
+/// Basins of sinter stepping down, each spilling into the next: some six across.
+fn terrace(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let n = if far { 7 } else { 20 };
+    for k in 0..if far { 2 } else { 5u32 } {
+        let t = k as f32 / 5.0;
+        let (s, c) = (k as f32 * 1.1).sin_cos();
+        let r = 3.0 - 2.3 * t;
+        let y = 0.24 + 0.76 * t;
+        m.lathe([c * t * 0.9, 0.0, s * t * 0.9], &[(r * 1.08, -0.05, 2.0, 0.55), (r, y * 0.8, 2.0, 0.8), (r * 1.03, y, 2.0, 1.0), (r * 0.95, y, 2.0, 1.0), (r * 0.92, y - 0.06, 2.0, 0.75), (0.001, y - 0.07, 2.0, 0.8)], n, 0.12, 281 + k);
+    }
+    m
+}
+
+/// Stems that arch over, a shining bulb hanging from each.
+fn lantern(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for k in 0..if far { 3 } else { 7 } {
+        let a = k as f32 * 2.4;
+        let (s, c) = a.sin_cos();
+        let tall = if k == 0 { 1.0 } else { 0.55 + 0.4 * rnd(291, k) };
+        let out = 0.2 + 0.16 * rnd(292, k);
+        let stem = |t: f32| [c * out * t * t, tall * (1.75 * t - 0.85 * t * t) / 0.9 - 0.04, s * out * t * t];
+        let seg = if far { 2 } else { 6 };
+        for j in 0..seg {
+            let (p, q) = (j as f32 / seg as f32, (j + 1) as f32 / seg as f32);
+            m.bough(stem(p), stem(q), 0.02 - 0.013 * p, 0.02 - 0.013 * q, if far { 3 } else { 5 }, 0.0, 0.7);
+        }
+        let tip = stem(1.0);
+        let r = 0.05 + 0.03 * rnd(293, k);
+        let hang = 0.06 + 0.1 * rnd(294, k);
+        if !far {
+            m.bough(tip, add(tip, [0.0, -hang, 0.0]), 0.005, 0.004, 3, 0.0, 0.7);
+            for j in 0..4 {
+                m.blade(add(tip, [0.0, -hang - r, 0.0]), j as f32 * 1.57, 0.02, 0.0, 0.07, 0.008, 2);
+            }
+        }
+        m.ball(add(tip, [0.0, -hang - r, 0.0]), [r, r * 1.35, r], if far { 0 } else { 1 }, 0.03, 9.0, 1500 + k);
+    }
+    if !far {
+        for k in 0..7 {
+            m.blade([0.0, -0.02, 0.0], k as f32 * 2.4 + 0.7, 0.28, 0.4, 0.24, 0.05, 4);
+        }
+    }
+    m.one_high()
+}
+
 fn conifer(far: bool) -> Mesh {
     let mut m = Mesh::default();
     let (tiers, n) = if far { (3, 6) } else { (9, 14) };
@@ -946,6 +1196,16 @@ pub fn flora() -> Flora {
                 Form::Kelp => kelp(far),
                 Form::Barnacle => barnacle(far),
                 Form::Frill => frill(far),
+                Form::Mangrove => mangrove(far),
+                Form::Spikes => spikes(far),
+                Form::Pagoda => pagoda(far),
+                Form::Balloon => balloon(far),
+                Form::Floater => floater(far),
+                Form::Lily => lily(far),
+                Form::Lotus => lotus(far),
+                Form::Geyser => geyser(far),
+                Form::Terrace => terrace(far),
+                Form::Lantern => lantern(far),
             };
             out.parts.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);

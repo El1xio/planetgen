@@ -20,6 +20,9 @@ const TONES: &str = include_str!("shaders/ground_tones.wgsl");
 const OCEAN: &str = include_str!("shaders/ground_ocean.wgsl");
 const OCEAN_SOW: &str = include_str!("shaders/ground_ocean_sow.wgsl");
 const OCEAN_TONES: &str = include_str!("shaders/ground_ocean_tones.wgsl");
+const TROPIC: &str = include_str!("shaders/ground_tropic.wgsl");
+const TROPIC_SOW: &str = include_str!("shaders/ground_tropic_sow.wgsl");
+const TROPIC_TONES: &str = include_str!("shaders/ground_tropic_tones.wgsl");
 const LAND: &str = include_str!("shaders/ground_land.wgsl");
 const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
@@ -611,12 +614,12 @@ impl Ground {
 }
 
 const LAND_PARTS: [&str; 2] = [SHADE, LAND];
-const TREE_PARTS: [&str; 4] = [SHADE, TONES, OCEAN_TONES, TREES];
-const PLANT_PARTS: [&str; 3] = [SOW, OCEAN_SOW, PLANTS];
+const TREE_PARTS: [&str; 5] = [SHADE, TONES, OCEAN_TONES, TROPIC_TONES, TREES];
+const PLANT_PARTS: [&str; 4] = [SOW, OCEAN_SOW, TROPIC_SOW, PLANTS];
 
 /// A shader of the ground view: what they all share, then its own parts.
 fn source(parts: &[&str]) -> String {
-    format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"))
+    format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{MONO}\n{OCEAN}\n{TROPIC}\n{}", parts.join("\n"))
 }
 
 /// The draw commands of a world's plants, none sown yet: list by list, the mesh of its flora.

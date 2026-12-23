@@ -60,7 +60,27 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     var alb: vec3f;
     var through = 0.0;
     let mono = biota();
-    if (i.part.x > 2.5) {
+    if (i.part.x > 8.5) {
+        // Bladders full of gas, and lanterns: thin skins veined like leaves.
+        alb = mono_leaf(mono, kind, tint, i.tone.rgb);
+        let a = noised(i.model * 0.35 + tint * 31.0, 1024) * smoothstep(2.6, 0.6, fp);
+        let vein = 1.0 - smoothstep(0.02, 0.09, abs(a.x));
+        alb = mix(alb * (1.0 + 0.5 * a.x), alb * vec3f(0.55, 0.45, 0.45), vein * 0.6);
+        // Green gardens on top.
+        alb = mix(alb, vec3f(0.085, 0.16, 0.065), smoothstep(0.45, 0.85, n.y + 0.9 * a.x) * select(0.0, 0.85, mono == ALOFT && kind == 3));
+        n = normalize(n - a.yzw * 0.25);
+        alb *= 0.55 + 0.45 * i.part.y;
+        through = 0.8;
+    } else if (i.part.x > 7.5) {
+        // Steam, torn as it rises.
+        let q = i.model - vec3f(0.0, u.cam.w * 7.0, 0.0);
+        let o = noised(q * 0.16 + tint * 47.0, 1024);
+        let a = noised(q * 0.5 + tint * 13.0, 1024);
+        if (1.0 - abs(dot(n, v)) + 0.9 * o.x + 0.7 * a.x > 0.86) { discard; }
+        n = normalize(n - o.yzw * 0.4 - a.yzw * 0.3);
+        alb = vec3f(0.80, 0.82, 0.83);
+        through = 0.9;
+    } else if (i.part.x > 2.5) {
         // Fungi, mosses, blades and crystals.
         alb = mono_leaf(mono, kind, tint, i.tone.rgb);
         let a = noised(i.model * 0.7 + tint * 31.0, 1024) * smoothstep(1.4, 0.3, fp);
@@ -68,7 +88,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         if (i.part.x < 3.5) {
             // Stem pale, cap in rings and spots.
             let up = smoothstep(0.72, 0.95, i.part.y);
-            alb = mix(vec3f(0.55, 0.49, 0.42), alb, max(up, select(0.0, 1.0, kind == 3)));
+            alb = mix(vec3f(0.55, 0.49, 0.42), alb, max(up, select(0.0, 1.0, kind == 3 || (mono >= ATOLLS && kind != 0 && kind != 1 && kind != 2) || mono == ATOLLS)));
             alb *= 1.0 + 0.8 * a.x + 0.5 * b.x;
             alb = mix(alb, vec3f(0.68, 0.62, 0.54), smoothstep(0.2, 0.32, b.x + a.x * 0.5) * up * step(0.55, fract(tint * 3.7)) * 0.7);
             n = normalize(n - a.yzw * 0.2 - b.yzw * 0.12);
@@ -90,6 +110,11 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         } else {
             alb = mix(mix(vec3f(0.42, 0.28, 0.46), vec3f(0.60, 0.50, 0.36), step(0.5, fract(tint * 9.1))), vec3f(0.75), 0.25 * i.part.y);
             through = 0.6;
+            if (mono == GLASS) {
+                // Black glass, clear brown where it is thin.
+                alb = mix(vec3f(0.012, 0.012, 0.016), vec3f(0.075, 0.032, 0.018), step(0.75, fract(tint * 9.1)) * i.part.y) * (1.0 + 1.5 * a.x);
+                through = 0.0;
+            }
         }
         alb *= select(0.35, 0.65, i.part.x < 4.5) + select(0.65, 0.35, i.part.x < 4.5) * i.part.y;
     } else if (i.part.x < 0.5 && mono > 0) {
@@ -157,6 +182,9 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     // Under the giants the light comes from every side, green.
     if (mono == GIANT) { sky *= 1.7; }
     var col = alb / PI * L.sun * lit * shade + alb * L.sky * sky;
-    if (mono == MISTS) { let at = locate(i.at); col = mix(col, fog_light(L), fog_bank(mono, rel, at.z, lattice(at.xy))); }
+    if (mono == GLASS && (i.part.x > 6.5 || kind == 5)) { col += glass_shine(n, v, L, 1.0 - snow, shade); }
+    let night = night_life(mono);
+    if (night > 0.0) { col += plant_glow(mono, kind, i.part.x, i.part.y, tint, i.model) * night; }
+    if (foggy(mono)) { let at = locate(i.at); col = mix(col, fog_light(L), fog_bank(mono, rel, at.z, lattice(at.xy))); }
     return vec4f(col, max(dist * 1e-3, 1e-6));
 }

@@ -109,7 +109,7 @@ pub struct Paint {
     pub h: i32,
     pub(crate) cells: Vec<Cell>,
     /// Coloured light received by every pixel.
-    lit: Vec<[f32; 3]>,
+    pub(crate) lit: Vec<[f32; 3]>,
     /// Shape of the ship; the same for all its variants.
     pub major: Rng,
     /// Small differences and details.
@@ -117,6 +117,9 @@ pub struct Paint {
     pub wobble: f32,
     pub engines: Vec<Engine>,
     pub len: f32,
+    /// Length of the ship whose size of plates and fittings it has: a giant is not made of
+    /// giant plates.
+    pub grain: f32,
     /// Manners of the bridge: material of its cap, sensor domes.
     pub cap: Mat,
     pub domes: bool,
@@ -134,7 +137,13 @@ impl Paint {
     pub fn new(len: f32, major: u64, minor: u64, wobble: f32, pal: Palette) -> Self {
         let r = (len * if len > 300.0 { 0.58 } else { 0.72 }) as i32 + 30;
         let top = (len * 0.15) as i32 + 12;
-        let (w, h) = (2 * r + 1, (len * 1.12) as i32 + 2 * top);
+        Paint::sized(len, len, [r, top, (len * 1.12) as i32 + 2 * top], major, minor, wobble, pal)
+    }
+
+    /// On a sheet reaching `half` pixels to each side, `top` above the nose, `h` high in all.
+    pub fn sized(len: f32, grain: f32, [half, top, h]: [i32; 3], major: u64, minor: u64, wobble: f32, pal: Palette) -> Self {
+        let r = half;
+        let w = 2 * r + 1;
         Paint {
             ox: r,
             oy: top,
@@ -147,6 +156,7 @@ impl Paint {
             lit: vec![[0.0; 3]; (w * h) as usize],
             engines: Vec::new(),
             len,
+            grain,
             aboard: 0,
             pads: Vec::new(),
             cap: Mat::Mark,
@@ -217,7 +227,7 @@ impl Paint {
 
     /// A length given for a 300 pixel ship.
     pub fn s(&self, v: f32) -> f32 {
-        scaled(self.len, v)
+        scaled(self.grain, v)
     }
 
     /// A proportion of the ship: drawn by its shape, nudged by its variant.
@@ -252,7 +262,7 @@ impl Paint {
                 for i in 0..n {
                     let t0 = (i as f32 + self.major.range(0.15, 0.4)) / n as f32;
                     let t1 = t0 + (unit * self.major.range(0.6, 1.3) / len).min(0.5 / n as f32);
-                    let d = scaled(self.len, self.major.pick(&[-3.5, -5.0, 3.0])).round().min(a.0.min(b.0) * 0.4);
+                    let d = scaled(self.grain, self.major.pick(&[-3.5, -5.0, 3.0])).round().min(a.0.min(b.0) * 0.4);
                     let q = |t: f32, o: f32| (a.0 + dx * t + o, a.1 + dy * t);
                     let c = d.abs() / len;
                     out.extend([q(t0, 0.0), q(t0 + c, d), q(t1, d), q(t1 + c, 0.0)]);
@@ -476,7 +486,7 @@ impl Paint {
         for _ in 0..(m.h as f32 / self.s(60.0) * c.open) as i32 {
             let y = m.y0 + (self.minor.f() * m.h as f32) as i32;
             let Some((l, r)) = m.row(y) else { continue };
-            let (bw, bh) = (scaled(self.len, self.minor.range(2.0, 5.0)) as i32, scaled(self.len, self.minor.range(6.0, 20.0)) as i32);
+            let (bw, bh) = (scaled(self.grain, self.minor.range(2.0, 5.0)) as i32, scaled(self.grain, self.minor.range(6.0, 20.0)) as i32);
             if (r - l) < bw * 5 {
                 continue;
             }
@@ -495,7 +505,7 @@ impl Paint {
         for _ in 0..(m.area() as f32 / self.s(46.0).powi(2) * c.open * 2.2) as i32 {
             let x = m.x0 + (self.minor.f() * m.w as f32) as i32;
             let y = m.y0 + (self.minor.f() * m.h as f32) as i32;
-            let (a, b) = (scaled(self.len, self.minor.range(2.0, 6.0)) as i32, scaled(self.len, self.minor.range(5.0, 16.0)) as i32);
+            let (a, b) = (scaled(self.grain, self.minor.range(2.0, 6.0)) as i32, scaled(self.grain, self.minor.range(5.0, 16.0)) as i32);
             if a < 1 || inside.get(x, y) < a + 4 {
                 continue;
             }
@@ -529,7 +539,7 @@ impl Paint {
         m.each(|x, y| depth.set(x, y, deep[idx(x, y)] > 0));
         let depth = depth.depth();
         let k = self.seed;
-        let fine = self.len > 300.0;
+        let fine = self.grain > 300.0;
         let mid = m.y0 as f32 + m.h as f32 * 0.5;
         // The body rolls over towards its rim, over this many pixels.
         let roll = (self.s(15.0) * c.round.max(0.6)).max(4.0).min(wide * 0.4);
@@ -576,7 +586,7 @@ impl Paint {
         for _ in 0..(m.area() as f32 / self.s(36.0).powi(2)) as i32 {
             let x = m.x0 + (self.minor.f() * m.w as f32) as i32;
             let y = m.y0 + (self.minor.f() * m.h as f32) as i32;
-            let a = scaled(self.len, self.minor.range(9.0, 17.0)).min(d.get(x, y) as f32 - self.s(7.0));
+            let a = scaled(self.grain, self.minor.range(9.0, 17.0)).min(d.get(x, y) as f32 - self.s(7.0));
             if a < self.s(8.0) {
                 continue;
             }
@@ -715,7 +725,7 @@ impl Paint {
             if r < 5 || self.height(x, y) != z {
                 continue;
             }
-            let a = (r - 2).min(scaled(self.len, self.minor.range(4.0, 11.0)) as i32) as f32;
+            let a = (r - 2).min(scaled(self.grain, self.minor.range(4.0, 11.0)) as i32) as f32;
             let b = a * self.minor.range(0.8, 2.2);
             let (x, y, t) = (x as f32, y as f32, self.minor.range(0.3, 0.9));
             let q = match self.minor.int(0, 2) {
@@ -747,7 +757,7 @@ impl Paint {
     /// Panel lines, hatches, vents and rivets, where the plates leave room.
     pub(crate) fn fittings(&mut self, m: &Mask, d: &Depth, z: f32, much: f32) {
         let mut used = Mask::new(m.x0, m.y0, m.w, m.h);
-        let fine = self.len > 300.0;
+        let fine = self.grain > 300.0;
         let reach = self.s(70.0) as i32;
         let n = (m.area() as f32 / 80.0 * much) as i32;
         for _ in 0..n {
@@ -910,6 +920,33 @@ impl Paint {
         });
     }
 
+    /// Paints the armour of a body where `ask` says so.
+    pub(crate) fn colour_all(&mut self, m: &Mask, z: f32, ask: impl Fn(f32, f32) -> bool, mat: Mat) {
+        m.each(|x, y| {
+            if ask(x as f32, y as f32) {
+                self.painted(x, y, mat, z);
+            }
+        });
+    }
+
+    /// Two rows of lit windows inside the rim of a storey.
+    pub(crate) fn windows(&mut self, m: &Mask, z: f32) {
+        let d = m.depth();
+        let light = self.pal.light;
+        m.each(|x, y| {
+            let e = d.get(x, y);
+            if self.height(x, y) != z || !(e == 7 || e == 8 || e == 14) {
+                return;
+            }
+            let on = (x.abs() + y) % 7 < 4 && hash(x.abs() / 7, y / 7, self.seed) < 0.8;
+            if on {
+                self.glow(x, y, light);
+            } else {
+                self.put(x, y, z, Mat::Mech, -3.6);
+            }
+        });
+    }
+
     /// Lit slots along the axis or a side.
     pub fn slots(&mut self, x: i32, y0: i32, y1: i32, step: i32, c: Rgb) {
         for y in (y0..=y1).step_by(step.max(2) as usize) {
@@ -1032,7 +1069,7 @@ impl Paint {
         let long = y1 - y0;
         let steps = self.minor.int(2, 3);
         let from = self.minor.range(0.22, 0.42);
-        let every = scaled(self.len, self.minor.range(9.0, 15.0)).max(5.0) as i32;
+        let every = scaled(self.grain, self.minor.range(9.0, 15.0)).max(5.0) as i32;
         let brake = (w * 1.3).max(4.0) as i32;
         let slot = self.minor.chance(0.6);
         for y in y0 as i32..=y1 as i32 {
@@ -1554,11 +1591,11 @@ impl Paint {
         let mut y = m.y0 as f32 + m.h as f32 * 0.08;
         let end = m.y0 as f32 + m.h as f32 * 0.94;
         while y < end {
-            let h = scaled(self.len, self.minor.range(5.0, 22.0)).max(3.0);
+            let h = scaled(self.grain, self.minor.range(5.0, 22.0)).max(3.0);
             if self.minor.chance(much) {
                 if let (Some(a), Some(b)) = (m.row(y as i32), m.row((y + h) as i32)) {
                     let x = a.1.min(b.1) as f32;
-                    let out = (a.1 - b.1).abs() as f32 + scaled(self.len, self.minor.range(2.0, 5.5)).max(1.5);
+                    let out = (a.1 - b.1).abs() as f32 + scaled(self.grain, self.minor.range(2.0, 5.5)).max(1.5);
                     if out < self.s(16.0) + 2.0 {
                         match self.minor.int(0, 3) {
                             0 => self.fins(x, y, out, h, z),
@@ -1568,7 +1605,7 @@ impl Paint {
                             }
                             _ => {
                                 for i in 0..self.minor.int(1, 3) {
-                                    let l = scaled(self.len, self.minor.range(5.0, 12.0));
+                                    let l = scaled(self.grain, self.minor.range(5.0, 12.0));
                                     self.spike((x, y + i as f32 * 3.0), (x + l * 0.8, y + l + i as f32 * 3.0), 1.4, z);
                                 }
                             }
@@ -1576,7 +1613,7 @@ impl Paint {
                     }
                 }
             }
-            y += h + scaled(self.len, self.minor.range(2.0, 14.0));
+            y += h + scaled(self.grain, self.minor.range(2.0, 14.0));
         }
     }
 
@@ -1613,7 +1650,7 @@ impl Paint {
         let mut rgba = vec![0u8; (w * h * 4) as usize];
         let z = |x: i32, y: i32| if x >= 0 && y >= 0 && x < self.w && y < self.h { { let c = &self.cells[(y * self.w + x) as usize]; c.z - c.low } } else { -99.0 };
         let reach = (self.s(3.4).round() as i32).clamp(3, 8);
-        for y in y0..=y1 {
+        let row = |y: i32, out: &mut [u8]| {
             for x in x0..=x1 {
                 let c = self.cells[(y * self.w + x) as usize];
                 if c.mat == Mat::Void {
@@ -1650,10 +1687,24 @@ impl Paint {
                         (col[k] as f32 * (1.0 + 1.5 * a) + 52.0 * a).min(255.0) as u8
                     })
                 };
-                let q = (((y - y0) * w + x - x0) * 4) as usize;
-                rgba[q..q + 4].copy_from_slice(&[col[0], col[1], col[2], 255]);
+                let q = ((x - x0) * 4) as usize;
+                out[q..q + 4].copy_from_slice(&[col[0], col[1], col[2], 255]);
             }
-        }
+        };
+        // The giants are shared among a few threads.
+        let hands = if h > 2000 { 6 } else { 1 };
+        let band = (h as usize).div_ceil(hands);
+        std::thread::scope(|scope| {
+            for (n, part) in rgba.chunks_mut(band * w as usize * 4).enumerate() {
+                let row = &row;
+                let mut work = move || {
+                    for (j, out) in part.chunks_mut(w as usize * 4).enumerate() {
+                        row(y0 + (n * band + j) as i32, out);
+                    }
+                };
+                if hands == 1 { work() } else { drop(scope.spawn(work)) }
+            }
+        });
         let engines = self.engines.iter().map(|e| Engine { x: e.x + (self.ox - x0) as f32, y: e.y + (self.oy - y0) as f32, w: e.w }).collect();
         crate::Sprite { w, h, axis: self.ox - x0, rgba, engines, flame: p.flame, craft: self.aboard }
     }

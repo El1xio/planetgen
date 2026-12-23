@@ -54,7 +54,9 @@ const SHADER_LIVING: &str = concat!(
     "\n",
     include_str!("shaders/monobiomes.wgsl"),
     "\n",
-    include_str!("shaders/oceanworlds.wgsl")
+    include_str!("shaders/oceanworlds.wgsl"),
+    "\n",
+    include_str!("shaders/tropicworlds.wgsl")
 );
 
 /// The data fields of a generated planet: 6-layer textures, one layer per cube face,

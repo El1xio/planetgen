@@ -15,41 +15,43 @@ pub const PIXELS: egui::TextureOptions = egui::TextureOptions {
     mipmap_mode: None,
 };
 
-/// Drawings kept in memory.
-const KEPT: usize = 40;
+/// Pixels of drawings kept in memory, four bytes each: a carrier alone has fifteen million.
+const KEPT: usize = 170_000_000;
+/// Largest side of a texture made for the lists; a closer look has its own.
+const LISTED: i32 = 2200;
 
 pub struct Drawing {
     /// Without its engines lit.
     pub ship: Sprite,
+    /// Size with its engines lit.
     pub lit: [i32; 2],
-    /// Whole, half and quarter size.
-    textures: [egui::TextureHandle; 3],
+    /// Reduced more and more: how many times halved, and the texture.
+    textures: Vec<(usize, egui::TextureHandle)>,
     seen: u64,
 }
 
 impl Drawing {
     /// The texture for a drawing shown at this many screen pixels per pixel.
     pub fn at(&self, scale: f32) -> egui::TextureId {
-        self.textures[level(scale)].id()
+        let want = level(scale);
+        self.textures.iter().rfind(|t| t.0 <= want).unwrap_or(&self.textures[0]).1.id()
+    }
+
+    fn pixels(&self) -> usize {
+        self.ship.rgba.len() / 4
     }
 }
 
 /// How many times to halve a drawing before showing it at a scale.
 pub fn level(scale: f32) -> usize {
-    if scale > 0.72 {
-        0
-    } else if scale > 0.36 {
-        1
-    } else {
-        2
-    }
+    [0.72, 0.36, 0.18, 0.09].iter().filter(|s| scale <= **s).count()
 }
 
 type Queue = Arc<(Mutex<Vec<Spec>>, Condvar)>;
 
 pub struct Shop {
     queue: Queue,
-    done: Receiver<(Spec, Sprite, [Sprite; 3])>,
+    done: Receiver<(Spec, Sprite, [i32; 2], Vec<(usize, Sprite)>)>,
     asked: HashSet<Spec>,
     kept: HashMap<Spec, Drawing>,
     clock: u64,
@@ -64,8 +66,10 @@ impl Shop {
         let queue: Queue = Default::default();
         let (tx, done) = channel();
         let hands = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2).clamp(1, 5));
+        // Giants take half a gigabyte while they are drawn: two at a time.
+        let giants: Arc<(Mutex<u32>, Condvar)> = Arc::new((Mutex::new(2), Condvar::new()));
         for _ in 0..hands {
-            let (queue, tx, ctx): (Queue, Sender<_>, _) = (queue.clone(), tx.clone(), ctx.clone());
+            let (queue, tx, ctx, giants): (Queue, Sender<_>, _, _) = (queue.clone(), tx.clone(), ctx.clone(), giants.clone());
             std::thread::spawn(move || {
                 loop {
                     let spec = {
@@ -78,12 +82,29 @@ impl Shop {
                             }
                         }
                     };
+                    let giant = spec.length() > 2000.0;
+                    if giant {
+                        let mut left = giants.0.lock().unwrap();
+                        while *left == 0 {
+                            left = giants.1.wait(left).unwrap();
+                        }
+                        *left -= 1;
+                    }
                     let ship = spec.draw();
-                    let lit = ship.lit(0.55, 0).0;
-                    let half = lit.halved();
-                    let quarter = half.halved();
-                    let lit = [lit, half, quarter];
-                    if tx.send((spec, ship, lit)).is_err() {
+                    let mut img = ship.lit(0.55, 0).0;
+                    let size = [img.w, img.h];
+                    let mut views = Vec::new();
+                    for n in 0..5 {
+                        if img.w.max(img.h) <= LISTED {
+                            views.push((n, img.clone()));
+                        }
+                        img = img.halved();
+                    }
+                    if giant {
+                        *giants.0.lock().unwrap() += 1;
+                        giants.1.notify_one();
+                    }
+                    if tx.send((spec, ship, size, views)).is_err() {
                         return;
                     }
                     ctx.request_repaint();
@@ -96,14 +117,18 @@ impl Shop {
     /// Takes in what the threads have finished. Once per frame.
     pub fn receive(&mut self, ctx: &egui::Context) {
         self.clock += 1;
-        while let Ok((spec, ship, lit)) = self.done.try_recv() {
+        while let Ok((spec, ship, lit, views)) = self.done.try_recv() {
             self.asked.remove(&spec);
-            let textures = [0, 1, 2].map(|i| ctx.load_texture(spec.code(), colour_image(&lit[i]), PIXELS));
-            self.kept.insert(spec, Drawing { ship, lit: [lit[0].w, lit[0].h], textures, seen: self.clock });
+            let textures = views.iter().map(|(n, v)| (*n, ctx.load_texture(spec.code(), colour_image(v), PIXELS))).collect();
+            self.kept.insert(spec, Drawing { ship, lit, textures, seen: self.clock });
         }
-        if self.kept.len() > KEPT {
-            let old = self.clock.saturating_sub(120);
-            self.kept.retain(|_, d| d.seen > old);
+        // The least recently looked at go first, never those on screen.
+        let mut total: usize = self.kept.values().map(Drawing::pixels).sum();
+        while total > KEPT {
+            let old = self.kept.iter().filter(|(_, d)| d.seen + 30 < self.clock).min_by_key(|(_, d)| d.seen).map(|(s, d)| (*s, d.pixels()));
+            let Some((s, n)) = old else { break };
+            self.kept.remove(&s);
+            total -= n;
         }
     }
 

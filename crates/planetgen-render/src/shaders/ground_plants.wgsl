@@ -38,13 +38,14 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     let ahead = dot(rough_at, G.fore.xyz);
     let side = dot(rough_at, G.right.xyz);
     let above = dot(rough_at, cross(G.right.xyz, G.fore.xyz));
-    let slack = select(90.0, 400.0, mono == GIANT);
+    let slack = select(select(90.0, 400.0, mono == GIANT), 900.0, mono == TEPUIS);
     if (ahead < -slack || abs(side) > max(ahead, 0.0) * G.right.w + slack || abs(above) > max(ahead, 0.0) * G.fore.w + slack) { return; }
 
     let soil = soil_at(q, 2.0);
     let fine = fine_relief(q, big, soil.make, 1.5);
     var h = big.x + fine.h * closeness();
     if (mono > 0) { h = big.x + settle(fine.h, soil.mat.x) * closeness(); }
+    if (stepped(mono)) { h += lift_of(mono, soil.make.z, lattice(q)) * closeness(); }
     if (sea) { h = 0.0; }
     if (h < 1.0 && !sea) { return; }
     let slope = length(big.yz + fine.g);
@@ -65,7 +66,7 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     if (mono > 0) {
         let spot = Spot(r.z, k, lp, G.cell.xy + vec2<i32>(id.xy), tc, m, soil.make.x, soil.make, soil.mat.x, alive, rock_p, slope);
         var pick: Pick;
-        if (sea) { pick = sea_pick(mono, spot, -big.x); } else if (mono >= CASCADE) { pick = ocean_pick(mono, spot, h); } else { pick = mono_pick(mono, spot); }
+        if (sea && mono >= ATOLLS) { pick = tropic_sea_pick(mono, spot, -big.x); } else if (mono >= ATOLLS) { pick = tropic_pick(mono, spot, h); } else if (sea) { pick = sea_pick(mono, spot, -big.x); } else if (mono >= CASCADE) { pick = ocean_pick(mono, spot, h); } else { pick = mono_pick(mono, spot); }
         if (pick.kind < 0) { return; }
         kind = pick.kind;
         size = pick.size;
@@ -99,7 +100,7 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     let n = atomicAdd(&args[list].count, 1u);
     if (n >= lists[list].y) { atomicSub(&args[list].count, 1u); return; }
     let cover = seasonal_cover(dir_at(q), h / G.up.w).x;
-    let lit = cloud_shade(q) * relief_shade(place(q, max(big.x, 0.0) + size * 0.6 + 4.0), 4.0);
+    let lit = cloud_shade(q) * relief_shade(place(q, max(select(big.x, h, mono == TEPUIS), 0.0) + size * 0.6 + 4.0), 4.0);
     plants[lists[list].x + n] = Plant(vec4f(p, size), vec4f(r.x * select(6.2832, 0.8, drawn_out(mono, kind)) + f32(kind) * 10.0, k, max(cover, soil.mat.y), lit), vec4f(soil.albedo, woods));
 }
 

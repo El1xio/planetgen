@@ -125,8 +125,10 @@ pub struct App {
     pan: Vec2,
     /// The ship the close-up was last framed on.
     framed: Option<Spec>,
-    /// The picked ship with its engines running: what it was made from, texture, size, halvings.
-    running: Option<(Spec, u32, egui::TextureHandle, [i32; 2], usize)>,
+    /// The picked ship, how many times halved, its texture: in the panel, in the close-up.
+    still_view: [Option<(Spec, usize, egui::TextureHandle)>; 2],
+    /// Its flames: the beat, the texture, where they go on the ship.
+    fire: [Option<(u32, egui::TextureHandle, [i32; 4])>; 2],
     started: std::time::Instant,
     still: bool,
 }
@@ -172,7 +174,8 @@ impl App {
             zoom: 2.0,
             pan: Vec2::ZERO,
             framed: None,
-            running: None,
+            still_view: [None, None],
+            fire: [None, None],
             started: std::time::Instant::now(),
             still: args.screenshot.is_some(),
         };
@@ -427,8 +430,8 @@ impl App {
         ui.label(RichText::new(s.name()).size(25.0).strong().color(Color32::WHITE));
         ui.label(RichText::new(format!("{} · {}", s.class.name(), s.yard.name())).size(14.0).color(DIM));
         if let Some(n) = s.class.capacity().filter(|_| s.rules >= 3) {
-            let seen = self.shop.get(&s).map_or(String::new(), |d| format!(", dont {} sur les ponts", d.ship.craft));
-            ui.label(RichText::new(format!("{n} chasseurs embarqués{seen}")).size(14.0).color(accent));
+            let seen = self.shop.get(&s).map_or(String::new(), |d| format!(" : {} sur les rampes, {} dans les hangars", d.ship.craft, n - d.ship.craft));
+            ui.label(RichText::new(format!("{n} chasseurs{seen}")).size(14.0).color(accent));
         }
         ui.add_space(6.0);
         egui::Panel::bottom("actions").frame(egui::Frame::NONE).resizable(false).show(ui, |ui| {
@@ -494,9 +497,7 @@ impl App {
         let ppp = ui.ctx().pixels_per_point();
         let room = (rect.size() - vec2(20.0, 20.0)) * ppp;
         let fit = move |size: Vec2| whole((room.x / size.x).min(room.y / size.y));
-        if let Some((id, size)) = self.live(ui.ctx(), fit) {
-            let k = fit(size);
-            q.image(id, snap(Rect::from_center_size(rect.center(), size * k / ppp), ppp), UV, Color32::WHITE);
+        if self.live(0, &q, rect.center(), fit) {
             let (w, h) = self.shop.get(&s).map_or((0, 0), |d| (d.ship.w, d.ship.h));
             q.text(rect.left_bottom() + vec2(8.0, -6.0), Align2::LEFT_BOTTOM, format!("{w} × {h} pixels"), FontId::monospace(11.0), DIM);
         } else {
@@ -504,37 +505,58 @@ impl App {
         }
     }
 
-    /// Texture of the picked ship, its drives running, for a scale; and its whole size.
-    fn live(&mut self, ctx: &egui::Context, scale: impl Fn(Vec2) -> f32) -> Option<(egui::TextureId, Vec2)> {
+    /// Draws the picked ship centred on `at`, `scale` screen pixels per pixel, its drives
+    /// running: the ship is one still texture, only the flames are made again.
+    fn live(&mut self, slot: usize, q: &egui::Painter, at: Pos2, scale: impl Fn(Vec2) -> f32) -> bool {
+        let ctx = q.ctx().clone();
+        let ppp = ctx.pixels_per_point();
         let s = self.picked;
-        let d = self.shop.get(&s)?;
-        // The largest ones flicker more slowly: they take longer to light.
-        let pace = if d.lit[0] * d.lit[1] > 700_000 { 8.0 } else { 14.0 };
-        let beat = if !self.engines { u32::MAX } else if self.still { 1 } else { (self.started.elapsed().as_secs_f32() * pace) as u32 };
-        let half = level(scale(vec2(d.lit[0] as f32, d.lit[1] as f32)));
-        if self.running.as_ref().is_none_or(|r| (r.0, r.1, r.4) != (s, beat, half)) {
-            // Same sheet with the engines off, so that the ship does not move.
-            let (mut img, dx, dy) = d.ship.lit(0.7 + 0.12 * (beat as f32 * 0.21).sin(), beat);
-            if !self.engines {
-                img = Sprite::sheet(img.w, img.h, [0; 4]);
-                d.ship.over(&mut img, dx, dy);
-            }
-            let size = [img.w, img.h];
-            for _ in 0..half {
+        let Some(d) = self.shop.get(&s) else { return false };
+        let whole = vec2(d.lit[0] as f32, d.lit[1] as f32);
+        let k = scale(whole);
+        let n = level(k);
+        let shrunk = |mut img: Sprite| {
+            for _ in 0..n {
                 img = img.halved();
             }
-            match &mut self.running {
-                Some(r) => {
-                    r.2.set(colour_image(&img), PIXELS);
-                    (r.0, r.1, r.3, r.4) = (s, beat, size, half);
+            img
+        };
+        if self.still_view[slot].as_ref().is_none_or(|v| (v.0, v.1) != (s, n)) {
+            let img = shrunk(d.ship.clone());
+            self.still_view[slot] = Some((s, n, ctx.load_texture("choisi", colour_image(&img), PIXELS)));
+            self.fire[slot] = None;
+        }
+        let corner = at - whole * k / ppp * 0.5;
+        let place = |x: i32, y: i32, w: i32, h: i32| snap(Rect::from_min_size(corner + vec2(x as f32, y as f32) * k / ppp, vec2(w as f32, h as f32) * k / ppp), ppp);
+        let side = (d.lit[0] - d.ship.w) / 2;
+        if let Some(v) = &self.still_view[slot] {
+            // Halving rounds odd sizes up.
+            let up = |v: i32| v.div_euclid(1 << n) * (1 << n) + if v % (1 << n) != 0 { 1 << n } else { 0 };
+            q.image(v.2.id(), place(side, 0, up(d.ship.w), up(d.ship.h)), UV, Color32::WHITE);
+        }
+        if self.engines {
+            let beat = if self.still { 1 } else { (self.started.elapsed().as_secs_f32() * 12.0) as u32 };
+            if self.fire[slot].as_ref().is_none_or(|f| f.0 != beat) {
+                if let Some((img, x, y)) = d.ship.flames(0.7 + 0.12 * (beat as f32 * 0.21).sin(), beat) {
+                    let size = [img.w, img.h];
+                    let img = colour_image(&shrunk(img));
+                    match &mut self.fire[slot] {
+                        Some(f) => {
+                            f.1.set(img, PIXELS);
+                            (f.0, f.2) = (beat, [x, y, size[0], size[1]]);
+                        }
+                        None => self.fire[slot] = Some((beat, ctx.load_texture("flammes", img, PIXELS), [x, y, size[0], size[1]])),
+                    }
                 }
-                None => self.running = Some((s, beat, ctx.load_texture("choisi", colour_image(&img), PIXELS), size, half)),
+            }
+            if let Some((_, t, [x, y, w, h])) = &self.fire[slot] {
+                q.image(t.id(), place(side + x, *y, *w, *h), UV, Color32::WHITE);
+            }
+            if !self.still {
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
             }
         }
-        if self.engines && !self.still {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f32(1.0 / pace));
-        }
-        self.running.as_ref().map(|r| (r.2.id(), vec2(r.3[0] as f32, r.3[1] as f32)))
+        true
     }
 
     // ---------------------------------------------------------------- pages
@@ -669,7 +691,7 @@ impl App {
         self.title(ui, |a, ui| {
             ui.label(RichText::new(format!("Flotte {}", a.yard.name())).size(20.0).strong().color(Color32::WHITE));
             if ui.available_width() > 520.0 {
-                ui.label(RichText::new("du chasseur au porteur, chacun à sa résolution").color(DIM));
+                ui.label(RichText::new("du chasseur au porteur, tous à la même échelle").color(DIM));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let b = egui::Button::new(RichText::new("Nouvelle flotte").strong().color(Color32::from_rgb(12, 14, 20))).fill(accent).min_size(vec2(150.0, 30.0));
@@ -688,11 +710,7 @@ impl App {
         }
         let sizes: Vec<[i32; 2]> = sizes.into_iter().flatten().collect();
         let ppp = ui.ctx().pixels_per_point();
-        // The line up that fills the page best, in one row or two.
-        let (rows, w, h) = [1, 2].map(|n| line_up(&sizes, n)).into_iter().max_by(|a, b| {
-            let f = |x: &(Vec<Spot>, i32, i32)| (area.width() / x.1 as f32).min((area.height() - 20.0) / x.2 as f32);
-            f(a).total_cmp(&f(b))
-        }).unwrap();
+        let (rows, w, h) = line_up(&sizes);
         let k = whole((area.width() * ppp / w as f32).min((area.height() - 20.0) * ppp / h as f32)) / ppp;
         let at = area.center() - vec2(w as f32, h as f32 + 14.0) * k * 0.5;
         for (s, spot) in crew.iter().zip(&rows) {
@@ -724,7 +742,7 @@ impl App {
         if r.double_clicked() || self.framed != Some(self.picked) {
             if let Some(d) = self.shop.get(&self.picked) {
                 let fit = (area.width() * ppp / d.lit[0] as f32).min((area.height() - 30.0) * ppp / d.lit[1] as f32);
-                self.zoom = [8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.5].into_iter().find(|k| *k <= fit).unwrap_or(0.25);
+                self.zoom = [8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.5, 0.25].into_iter().find(|k| *k <= fit).unwrap_or(0.125);
                 self.pan = Vec2::ZERO;
                 self.framed = Some(self.picked);
             }
@@ -733,7 +751,7 @@ impl App {
             let turn = ui.input(|i| i.smooth_scroll_delta.y);
             if turn != 0.0 {
                 let old = shown(self.zoom);
-                self.zoom = (self.zoom * (turn * 0.004).exp()).clamp(0.25, 12.0);
+                self.zoom = (self.zoom * (turn * 0.004).exp()).clamp(0.125, 12.0);
                 // The point under the pointer stays there.
                 let from = p - area.center() - self.pan;
                 self.pan -= from * (shown(self.zoom) / old - 1.0);
@@ -741,8 +759,7 @@ impl App {
         }
         stars(&q, area, self.pan * 0.05);
         let k = shown(self.zoom);
-        if let Some((id, size)) = self.live(ui.ctx(), |_| k) {
-            q.image(id, snap(Rect::from_center_size(area.center() + self.pan, size * k / ppp), ppp), UV, Color32::WHITE);
+        if self.live(1, &q, area.center() + self.pan, |_| k) {
             let text = format!("×{k}   molette : zoom   glisser : déplacer   double-clic : vue entière");
             q.text(area.left_bottom() + vec2(14.0, -12.0), Align2::LEFT_BOTTOM, text, FontId::proportional(12.5), DIM);
         }
@@ -762,7 +779,7 @@ impl App {
             one.clone()
         } else {
             let sizes: Vec<[i32; 2]> = made.iter().map(|s| [s.w, s.h]).collect();
-            let (spots, w, h) = line_up(&sizes, 1);
+            let (spots, w, h) = line_up(&sizes);
             let mut sheet = Sprite::sheet(w, h, [0; 4]);
             for (s, p) in made.iter().zip(&spots) {
                 s.over(&mut sheet, p.x, p.y);
@@ -770,7 +787,7 @@ impl App {
             sheet
         };
         // Most programs open no more than this.
-        let most = (16384 / sheet.w.max(sheet.h)).max(1);
+        let most = (16384 / sheet.w.max(sheet.h)).min((1.3e8 / (sheet.w as f32 * sheet.h as f32)).sqrt() as i32).max(1);
         let scale = self.export_scale.min(most);
         let big = sheet.enlarged(scale);
         let path = folder().join(format!("{name}{}_x{}.png", if self.engines { "_moteurs" } else { "" }, scale));
@@ -791,32 +808,42 @@ struct Spot {
     h: i32,
 }
 
-/// Places the nine ships on one or two rows, small ones first, centred on each row.
-fn line_up(sizes: &[[i32; 2]], rows: usize) -> (Vec<Spot>, i32, i32) {
-    const GAP: i32 = 60;
-    const NAME: i32 = 90;
-    let cut = if rows == 1 { sizes.len() } else { sizes.len().saturating_sub(3) };
-    let parts = [&sizes[..cut], &sizes[cut..]];
-    let width = |p: &[[i32; 2]]| p.iter().map(|s| s[0] + GAP).sum::<i32>() + GAP;
-    let w = parts.iter().map(|p| width(p)).max().unwrap_or(1);
-    let (mut spots, mut y) = (Vec::new(), GAP);
-    for p in parts.iter().filter(|p| !p.is_empty()) {
-        let h = p.iter().map(|s| s[1]).max().unwrap_or(0);
+/// Places the nine ships of a fleet, all to one scale: the carriers side by side, and beside
+/// them the others on three rows.
+fn line_up(sizes: &[[i32; 2]]) -> (Vec<Spot>, i32, i32) {
+    const GAP: i32 = 90;
+    const NAME: i32 = 150;
+    let rows: [&[usize]; 3] = [&[0, 1, 2, 3], &[4, 5], &[6]];
+    let wide = |r: &[usize]| r.iter().map(|i| sizes[*i][0] + GAP).sum::<i32>() + GAP;
+    let high = |r: &[usize]| r.iter().map(|i| sizes[*i][1]).max().unwrap_or(0);
+    let left = rows.iter().map(|r| wide(r)).max().unwrap_or(0);
+    let stack: i32 = rows.iter().map(|r| high(r) + NAME).sum();
+    let tall = stack.max(high(&[7, 8]) + NAME) + GAP;
+    let mut spots: Vec<Spot> = sizes.iter().map(|s| Spot { x: 0, y: 0, w: s[0], h: s[1] }).collect();
+    let mut y = (tall - stack) / 2;
+    for r in rows {
         // The spare room goes between the ships.
-        let spare = (w - width(p)) / (p.len() as i32 + 1);
+        let spare = (left - wide(r)) / (r.len() as i32 + 1);
         let mut x = GAP + spare;
-        for s in p.iter() {
-            spots.push(Spot { x, y: y + (h - s[1]) / 2, w: s[0], h: s[1] });
-            x += s[0] + GAP + spare;
+        for i in r {
+            (spots[*i].x, spots[*i].y) = (x, y + (high(r) - sizes[*i][1]) / 2);
+            x += sizes[*i][0] + GAP + spare;
         }
-        y += h + NAME;
+        y += high(r) + NAME;
     }
-    (spots, w, y)
+    let mut x = left;
+    for i in [7, 8] {
+        (spots[i].x, spots[i].y) = (x, (tall - NAME - sizes[i][1]) / 2);
+        x += sizes[i][0] + GAP;
+    }
+    (spots, x, tall)
 }
 
-/// The scale shown for a zoom: whole enlargements, a half or a quarter.
+/// The scale shown for a zoom: whole enlargements, or halved up to three times.
 fn shown(zoom: f32) -> f32 {
-    if zoom < 0.36 {
+    if zoom < 0.18 {
+        0.125
+    } else if zoom < 0.36 {
         0.25
     } else if zoom < 0.75 {
         0.5

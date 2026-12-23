@@ -3,7 +3,9 @@
 //! redraws the same ship a little differently. All on the CPU, sharing nothing with the planets.
 
 mod carriers;
+mod carriers3;
 mod fighters;
+mod hangars;
 mod jets;
 mod mask;
 mod paint;
@@ -18,7 +20,8 @@ pub use paint::{Engine, Rgb};
 /// changes to existing ships go under a new number, the old rules stay in a module of their
 /// own. 1: fighters of 46 pixels. 2: fighters of 200 pixels, decks with depth and
 /// light. 3: fighters drawn as aircraft, carriers with decks in a V.
-pub const RULES: u8 = 3;
+/// 4: carriers built around their hangars, to the scale of the fighters; the rest as in 3.
+pub const RULES: u8 = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Yard {
@@ -159,7 +162,7 @@ impl Spec {
         Spec { rules: if yard.current() { RULES } else { 1 }, yard, class, seed, variant: 0, livery: 0 }
     }
 
-    /// `PIX3-CIN-CUI-0000B99A-00-0`: rules, yard, class, seed, variant, livery.
+    /// `PIX4-CIN-CUI-0000B99A-00-0`: rules, yard, class, seed, variant, livery.
     pub fn code(&self) -> String {
         format!("PIX{}-{}-{}-{:08X}-{:02X}-{}", self.rules, self.yard.prefix(), self.class.prefix(), self.seed, self.variant, self.livery)
     }
@@ -168,9 +171,9 @@ impl Spec {
         let up = s.trim().to_uppercase();
         let v: Vec<&str> = up.split('-').collect();
         let [rules, yard, class, seed, variant, livery] = v[..] else {
-            return Err("un code ressemble à PIX3-CIN-CUI-0000B99A-00-0".into());
+            return Err("un code ressemble à PIX4-CIN-CUI-0000B99A-00-0".into());
         };
-        let version = ["PIX1", "PIX2", "PIX3"].iter().position(|r| *r == rules).ok_or(format!("version « {rules} » inconnue"))? as u8 + 1;
+        let version = ["PIX1", "PIX2", "PIX3", "PIX4"].iter().position(|r| *r == rules).ok_or(format!("version « {rules} » inconnue"))? as u8 + 1;
         let spec = Spec {
             rules: version,
             yard: Yard::ALL.into_iter().find(|y| y.prefix() == yard).ok_or(format!("chantier « {yard} » inconnu"))?,
@@ -196,8 +199,10 @@ impl Spec {
             [46.0, 64.0, 96.0, 140.0, 200.0, 290.0, 410.0, 290.0, 450.0]
         } else if self.rules == 2 {
             [200.0, 260.0, 330.0, 430.0, 580.0, 800.0, 1100.0, 950.0, 1400.0]
-        } else {
+        } else if self.rules == 3 {
             [260.0, 330.0, 380.0, 480.0, 640.0, 860.0, 1160.0, 1250.0, 1620.0]
+        } else {
+            [260.0, 330.0, 380.0, 480.0, 640.0, 860.0, 1160.0, 3600.0, 4700.0]
         };
         l[self.class as usize]
     }
@@ -230,30 +235,15 @@ pub struct Sprite {
 }
 
 impl Sprite {
-    /// The ship with its drives lit, on a larger sheet; also the offset of the ship on it.
-    /// `thrust` 0 to 1, `beat` any number: another one gives another flicker.
-    pub fn lit(&self, thrust: f32, beat: u32) -> (Sprite, i32, i32) {
-        if thrust <= 0.0 || self.engines.is_empty() {
-            return (self.clone(), 0, 0);
-        }
-        let big = self.engines.iter().map(|e| e.w).fold(0.0, f32::max);
-        let low = self.engines.iter().map(|e| e.y).fold(0.0, f32::max);
-        let side = (big * 1.6) as i32 + 4;
-        let down = ((low + big * 4.5) as i32 + 4 - self.h).max(0);
-        let (w, h) = (self.w + 2 * side, self.h + down);
-        let mut rgba = vec![0u8; (w * h * 4) as usize];
-        for y in 0..self.h {
-            let (a, b) = ((y * self.w * 4) as usize, ((y * w + side) * 4) as usize);
-            rgba[b..b + self.w as usize * 4].copy_from_slice(&self.rgba[a..a + self.w as usize * 4]);
-        }
-        // Light adds up from every drive, then falls into a few steps.
+    /// Light of the drives over a part of the sheet (corner, size): it adds up from every
+    /// drive, then falls into a few steps.
+    fn fire(&self, [x0, y0, w, h]: [i32; 4], thrust: f32, beat: u32) -> Vec<f32> {
         let mut sum = vec![0f32; (w * h) as usize];
-        for (i, e) in self.engines.iter().enumerate() {
+        for e in &self.engines {
             // Both twins of a pair flicker together.
             let key = (e.y * 8.0) as i32 ^ ((e.x - self.axis as f32).abs() * 8.0) as i32;
-            let _ = i;
             let len = e.w * (1.6 + 2.2 * thrust) * (0.86 + 0.28 * rng::hash(key, beat as i32, 5));
-            let (ex, ey) = (e.x + side as f32, e.y);
+            let (ex, ey) = (e.x - x0 as f32, e.y - y0 as f32);
             let reach = (e.w * 1.5) as i32 + 2;
             for y in (ey as i32 - reach).max(0)..((ey + e.w * 4.5) as i32 + 2).min(h) {
                 for x in (ex as i32 - reach).max(0)..(ex as i32 + reach + 1).min(w) {
@@ -280,6 +270,51 @@ impl Sprite {
                 }
             }
         }
+        sum
+    }
+
+    /// The flames alone, to lay over the ship: a small sheet, and where its corner goes.
+    pub fn flames(&self, thrust: f32, beat: u32) -> Option<(Sprite, i32, i32)> {
+        let big = self.engines.iter().map(|e| e.w).fold(0.0, f32::max);
+        let pick = |f: fn(f32, f32) -> f32, g: fn(&Engine) -> f32| self.engines.iter().map(g).reduce(f);
+        let reach = (big * 1.5) as i32 + 3;
+        let (x0, x1) = (pick(f32::min, |e| e.x)? as i32 - reach, pick(f32::max, |e| e.x)? as i32 + reach);
+        let (y0, y1) = (pick(f32::min, |e| e.y)? as i32 - reach, (pick(f32::max, |e| e.y)? + big * 4.5) as i32 + 3);
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        let sum = self.fire([x0, y0, w, h], thrust, beat);
+        let mut out = Sprite::sheet(w, h, [0; 4]);
+        for (i, v) in sum.iter().enumerate() {
+            let v = (v * 16.0).round() / 16.0;
+            if v <= 0.0 {
+                continue;
+            }
+            let hot = ((v - 0.55) / 0.5).clamp(0.0, 1.0);
+            let c = self.flame.map(|c| (c as f32 + (255.0 - c as f32) * hot) as u8);
+            let (x, y) = (x0 + i as i32 % w, y0 + i as i32 / w);
+            let ship = x >= 0 && y >= 0 && x < self.w && y < self.h && self.rgba[((y * self.w + x) * 4 + 3) as usize] == 255;
+            let a = v.min(1.0) * if ship { 0.5 } else { 1.0 };
+            out.rgba[i * 4..i * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], (a * 255.0) as u8]);
+        }
+        Some((out, x0, y0))
+    }
+
+    /// The ship with its drives lit, on a larger sheet; also the offset of the ship on it.
+    /// `thrust` 0 to 1, `beat` any number: another one gives another flicker.
+    pub fn lit(&self, thrust: f32, beat: u32) -> (Sprite, i32, i32) {
+        if thrust <= 0.0 || self.engines.is_empty() {
+            return (self.clone(), 0, 0);
+        }
+        let big = self.engines.iter().map(|e| e.w).fold(0.0, f32::max);
+        let low = self.engines.iter().map(|e| e.y).fold(0.0, f32::max);
+        let side = (big * 1.6) as i32 + 4;
+        let down = ((low + big * 4.5) as i32 + 4 - self.h).max(0);
+        let (w, h) = (self.w + 2 * side, self.h + down);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for y in 0..self.h {
+            let (a, b) = ((y * self.w * 4) as usize, ((y * w + side) * 4) as usize);
+            rgba[b..b + self.w as usize * 4].copy_from_slice(&self.rgba[a..a + self.w as usize * 4]);
+        }
+        let sum = self.fire([-side, 0, w, h], thrust, beat);
         let f = self.flame.map(|v| v as f32);
         for (i, v) in sum.iter().enumerate() {
             let v = (v * 16.0).round() / 16.0;
@@ -389,13 +424,13 @@ mod tests {
     }
 
     #[test]
-    fn carriers_show_their_squadrons() {
+    fn carriers_keep_their_squadrons_inside() {
         for yard in Yard::CURRENT {
             for seed in 0..3 {
-                for (class, least) in [(Class::PorteurLeger, 150), (Class::Porteur, 280)] {
+                // A few outside, the others in the hull.
+                for (class, few) in [(Class::PorteurLeger, 2), (Class::Porteur, 3)] {
                     let s = Spec::new(yard, class, seed);
-                    let n = s.draw().craft;
-                    assert!(n >= least && n <= class.capacity().unwrap(), "{} : {n}", s.code());
+                    assert_eq!(s.draw().craft, few, "{}", s.code());
                 }
             }
         }
@@ -411,7 +446,7 @@ mod tests {
 
     #[test]
     fn bad_codes_are_refused() {
-        for c in ["", "PIX9-CIN-CUI-0-0-0", "PIX1-XXX-CUI-0-0-0", "PIX1-CIN-CUI-ZZ-0-0", "PIX1-CIN-CUI-0-0-7", "PIX3-ORI-CHA-0-0-0"] {
+        for c in ["", "PIX9-CIN-CUI-0-0-0", "PIX1-XXX-CUI-0-0-0", "PIX1-CIN-CUI-ZZ-0-0", "PIX1-CIN-CUI-0-0-7", "PIX4-ORI-CHA-0-0-0"] {
             assert!(Spec::parse(c).is_err(), "{c}");
         }
     }

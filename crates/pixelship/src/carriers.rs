@@ -1,211 +1,240 @@
-//! Carriers: a spine, and on each side four or five flight decks opening forward and outward,
-//! in a V, with aprons between them where the squadrons wait.
+//! Carriers, to the scale of their fighters. The hull is made of halls: each ramp of the V
+//! goes down through a gate into its own hangar, a long vault that runs in to the core of the
+//! ship. Few craft are outside; the bulk is where the others are.
 
+use crate::hangars::Ramp;
 use crate::mask::{Mask, Pt};
 use crate::paint::{Frame, Mat};
 use crate::yards::Ship;
 use crate::{Class, Spec, Yard};
 
-/// Length of a parked fighter, and the room it takes along a deck.
-const CRAFT: f32 = 30.0;
-const PITCH: f32 = 27.0;
+/// Half width of a ramp: room for a fighter's wings; and of the wall beside it.
+const HALF: f32 = 150.0;
+const WALL: f32 = 58.0;
+const RAMP: f32 = 830.0;
 
 impl Ship {
+    /// A body given in pixels, for the right side or astride the axis.
+    fn mass(&mut self, right: &[Pt], z: f32) -> Mask {
+        let c = self.plating();
+        let m = Mask::sym(right);
+        self.p.armour(&m, z, c);
+        if self.spec.yard == Yard::Ferraille {
+            let n = m.area() as i32 / 90_000 + 1;
+            self.patches(&m, z, n);
+        } else {
+            self.livery(&m, z);
+        }
+        m
+    }
+
     pub(crate) fn carrier(&mut self) {
         let l = self.p.len;
         let yard = self.spec.yard;
         let scrap = yard == Yard::Ferraille;
-        let c = self.plating();
-        let (sr, br) = self.guns();
-        // Decks on a side.
-        let n = if self.class == Class::Porteur { 5 } else { 4 };
-        let ang = self.p.v(0.66, 0.8);
+        let plating = self.plating();
+        let big = self.class == Class::Porteur;
+        let n = if big { 5 } else { 4 };
+        let ang = self.p.v(0.78, 0.86);
         let (sn, cs) = ang.sin_cos();
-        let runway = self.layout == 1;
-        let core = if runway { 0.088 } else { 0.072 };
-        // From the first root to the last.
-        let (first, last) = (self.p.v(0.35, 0.37), 0.845);
-        let pitch = (last - first) / n as f32;
-        // Between two arms, measured square to them: the deck, and half an arm on each side.
-        let across = pitch * l * sn;
-        let half = across * 0.335;
-        let arm = across * 0.165;
+        let pitch = 2.0 * (HALF + WALL) / sn;
+        // Half width of the core.
+        let c = if big { 330.0 } else { 260.0 };
+        let last = l * 0.795;
+        let first = last - pitch * (n - 1) as f32;
+        let base = if big { 470.0 } else { 330.0 };
+        let layout = self.layout;
+        let hall = |t: f32| {
+            base * match layout {
+                0 => 0.45 + 0.85 * t,
+                1 => 0.95,
+                _ => 0.5 + 0.8 * (t * 3.1).sin().max(0.0),
+            }
+        };
+        // Every ramp from its root on the core outwards.
+        let mut ramps: Vec<(f32, Ramp)> = Vec::new();
         let sides: &[f32] = if scrap { &[1.0, -1.0] } else { &[1.0] };
         for s in sides {
-            // Scrapyards do not match their two sides.
-            let cut = if scrap { self.p.v(0.8, 1.06) } else { 1.0 };
-            let shift = if scrap { self.p.v(-0.012, 0.012) } else { 0.0 };
-            let root = |k: f32| (s * core * 0.72 * l, (first + shift + pitch * k) * l);
-            let layout = self.layout;
-            let reach = |t: f32| (span(layout, t) * cut - core * 0.72) * l / sn;
-            // A dark body underneath ties the arms together.
-            let (a, b) = (root(0.0), root(n as f32));
-            let (ra, rb) = (reach(0.0) * 0.8, reach(1.0) * 0.8);
-            let under = Mask::poly(&[(0.0, a.1 - 0.05 * l), a, (a.0 + s * sn * ra, a.1 - cs * ra), (b.0 + s * sn * rb, b.1 - cs * rb), b, (0.0, b.1 + 0.04 * l)]);
-            self.p.greeble(&under, 0.3);
-            // The arms, bow to stern; each carries an apron and ends in the manner of its yard.
-            for k in 0..=n {
-                let t = k as f32 / n as f32;
-                let r = root(k as f32);
-                let len = reach(t) * if scrap { self.p.v(0.92, 1.1) } else { 1.05 };
-                // Along the arm from its root, and across it.
-                let at = |along: f32, off: f32| (r.0 + s * (sn * along + cs * off), r.1 - cs * along + sn * off);
-                let w = arm * if k == 0 || k == n { 1.5 } else { 1.0 };
-                let tip: Vec<Pt> = match yard {
-                    Yard::Cinabre => vec![at(len, -w), at(len + w * 0.4, -w * 0.5), at(len + w * 0.4, w * 0.6), at(len - w * 0.4, w * 1.1)],
-                    Yard::Egide => vec![at(len - w, -w * 1.1), at(len + w * 2.4, -w * 0.5), at(len + w * 1.6, w * 0.2), at(len - w * 0.6, w * 1.1)],
-                    Yard::Orfroi => vec![at(len - w * 1.6, -w), at(len - w * 0.4, -w * 0.45), at(len + w * 2.8, 0.0), at(len - w * 0.4, w * 0.45), at(len - w * 1.6, w)],
-                    Yard::Halden => vec![at(len - w * 1.8, -w), at(len - w * 1.8, -w * 1.35), at(len + w * 0.5, -w * 1.35), at(len + w * 0.5, w * 1.35), at(len - w * 1.8, w * 1.35), at(len - w * 1.8, w)],
-                    _ => vec![at(len - w * 0.6, -w * 1.2), at(len + w * 0.8, -w * 0.3), at(len, w), at(len - w * 1.4, w * 1.3)],
-                };
-                let mut p = vec![at(-arm * 2.0, w), at(-arm * 2.0, -w)];
-                p.extend(tip);
-                let m = Mask::poly(&p);
-                self.p.armour(&m, 2.0, c);
-                if scrap {
-                    self.patches(&m, 2.0, 3);
-                }
-                match yard {
-                    Yard::Cinabre => self.p.bands(&m, 2.0, at(len * 0.9, 0.0).1 - w, self.p.s(6.0), 2, 0.0, Mat::Mark),
-                    Yard::Halden => self.p.bands(&m, 2.0, at(len, 0.0).1 - w, self.p.s(5.0), 2, 0.6, Mat::Accent),
-                    Yard::Orfroi => self.p.trim(&m, 2.0, 4, 3, 0.0, l * 2.0, Mat::Accent),
-                    Yard::Egide => self.p.trim(&m, 2.0, 4, 2, 0.0, l * 2.0, Mat::Accent),
-                    _ => {}
-                }
-                // Turret or lamp at the end.
-                let e = at(len - w * 0.4, 0.0);
-                self.p.turret(e.0.round(), e.1.round(), (w * 0.62).min(br), s * ang * 0.8, 2);
-                // The apron.
-                let f = { let o = at(len - w * 2.4, 0.0); Frame { x: o.0, y: o.1, ang: s * ang } };
-                let (h, a) = (len - w * 2.4 - core * 0.6 * l, w - 4.0);
-                if a > CRAFT * 0.36 && h > PITCH * 2.0 {
-                    let q: Vec<Pt> = [(-a, 0.0), (a, 0.0), (a, h), (-a, h)].iter().map(|p| f.world(p.0, p.1)).collect();
-                    self.p.apron(&Mask::poly(&q), 2.5, &f, PITCH);
-                    for i in 0..(h / PITCH) as i32 {
-                        let q = f.world(0.0, PITCH * (i as f32 + 0.5));
-                        self.p.pads.push((q.0, q.1, 4.4, s * ang));
-                    }
-                }
-            }
-            // The decks between them.
             for k in 0..n {
-                let mid = k as f32 + 0.5;
-                let r = root(mid);
-                let len = reach(mid / n as f32);
-                let at = |along: f32| (r.0 + s * sn * along, r.1 - cs * along);
-                let o = at(len);
-                let f = Frame { x: o.0, y: o.1, ang: s * ang };
-                let q: Vec<Pt> = [(-half, 0.0), (half, 0.0), (half, len), (-half, len)].iter().map(|p| f.world(p.0, p.1)).collect();
-                self.p.deck(&Mask::poly(&q), 1.6, &f, len, half);
-                // Two rows wait on the flat part, either side of the launch tube.
-                for i in 0..((len * 0.6 - 10.0) / PITCH) as i32 {
-                    for side in [-0.56, 0.56] {
-                        let q = f.world(side * half, 12.0 + PITCH * (i as f32 + 0.5));
-                        self.p.pads.push((q.0, q.1, 2.4, s * ang));
-                    }
-                }
-                // Posts at the mouth.
-                for side in [-1.0, 1.0] {
-                    let q = f.world(side * (half + 2.0), 2.0);
-                    self.p.lamp(q.0, q.1, self.p.s(1.3), self.p.pal.strip);
-                }
+                let t = k as f32 / (n - 1) as f32;
+                let h = hall(t) * if scrap { self.p.v(0.7, 1.25) } else { 1.0 };
+                let far = RAMP + h;
+                let root = (s * c * 0.72, first + pitch * k as f32);
+                let f = Frame { x: root.0 + s * sn * far, y: root.1 - cs * far, ang: s * ang };
+                ramps.push((*s, Ramp { f, half: HALF, len: RAMP, hall: h }));
             }
         }
-        // Bow, spine and stern.
-        let w = core;
+        // The hull under it all: bow, flanks a little inside the mouths, a heavy stern.
         let bow: Vec<Pt> = match yard {
-            Yard::Cinabre => vec![(w * 0.7, 0.0), (w * 0.95, 0.02), (w * 1.35, 0.1), (w * 1.35, 0.24), (w, 0.31)],
-            Yard::Egide => vec![(0.012, 0.0), (w * 0.6, 0.06), (w * 0.9, 0.16), (w * 1.5, 0.24), (w * 1.4, 0.3), (w, 0.35)],
-            Yard::Orfroi => vec![(0.004, -0.03), (0.018, 0.05), (w * 0.6, 0.11), (w * 0.55, 0.15), (w * 1.1, 0.2), (w * 1.15, 0.29), (w, 0.34)],
-            Yard::Halden => vec![(w * 0.8, 0.02), (w * 1.1, 0.04), (w * 1.1, 0.13), (w * 0.8, 0.15), (w * 0.8, 0.19), (w * 1.5, 0.22), (w * 1.5, 0.29), (w, 0.32)],
-            _ => vec![(w * 0.5, 0.0), (w * 1.1, 0.05), (w * 0.9, 0.14), (w * 1.4, 0.22), (w, 0.3)],
+            Yard::Cinabre => vec![(0.75, 0.0), (0.95, 0.03), (1.0, 0.3), (1.3, 0.42), (1.3, 0.56)],
+            Yard::Egide => vec![(0.1, 0.0), (0.45, 0.1), (0.7, 0.26), (1.1, 0.4), (1.15, 0.55)],
+            Yard::Orfroi => vec![(0.04, -0.06), (0.16, 0.06), (0.5, 0.18), (0.45, 0.25), (0.95, 0.36), (1.0, 0.52)],
+            Yard::Halden => vec![(0.9, 0.02), (1.15, 0.06), (1.15, 0.24), (0.85, 0.28), (0.85, 0.34), (1.35, 0.4), (1.35, 0.56)],
+            _ => vec![(0.6, 0.0), (1.2, 0.08), (0.95, 0.24), (1.4, 0.38), (1.2, 0.55)],
         };
-        let mut hull = bow;
-        // Bow wide enough for a runway of its own.
-        if runway {
-            hull = vec![(w * 0.92, 0.0), (w * 1.12, 0.03), (w * 1.12, 0.16), (w * 1.4, 0.23), (w * 1.3, 0.3), (w, 0.35)];
+        let bow = if layout == 1 { vec![(0.78, 0.0), (0.92, 0.02), (0.92, 0.36), (1.25, 0.5), (1.25, 0.6)] } else { bow };
+        let mut hull: Vec<Pt> = bow.iter().map(|p| (p.0 * c, p.1 * first)).collect();
+        for (_, r) in ramps.iter().take(n) {
+            let q = r.f.world(0.0, 230.0);
+            hull.push((q.0, q.1));
         }
-        let e = (span(self.layout, 1.0) * 0.66).clamp(0.155, 0.2);
-        hull.extend([(w, 0.6), (w * 1.1, 0.78), (e * 0.8, 0.86), (e, 0.9), (e * 0.94, 0.96), (w * 0.8, 0.985), (0.03, 0.985)]);
-        let m = self.hull(&hull, 3.4, c, 0.2);
-        match yard {
-            Yard::Cinabre => self.white_bands(&m, 3.4, 0.05, 3),
-            Yard::Halden => self.p.bands(&m, 3.4, l * 0.05, self.p.s(8.0), 3, 0.6, Mat::Accent),
-            Yard::Orfroi => self.inlay(&m, 3.4, 0.0, 0.98),
-            Yard::Egide => self.edging(&m, 3.4, 0.0, 0.34),
-            _ => self.patches(&m, 3.4, 14),
-        }
-        self.p.fringe(&m, 1.0, 0.5);
-        if runway {
-            let (a, h) = (w * 0.62 * l, l * 0.44);
-            let f = Frame { x: 0.0, y: l * 0.012, ang: 0.0 };
-            self.p.deck(&Mask::rect(-a as i32, f.y as i32, a as i32, (f.y + h) as i32), 3.0, &f, h, a);
-            for i in 0..((h * 0.6 - 14.0) / PITCH) as i32 {
-                for side in [-0.62, 0.62] {
-                    self.p.pads.push((side * a, f.y + 14.0 + PITCH * (i as f32 + 0.5), 3.8, 0.0));
+        let aft = ramps[n - 1].1.f.world(0.0, 230.0);
+        hull.extend([(aft.0 * 0.97, aft.1 + 420.0), (aft.0 * 0.8, l * 0.86), (c * 2.35, l * 0.9), (c * 2.35, l * 0.955), (c * 1.9, l * 0.985), (0.0, l * 0.985)]);
+        let m = self.mass(&hull, 2.0);
+        self.p.fringe(&m, 0.8, 0.7);
+        // Piers, one around each ramp and its hall, with horns at their outer corners.
+        for (s, r) in &ramps {
+            let w = HALF + WALL;
+            let pier = r.mask(w, -34.0, r.len + r.hall);
+            for q in [-1.0, 1.0] {
+                let a = q * (HALF + WALL * 0.5);
+                let h = WALL * 0.5;
+                let at = |x: f32, y: f32| r.f.world(a + x, y);
+                let horn: Vec<Pt> = match yard {
+                    Yard::Cinabre => vec![at(-h, 60.0), at(-h, -66.0), at(-h * 0.6, -84.0), at(h * 0.6, -84.0), at(h, -66.0), at(h, 60.0)],
+                    Yard::Egide => vec![at(-h, 60.0), at(-h, -40.0), at(0.0, -170.0), at(h * 0.6, -120.0), at(h, -20.0), at(h, 60.0)],
+                    Yard::Orfroi => vec![at(-h, 60.0), at(-h * 0.8, -50.0), at(-2.5, -230.0), at(2.5, -230.0), at(h * 0.8, -50.0), at(h, 60.0)],
+                    Yard::Halden => vec![at(-h, 60.0), at(-h, -30.0), at(-h * 1.5, -40.0), at(-h * 1.5, -110.0), at(h * 1.5, -110.0), at(h * 1.5, -40.0), at(h, -30.0), at(h, 60.0)],
+                    _ => vec![at(-h, 60.0), at(-h * 1.2, -40.0), at(h * 0.2, -120.0), at(h, -70.0), at(h, 60.0)],
+                };
+                let m = Mask::poly(&horn);
+                self.p.armour(&m, 2.2, plating);
+                match yard {
+                    Yard::Cinabre => self.p.colour_all(&m, 2.2, |x, y| r.f.local(x, y).1 as i32 % 34 < -17, Mat::Mark),
+                    Yard::Halden => self.p.colour_all(&m, 2.2, |x, y| r.f.local(x, y).1 < -84.0, Mat::Accent),
+                    _ => self.p.trim(&m, 2.2, 4, 3, 0.0, l * 2.0, Mat::Accent),
                 }
             }
-        } else {
-            self.p.cannon(0.0, -l * 0.02, l * 0.1, l * 0.02, 5.6, Mat::Metal);
-            self.arm(&m, 0.0, 0.16, 0.36, 3, br, 3);
+            self.p.armour(&pier, 2.4, plating);
+            if scrap {
+                self.patches(&pier, 2.4, 5);
+            }
+            // The rim of the pier in the colour of the yard.
+            self.p.trim(&pier, 2.4, 6, 4, 0.0, l * 2.0, if yard == Yard::Cinabre { Mat::Mark } else { Mat::Accent });
+            self.p.ramp(r);
+            self.p.hall(r, HALF + 26.0, 4.9);
+            // Guns on the walls, beside the ramp and beside the hall.
+            for q in [-1.0, 1.0] {
+                for b in [70.0, 330.0, 590.0] {
+                    let o = r.f.world(q * (HALF + WALL * 0.5), b + if q > 0.0 { 40.0 } else { 0.0 });
+                    let r = if b < 100.0 { 21.0 } else { 14.0 };
+                    self.p.turret(o.0.round(), o.1.round(), r, s * ang + q * 0.5 * (b / 600.0), 2);
+                }
+            }
         }
-        self.arm(&m, 0.72, 0.1, 0.3, 3, sr, 2);
-        self.arm(&m, 0.7, 0.9, 0.93, 1, br, 3);
-        self.arm(&m, 0.66, 0.42, 0.8, 8, sr, 2);
-        // The island: a tall bridge, its masts, sensors behind.
-        let y = if runway { 0.5 } else { self.p.v(0.4, 0.44) };
-        self.p.bridge(l * y, l * w * 1.15, l * 0.15, 5.0);
-        self.p.dome(0.0, l * (y + 0.21), l * 0.018, Mat::Mark);
-        self.p.module(0.0, l * (y + 0.27), l * 0.022, l * 0.026, 5.0);
-        for k in 0..2 {
-            let q = l * (y + 0.17 + 0.05 * k as f32);
-            self.p.spike((l * w * 0.5, q), (l * (w * 0.5 + 0.05), q - l * 0.03), 1.6, 6.0);
+        // The core rides over the inner end of the halls.
+        let (a, b) = (first * 0.46, l * 0.95);
+        let core: Vec<Pt> = vec![(c * 0.55, a), (c * 0.8, a + 60.0), (c * 0.8, first - 60.0), (c, first + 20.0), (c, l * 0.42), (c * 0.86, l * 0.45), (c * 0.86, l * 0.68), (c, l * 0.71), (c * 1.1, l * 0.82), (c * 1.5, l * 0.87), (c * 1.5, l * 0.93), (c * 1.1, b), (0.0, b)];
+        let runway = layout == 1;
+        let mut core = core;
+        if runway {
+            // A ramp in the bow as well, straight ahead.
+            let r = Ramp { f: Frame { x: 0.0, y: 26.0, ang: 0.0 }, half: HALF, len: RAMP.min(first * 0.9), hall: 240.0 };
+            self.p.ramp(&r);
+            self.p.hall(&r, HALF + 26.0, 4.9);
+            ramps.push((0.0, r));
+            core.retain(|p| p.1 > r.len + 180.0);
+            core.insert(0, (c * 0.6, r.len + 170.0));
         }
-        self.arm(&m, 0.0, 0.88, 0.9, 1, br * 1.1, 3);
-        let d = l * 0.036;
-        // Off the axis by a hair, all four are drawn.
-        self.p.drives(if scrap { 0.01 } else { 0.0 }, l * 1.03, 4, d, 1.0);
-        if scrap {
-            self.arm(&m, -0.7, 0.1, 0.3, 2, sr, 2);
-            self.arm(&m, -0.66, 0.46, 0.78, 5, sr, 1);
-            self.arm(&m, -0.6, 0.92, 0.92, 1, br, 3);
+        self.mass(&core, 6.0);
+        // Along the spine: main guns ahead, the citadel, then what keeps the ship alive.
+        let start = core[0].1;
+        let top = l * if big { 0.42 } else { 0.45 };
+        let mut y = start + 110.0;
+        while y < top - 150.0 {
+            self.p.turret(0.0, y.round(), 46.0, 0.0, 3);
+            self.p.turret((c * 0.62).round(), (y + 70.0).round(), 17.0, 0.5, 2);
+            if scrap {
+                self.p.turret(-(c * 0.62).round(), (y + 60.0).round(), 17.0, -0.5, 2);
+            }
+            y += 215.0;
         }
+        let w = c * 0.76;
+        let tiers = [(1.0, 0.0, 1.0), (0.78, 0.07, 0.9), (0.6, 0.15, 0.78)];
+        let h = if big { 760.0 } else { 600.0 };
+        for (i, (k, from, to)) in tiers.into_iter().enumerate() {
+            let (a, y0, y1) = (w * k, top + h * from, top + h * to);
+            let shape = vec![(a * 0.45, y0), (a * 0.95, y0 + 70.0), (a, y0 + 130.0), (a, y1 - 90.0), (a * 0.7, y1), (0.0, y1)];
+            let m = Mask::sym(&shape);
+            let z = 7.4 + 1.7 * i as f32;
+            self.p.armour(&m, z, plating);
+            self.p.windows(&m, z);
+            for q in [0.35, 0.7] {
+                self.p.turret((a * 0.8).round(), (y0 + (y1 - y0) * q).round(), 11.0, 0.7, 2);
+            }
+        }
+        self.p.bridge(top + h * 0.2, 170.0, h * 0.44, 12.0);
+        for k in 0..3 {
+            let q = top + h * (0.72 + 0.09 * k as f32);
+            self.p.spike((w * 0.5, q), (w * 0.5 + 150.0, q - 60.0), 2.4, 11.0);
+        }
+        let mut y = top + h + 90.0;
+        let mut i = 0;
+        while y < l * 0.86 {
+            if i % 3 == 1 {
+                self.p.dome(0.0, y, 56.0, Mat::Mark);
+                self.p.module((c * 0.6).round(), y, 44.0, 60.0, 7.2);
+            } else {
+                self.p.module(0.0, y, 74.0, 78.0, 7.2);
+                self.p.module((c * 0.62).round(), y, 40.0, 66.0, 7.2);
+            }
+            if scrap {
+                self.p.module(-(c * 0.6).round(), y, 40.0, 56.0, 7.2);
+            }
+            y += 185.0;
+            i += 1;
+        }
+        self.p.turret(0.0, (l * 0.905).round(), 46.0, 0.0, 3);
         for s in sides {
-            self.p.drives(s * l * (e * 0.94 - 0.045), l * 1.0, 2, d, 1.0);
+            for (x, y) in [(1.2, 0.9), (1.9, 0.93)] {
+                self.p.turret((s * c * x).round(), (l * y).round(), 32.0, s * 0.8, 3);
+            }
+            if let Some(e) = self.p.edge(l * 0.855) {
+                self.p.turret((s * (e - 70.0)).round(), (l * 0.855).round(), 32.0, s * 0.9, 3);
+            }
         }
+        // Drives, in number rather than in size.
+        let d = if big { 132.0 } else { 108.0 };
+        let y = l * 0.985 + 96.0;
+        let count = ((c * 1.95) / (d + 5.0)) as i32;
+        for s in sides {
+            for k in 0..count {
+                let x = (k as f32 + 0.5) * (d + 5.0);
+                self.p.engine(s * x, y + if k % 3 == 1 { 16.0 } else { 0.0 } - if k > count - 3 { 26.0 } else { 0.0 }, d, 1.0);
+            }
+        }
+        self.ramps = ramps.into_iter().map(|r| r.1).collect();
     }
 
-    /// The squadrons, in the ship's own colours: one type for the decks, now and then another.
-    pub(crate) fn parked(&mut self) {
-        let mut spots = std::mem::take(&mut self.p.pads);
+    /// Two or three craft, at the size they have in their own pictures; numbers on the ramps.
+    pub(crate) fn crew(&mut self) {
+        let mut ramps = std::mem::take(&mut self.ramps);
         if self.spec.yard != Yard::Ferraille {
-            // The other side, which the mirror gave its decks.
-            let twins: Vec<_> = spots.iter().filter(|p| p.3 != 0.0).map(|p| (-p.0, p.1, p.2, -p.3)).collect();
-            spots.extend(twins);
+            let twins: Vec<Ramp> = ramps.iter().filter(|r| r.f.ang != 0.0).map(|r| r.twin()).collect();
+            ramps.extend(twins);
         }
-        let small = |class: Class, seed: u32| {
-            let s = Spec { class, variant: 0, seed, ..self.spec }.draw();
-            s.halved().halved()
-        };
-        let types = [small(Class::Chasseur, self.spec.seed), small(Class::Chasseur, self.spec.seed.wrapping_add(1)), small(Class::Bombardier, self.spec.seed)];
-        for (i, (x, y, z, ang)) in spots.into_iter().enumerate() {
-            // Whole flights are away, not one craft here and there.
-            if crate::rng::hash(i as i32 / 3, 5, self.p.seed) < 0.1 {
-                continue;
+        // From bow to stern, odd to starboard.
+        ramps.sort_by(|a, b| a.f.y.total_cmp(&b.f.y).then(b.f.x.total_cmp(&a.f.x)));
+        let strip = self.p.pal.strip;
+        for (i, r) in ramps.iter().enumerate() {
+            self.p.stencil(&r.f, 62.0, i as u32 + 1, 9.0, Some(strip.map(|c| (c as f32 * 0.6) as u8)));
+            let core = if self.class == Class::Porteur { 330.0 } else { 260.0 };
+            if let Some(b) = r.quiet(self.p.seed, core) {
+                self.p.stencil(&r.f, b, i as u32 + 1, 7.0, None);
             }
-            let kind = if crate::rng::hash(i as i32 / 8, 3, self.p.seed) < 0.72 { 0 } else { 1 + i / 8 % 2 };
-            let len = if kind == 2 { CRAFT * 1.1 } else { CRAFT };
-            self.p.park(&types[kind], x, y, len, ang, z);
+        }
+        let many = if self.class == Class::Porteur { 3 } else { 2 };
+        let start = self.p.minor.int(0, ramps.len() as i32 - 1) as usize;
+        for i in 0..many {
+            let r = &ramps[(start + i * (ramps.len() / many | 1)) % ramps.len()];
+            let s = Spec { class: Class::Chasseur, variant: 0, seed: self.spec.seed.wrapping_add(i as u32 / 2), ..self.spec }.draw();
+            if i == 1 {
+                // Rolling in: the nose is already under the gate.
+                self.p.dock(&s, r.f.world(0.0, r.gate() - 96.0), r.f.ang + std::f32::consts::PI, 1.9, Some((r.f, r.gate() + 1.0)));
+            } else {
+                self.p.dock(&s, r.f.world(0.0, r.pad() * 0.46 + 10.0), r.f.ang, 1.9, None);
+            }
             self.p.aboard += 1;
         }
-    }
-}
-
-/// Half span at a share of the length of the decks, by layout: growing aft, even, a lozenge.
-fn span(layout: u32, t: f32) -> f32 {
-    match layout {
-        0 => 0.2 + 0.13 * t,
-        1 => 0.285,
-        _ => 0.33 - 0.5 * (t - 0.42).powi(2),
     }
 }
