@@ -125,7 +125,11 @@ struct Args {
     /// With --bench: the simulation runs during the frames (as in the app's play mode).
     #[arg(long)]
     play: bool,
-    /// Print statistics of the stateful atmosphere after rendering (diagnostics).
+    /// Render without the clouds (to see the ground, the snow and the ice under them).
+    #[arg(long)]
+    no_clouds: bool,
+    /// Print statistics of the stateful atmosphere after rendering (diagnostics). With --frames:
+    /// how the weather changes over the images' times, by latitude, instead of the images.
     #[arg(long)]
     sim_stats: bool,
     /// Render this many images of the same running simulation, --frame-step hours apart
@@ -299,6 +303,10 @@ fn main() -> anyhow::Result<()> {
             preset.rotation.tilt = t.clamp(0.0, 180.0);
         }
 
+        if args.no_clouds {
+            preset.clouds.opacity = 0.0;
+        }
+
         // Pull the camera back so rings fit in the frame.
         let mut view = view;
         if args.grid {
@@ -381,6 +389,7 @@ fn main() -> anyhow::Result<()> {
             let mut prev: Option<image::RgbaImage> = None;
             let spin0 = preset.rotation.angle(v.sim_hours, planetgen_render::locked(&preset));
             let rot0 = v.rotation;
+            let mut evolution = Evolution::default();
             for f in 0..args.frames {
                 if args.still_ground {
                     v.rotation = rot0 + spin0 - preset.rotation.angle(v.sim_hours, planetgen_render::locked(&preset));
@@ -391,9 +400,16 @@ fn main() -> anyhow::Result<()> {
                     s as f64 / p.as_raw().len() as f64
                 });
                 eprintln!("  image {f:>3}  {:>8.2} h  ecart {diff:.3}", v.sim_hours);
-                img.save(dir.join(format!("{stem}-f{f:03}.png")))?;
+                if args.sim_stats {
+                    evolution.add(renderer.atmosphere_cells(&gpu.device, &gpu.queue)?);
+                } else {
+                    img.save(dir.join(format!("{stem}-f{f:03}.png")))?;
+                }
                 prev = Some(img);
                 v.sim_hours += args.frame_step;
+            }
+            if args.sim_stats {
+                evolution.print(args.frame_step, preset.rotation.period, planetgen_core::facts(&preset).radius_km);
             }
             continue;
         }
@@ -478,6 +494,121 @@ fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// How the simulated weather changes over a run (--frames N --sim-stats): steadiness of the
+/// winds, how much of the cloud pattern never moves, temperatures and pressures by latitude.
+#[derive(Default)]
+struct Evolution {
+    frames: Vec<Vec<[f32; planetgen_render::ATMOSPHERE_FIELDS]>>,
+}
+
+impl Evolution {
+    fn add(&mut self, cells: Vec<[f32; planetgen_render::ATMOSPHERE_FIELDS]>) {
+        self.frames.push(cells);
+    }
+
+    fn print(&self, step: f32, period: f32, radius_km: f64) {
+        let Some(first) = self.frames.first() else { return };
+        let count = self.frames.len() as f32;
+        let n = (first.len() / 6).isqrt();
+        let ms = radius_km as f32 / 3.6;
+        let celsius = |t: f32| if t < 0.0 { 45.0 * t } else if t < 1.0 { 30.0 * t } else if t < 2.0 { 30.0 + 35.0 * (t - 1.0) } else { 65.0 + 150.0 * (t - 2.0) };
+        // About as the render shows them (sim_clouds in common.wgsl): cloud water, and humid air
+        // away from the highs.
+        let cloud = |c: &[f32]| {
+            let humid = (((c[1] / (0.065 * celsius(c[0])).exp()) - 0.3) / 0.42).clamp(0.0, 1.0) * (0.6 - c[3] / 8.0 * 0.35).clamp(0.25, 0.95);
+            (c[2] / 0.1).min(1.0).max((c[12] / 0.3).min(1.0)).max(humid)
+        };
+        let day = (period / step).round().max(1.0) as usize;
+        let len = |v: &[f32]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        println!("  {} états, un toutes les {step} h", self.frames.len());
+        println!("  latitude      part  colon  T moy  jours  T min  T max | vent m/s constance | jet m/s constance | p ecart  p min  p max | nuages (couche, convectif) hum.  sol | fixe, 24 h");
+        for land in [false, true] {
+            for band in (0..6).rev() {
+                let cells: Vec<usize> = (0..first.len())
+                    .filter(|&i| {
+                        // The faces' vertical axis: sides (+-b), top and bottom (their whole face).
+                        let (f, x, y) = (i / (n * n), i % n, i / n % n);
+                        let a = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                        let b = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                        let s = if f == 2 || f == 3 { 1.0 } else { b.abs() } / (1.0 + a * a + b * b).sqrt();
+                        (s.asin().to_degrees() / 15.0) as usize == band && (first[i][16..19] == [0.0; 3]) == land
+                    })
+                    .collect();
+                if cells.is_empty() {
+                    continue;
+                }
+                let k = cells.len() as f32;
+                let mut o = [0.0f32; 17];
+                (o[2], o[3], o[9], o[10]) = (1e9, -1e9, 1e9, -1e9);
+                for &i in &cells {
+                    let series = |g: &dyn Fn(&[f32]) -> f32| -> (f32, f32) {
+                        let m = self.frames.iter().map(|f| g(&f[i])).sum::<f32>() / count;
+                        (m, (self.frames.iter().map(|f| (g(&f[i]) - m).powi(2)).sum::<f32>() / count).sqrt())
+                    };
+                    let steady = |at: usize| -> (f32, f32) {
+                        let m: [f32; 3] = std::array::from_fn(|j| self.frames.iter().map(|f| f[i][at + j]).sum::<f32>() / count);
+                        let s = self.frames.iter().map(|f| len(&f[i][at..at + 3])).sum::<f32>() / count;
+                        (s, len(&m) / s.max(1e-9))
+                    };
+                    let mut t = series(&|c| celsius(c[planetgen_render::GROUND_TEMPERATURE]));
+                    // From one day to another, without the days and nights.
+                    let days: Vec<f32> = self.frames.chunks_exact(day).map(|d| d.iter().map(|f| celsius(f[i][planetgen_render::GROUND_TEMPERATURE])).sum::<f32>() / day as f32).collect();
+                    let m = days.iter().sum::<f32>() / days.len().max(1) as f32;
+                    t.1 = (days.iter().map(|x| (x - m).powi(2)).sum::<f32>() / days.len().max(1) as f32).sqrt();
+                    let p = series(&|c| c[3]);
+                    let (w, j) = (steady(4), steady(8));
+                    for f in &self.frames {
+                        let (t, p) = (celsius(f[i][planetgen_render::GROUND_TEMPERATURE]), f[i][3]);
+                        o[2] = o[2].min(t);
+                        o[3] = o[3].max(t);
+                        o[9] = o[9].min(p);
+                        o[10] = o[10].max(p);
+                    }
+                    for (q, x) in [(0, t.0), (1, t.1), (4, w.0 * ms), (5, w.1), (6, j.0 * ms), (7, j.1), (8, p.1), (11, series(&cloud).0), (12, series(&|c| (c[2] / 0.1).min(1.0)).0), (13, series(&|c| (c[12] / 0.3).min(1.0)).0), (14, series(&|c| c[1] / (0.065 * celsius(c[0])).exp()).0), (15, series(&|c| c[14]).0), (16, series(&|c| celsius(c[0])).0)] {
+                        o[q] += x / k;
+                    }
+                }
+                // Share of the band's cloud pattern that never moves, and how alike it is a day later.
+                let own: Vec<Vec<f32>> = self.frames.iter().map(|f| cells.iter().map(|&i| cloud(&f[i])).collect()).collect();
+                let m = own.iter().flatten().sum::<f32>() / count / k;
+                let var = (own.iter().flatten().map(|x| (x - m).powi(2)).sum::<f32>() / count / k).max(1e-9);
+                let still = (0..cells.len()).map(|c| (own.iter().map(|f| f[c]).sum::<f32>() / count - m).powi(2)).sum::<f32>() / k / var;
+                let later = own.iter().zip(own.iter().skip(day)).map(|(a, b)| a.iter().zip(b).map(|(a, b)| (a - m) * (b - m)).sum::<f32>() / k).sum::<f32>()
+                    / (own.len().saturating_sub(day)).max(1) as f32 / var;
+                println!(
+                    "  {:>2}-{:<2} {:<6} {:>4.1}%  {:>5.1}  {:>5.1}  {:>5.2}  {:>5.1}  {:>5.1} | {:>8.1}  {:>8.2} | {:>7.1}  {:>8.2} | {:>7.2}  {:>5.1}  {:>5.1} | {:>5.2}  ({:.2}, {:.2})  {:.2}  {:.2} | {still:.2}  {later:.2}",
+                    band * 15, band * 15 + 15, if land { "terre" } else { "mer" }, k / first.len() as f32 * 100.0,
+                    o[16], o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7], o[8], o[9], o[10], o[11], o[12], o[13], o[14], o[15]
+                );
+            }
+        }
+        let mean_t = |f: &[[f32; planetgen_render::ATMOSPHERE_FIELDS]]| f.iter().map(|c| celsius(c[0])).sum::<f32>() / f.len() as f32;
+        println!("  colonne d'air, moyenne : {:.2} °C au début, {:.2} à la fin", mean_t(first), mean_t(&self.frames[self.frames.len() - 1]));
+        // The share of the cloud pattern that is always there: variance of its mean over time.
+        let all: Vec<Vec<f32>> = self.frames.iter().map(|f| f.iter().map(|c| cloud(c)).collect()).collect();
+        let cells = first.len() as f32;
+        let mean = all.iter().flatten().sum::<f32>() / count / cells;
+        let still = (0..first.len()).map(|i| (all.iter().map(|f| f[i]).sum::<f32>() / count - mean).powi(2)).sum::<f32>() / cells;
+        let total = all.iter().flatten().map(|x| (x - mean).powi(2)).sum::<f32>() / count / cells;
+        println!("  nuages : couverture {mean:.3}, part immobile du motif {:.2}", still / total.max(1e-9));
+        for hours in [6.0f32, 12.0, 24.0, 48.0, 96.0] {
+            let lag = (hours / step).round() as usize;
+            if lag == 0 || lag >= all.len() {
+                continue;
+            }
+            let pairs = (all.len() - lag) as f32;
+            let c = (0..all.len() - lag).map(|k| all[k].iter().zip(&all[k + lag]).map(|(a, b)| (a - mean) * (b - mean)).sum::<f32>()).sum::<f32>() / pairs / cells;
+            println!("    ressemblance après {hours:>3} h : {:.2}", c / total.max(1e-9));
+        }
+        let last = &self.frames[self.frames.len() - 1];
+        let mut sea: Vec<f32> = last.iter().map(|c| len(&c[16..19]) * ms).filter(|&v| v > 0.0).collect();
+        sea.sort_by(f32::total_cmp);
+        if let Some(top) = sea.last() {
+            println!("  courants : médiane {:.3} m/s, p90 {:.3}, p99 {:.3}, max {top:.3}", sea[sea.len() / 2], sea[sea.len() * 9 / 10], sea[sea.len() * 99 / 100]);
+        }
+    }
 }
 
 fn grid(images: &[(String, image::RgbaImage)], size: u32) -> image::RgbaImage {

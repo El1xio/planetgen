@@ -14,13 +14,13 @@
 struct Step {
     t: f32,
     dt: f32,
-    // Phase reset at this step (0: none, 1: phase 0, 2: phase 1), and how long after its
+    // Phase reset at this step (0: none, 1: phase 0, 2: phase 1, 3: both), and how long after its
     // keyframe the step ends (hours).
     reset: f32,
     since: f32,
     // (The sea's pace: sim.wgsl.)
     ocean: f32,
-    pad0: f32,
+    reach: f32,
     pad1: f32,
     pad2: f32,
 }
@@ -56,7 +56,7 @@ fn lag_main(@builtin(global_invocation_id) id: vec3u) {
     // Clouds ride the wind of mid-levels, as the simulation's own cloud water does.
     let w = (textureLoad(wind_low, vec2i(id.xy), i32(id.z), 0).xyz + textureLoad(wind_high, vec2i(id.xy), i32(id.z), 0).xyz) * 0.5;
     let src = normalize(n - w * stp.dt);
-    let d0 = carried(0, n, src, stp.reset > 0.5 && stp.reset < 1.5, stp.since, w);
+    let d0 = carried(0, n, src, abs(stp.reset - 1.0) < 0.5 || stp.reset > 2.5, stp.since, w);
     let d1 = carried(6, n, src, stp.reset > 1.5, stp.since, w);
     let c = vec2i(id.xy);
     let f = i32(id.z);

@@ -22,7 +22,7 @@ const SIM_LAG_WGSL: &str = include_str!("shaders/sim_lag.wgsl");
 mod flora;
 mod ground;
 mod sim;
-pub use sim::set_spinup as set_atmosphere_spinup;
+pub use sim::{FIELDS as ATMOSPHERE_FIELDS, GROUND_TEMPERATURE, set_spinup as set_atmosphere_spinup};
 /// The baked weather field: two channels (cover, cloud-top altitude).
 const WEATHER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 /// Mip levels of the weather cube (for distant views), and texels a side of its patch.
@@ -1042,7 +1042,7 @@ impl Renderer {
     }
 
     /// The stateful atmosphere's cells, read back (see sim::Atmosphere::read): diagnostics.
-    pub fn atmosphere_cells(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; 24]>> {
+    pub fn atmosphere_cells(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<[f32; sim::FIELDS]>> {
         self.atmos.read(device, queue)
     }
 

@@ -352,7 +352,8 @@ fn sim_clouds(n: vec3f, w: vec2f, lod: f32, na: vec3f, nb: vec3f) -> vec2f {
     // Layer cloud: fronts, lows, the windward side of ranges; and, as climate models have
     // it, humid air short of saturation partly clouded already (the air is not uniform within
     // a cell of the grid): broken fields that thicken as the air moistens.
-    let humid = smoothstep(0.3, 0.72, rh) * 0.8 * min(gain, 1.0);
+    // (Under a high the air sinks and the sky clears, however moist the ground.)
+    let humid = smoothstep(0.3, 0.72, rh) * mix(0.25, 0.95, smoothstep(8.0, -8.0, sa.w)) * min(gain, 1.0);
     let la = clamp(max(smoothstep(0.0, 0.1, sa.z * gain), humid), 0.0, 1.0);
     let e1 = 1.0 - 0.72 * la;
     // Thick inside, thinning to frayed veils at the margins; never a uniform sheet.
@@ -869,9 +870,13 @@ fn seasonal_cover(d: vec3f, elev: f32) -> vec2f {
     if (u.simu.x < 0.5 || u.clim2.z < 0.5 || u.extra.y > 0.5) { return vec2f(0.0); }
     let sa = textureSampleLevel(sim_a, lin, d, 0, 0.0);
     let sea = textureSampleLevel(sim_a, lin, d, 1, 0.0);
-    // The air of the day, without the warmth of the afternoon or the chill of the night
+    // The air of the last days, without the warmth of the afternoon or the chill of the night
     // (snow does not come and go with them), colder up the ranges than the cell around them.
-    let ta = sa.x - diurnal_swing(d, sun_planet(u.wclock.x))
+    // (Less `mild`: how much milder the air and the seas run than in the first version of the
+    // atmosphere, which the snow lines and pack ice of the planets made then were drawn by.
+    // They stay where those planets have them.)
+    let mild = 0.06 * (1.0 - d.y * d.y) * (1.0 - u.extra.x);
+    let ta = textureSampleLevel(sim_a, lin, d, 2, 0.0).x - mild
         - u.clim.z * max(elev - textureSampleLevel(surface_tex, lin, d, 3.0).w, 0.0);
     // Ragged edges: drifts, sheltered hollows, the snow lingering in some places longer.
     let g = snoise(d * 90.0 + u.seed.xyz) * 0.5 + snoise(d * 260.0 + u.seed.zxy) * 0.25;
@@ -880,7 +885,7 @@ fn seasonal_cover(d: vec3f, elev: f32) -> vec2f {
     // ragged (tongues and bays a few hundred km across, broken into floes at its margin), and
     // the pack itself is cut by leads of open water.
     let gi = snoise(d * 11.0 + u.seed.yzx) * 0.6 + snoise(d * 35.0 + u.seed.xzy) * 0.3 + g * 0.2;
-    var ice = smoothstep(-0.025, -0.075, sea.w + gi * 0.05);
+    var ice = smoothstep(-0.025, -0.075, sea.w - mild + gi * 0.05);
     let floes = snoise(d * 140.0 + u.seed.zyx) * 0.65 + snoise(d * 380.0) * 0.35;
     ice *= smoothstep(-0.75, -0.45, floes - (1.0 - ice) * 1.2);
     return vec2f(snow, ice);

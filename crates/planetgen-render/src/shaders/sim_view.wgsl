@@ -17,9 +17,11 @@ fn view_main(@builtin(global_invocation_id) id: vec3u) {
     if (id.x >= n_cells || id.y >= n_cells) { return; }
     let a = textureLoad(in_a, vec2i(id.xy), i32(id.z), 0);
     let b = textureLoad(in_b, vec2i(id.xy), i32(id.z), 0);
-    // Shown near the ground: the column's temperature with the day and night on top.
-    let n = face_dir(id.z, (vec2f(id.xy) + 0.5) / f32(n_cells));
-    let ground = a.x + diurnal_swing(n, sun_planet(u.wclock.x));
+    // Shown near the ground: the air there, warmed by day and chilled by night (sim.wgsl).
+    let near = textureLoad(in_a, vec2i(id.xy), 30 + i32(id.z), 0);
+    let ground = near.x;
+    // What snow lies by: the column's temperature over days (layers 12..17 of the view).
+    textureStore(view_a, vec2i(id.xy), 12 + i32(id.z), vec4f(near.y, 0.0, 0.0, 0.0));
     textureStore(view_a, vec2i(id.xy), i32(id.z), vec4f(ground, clamp(a.y / qsat(a.x), 0.0, 1.5), a.z, a.w));
     // Convective water, cirrus ice (state D, sim.wgsl).
     let dd = textureLoad(in_a, vec2i(id.xy), 6 + i32(id.z), 0);

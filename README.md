@@ -342,9 +342,13 @@ Sur les mondes solides, l'atmosphère est une simulation qui tourne sur le GPU p
   en virgule, cyclones tropicaux nés sur mer chaude qui s'affaiblissent en touchant terre, fronts, pluie au vent des
   reliefs et foehn sous le vent, cumulus de l'après-midi, amas orageux, cirrus d'enclume.
 - **Transportés par les vents**, ils s'enroulent dans les dépressions et s'étirent le long des jets, sans saut.
-- **Les océans ont leurs courants** : gyres de surface déviés par les côtes (chauds vers les pôles, froids vers
-  l'équateur), dérive d'Ekman, retour profond des eaux polaires et remontées d'eau froide. L'air y prend sa chaleur
-  et son humidité : orages sur les courants chauds, brumes sur les eaux froides.
+- **Les vents tournent** : dépressions, anticyclones et ondes planétaires les font changer d'un jour à l'autre aux
+  latitudes moyennes ; seuls les alizés restent réguliers, comme sur Terre.
+- **Les températures vivent** : après-midi chauds et nuits froides (surtout dans les déserts, moins sous les nuages),
+  coups de froid et de chaud apportés par les vents, mers plus douces que les terres.
+- **Les courants marins naissent des vents** : de grandes boucles remplissent les bassins, avec des courants étroits et
+  rapides le long de leurs rives ouest, comme le Gulf Stream ; s'y ajoutent la dérive d'Ekman et des remontées d'eau
+  froide. L'air y prend sa chaleur et son humidité : orages sur les courants chauds, brumes sur les eaux froides.
 - **Les saisons défilent** au rythme de l'orbite ; la limite des neiges descend les pentes en hiver, la banquise
   couvre les mers polaires puis se disloque en été. La lumière reçue dépend de la distance à l'étoile.
 
@@ -402,7 +406,9 @@ la simulation tourne pendant la mesure), `--layer` (carte du climat simulé sur 
 l'atmosphère simulée), `--sim-spinup H` (durée de mise en route de l'atmosphère, 72 h par défaut),
 `--frames N --frame-step H` (N images d'une même simulation, espacées de H heures, avec l'écart
 entre deux images successives : pour repérer les sauts ; avec `--still-ground`, la caméra suit le sol,
-pour ne voir bouger que la météo).
+pour ne voir bouger que la météo ; avec `--sim-stats`, un bilan de l'évolution par latitude au lieu des images :
+constance des vents, part immobile des nuages, températures, courants ; pas de 3 h au plus), `--no-clouds` (sol, neige
+et banquise sans les nuages).
 
 </details>
 
@@ -427,7 +433,9 @@ L'atmosphère des mondes solides est une simulation à état (`crates/planetgen-
 une grille de 6 × 128 × 128 cellules avancée sur le GPU, à deux couches d'air (sol et altitude) :
 vents des deux couches, température de la colonne, vapeur, eau nuageuse, pression. Les courants-jets
 et les dépressions des latitudes moyennes y naissent d'eux-mêmes (instabilité barocline), et la météo
-est chaotique. Les nuages et les cartes du menu Affichage en dépendent à chaque pas (≤ 9 min simulées).
+est chaotique. Les courants marins de surface suivent une fonction de courant, relaxée à chaque pas vers l'équilibre
+entre le rotationnel de la poussée moyenne des vents, la rotation de la planète et le frottement (Sverdrup, Stommel).
+Seul le retour profond des eaux polaires reste prescrit. Les nuages et les cartes du menu Affichage en dépendent à chaque pas (≤ 9 min simulées).
 Les nuages sont transportés par les vents simulés (`sim_lag.wgsl`) : pour chaque point, on remonte
 la trajectoire de l'air jusqu'aux deux dernières images clés de la météo (toutes les 3 h), et on y lit
 les nuages. Ils s'enroulent dans les dépressions et s'étirent le long des jets, sans saut d'une image clé
