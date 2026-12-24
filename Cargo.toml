@@ -22,7 +22,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 clap = { version = "4", features = ["derive"] }
 planetgen-core = { path = "crates/planetgen-core" }
 planetgen-render = { path = "crates/planetgen-render" }
-shipgen = { path = "crates/shipgen" }
 
 [profile.dev]
 opt-level = 1

@@ -12,7 +12,6 @@ path = "src/main.rs"
 [dependencies]
 planetgen-core.workspace = true
 planetgen-render.workspace = true
-shipgen.workspace = true
 eframe.workspace = true
 egui.workspace = true
 anyhow.workspace = true

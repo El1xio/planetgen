@@ -1,7 +1,5 @@
 /target
 /out
-/vaisseaux
-vaisseaux-pixel/
 /dist
 *.exe
 *.png

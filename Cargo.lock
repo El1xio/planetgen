@@ -1926,25 +1926,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
-name = "pixelship"
-version = "0.5.0"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "pixelyard"
-version = "0.5.0"
-dependencies = [
- "anyhow",
- "eframe",
- "egui",
- "image",
- "pixelship",
- "pollster 0.4.0",
-]
-
-[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1969,7 +1950,6 @@ dependencies = [
  "planetgen-core",
  "planetgen-render",
  "serde_json",
- "shipgen",
  "windows-sys 0.61.2",
 ]
 
@@ -2343,13 +2323,6 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
-]
-
-[[package]]
-name = "shipgen"
-version = "0.0.4"
-dependencies = [
- "image",
 ]
 
 [[package]]
