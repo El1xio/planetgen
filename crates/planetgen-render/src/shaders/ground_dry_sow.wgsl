@@ -98,3 +98,6 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
     if (left < s.rocks * 0.6 * (1.0 - sand)) { return Pick(5, mix(0.6, 4.5, s.k * s.k * s.k)); }
     return none;
 }
+
+fn near_pick(b: i32, s: Spot, h: f32) -> Pick { return Pick(-1, 0.0); }
+fn close_reach(kind: i32, size: f32) -> f32 { return 0.0; }

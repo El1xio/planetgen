@@ -38,6 +38,11 @@ struct Ground {
     fore: vec4f,
     slots: array<Slot, 7>,
     flora: vec4f,            // the world's own flora (Preset::biota), 0: the usual one
+    // The small cells close to the eye, for what is knee-high (`up_close`); as cell, cell_a...
+    near: vec4<i32>,
+    near_a: vec4f,
+    near_b: vec4f,
+    near_c: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> G: Ground;
@@ -307,7 +312,7 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
     var h = 0.0;
     var g = vec3f(0.0);
     var lam = 4096.0;
-    for (var i = 0; i < 13; i++) {
+    for (var i = 0; i < relief_steps(); i++) {
         let fade = smoothstep(1.6, 4.0, lam / fp);
         if (fade <= 0.0) { break; }
         let n = wave_at(p + vec3f(f32(i) * 37.0), lam);
@@ -335,7 +340,7 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
         g = mix(g, g * 0.25 + d.yzw, sand);
     }
     // The shores stay where the fields put them.
-    let land = smoothstep(0.0, 250.0, big.x);
+    let land = smoothstep(0.0, select(250.0, 14.0, up_close()), big.x);
     return Fine(max(h * land, -0.6 * max(big.x, 0.0)), vec2f(dot(g, G.t1.xyz), dot(g, G.t2.xyz)) * land);
 }
 
@@ -343,7 +348,12 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
 fn closeness() -> f32 { return G.dry.w; }
 
 fn relief(q: vec2f, fp: f32) -> vec3f {
-    let big = macro_relief_at(q, fp);
+    var big = macro_relief_at(q, fp);
+    if (up_close() && fp > 1.6) {
+        // Between two points of a wide mesh a cliff would stand as a row of teeth: their mean.
+        let o = fp * 0.55;
+        big = (big + macro_relief_at(q + vec2f(o, o), fp) + macro_relief_at(q + vec2f(-o, o), fp) + macro_relief_at(q + vec2f(o, -o), fp) + macro_relief_at(q + vec2f(-o, -o), fp)) * 0.2;
+    }
     if (big.x <= 0.0) { return big; }
     let soil = soil_at(q, fp);
     let f = fine_relief(q, big, soil.make, fp);

@@ -63,6 +63,7 @@ pub fn variant_text(prefix: &str) -> Option<&'static str> {
         "MES" => "Des tables de grès rouge à sommet plat, en gradins, isolées par l'érosion : bois de genévriers sur leurs têtes, cheminées de fées à leurs pieds, plaines de sable et de sauge entre elles.",
         "DBR" => "Un désert côtier où l'eau n'arrive que par le brouillard : lichens orange et gris-vert sur les graviers, collines vertes face à la mer, dunes et salines pâles derrière, au bord d'une mer froide pleine de plancton.",
         "MED" => "Un climat méditerranéen : pinèdes et chênes verts, maquis en fleurs, garrigues à oliviers et cyprès, collines d'herbe dorée, lavandes, falaises de calcaire, lagunes roses et criques claires sur des herbiers.",
+        "PRV" => "Des côtes de calcaire blanc entaillées de calanques : criques émeraude, petites plages au fond des anses, îlots, pins accrochés aux falaises ; derrière, maquis, garrigue, oliviers et crêtes nues. Quelques côtes de roche rouge.",
         "BAD" => "Une haute prairie que l'érosion a dévorée : collines d'argile nue rayées de rouge, de crème et de gris, ravins sans nombre, troncs pétrifiés mis à nu.",
         "SUC" => "Des plantes grasses de toutes les couleurs : forêts de cactus candélabres, tapis de jade et de rouge, plaines entières en fleurs, dômes de granite et salines.",
         "STR" => "D'anciens fonds de mer plissés puis entaillés : des bandes rouges, crème et vertes d'un horizon à l'autre, en marches le long des canyons.",

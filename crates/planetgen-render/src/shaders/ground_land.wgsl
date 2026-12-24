@@ -14,24 +14,31 @@ fn grid_centre(s: f32) -> vec2f {
 }
 
 @vertex
-fn vs_land(@builtin(vertex_index) vi: u32, @builtin(instance_index) level: u32) -> LandOut {
-    let n = u32(GRID) + 1u;
-    let ij = vec2f(f32(vi % n), f32(vi / n)) - GRID * 0.5;
+fn vs_land(@builtin(vertex_index) vi: u32, @builtin(instance_index) sheet: u32) -> LandOut {
+    // From 32 on, the same grids again, for a sheet of water of its own: up close the ground goes
+    // on under it, and the two meet where they really do.
+    let level = sheet & 31u;
+    let n = u32(grid_side()) + 1u;
+    let ij = vec2f(f32(vi % n), f32(vi / n)) - grid_side() * 0.5;
     let s = G.base.w * f32(1u << level);
     let c = grid_centre(s);
     var q = c + ij * s;
     // Odd vertices slide onto their even neighbours towards the edge.
-    let m = max(abs(q.x - G.eye.x), abs(q.y - G.eye.z)) / (GRID * 0.5 * s);
+    let m = max(abs(q.x - G.eye.x), abs(q.y - G.eye.z)) / (grid_side() * 0.5 * s);
     let morph = smoothstep(0.72, 0.94, m);
     q -= fract(ij * 0.5) * 2.0 * s * morph;
     let fp = s * (1.0 + morph) * 0.8;
-    let e = max(relief(q, fp).x, 0.0);
+    var e = 0.0;
+    if (sheet < 32u) {
+        let r = relief(q, fp).x;
+        e = select(max(r, 0.0), max(r, -60.0), up_close());
+    }
     var o: LandOut;
     o.q = q;
     // Eye-relative: both are small numbers near the camera.
     o.rel = place(q, e) - G.eye.xyz;
     o.pos = G.view_proj * vec4f(o.rel, 1.0);
-    o.level = level;
+    o.level = sheet;
     return o;
 }
 
@@ -45,10 +52,11 @@ fn sky_towards(r: vec3f, l: Light) -> vec3f {
 @fragment
 fn fs_land(in: LandOut) -> @location(0) vec4f {
     // Where the finer grid already draws the ground.
-    if (in.level > 0u) {
-        let s = G.base.w * f32(1u << (in.level - 1u));
+    let level = in.level & 31u;
+    if (level > 0u) {
+        let s = G.base.w * f32(1u << (level - 1u));
         let d = abs(in.q - grid_centre(s));
-        if (max(d.x, d.y) < GRID * 0.5 * s) { discard; }
+        if (max(d.x, d.y) < grid_side() * 0.5 * s) { discard; }
     }
     let q = in.q;
     let dist = length(in.rel);
@@ -57,7 +65,9 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     // Size of a pixel on the ground, across the view (the finer the relief, the more it shows).
     let across = dist * u.screen.z;
     let fp = across / clamp(sqrt(abs(dot(v, up_l))), 0.25, 1.0);
-    let big = macro_relief(q);
+    var big = macro_relief(q);
+    // (The sheet of water shows a little past the shore, under the edge of a coarse mesh.)
+    if (up_close() && in.level >= 32u) { big.x = min(big.x, -0.04); }
     let soil = soil_at(q, fp);
     let near = closeness();
     let L = light_at(up_l);
@@ -85,15 +95,20 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let base_h = big.x + select(0.0, lift, towering(mono));
     let cs = cloud_shade(q);
     // Fields coarser than the ground (far away) carry their water in the material alone.
-    let wet = select(0.0, 1.0, h <= 0.0);
-    let lp = lattice(q);
+    var wet = select(0.0, 1.0, h <= 0.0);
+    if (up_close()) {
+        if (in.level >= 32u) { wet = 1.0; } else if (h <= 0.0) { discard; }
+    }
+    var lp = lattice(q);
+    // (Up close the patterns go round the rock in depth, instead of being drawn out down it.)
+    if (up_close() && wet < 0.5) { lp += G.up.xyz * h; }
     // Ponds and marsh pools lie above the sea, at the level of the ground.
     let pool = smoothstep(0.42, 0.5, soil.mat.x + min(soil.mat.x * 4.0, 1.0) * (0.25 * wave_at(lp + 9.0, 32.0).x + 0.12 * wave_at(lp + 9.0, 8.0).x)) * near * smoothstep(0.25, 0.1, length(big.yz));
     if (wet > 0.5 || (pool > 0.5 && fp < soil.texel * 2.0)) {
         // Waves, from swell to ripples, fading into roughness with the distance.
         var g = vec3f(0.0);
         let t = u.cam.w;
-        for (var i = 0; i < 6; i++) {
+        for (var i = 0; i < wave_steps(); i++) {
             let lam = 64.0 / f32(1u << u32(i));
             let fade = smoothstep(2.0, 5.0, lam / fp);
             if (fade <= 0.0) { break; }
@@ -118,6 +133,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
             if (wet > 0.5) { w = tropic_water(mono, body, lp, -big.x, soil.make, fp); } else { w = tropic_pool(mono, soil.albedo, lp, fp); }
             body = mix(body, w.rgb, near);
             matte = w.a * near;
+            if (wet > 0.5) { body = sea_bottom(mono, body, lp, -big.x, v, fp); }
         } else if (mono >= CASCADE && wet > 0.5) {
             let w = ocean_water(mono, body, lp, -big.x, soil.make.x, fp);
             body = mix(body, w.rgb, near);
@@ -133,7 +149,13 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let dd = ndh * ndh * (a2 - 1.0) + 1.0;
         col += L.sun * ndl * shade * min(a2 / (PI * dd * dd), 60.0) * (0.02 + 0.98 * pow(1.0 - max(dot(v, hv), 0.0), 5.0)) * 0.25 * (1.0 - 0.9 * matte);
         // Surf along the shore.
-        let foam = smoothstep(-2.6, -0.1, big.x + 1.3 * sin(t * 0.7 + wave_at(lp, 64.0).x * 9.0)) * smoothstep(-0.15, 0.3, wave_at(lp, 4.0).x + 0.35 * wave_at(lp, 16.0).x) * smoothstep(12.0, 3.0, fp) * wet;
+        var foam = smoothstep(-2.6, -0.1, big.x + 1.3 * sin(t * 0.7 + wave_at(lp, 64.0).x * 9.0)) * smoothstep(-0.15, 0.3, wave_at(lp, 4.0).x + 0.35 * wave_at(lp, 16.0).x) * smoothstep(12.0, 3.0, fp) * wet;
+        if (up_close()) {
+            // From close by, a lace of bubbles left by each wave.
+            let lace = pow(1.0 - min(abs(wave_at(lp + t * 0.08, 1.0).x) * 2.4, 1.0), 3.0) + 0.7 * pow(1.0 - min(abs(wave_at(lp + 7.0, 0.25).x) * 2.4, 1.0), 3.0);
+            let line = smoothstep(-0.55, -0.02, big.x + 0.22 * sin(t * 0.7 + wave_at(lp, 32.0).x * 9.0));
+            foam = mix(line * clamp(lace, 0.0, 1.0), foam, smoothstep(0.05, 0.6, fp));
+        }
         col = mix(col, vec3f(0.8) * (L.sun * shade / PI + L.sky), foam * 0.75 * near);
         // Pack ice.
         let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y);
@@ -197,6 +219,11 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let floor_col = mix(select(G.wood.rgb * 0.45, vec3f(0.078, 0.055, 0.034), DRY), bare * 0.35, 0.3 + 0.3 * n4);
         alb = mix(alb, mix(floor_col, alb * crowns * (0.62 + 0.25 * n64), far_wood), smoothstep(0.1, 0.6, canopy) * mix(usual_floor(), 1.0, far_wood));
     }
+    if (up_close() && near > 0.0) {
+        let sk = skin(mono, alb, n, lp, h, cliff, soil, canopy * far_wood, fp);
+        alb = sk.alb;
+        n = sk.n;
+    }
     // Snow: what the fields hold, and the season's.
     let cover = seasonal_cover(dir_at(q), max(h, 0.0) / G.up.w - datum());
     let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);
@@ -209,7 +236,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     var shade = cs * mix(1.0, relief_shade(place(q, base_h + 4.0), fp), near);
     if (near > 0.5) { shade *= tree_shade(p); }
     let ao = mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
-    col = alb / PI * L.sun * ndl * shade + alb * L.sky * ao;
+    col = alb / PI * L.sun * ndl * shade + alb * L.sky * ao * select(1.0, 1.6, up_close());
     if (mono == GLASS) { col += glass_shine(n, v, L, smoothstep(0.3, 0.7, soil.make.z) * (1.0 - woods) * near * (1.0 - snow) * 0.8, shade); }
     let night = night_life(mono);
     if (night > 0.0) { col += alb * u.bio.rgb * night * 0.012; col += ground_glow(lp, soil, fp) * night * (1.0 - snow) * (1.0 - cliff); }

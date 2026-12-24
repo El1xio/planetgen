@@ -176,6 +176,12 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             alb = ocean_stone(mono, kind, alb, tint, 0.35 * a.x + 0.3 * b.x * smoothstep(0.6, 0.1, fp), i.model, locate(i.at).z, n.y) * mix(1.0, 0.5 + 0.5 * i.part.y, select(0.35, 1.0, kind != 5));
         }
     }
+    if (up_close() && i.part.x > 1.5 && i.part.x < 2.5) {
+        // The same stone as the cliffs.
+        let r = limestone(i.model + tint * 40.0, i.model.y, alb, n.y, fp);
+        alb = r.alb;
+        n = normalize(n - (r.n - n * dot(r.n, n)) * 0.45);
+    }
     let snow = smoothstep(0.2, 0.8, i.look.z) * smoothstep(0.0, 0.6, n.y) * 0.85;
     alb = mix(alb, vec3f(0.82, 0.85, 0.9), snow);
     let L = light_at(vec3f(0.0, 1.0, 0.0));
@@ -187,6 +193,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     var sky = (0.6 + 0.4 * n.y) * (0.35 + 0.65 * i.part.y);
     // Under the giants the light comes from every side, green.
     if (mono == GIANT) { sky *= 1.7; }
+    if (up_close()) { sky *= 2.3; }
     var col = alb / PI * L.sun * lit * shade + alb * L.sky * sky;
     if (mono == GLASS && (i.part.x > 6.5 || kind == 5)) { col += glass_shine(n, v, L, 1.0 - snow, shade); }
     let night = night_life(mono);

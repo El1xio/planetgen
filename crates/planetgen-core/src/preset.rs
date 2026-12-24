@@ -821,12 +821,13 @@ impl Preset {
 
 /// Code prefixes of the worlds with a flora of their own, in the order of `Preset::biota`
 /// (from 1; the shaders know them by this number: only ever add at the end).
-pub const BIOTAS: [&str; 45] = [
+pub const BIOTAS: [&str; 46] = [
     "RET", "FOR", "LAC", "TIE", "MYC", "SAK", "MOU", "MAI", "CRT", "MEG", "PET", // continental
     "CAS", "CRA", "MRC", "BRM", "VAR", "ALG", "COL", "FLA", "BAR", "REC", "ARC", // oceanic
     "TAT", "MAN", "TEP", "CEN", "FON", "AER", "NEN", "OBS", "ORA", "GEO", "BIO", // tropical
     "DUN", "OAS", "OUT", // deserts
     "MES", "DBR", "MED", "BAD", "SUC", "STR", "AME", "PRI", "COR", // arid lands
+    "PRV", // arid too
 ];
 
 /// First `Preset::biota` of the wet tropical worlds, whose shaders are apart (tropicworlds.wgsl).
@@ -834,6 +835,9 @@ pub const TROPICAL: u32 = 23;
 
 /// First `Preset::biota` of the living deserts, with shaders of their own too (dryworlds.wgsl).
 pub const DESERT: u32 = 34;
+
+/// `Preset::biota` of the world with calanques, seen down to eye height.
+pub const PROVENCE: u32 = 46;
 
 /// First `Preset::biota` of the arid lands, with theirs (aridworlds.wgsl).
 pub const ARID: u32 = 37;

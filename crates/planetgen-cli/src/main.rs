@@ -347,7 +347,7 @@ fn main() -> anyhow::Result<()> {
                 let (la, lo) = (lat.unwrap_or(0.0).to_radians(), lon.unwrap_or(0.0).to_radians());
                 cam.dir = [la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()];
             }
-            cam.altitude = alt.max(planetgen_render::LOWEST);
+            cam.altitude = alt.max(planetgen_render::lowest(&preset));
             cam.heading = heading.map_or(cam.heading, f64::to_radians);
             cam.tilt = args.lean.map_or(planetgen_render::GroundCam::natural_tilt(cam.altitude), f64::to_radians);
             let t = Instant::now();

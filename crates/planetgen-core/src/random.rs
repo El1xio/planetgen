@@ -45,6 +45,10 @@ const BUILTIN: [(&str, &str, &str, &str); 31] = [
 /// make it what it is (see catalogue.json).
 const CATALOGUE: &str = include_str!("catalogue.json");
 
+/// How many of them a bare seed draws from. Set for good: with one more, every bare seed would give
+/// another planet. Types made since come at the end of the catalogue, and only by their prefix.
+const DRAWN: usize = 184;
+
 /// Every archetype, base ones first then the catalogue, in code order.
 pub static ARCHETYPES: std::sync::LazyLock<Vec<Archetype>> = std::sync::LazyLock::new(|| {
     let mut out: Vec<Archetype> = BUILTIN
@@ -135,7 +139,7 @@ pub fn parse_code(code: &str) -> anyhow::Result<(&'static Archetype, u32)> {
         None => (None, code),
     };
     let seed = u32::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("graine invalide : {hex}"))?;
-    let arch = arch.unwrap_or_else(|| &ARCHETYPES[(Rng::new(seed, 0x0a5c).next_u32() as usize) % ARCHETYPES.len()]);
+    let arch = arch.unwrap_or_else(|| &ARCHETYPES[(Rng::new(seed, 0x0a5c).next_u32() as usize) % DRAWN]);
     Ok((arch, seed))
 }
 
@@ -226,6 +230,15 @@ impl Preset {
         }
         // Further variety, from its own stream so the draws above stay where they were.
         diversify(&mut p, arch, &mut Rng::new(seed, 0xd1e5));
+        if arch.prefix == "PRV" {
+            // Ragged coasts from the noise alone (plates cut them straight here and there), a mild
+            // clear sky, days and nights: what its shores need.
+            p.terrain.tectonics = 0.0;
+            p.climate.tidal = false;
+            p.atmosphere.haze = p.atmosphere.haze.min(0.5);
+            p.atmosphere.density = p.atmosphere.density.clamp(0.6, 1.1);
+            p.liquid.level = p.liquid.level.clamp(-0.06, 0.06);
+        }
         ocean_rule(&mut p, arch.curated, &mut Rng::new(seed, 0x0cea));
         if !p.gas.enabled {
             derive_biomes(&mut p, &mut Rng::new(seed, 0xb10e));
@@ -1080,6 +1093,12 @@ mod tests {
         let p = Preset::random(42);
         assert_eq!(p.to_json(), Preset::random(42).to_json());
         assert!(ARCHETYPES.iter().any(|a| p.code.starts_with(a.prefix)));
+    }
+
+    #[test]
+    fn new_types_leave_bare_seeds_alone() {
+        assert!(ARCHETYPES.len() >= DRAWN);
+        assert!(ARCHETYPES[DRAWN..].iter().all(|a| matches!(a.prefix, "PRV")));
     }
 
     #[test]

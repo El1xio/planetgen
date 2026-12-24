@@ -13,7 +13,7 @@ use planetgen_core::{ARCHETYPES, Generator};
 use planetgen_render::Renderer;
 
 use crate::types::{COLUMNS, TILE};
-use crate::{App, Args, GroundCam, LOWEST, system_view};
+use crate::{App, Args, GroundCam, system_view};
 
 /// Frames between two clicks of `--clics`.
 const CLICK: u32 = 12;
@@ -73,7 +73,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     }
     if let Some(m) = a.altitude {
         let mut g = GroundCam::from_orbit(&app.preset, &app.view);
-        g.altitude = m.max(LOWEST);
+        g.altitude = m.max(planetgen_render::lowest(&app.preset));
         g.lean(0.0);
         app.view.ground = Some(g);
     }

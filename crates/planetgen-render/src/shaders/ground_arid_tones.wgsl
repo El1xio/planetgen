@@ -19,7 +19,7 @@ fn tropic_leaf(b: i32, kind: i32, tint: f32, tone: vec3f) -> vec3f {
             if (kind == 2) { c = mix(vec3f(0.095, 0.125, 0.048), vec3f(0.200, 0.140, 0.062), own * own); }
             if (kind == 7) { c = mix(vec3f(0.230, 0.270, 0.180), vec3f(0.460, 0.205, 0.045), step(0.52, own)); }
         }
-        case MIDSEA: {
+        case MIDSEA, PROVENCE: {
             if (kind == 0) { c = mix(vec3f(0.052, 0.082, 0.022), vec3f(0.092, 0.122, 0.034), own); }
             if (kind == 1) { c = mix(vec3f(0.135, 0.155, 0.088), vec3f(0.215, 0.230, 0.155), own); }
             if (kind == 2) { c = mix(vec3f(0.022, 0.040, 0.018), vec3f(0.040, 0.062, 0.026), own); }
@@ -76,7 +76,22 @@ fn tropic_leaf(b: i32, kind: i32, tint: f32, tone: vec3f) -> vec3f {
 }
 
 fn tropic_wood(b: i32, kind: i32, q: vec3f) -> vec3f {
-    if (b == MIDSEA) {
+    if (b == PROVENCE) {
+        // Bark in plates, long ones on the pines, small squares on the oaks; deep cracks between.
+        let long = select(0.55, 0.30, kind == 0);
+        let q1 = vec3f(q.x, q.y * long, q.z) + 0.02 * noised(q * 3.0, 1024).yzw;
+        let k = paving(q1, 0.125);
+        let k2 = paving(q1 + 3.0, 0.03125);
+        var c = mix(vec3f(0.190, 0.165, 0.135), vec3f(0.120, 0.100, 0.080), k.y);
+        if (kind == 0) { c = mix(vec3f(0.330, 0.190, 0.120), vec3f(0.225, 0.150, 0.110), k.y); c = mix(c, vec3f(0.230, 0.205, 0.180), step(0.6, k.z) * 0.6); }
+        if (kind == 1) { c = mix(vec3f(0.250, 0.230, 0.200), vec3f(0.150, 0.135, 0.115), k.y); }
+        // Flaking, grained along the trunk, lichen on some.
+        let n = noised(q * vec3f(9.0, 2.5, 9.0), 1024).x + 0.7 * noised(q * vec3f(31.0, 9.0, 31.0), 1024).x + 0.5 * noised(q * 80.0, 4096).x;
+        c = mix(vec3f(dot(c, vec3f(0.33))), c, 0.75) * (0.88 + 0.24 * k2.y) * clamp(1.0 + 1.3 * n, 0.35, 1.8);
+        c = mix(c, vec3f(0.250, 0.250, 0.200), smoothstep(0.18, 0.40, noised(q * 4.0 + 7.0, 1024).x) * 0.5);
+        return c * mix(0.42, 1.0, smoothstep(0.0, 0.22, k.x + 0.16 * n));
+    }
+    if (medi(b)) {
         // Plates of red bark on the pines, grey twisted olive wood.
         if (kind == 0) {
             let n = noised(q * vec3f(2.4, 0.9, 2.4), 1024).x;
@@ -103,7 +118,7 @@ fn tropic_stone(b: i32, kind: i32, alb: vec3f, tint: f32, n: f32, q: vec3f, h: f
     switch (b) {
         case MESAS: { pale = vec3f(0.460, 0.185, 0.085); dark = vec3f(0.310, 0.100, 0.050); }
         case FOGLAND: { pale = vec3f(0.420, 0.350, 0.280); dark = vec3f(0.140, 0.115, 0.105); }
-        case MIDSEA: { pale = vec3f(0.600, 0.560, 0.480); dark = vec3f(0.400, 0.365, 0.300); varnish = 0.15; }
+        case MIDSEA, PROVENCE: { pale = vec3f(0.600, 0.560, 0.480); dark = vec3f(0.400, 0.365, 0.300); varnish = 0.15; }
         case GULLIED: { pale = vec3f(0.540, 0.450, 0.360); dark = vec3f(0.380, 0.230, 0.180); varnish = 0.2; }
         case FLESHY: { pale = vec3f(0.430, 0.330, 0.265); dark = vec3f(0.290, 0.215, 0.175); }
         case STRIPED: { pale = vec3f(0.600, 0.420, 0.280); dark = vec3f(0.420, 0.150, 0.085); varnish = 0.2; }
@@ -120,7 +135,7 @@ fn tropic_stone(b: i32, kind: i32, alb: vec3f, tint: f32, n: f32, q: vec3f, h: f
         varnish = 0.1;
     }
     c *= 1.0 + 1.0 * n;
-    if (b == MIDSEA) { c = mix(c, vec3f(0.330, 0.300, 0.140), smoothstep(0.10, 0.35, n) * 0.4); }
+    if (medi(b)) { c = mix(c, vec3f(0.330, 0.300, 0.140), smoothstep(0.10, 0.35, n) * 0.4); }
     return mix(c, dark * 0.35, smoothstep(-0.05, 0.5, n + 0.35 * up) * varnish);
 }
 

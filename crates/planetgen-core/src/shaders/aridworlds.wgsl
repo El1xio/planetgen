@@ -1,5 +1,5 @@
-// The arid lands of one landscape each (Preset::biota 37 to 45): mesas, fog desert, Mediterranean
-// hills, badlands, succulents, striped rocks, amethyst, young volcanoes, fossil reefs. Appended to
+// The arid lands of one landscape each (Preset::biota 37 to 46): mesas, fog desert, Mediterranean
+// hills, badlands, succulents, striped rocks, amethyst, young volcanoes, fossil reefs, Provence. Appended to
 // drylands.wgsl.
 
 const MESAS: i32 = 37;
@@ -11,6 +11,7 @@ const STRIPED: i32 = 42;
 const VIOLET: i32 = 43;
 const YOUNG: i32 = 44;
 const FOSSIL: i32 = 45;
+const PROVENCE: i32 = 46;
 
 // About the metres in a unit of height, and in a radian on the ground.
 const TALL: f32 = 21000.0;
@@ -201,6 +202,8 @@ fn rise(b: i32, d: vec3f, e: f32, s: vec3f) -> f32 {
             let edge = bold * (1.0 - smoothstep(0.006, 0.018, e)) * smoothstep(0.00015, 0.00075, e);
             return max((0.75 * shelf * lime + 0.85 * hills(d, s) * (1.0 - 0.5 * lime)) * smoothstep(0.003, 0.02, e), 0.50 * edge * (0.75 + 0.8 * noise_at(d, 900.0, s, 6.0)));
         }
+        // (Its rock is in the relief itself: generate.wgsl, cliff_rise. Read back for the colours.)
+        case PROVENCE: { return max(height_at(d) - g.v[3].x, 0.0) * TALL / 250.0; }
         case GULLIED: {
             let k = eaten(d, s);
             // Flat grass above, carved country below it.
@@ -271,6 +274,7 @@ fn usual_plains(b: i32) -> mat2x3f {
         case STRIPED: { return mat2x3f(vec3f(0.6308, 0.2542, 0.1441), vec3f(0.3916, 0.1022, 0.0685)); }
         case VIOLET: { return mat2x3f(vec3f(0.3231, 0.1620, 0.4793), vec3f(0.1441, 0.0685, 0.2789)); }
         case YOUNG: { return mat2x3f(vec3f(0.1441, 0.1946, 0.0423), vec3f(0.0273, 0.1022, 0.0232)); }
+        case PROVENCE: { return mat2x3f(vec3f(0.4793, 0.3613, 0.1746), vec3f(0.1144, 0.1620, 0.0395)); }
         case FOSSIL: { return mat2x3f(vec3f(0.8070, 0.3231, 0.2542), vec3f(0.5776, 0.1441, 0.1441)); }
         default: { return mat2x3f(g.v[9].rgb, g.v[10].rgb); }
     }
@@ -303,8 +307,8 @@ fn tropic_ground(b: i32, p: Place, usual: Mono, stream: f32) -> Mono {
     let stand2 = noise_at(d, 310.0, s.xzy + 3.0, 8.0) + 0.3 * fray;
     let grain = 1.0 + 0.16 * n_fine + 0.10 * stand2;
     // (Slopes here are those of the look from orbit, some ten times the real ones.)
-    let rocky = smoothstep(0.12, 0.40, p.slope + 0.06 * n_mid);
-    let flat_g = 1.0 - smoothstep(0.10, 0.26, p.slope);
+    var rocky = smoothstep(0.12, 0.40, p.slope + 0.06 * n_mid);
+    var flat_g = 1.0 - smoothstep(0.10, 0.26, p.slope);
     let damp = old_damp(d, p.tc);
     let bed_ = torrents(d, s);
     let dry_bed = max(bed_.x, stream * 0.8);
@@ -325,14 +329,22 @@ fn tropic_ground(b: i32, p: Place, usual: Mono, stream: f32) -> Mono {
     let z = z3.x;
     let zx = z3.y - z;
     let zy = z3.z - z;
-    own_step = z;
+    own_step = select(z, 0.0, b == PROVENCE);
     let lean = vec2f(zx, zy) * (250.0 * 9.0 / (gap * WIDE));
     let steep = length(lean);
-    own_lean = (t1 * lean.x + t2 * lean.y) * min(1.0, 0.62 / max(steep, 1e-3));
+    own_lean = (t1 * lean.x + t2 * lean.y) * min(1.0, 0.62 / max(steep, 1e-3)) * select(1.0, 0.0, b == PROVENCE);
     // Walls, for the colours (real slopes from about 40 %).
-    let wall = smoothstep(2.2, 6.5, steep) * seen(1.0 / 5000.0);
+    var wall = smoothstep(2.2, 6.5, steep) * seen(1.0 / 5000.0);
+    if (b == PROVENCE) {
+        // By the real slope: soil and pines hold on to seventy per cent.
+        let real = steep / 9.0;
+        let known = seen(1.0 / 5000.0);
+        rocky = mix(rocky * 0.6, smoothstep(0.55, 1.05, real + 0.25 * stand2 + 0.10 * n_fine), known);
+        wall = smoothstep(0.85, 1.35, real) * known;
+        flat_g = mix(flat_g, 1.0 - smoothstep(0.12, 0.35, real), known);
+    }
     let run = texel * WIDE * (0.1 * sqrt(max(2.0 * p.slope, 0.0)) + steep / 9.0);
-    let y = p.e * TALL + z * 250.0 + 45.0 * n_mid + 380.0 * n_big;
+    let y = p.e * TALL + select(z * 250.0, 0.0, b == PROVENCE) + 45.0 * n_mid + 380.0 * n_big;
 
     o.open = 0.0;
     o.falls = 0.0;
@@ -408,24 +420,30 @@ fn tropic_ground(b: i32, p: Place, usual: Mono, stream: f32) -> Mono {
             o.wood = vec3f(0.095, 0.115, 0.052) * grain;
             own_damp = max(max(hill, film * 0.55), near_bed * 0.4 * (1.0 - sea));
         }
-        case MIDSEA: {
+        case MIDSEA, PROVENCE: {
             // Limestone and schist under a dry summer: pine woods and holm oaks, dark maquis, pale
             // garrigue, golden grass with its scattered trees, white crests, and clear coves.
-            let chalk = noise_at(d, 6.5, s.yzx, 9.0);
+            // (Provence: more rock, more scrub, more pines, and red cliffs here and there.)
+            let prov = b == PROVENCE;
+            let chalk = noise_at(d, 6.5, s.yzx, 9.0) + select(0.0, 0.20, prov);
             let lime = smoothstep(-0.05, 0.06, chalk + 0.03 * stand);
-            let clay = smoothstep(0.02, 0.14, noise_at(d, 10.0, s.xzy, 9.0) + 0.06 * stand) * flat_g;
-            let coast = smoothstep(0.022, 0.002, p.e + 0.006 * stand);
-            let water = damp + 0.30 * (clamp(p.m, 0.0, 1.0) - 0.35) + 0.20 * stand + 0.14 * n_mid + 0.30 * near_bed + 0.10 * coast + 0.16 * smoothstep(0.02, 0.10, p.e + 0.02 * n_mid) + 0.12 * smoothstep(0.05, 0.25, p.slope) - 0.07;
+            let clay = smoothstep(0.02, 0.14, noise_at(d, 10.0, s.xzy, 9.0) + 0.06 * stand - select(0.0, 0.19, prov)) * flat_g;
+            let coast = smoothstep(0.022, 0.002, p.e + 0.006 * stand - select(0.0, 0.008, b == PROVENCE));
+            let water = damp + 0.30 * (clamp(p.m, 0.0, 1.0) - 0.35) + 0.20 * stand + 0.14 * n_mid + 0.30 * near_bed + 0.10 * coast + 0.16 * smoothstep(0.02, 0.10, p.e + 0.02 * n_mid) + 0.12 * smoothstep(0.05, 0.25, p.slope) - 0.07 + select(0.0, 0.24, prov);
             let summit = smoothstep(0.17, 0.27, p.e + 0.05 * n_mid + 0.02 * stand);
             // Ground: white stone, red earth in its hollows, brown schist, ochre clay.
             let pale = mix(vec3f(0.600, 0.555, 0.465), vec3f(0.455, 0.410, 0.335), smoothstep(-0.2, 0.3, stand2 + 0.4 * n_fine));
             let red = mix(vec3f(0.345, 0.150, 0.072), vec3f(0.420, 0.225, 0.120), smoothstep(-0.2, 0.3, stand));
             let schist = mix(vec3f(0.290, 0.225, 0.155), vec3f(0.215, 0.180, 0.140), smoothstep(-0.2, 0.3, stand2));
             var soil = mix(schist, pale, lime);
-            soil = mix(soil, red, lime * smoothstep(0.02, 0.24, noise_at(d, 210.0, s.zxy, 8.0) + 0.15 * n_mid) * 0.85 * (1.0 - rocky));
+            soil = mix(soil, red, lime * smoothstep(0.02, 0.24, noise_at(d, 210.0, s.zxy, 8.0) + 0.15 * n_mid) * select(0.85, 0.50, prov) * (1.0 - rocky));
             soil = mix(soil, vec3f(0.460, 0.335, 0.190), clay * 0.7);
             soil = mix(soil, vec3f(0.570, 0.525, 0.445), dry_bed * 0.85);
-            let stone = mix(schist * 0.85, mix(vec3f(0.620, 0.580, 0.500), vec3f(0.440, 0.405, 0.350), bed(y, 45.0, run, 4.0)), max(lime, 0.35));
+            // Porphyry: a red coast now and then.
+            let ember = select(0.0, smoothstep(0.24, 0.30, noise_at(d, 17.0, s.zyx, 7.0)), prov);
+            soil = mix(soil, mix(vec3f(0.360, 0.120, 0.060), vec3f(0.460, 0.205, 0.090), smoothstep(-0.2, 0.3, stand2)), ember * 0.85);
+            var stone = mix(schist * 0.85, mix(vec3f(0.620, 0.580, 0.500), vec3f(0.440, 0.405, 0.350), bed(y, 45.0, run, 4.0)), max(lime, 0.35));
+            stone = mix(stone, vec3f(0.400, 0.130, 0.062), ember);
             soil = mix(soil, stone, max(wall, max(rocky * 0.8, summit * 0.85)));
             o.soil = soil * grain;
             // Who takes the ground, from the wettest to the driest; ragged down to single stands.
@@ -441,7 +459,7 @@ fn tropic_ground(b: i32, p: Place, usual: Mono, stream: f32) -> Mono {
             let open = (1.0 - wall) * (1.0 - 0.85 * rocky) * (1.0 - 0.95 * summit) * (1.0 - dry_bed);
             // Pines by the sea and on the poor ground, holm oaks inland, deciduous oaks and cedars
             // up where it still rains.
-            let pine = smoothstep(-0.10, 0.12, noise_at(d, 33.0, s.yxz, 8.0) + 0.5 * coast - 0.15 * lush);
+            let pine = smoothstep(-0.10, 0.12, noise_at(d, 33.0, s.yxz, 8.0) + 0.5 * coast - 0.15 * lush + select(0.0, 0.10, prov));
             let cool = smoothstep(0.075, 0.140, p.e + 0.02 * stand);
             var canopy = mix(vec3f(0.046, 0.066, 0.027), vec3f(0.082, 0.112, 0.036), pine);
             canopy = mix(canopy, mix(vec3f(0.072, 0.108, 0.034), vec3f(0.036, 0.062, 0.040), smoothstep(-0.05, 0.15, stand)), cool);
@@ -459,7 +477,7 @@ fn tropic_ground(b: i32, p: Place, usual: Mono, stream: f32) -> Mono {
             let thyme = mix(vec3f(0.235, 0.195, 0.148), vec3f(0.168, 0.155, 0.112), smoothstep(-0.15, 0.25, stand2 + 0.3 * n_mid));
             let straw = mix(vec3f(0.500, 0.330, 0.170), vec3f(0.380, 0.265, 0.140), smoothstep(-0.2, 0.3, stand + 0.4 * n_fine));
             // Broom and lavender in flower, by whole hillsides.
-            let bloom = smoothstep(0.15, 0.25, noise_at(d, 130.0, s.xyz + 9.0, 8.0) + 0.10 * fray) * low * lime;
+            let bloom = smoothstep(0.15, 0.25, noise_at(d, 130.0, s.xyz + 9.0, 8.0) + 0.10 * fray) * low * lime * select(1.0, smoothstep(0.008, 0.02, p.e), prov);
             let gorse = smoothstep(0.19, 0.29, noise_at(d, 170.0, s.zyx + 5.0, 8.0) + 0.10 * fray) * max(maquis, young);
             var herb = heath * max(maquis, max(forest, young)) + thyme * low + straw * gold;
             herb /= max(max(maquis, max(forest, young)) + low + gold, 0.5);
@@ -472,7 +490,7 @@ fn tropic_ground(b: i32, p: Place, usual: Mono, stream: f32) -> Mono {
             o.sward *= 1.0 - 0.85 * fresh;
             o.grass = o.sward;
             // Lagoons behind the beaches: blue, or pink where the salt gathers.
-            let lag = salt_lakes(d, s, 150.0, 0.16, 0.18) * smoothstep(0.0050, 0.0025, p.e) * flat_g * (1.0 - wall) * smoothstep(0.06, 0.01, z);
+            let lag = salt_lakes(d, s, 150.0, 0.16, 0.18) * smoothstep(0.0050, 0.0025, p.e) * flat_g * (1.0 - wall) * smoothstep(0.06, 0.01, z) * select(1.0, 0.0, prov);
             o.pond = smoothstep(0.42, 0.58, lag.x * smoothstep(0.0002, 0.0005, p.e));
             let brine = smoothstep(0.02, 0.14, noise_at(d, 210.0, s.xzy, 5.0));
             own_pool = vec4f(1.0, mix(vec3f(0.040, 0.145, 0.165), vec3f(0.400, 0.170, 0.180), brine * 0.85));
@@ -737,7 +755,7 @@ fn tropic_sea(b: i32, d: vec3f, depth: f32, tc: f32, col0: vec3f) -> vec3f {
     var col = col0;
     var make = vec4f(0.0);
     switch (b) {
-        case MIDSEA: {
+        case MIDSEA, PROVENCE: {
             // Clear, poor water: ink over the deeps, then blue, then green glass over pale sand,
             // with dark meadows of seagrass down to forty metres.
             let drift = swirl(d, 7.0, s.yzx);
@@ -754,6 +772,10 @@ fn tropic_sea(b: i32, d: vec3f, depth: f32, tc: f32, col0: vec3f) -> vec3f {
             // Rocks awash at the foot of the cliffs.
             let reef = smoothstep(0.16, 0.24, noise_at(d, 1500.0, s.xzy, 6.0)) * smoothstep(0.0009, 0.0002, depth) * seen(1.0 / 1500.0);
             col = mix(col, vec3f(0.0800, 0.0900, 0.0600), reef * 0.7);
+            if (b == PROVENCE) {
+                // Emerald over white pebbles in the creeks.
+                col = mix(col, vec3f(0.0550, 0.3300, 0.2900), exp(-depth / 0.00055) * 0.55 * (1.0 - meadow));
+            }
             make.x = meadow;
         }
         case FOGLAND: {

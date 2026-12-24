@@ -6,7 +6,7 @@ fn tropic_sea_pick(b: i32, s: Spot, depth: f32) -> Pick {
     let drift = wave_at(s.p + 7.0, 64.0).x;
     // Rocks awash, domes built by microbes.
     if (b == YOUNG && depth < 7.0 && s.r < smoothstep(0.3, 0.7, s.make.x + 0.4 * drift) * 0.55) { return Pick(1, mix(1.5, 3.4, s.k)); }
-    if (b == MIDSEA && depth < 5.0 && s.r < 0.10 * smoothstep(0.10, 0.35, drift)) { return Pick(5, mix(1.5, 6.0, s.k * s.k)); }
+    if (medi(b) && depth < 5.0 && s.r < 0.10 * smoothstep(0.10, 0.35, drift)) { return Pick(5, mix(1.5, 6.0, s.k * s.k)); }
     if (b == FOSSIL && depth < 5.0 && s.r < smoothstep(0.4, 0.8, s.make.x + 0.4 * drift) * 0.35) { return Pick(select(0, 2, s.k > 0.5), 2.6); }
     return Pick(-1, 0.0);
 }
@@ -65,7 +65,7 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
             if (left < 0.0012 * still) { return either(Pick(3, 5.5), Pick(0, 6.0), k2 > 0.5); }
             left -= 0.0012 * still;
         }
-        case MIDSEA: {
+        case MIDSEA, PROVENCE: {
             let bloom = smoothstep(1.08, 1.22, s.m);
             let gallery = smoothstep(0.93, 0.965, s.m) * (1.0 - smoothstep(1.0, 1.06, s.m));
             let forest = smoothstep(0.70, 0.84, s.m) * (1.0 - bloom) * (1.0 - gallery);
@@ -79,7 +79,7 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
             }
             left -= bloom * alive * 0.86;
             // One kind to a wood, mostly: umbrella pines near the sea and on the ridges.
-            let kin = 0.5 + 1.15 * wave_at(s.p + 401.0, 1024.0).x + 0.35 * wave_at(s.p + 91.0, 256.0).x + 0.28 * smoothstep(260.0, 60.0, h) + (s.k - 0.5) * 0.45;
+            let kin = 0.5 + 1.15 * wave_at(s.p + 401.0, 1024.0).x + 0.35 * wave_at(s.p + 91.0, 256.0).x + select(0.28 * smoothstep(260.0, 60.0, h), 0.22 + 0.25 * smoothstep(420.0, 120.0, h), b == PROVENCE) + (s.k - 0.5) * 0.45;
             let t = forest * alive * smoothstep(-0.30, 0.10, s.woods - 0.45 + 0.45 * grove);
             if (left < t * 0.58) {
                 if (s.k < 0.035) { return Pick(2, 13.0); }
@@ -220,6 +220,39 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
         }
         default: { return none; }
     }
+    if (b == PROVENCE) { stones *= smoothstep(0.95, 0.55, s.slope); }
     if (left < s.rocks * stones * (1.0 - sand)) { return Pick(5, mix(0.5, 4.5, s.k * s.k * s.k)); }
     return none;
+}
+
+// How far a plant is drawn leaf by leaf.
+fn close_reach(kind: i32, size: f32) -> f32 {
+    if (kind < 4) { return 110.0; }
+    return clamp(size * 26.0, 7.0, 60.0);
+}
+
+// What grows and lies between the shrubs, knee-high and smaller.
+fn near_pick(b: i32, s: Spot, h: f32) -> Pick {
+    if (b != PROVENCE || s.water > 0.3) { return Pick(-1, 0.0); }
+    var left = s.r;
+    let bare = smoothstep(0.35, 0.8, s.make.w);
+    let patchy = wave_at(s.p + 57.0, 4.0).x + 0.6 * wave_at(s.p + 7.0, 16.0).x;
+    let land = smoothstep(1.6, 3.2, h) * smoothstep(1.1, 0.7, s.slope);
+    let live = land * (1.0 - bare);
+    let k2 = fract(s.k * 9.7);
+    // Stones everywhere, more of them on the shore and the screes.
+    let loose = 0.05 + 0.16 * smoothstep(3.0, 1.0, h) + 0.10 * bare * smoothstep(1.0, 0.6, s.slope);
+    if (left < loose) { return Pick(5, mix(0.05, 0.42, s.k * s.k * s.k)); }
+    left -= loose;
+    let wood = smoothstep(0.2, 0.6, s.woods);
+    let grass = live * mix(0.36, 0.14, wood) * smoothstep(-0.35, 0.20, patchy);
+    if (left < grass) { return Pick(7, mix(0.16, 0.42, s.k)); }
+    left -= grass;
+    // Rosemary, thyme, cistus seedlings.
+    let herbs = live * 0.13 * smoothstep(-0.10, 0.30, patchy) * (1.0 - 0.5 * wood);
+    if (left < herbs) {
+        if (k2 < 0.20) { return Pick(6, mix(0.22, 0.42, s.k)); }
+        return Pick(4, mix(0.18, 0.60, s.k));
+    }
+    return Pick(-1, 0.0);
 }

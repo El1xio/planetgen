@@ -1,4 +1,4 @@
-// The arid lands of one landscape each (Preset::biota 37 to 45) seen from close by: their stones
+// The arid lands of one landscape each (Preset::biota 37 to 46) seen from close by: their stones
 // and soils, and the mesas, ravines, reefs and craters that stand on them. Appended to
 // ground_drylands.wgsl; the heights come from aridworlds.wgsl (own_step).
 
@@ -11,10 +11,13 @@ const STRIPED: i32 = 42;
 const VIOLET: i32 = 43;
 const YOUNG: i32 = 44;
 const FOSSIL: i32 = 45;
+const PROVENCE: i32 = 46;
+
+fn medi(b: i32) -> bool { return b == MIDSEA || b == PROVENCE; }
 
 fn evenness(b: i32) -> f32 {
     switch (b) {
-        case MIDSEA: { return 1.35; }
+        case MIDSEA, PROVENCE: { return 1.35; }
         case FOGLAND, STRIPED, GULLIED: { return 0.60; }
         case YOUNG: { return 0.70; }
         default: { return 1.0; }
@@ -27,6 +30,7 @@ fn lift_of(b: i32, z: f32, p: vec3f) -> f32 {
         case MESAS: { return z * 390.0; }
         case FOGLAND: { return z * 225.0; }
         case MIDSEA: { return z * 175.0; }
+        case PROVENCE: { return z * 240.0; }
         case GULLIED: { return z * 150.0; }
         case FLESHY: { return z * 230.0; }
         case STRIPED: { return z * 400.0; }
@@ -106,7 +110,7 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
     }
     // Stones on the bare ground, each its own tone.
     var stony = 0.55;
-    if (b == MIDSEA) { stony = 0.75 * smoothstep(0.75, 0.30, m) * smoothstep(0.05, 0.25, m); }
+    if (medi(b)) { stony = 0.75 * smoothstep(0.75, 0.30, m) * smoothstep(0.05, 0.25, m); }
     if (b == GULLIED) { stony = 0.18; }
     if (b == STRIPED || b == FOSSIL) { stony = 0.40; }
     if (b == YOUNG) { stony = 0.65 * (1.0 - smoothstep(0.9, 1.2, m)); }
@@ -117,7 +121,7 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
         let stone = smoothstep(0.10, 0.24, k.x) * step(0.42, k.y) * f2;
         let block = smoothstep(0.08, 0.16, k2.x) * step(0.88, k2.y) * f8;
         var bone = mix(G.rock.rgb, alb, 0.45);
-        if (b == MIDSEA) { bone = vec3f(0.520, 0.480, 0.405); }
+        if (medi(b)) { bone = vec3f(0.520, 0.480, 0.405); }
         if (b == FOGLAND) { bone = mix(vec3f(0.560, 0.520, 0.450), vec3f(0.130, 0.110, 0.100), step(0.62, k.y)); }
         if (b == FOSSIL) { bone = vec3f(0.600, 0.450, 0.370); }
         if (b == YOUNG) { bone = vec3f(0.075, 0.064, 0.060); }
@@ -141,7 +145,7 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
             let tone = mix(mix(vec3f(0.260, 0.290, 0.200), vec3f(0.160, 0.200, 0.105), k.z), vec3f(0.470, 0.215, 0.050), step(0.60, k.y));
             alb = mix(alb, tone, film * mix(0.45, round * 0.95, f2) * smoothstep(-0.30, 0.10, a));
         }
-        case MIDSEA: {
+        case MIDSEA, PROVENCE: {
             let wood = smoothstep(0.20, 0.60, soil.make.x);
             let gold = smoothstep(0.28, 0.14, m) * smoothstep(0.35, 0.75, green);
             let scrub = smoothstep(0.42, 0.56, m) * smoothstep(1.05, 0.85, m);
@@ -270,10 +274,16 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
             c = mix(mix(vec3f(0.300, 0.085, 0.040), vec3f(0.480, 0.175, 0.075), smoothstep(0.1, 0.6, t)), vec3f(0.600, 0.360, 0.210), smoothstep(0.70, 0.92, t));
             stain = vec3f(0.085, 0.036, 0.028);
         }
-        case MIDSEA: {
+        case MIDSEA, PROVENCE: {
             c = mix(vec3f(0.440, 0.405, 0.340), vec3f(0.660, 0.620, 0.540), t);
             // Rust and grey where the water seeps.
             c = mix(c, vec3f(0.460, 0.280, 0.150), smoothstep(0.10, 0.34, wave_at(p + 131.0, 64.0).x) * 0.45);
+            if (b == PROVENCE) {
+                // Whiter, and red where the ground is.
+                c = c * 1.06 + 0.02;
+                let warm = smoothstep(2.0, 3.2, alb.r / max(alb.b, 1e-3));
+                c = mix(c, mix(vec3f(0.300, 0.085, 0.045), vec3f(0.470, 0.180, 0.085), t), warm);
+            }
             stain = vec3f(0.200, 0.190, 0.170);
             wash = 0.40;
         }
@@ -312,7 +322,7 @@ fn tropic_water(b: i32, body: vec3f, p: vec3f, depth: f32, own: vec4f, fp: f32) 
     let clear = exp(-depth / 16.0);
     let k = smoothstep(0.25, 0.7, own.x + 0.6 * a);
     switch (b) {
-        case MIDSEA: {
+        case MIDSEA, PROVENCE: {
             // Meadows of seagrass with sharp edges over the sand, the net of light on the bottom.
             let net = pow(1.0 - min(abs(wave_at(p + 5.0 * wave_at(p, 32.0).yzw + u.cam.w * 0.4, 8.0).x) * 3.0, 1.0), 4.0) * f8;
             var c = mix(body, vec3f(0.180, 0.420, 0.380), clear * (1.0 - k) * 0.45);

@@ -23,7 +23,7 @@ mod sky;
 mod system_view;
 mod types;
 mod variants;
-use planetgen_render::{GROUND_BELOW, GroundCam, LOWEST, Layer, Legend, Renderer, View, axis_tilt, detail_patch, spin_angle};
+use planetgen_render::{GROUND_BELOW, GroundCam, Layer, Legend, Renderer, View, axis_tilt, detail_patch, spin_angle};
 
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Texels per cube face while a slider is being dragged.

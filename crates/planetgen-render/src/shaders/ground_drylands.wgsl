@@ -11,8 +11,9 @@ const STORMS: i32 = 31;
 const VENTS: i32 = 32;
 const ATOLLS: i32 = 23;
 
-fn stepped(b: i32) -> bool { return true; }
-fn towering(b: i32) -> bool { return true; }
+// (All but the one whose cliffs are in the relief itself.)
+fn stepped(b: i32) -> bool { return b != 46; }
+fn towering(b: i32) -> bool { return b != 46; }
 
 // `soil_at`, the third share alone: it is looked up many times a pixel.
 fn step_at(q: vec2f, fp: f32) -> f32 {

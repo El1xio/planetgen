@@ -74,9 +74,17 @@ pub enum Form {
     Welwitschia,
     Dome,
     Pillar,
+    PineClose,
+    OliveClose,
+    CypressClose,
+    OakClose,
+    ShrubClose,
+    StoneClose,
+    LavenderClose,
+    GrassClose,
 }
 
-pub const FORMS: [Form; 55] = {
+pub const FORMS: [Form; 63] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
@@ -84,6 +92,7 @@ pub const FORMS: [Form; 55] = {
         Mangrove, Spikes, Pagoda, Balloon, Floater, Lily, Lotus, Geyser, Terrace, Lantern,
         Tuft, Gum, Spinifex, Mound,
         Parasol, Olive, Lavender, Saguaro, Candelabra, Agave, Barrel, Juniper, Hoodoo, Welwitschia, Dome, Pillar,
+        PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose,
     ]
 };
 
@@ -130,7 +139,7 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         36 => [Gum, Acacia, Mound, Snag, Shrub, Boulder, Spinifex, Log],
         37 => [Juniper, Snag, Hoodoo, Stack, Shrub, Boulder, Tuft, Agave],
         38 => [Acacia, Candelabra, Welwitschia, Snag, Shrub, Boulder, Tuft, Cushion],
-        39 => [Parasol, Olive, Poplar, Broadleaf, Shrub, Boulder, Lavender, Tuft],
+        39 | 46 => [Parasol, Olive, Poplar, Broadleaf, Shrub, Boulder, Lavender, Tuft],
         40 => [Juniper, Snag, Hoodoo, Log, Shrub, Boulder, Tuft, Stump],
         41 => [Saguaro, Candelabra, Barrel, Agave, Cushion, Boulder, Tuft, Shrub],
         42 => [Juniper, Acacia, Hoodoo, Snag, Shrub, Boulder, Tuft, Agave],
@@ -139,6 +148,13 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         45 => [Coral, Barnacle, Frill, Acacia, Shrub, Boulder, Tuft, Cushion],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
+}
+
+/// The same eight at arm's length, on the world one can walk on (`Preset::biota` 46); never drawn
+/// on the others.
+pub fn close(biota: u32) -> [Form; KINDS] {
+    use Form::*;
+    if biota == planetgen_core::PROVENCE { [PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose] } else { slots(biota) }
 }
 
 /// All the meshes in one pair of buffers.
@@ -204,6 +220,29 @@ fn ico(sub: u32) -> (Vec<V3>, Vec<[u32; 3]>) {
     (v, f)
 }
 
+/// Leaves drawn one by one over the balls of foliage: how many to a ball, their length and width
+/// (plant heights), how much they stick out, and the size left to the ball.
+#[derive(Clone, Copy)]
+struct Leaves {
+    n: u32,
+    long: f32,
+    wide: f32,
+    out: f32,
+    heart: f32,
+}
+
+std::thread_local! {
+    static DRESS: std::cell::Cell<Option<Leaves>> = const { std::cell::Cell::new(None) };
+}
+
+/// A plant with its leaves on.
+fn dressed(l: Leaves, plant: impl FnOnce() -> Mesh) -> Mesh {
+    DRESS.set(Some(l));
+    let m = plant();
+    DRESS.set(None);
+    m
+}
+
 #[derive(Default)]
 struct Mesh {
     v: Vec<Vertex>,
@@ -213,6 +252,13 @@ struct Mesh {
 impl Mesh {
     /// A knobbly ball: a mass of leaves (`part` 1) or a boulder (2).
     fn ball(&mut self, at: V3, r: V3, sub: u32, knobs: f32, part: f32, seed: u32) {
+        let mut r = r;
+        if let Some(l) = DRESS.get().filter(|_| part == 1.0) {
+            self.foliage(at, r, l, seed);
+            // What is left behind the leaves: the dark heart of the crown.
+            r = r.map(|x| x * l.heart);
+        }
+        let shade = if part == 1.0 && DRESS.get().is_some() { 0.30 } else { 1.0 };
         let (vs, fs) = ico(sub);
         let base = self.v.len() as u32;
         for (k, d) in vs.iter().enumerate() {
@@ -220,7 +266,7 @@ impl Mesh {
             let pos = add(at, [d[0] * r[0] * s, d[1] * r[1] * s, d[2] * r[2] * s]);
             let normal = norm([d[0] / r[0], d[1] / r[1], d[2] / r[2]]);
             // The undersides and the heart of the crown get little light.
-            let light = (0.55 + 0.45 * d[1]).clamp(0.12, 1.0);
+            let light = (0.55 + 0.45 * d[1]).clamp(0.12, 1.0) * shade;
             self.v.push(Vertex { pos, normal, part: [part, light] });
         }
         self.i.extend(fs.iter().flatten().map(|k| k + base));
@@ -1471,6 +1517,169 @@ fn pillar(far: bool) -> Mesh {
     m
 }
 
+impl Mesh {
+    /// Leaves all through the shell of a ball, each a diamond of two triangles.
+    fn foliage(&mut self, at: V3, r: V3, l: Leaves, seed: u32) {
+        for k in 0..l.n {
+            let a = |j: u32| rnd(seed.wrapping_mul(31).wrapping_add(j), k);
+            // Evenly over the sphere.
+            let y = 1.0 - 2.0 * (k as f32 + a(0)) / l.n as f32;
+            let (s, c) = (k as f32 * 2.399_963 + a(1)).sin_cos();
+            let d = [c * (1.0 - y * y).max(0.0).sqrt(), y, s * (1.0 - y * y).max(0.0).sqrt()];
+            // Bunched: the crown has holes and heads.
+            let depth = 0.50 + 0.58 * a(2).sqrt();
+            let p = add(at, [d[0] * r[0] * depth, d[1] * r[1] * depth, d[2] * r[2] * depth]);
+            let any = norm([a(3) - 0.5, a(4) - 0.5, a(5) - 0.5]);
+            let dir = norm(add(scale(d, l.out), any));
+            let (u, _) = across(dir);
+            let side = norm(add(u, scale(cross(dir, u), (a(6) - 0.5) * 3.0)));
+            let (long, wide) = (l.long * (0.7 + 0.6 * a(7)), l.wide * (0.7 + 0.6 * a(8)));
+            // Lit as the crown is, a little as itself.
+            let normal = norm(add(norm([d[0] / r[0], d[1] / r[1] + 0.25, d[2] / r[2]]), scale(cross(dir, side), 0.45)));
+            let light = ((0.55 + 0.45 * d[1]) * (0.35 + 0.65 * ((depth - 0.50) / 0.58))).clamp(0.10, 1.0);
+            let base = self.v.len() as u32;
+            for q in [scale(dir, -0.2 * long), add(scale(dir, 0.35 * long), scale(side, wide)), scale(dir, long), add(scale(dir, 0.35 * long), scale(side, -wide))] {
+                self.v.push(Vertex { pos: add(p, q), normal, part: [6.0, light] });
+            }
+            self.i.extend([0, 1, 2, 0, 2, 3].map(|x| x + base));
+        }
+    }
+}
+
+/// Aleppo and umbrella pines: tufts of needles.
+fn pine_close(far: bool) -> Mesh {
+    if far { return parasol(true); }
+    dressed(Leaves { n: 720, long: 0.024, wide: 0.0017, out: 1.0, heart: 0.58 }, || parasol(false))
+}
+
+fn olive_close(far: bool) -> Mesh {
+    if far { return olive(true); }
+    dressed(Leaves { n: 420, long: 0.022, wide: 0.0042, out: 0.7, heart: 0.52 }, || olive(false))
+}
+
+fn cypress_close(far: bool) -> Mesh {
+    if far { return poplar(true); }
+    dressed(Leaves { n: 620, long: 0.016, wide: 0.0030, out: 0.5, heart: 0.72 }, || {
+        let mut m = poplar(false);
+        // Their sprays all point up.
+        for v in &mut m.v {
+            v.normal = norm(add(v.normal, [0.0, 0.2, 0.0]));
+        }
+        m
+    })
+}
+
+fn oak_close(far: bool) -> Mesh {
+    if far { return broadleaf(true, false); }
+    dressed(Leaves { n: 640, long: 0.0165, wide: 0.0066, out: 0.6, heart: 0.56 }, || broadleaf(false, false))
+}
+
+/// Mastic, myrtle, rosemary: small leaves on twigs that show.
+fn shrub_close(far: bool) -> Mesh {
+    if far { return shrub(true); }
+    let mut m = dressed(Leaves { n: 1500, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.48 }, || shrub(false));
+    for k in 0..12 {
+        let (s, c) = (k as f32 * 2.4).sin_cos();
+        let out = 0.18 + 0.30 * rnd(461, k);
+        m.bough([c * 0.03, -0.04, s * 0.03], [c * out, 0.55 + 0.25 * rnd(462, k), s * out], 0.020, 0.006, 4, 0.0, 0.5);
+    }
+    m
+}
+
+/// A smooth field of numbers, for the bumps of a stone.
+fn bumps(p: V3, seed: u32) -> f32 {
+    let i = p.map(f32::floor);
+    let f = [p[0] - i[0], p[1] - i[1], p[2] - i[2]].map(|t| t * t * (3.0 - 2.0 * t));
+    let at = |x: i32, y: i32, z: i32| rnd(seed.wrapping_add((i[0] as i32 + x) as u32).wrapping_mul(7919), ((i[1] as i32 + y) as u32).wrapping_mul(104_729) ^ (i[2] as i32 + z) as u32);
+    let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let plane = |z: i32| l(l(at(0, 0, z), at(1, 0, z), f[0]), l(at(0, 1, z), at(1, 1, z), f[0]), f[1]);
+    l(plane(0), plane(1), f[2]) * 2.0 - 1.0
+}
+
+/// A block of limestone: broken faces, edges a little worn.
+fn stone_close(far: bool) -> Mesh {
+    if far { return boulder(true); }
+    let mut m = Mesh::default();
+    m.ball([0.0; 3], [1.0; 3], 4, 0.0, 2.0, 1);
+    // Cut by planes, then roughened.
+    let cuts: Vec<(V3, f32)> = (0..11).map(|k| (norm([rnd(471, k) - 0.5, rnd(472, k) - 0.42, rnd(473, k) - 0.5]), 0.62 + 0.26 * rnd(474, k))).collect();
+    for v in &mut m.v {
+        let d = norm(v.pos);
+        let mut r = 1.0f32;
+        for (n, h) in &cuts {
+            let c = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+            if c > 0.05 { r = r.min(h / c); }
+        }
+        r *= 1.0 + 0.055 * bumps(scale(d, 3.1), 5) + 0.030 * bumps(scale(d, 8.3), 6) + 0.014 * bumps(scale(d, 19.0), 7);
+        v.pos = [d[0] * r * 0.86, d[1] * r * 0.62 + 0.24, d[2] * r * 0.70];
+    }
+    m.smooth();
+    m.one_high()
+}
+
+impl Mesh {
+    /// Normals from the triangles around each point.
+    fn smooth(&mut self) {
+        let mut n = vec![[0.0f32; 3]; self.v.len()];
+        for t in self.i.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|k| self.v[k as usize].pos);
+            let f = cross(add(b, scale(a, -1.0)), add(c, scale(a, -1.0)));
+            // Outwards, whichever way the triangle was wound.
+            let out = add(a, [0.0, -0.24, 0.0]);
+            let f = if f[0] * out[0] + f[1] * out[1] + f[2] * out[2] < 0.0 { scale(f, -1.0) } else { f };
+            for &k in t {
+                n[k as usize] = add(n[k as usize], f);
+            }
+        }
+        for (v, n) in self.v.iter_mut().zip(n) {
+            v.normal = norm(n);
+        }
+    }
+}
+
+/// Lavender in flower: grey leaves, and on each stalk an ear of small flowers.
+fn lavender_close(far: bool) -> Mesh {
+    if far { return lavender(true); }
+    let mut m = Mesh::default();
+    for k in 0..150 {
+        let a = k as f32 * 2.399_963;
+        let out = 0.62 * ((k as f32 + 0.5) / 150.0).sqrt();
+        let (s, c) = a.sin_cos();
+        if k % 2 == 0 {
+            m.blade([c * out * 0.3, -0.02, s * out * 0.3], a + rnd(481, k), out * 0.9, 0.52 - 0.25 * out, 0.0, 0.012, 2);
+        }
+        let top = 1.0 - 0.42 * out * out - 0.12 * rnd(482, k);
+        let tip = [c * out, top, s * out];
+        let foot = [c * out * 0.25, 0.0, s * out * 0.25];
+        m.blade(foot, a, out * 0.75, top * 0.80, 0.0, 0.004, 2);
+        // The ear: whorls of petals.
+        for j in 0..5 {
+            let y = top * 0.80 + (top * 0.20) * j as f32 / 5.0;
+            let w = 0.022 * (1.0 - 0.5 * (j as f32 / 5.0));
+            m.ball([tip[0], y, tip[2]], [w, w * 1.1, w], 0, 0.3, 3.0, 1960 + k * 5 + j);
+        }
+    }
+    m.one_high()
+}
+
+/// Dry grass, blade by blade, some in ear.
+fn grass_close(far: bool) -> Mesh {
+    if far { return tuft(true); }
+    let mut m = Mesh::default();
+    for j in 0..4 {
+        let a = j as f32 * 2.4;
+        let ring = if j == 0 { 0.0 } else { 0.45 + 0.7 * rnd(491, j) };
+        let tall = if j == 0 { 1.0 } else { 0.55 + 0.4 * rnd(492, j) };
+        for k in 0..46 {
+            let q = k + j * 60;
+            let foot = [a.cos() * ring + 0.13 * (rnd(493, q) - 0.5), -0.03, a.sin() * ring + 0.13 * (rnd(494, q) - 0.5)];
+            let h = tall * (0.55 + 0.55 * rnd(495, q));
+            m.blade(foot, k as f32 * 2.4 + rnd(496, q), h * (0.15 + 0.55 * rnd(497, q)), h, h * 0.35 * rnd(498, q), 0.016, 4);
+        }
+    }
+    m.one_high()
+}
+
 fn conifer(far: bool) -> Mesh {
     let mut m = Mesh::default();
     let (tiers, n) = if far { (3, 6) } else { (9, 14) };
@@ -1614,6 +1823,14 @@ pub fn flora() -> Flora {
                 Form::Welwitschia => welwitschia(far),
                 Form::Dome => dome(far),
                 Form::Pillar => pillar(far),
+                Form::PineClose => pine_close(far),
+                Form::OliveClose => olive_close(far),
+                Form::CypressClose => cypress_close(far),
+                Form::OakClose => oak_close(far),
+                Form::ShrubClose => shrub_close(far),
+                Form::StoneClose => stone_close(far),
+                Form::LavenderClose => lavender_close(far),
+                Form::GrassClose => grass_close(far),
             };
             out.parts.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);
@@ -1639,6 +1856,8 @@ mod tests {
                 (false, super::Form::Giant) => 9000,
                 // One or none to a hectare.
                 (false, super::Form::Floater) => 4000,
+                // At arm's length: some hundreds of them at most.
+                (false, f) if super::close(planetgen_core::PROVENCE).contains(&f) => 24_000,
                 (false, _) => 2600,
                 (true, super::Form::Floater) => 420,
                 (true, _) => 210,

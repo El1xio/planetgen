@@ -3163,5 +3163,43 @@
     "biomes": 0.8
    }
   }
+ },
+ {
+  "prefix": "PRV",
+  "name": "Provençale",
+  "family": "Secs — arides",
+  "base": "DES",
+  "patch": {
+   "terrain": {
+    "craters": 0.0,
+    "warp": 0.65,
+    "continents": 0.4,
+    "ridged": 0.75,
+    "erosion": 0.7
+   },
+   "liquid": {
+    "level": 0.0,
+    "shallow": "#38b8c8",
+    "deep": "#0a3068"
+   },
+   "palette": {
+    "beach": "#efe2c6",
+    "lowland_dry": "#b8a274",
+    "lowland_wet": "#5f7038",
+    "highland": "#b0a48c",
+    "rock": "#9c9484"
+   },
+   "atmosphere": {
+    "scattering": [
+     0.15,
+     0.4,
+     1.0
+    ],
+    "haze": 0.3
+   },
+   "clouds": {
+    "coverage": 0.12
+   }
+  }
  }
 ]

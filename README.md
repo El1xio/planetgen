@@ -176,6 +176,19 @@ Les planètes de ces neuf types déjà créées en profitent et gagnent la vue a
 et leurs fleuves ne changent pas (mésas, ravins et falaises ne prennent du volume que dans la vue au sol). La palette
 de la planète teinte toujours son sol et ses plantes. Le ciel de la Méditerranéenne devient bleu.
 
+### Provençale : des calanques, jusqu'au galet
+
+![Provençale : calanque vue d'avion, crique, plage et pinède à hauteur d'homme](docs/images/provencale.png)
+
+Un type à part (codes `PRV-…`). Ses côtes de calcaire sont entaillées dans le relief même : vallées noyées, criques émeraude,
+petites plages au fond des anses, îlots, falaises, quelques côtes de roche rouge ; derrière, maquis, garrigue et pinèdes.
+
+C'est le premier monde où l'on descend à hauteur d'homme (1,80 m au lieu de 100 m) : feuilles et aiguilles une à une,
+écorce, lichens, galets, herbes, fond de l'eau et ses reflets. Il demande plus à la carte graphique que les autres.
+
+Ajouter un type ne change aucun code : ceux sans préfixe continuent de tirer parmi les types d'avant, et les systèmes
+stellaires ne placent pas de Provençale d'eux-mêmes.
+
 ## Descendre jusqu'au sol
 
 ![Le même monde habitable depuis 400 km, puis au ras du sol : savane, forêt boréale, aube](docs/images/sol.png)

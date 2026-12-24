@@ -6,7 +6,7 @@
 use glam::{Mat4, Vec3};
 use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
 
-pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, radius};
+pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_close};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
 const COMPOSITE_WGSL: &str = include_str!("shaders/composite.wgsl");

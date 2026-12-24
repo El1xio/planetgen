@@ -260,3 +260,6 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
     if (left < s.rocks * 0.6 * smoothstep(0.2, 0.05, s.water)) { return boulder; }
     return none;
 }
+
+fn near_pick(b: i32, s: Spot, h: f32) -> Pick { return Pick(-1, 0.0); }
+fn close_reach(kind: i32, size: f32) -> f32 { return 0.0; }
