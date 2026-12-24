@@ -18,13 +18,14 @@ fn vs_land(@builtin(vertex_index) vi: u32, @builtin(instance_index) sheet: u32) 
     // From 32 on, the same grids again, for a sheet of water of its own: up close the ground goes
     // on under it, and the two meet where they really do.
     let level = sheet & 31u;
-    let n = u32(grid_side()) + 1u;
-    let ij = vec2f(f32(vi % n), f32(vi / n)) - grid_side() * 0.5;
-    let s = G.base.w * f32(1u << level);
+    let side = sheet_side(sheet);
+    let n = u32(side) + 1u;
+    let ij = vec2f(f32(vi % n), f32(vi / n)) - side * 0.5;
+    let s = G.base.w * f32(1u << level) * (grid_side() / side);
     let c = grid_centre(s);
     var q = c + ij * s;
     // Odd vertices slide onto their even neighbours towards the edge.
-    let m = max(abs(q.x - G.eye.x), abs(q.y - G.eye.z)) / (grid_side() * 0.5 * s);
+    let m = max(abs(q.x - G.eye.x), abs(q.y - G.eye.z)) / (side * 0.5 * s);
     let morph = smoothstep(0.72, 0.94, m);
     q -= fract(ij * 0.5) * 2.0 * s * morph;
     let fp = s * (1.0 + morph) * 0.8;
@@ -54,9 +55,10 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     // Where the finer grid already draws the ground.
     let level = in.level & 31u;
     if (level > 0u) {
-        let s = G.base.w * f32(1u << (level - 1u));
+        let side = sheet_side(in.level);
+        let s = G.base.w * f32(1u << (level - 1u)) * (grid_side() / side);
         let d = abs(in.q - grid_centre(s));
-        if (max(d.x, d.y) < grid_side() * 0.5 * s) { discard; }
+        if (max(d.x, d.y) < side * 0.5 * s) { discard; }
     }
     let q = in.q;
     let dist = length(in.rel);
@@ -97,7 +99,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     // Fields coarser than the ground (far away) carry their water in the material alone.
     var wet = select(0.0, 1.0, h <= 0.0);
     if (up_close()) {
-        if (in.level >= 32u) { wet = 1.0; } else if (h <= 0.0) { discard; }
+        // (Far away a wall is a few wide triangles: where they stand, they are rock down to the water.)
+        if (in.level >= 32u) { wet = 1.0; } else { wet = 0.0; h = max(h, max(locate(p).z, 0.05)); }
     }
     var lp = lattice(q);
     // (Up close the patterns go round the rock in depth, instead of being drawn out down it.)
@@ -143,7 +146,9 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         }
         col = body / PI * L.sun * ndl * shade + body * L.sky * 0.8;
         let r = reflect(-v, n);
-        col = mix(col, sky_towards(r, L) * mix(1.0, cs, 0.3), f * near * (1.0 - 0.75 * matte));
+        var seen_ = sky_towards(r, L) * mix(1.0, cs, 0.3);
+        if (up_close()) { seen_ = mirrored(p, r, L, seen_); }
+        col = mix(col, seen_, f * near * (1.0 - 0.75 * matte));
         let hv = normalize(v + G.sun.xyz);
         let rough = mix(u.planet.w, max(u.planet.w * 0.45, 0.06), near);
         let a2 = pow(rough, 4.0) + 1e-5;
@@ -177,6 +182,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
 
     // The generated colours, then what they are made of as it shows from closer and closer.
     var alb = soil.albedo;
+    // The foot of a far wall, over what the fields hold for sea: rock, not water.
+    if (up_close() && big.x <= 0.0) { alb = vec3f(0.400, 0.370, 0.315); }
     let close = near * smoothstep(1.2, 0.35, fp / max(soil.texel, 6.0) * 0.6);
     let n64 = wave_at(lp, 64.0).x * smoothstep(1.5, 4.0, 64.0 / fp);
     let n16 = wave_at(lp + 5.0, 16.0).x * smoothstep(1.5, 4.0, 16.0 / fp);
@@ -238,7 +245,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     var shade = cs * mix(1.0, relief_shade(place(q, base_h + select(4.0, 0.7 + fp * 2.0, up_close())), fp), near);
     if (near > 0.5) { shade *= tree_shade(p); }
     let ao = mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
-    col = alb / PI * L.sun * ndl * shade + alb * L.sky * ao * select(1.0, 1.6, up_close());
+    col = alb / PI * L.sun * ndl * shade;
+    if (up_close()) { col += alb * around(n, L) * ao * hemmed(q, base_h, near); } else { col += alb * L.sky * ao; }
     if (mono == GLASS) { col += glass_shine(n, v, L, smoothstep(0.3, 0.7, soil.make.z) * (1.0 - woods) * near * (1.0 - snow) * 0.8, shade); }
     let night = night_life(mono);
     if (night > 0.0) { col += alb * u.bio.rgb * night * 0.012; col += ground_glow(lp, soil, fp) * night * (1.0 - snow) * (1.0 - cliff); }

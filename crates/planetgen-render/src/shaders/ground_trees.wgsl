@@ -115,6 +115,23 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             if (mono >= CASCADE && n.y < 0.0) { n = -n; }
             alb *= 0.8 + 0.5 * i.part.y;
             through = 0.45;
+            if (up_close()) {
+                // Across the leaf, -1 to 1 (flora.rs, foliage).
+                let s = (i.part.x - 6.0) * 2.5;
+                if (kind == 0) {
+                    // A spray of needles: gaps between them, as long as a pixel can show one.
+                    let w = max(fwidth(s) * 7.0, 1e-3);
+                    let comb = abs(fract(s * 3.5 + 0.25) - 0.5) * 2.0;
+                    if (w < 1.6 && dist < 110.0 && abs(s) > 1e-4 && comb < 0.52 * smoothstep(1.6, 0.6, w)) { discard; }
+                } else {
+                    // Folded along the rib, one half in the light.
+                    alb *= 1.0 + 0.22 * sign(s) * smoothstep(0.0, 0.25, abs(s));
+                    alb = mix(alb, alb * 1.5 + 0.015, smoothstep(0.12, 0.0, abs(s)) * step(1e-4, abs(s)) * 0.6);
+                }
+                // No two sprigs of one green: dry ones, young ones.
+                alb *= clamp(1.0 + 0.55 * a.x + 0.75 * b.x, 0.4, 1.8);
+                alb = mix(alb, alb * vec3f(1.55, 1.18, 0.70), smoothstep(0.10, 0.45, b.x + 0.5 * a.x) * 0.55);
+            }
         } else {
             alb = mix(mix(vec3f(0.42, 0.28, 0.46), vec3f(0.60, 0.50, 0.36), step(0.5, fract(tint * 9.1))), vec3f(0.75), 0.25 * i.part.y);
             through = 0.6;
@@ -195,8 +212,20 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     var sky = (0.6 + 0.4 * n.y) * (0.35 + 0.65 * i.part.y);
     // Under the giants the light comes from every side, green.
     if (mono == GIANT) { sky *= 1.7; }
-    if (up_close()) { sky *= 2.3; }
-    var col = alb / PI * L.sun * lit * shade + alb * L.sky * sky;
+    var ambient = L.sky * sky;
+    if (up_close()) {
+        ambient = around(n, L) * (0.45 + 0.55 * i.part.y) * 1.25;
+        if (i.part.x > 1.5 && i.part.x < 2.5) {
+            // Stones in the water: soaked at the foot, weed on them, a pale line of salt above.
+            let z = locate(i.at).z;
+            let in_sea = smoothstep(0.02, -0.4, macro_relief(locate(i.at).xy).x);
+            let line = z + 0.12 * noised(i.model * 1.3, 1024).x;
+            alb = mix(alb, alb * vec3f(1.12, 1.10, 1.04), in_sea * smoothstep(0.9, 0.6, line));
+            alb = mix(alb, alb * vec3f(0.40, 0.38, 0.30), in_sea * smoothstep(0.55, 0.30, line));
+            alb = mix(alb, vec3f(0.060, 0.072, 0.024), in_sea * smoothstep(0.24, 0.08, line) * 0.75);
+        }
+    }
+    var col = alb / PI * L.sun * lit * shade + alb * ambient;
     if (mono == GLASS && (i.part.x > 6.5 || kind == 5)) { col += glass_shine(n, v, L, 1.0 - snow, shade); }
     let night = night_life(mono);
     if (night > 0.0) { col += alb * u.bio.rgb * night * 0.012; col += plant_glow(mono, kind, i.part.x, i.part.y, tint, i.model) * night; }

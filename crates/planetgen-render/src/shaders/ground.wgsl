@@ -357,7 +357,7 @@ fn relief(q: vec2f, fp: f32) -> vec3f {
     if (up_close() && fp > 1.6) {
         // Between two points of a wide mesh a cliff would stand as a row of teeth: their mean.
         let o = fp * 0.55;
-        big = (big + macro_relief_at(q + vec2f(o, o), fp) + macro_relief_at(q + vec2f(-o, o), fp) + macro_relief_at(q + vec2f(o, -o), fp) + macro_relief_at(q + vec2f(-o, -o), fp)) * 0.2;
+        big = (big + macro_relief_at(q + vec2f(o, 0.6 * o), fp) + macro_relief_at(q + vec2f(-o, 0.6 * o), fp) + macro_relief_at(q + vec2f(0.0, -1.1 * o), fp)) * 0.25;
     }
     if (big.x <= 0.0) { return big; }
     let soil = soil_at(q, fp);
@@ -408,12 +408,12 @@ fn relief_shade(p: vec3f, fp: f32) -> f32 {
     if (l.y < -0.05) { return 1.0; }
     var lit = 1.0;
     var t = max(fp * 4.0, select(25.0, 3.0, up_close()));
-    for (var i = 0; i < 22; i++) {
+    for (var i = 0; i < select(22, 15, up_close()); i++) {
         let c = locate(p + l * t);
         let gap = c.z - macro_height(c.xy);
         lit = min(lit, gap / (t * 0.03) + 0.5);
         if (lit <= 0.0 || c.z > 12000.0) { break; }
-        t *= 1.38;
+        t *= select(1.38, 1.58, up_close());
     }
     return clamp(lit, 0.0, 1.0);
 }

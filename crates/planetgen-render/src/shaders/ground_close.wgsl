@@ -5,6 +5,8 @@
 fn up_close() -> bool { return biota() == 46; }
 // (Cliffs need a mesh twice as fine.)
 fn grid_side() -> f32 { return select(GRID, 2.0 * GRID, up_close()); }
+// (The sea is flat: a few wide squares.)
+fn sheet_side(sheet: u32) -> f32 { return select(grid_side(), 64.0, sheet >= 32u && up_close()); }
 fn relief_steps() -> i32 { return select(13, 16, up_close()); }
 fn wave_steps() -> i32 { return select(6, 10, up_close()); }
 
@@ -132,9 +134,9 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
                 let b = floor(t);
                 let r = fract(sin(b * 12.9898 + 3.0 * f32(i)) * 43758.547);
                 let l = fract(t);
-                j = max(j, (1.0 - smoothstep(0.015, 0.06 + 0.07 * r, l)) * k * (0.20 + 0.80 * r) * mix(0.15, 1.0, runs));
-                a *= 1.0 + k * (0.16 * (r - 0.5) + 0.20 * smoothstep(0.80, 0.98, l));
-                g -= G.up.xyz * k * (smoothstep(0.78, 0.97, l) - smoothstep(0.12, 0.0, l)) * 0.55;
+                j = max(j, (1.0 - smoothstep(0.012, 0.05 + 0.08 * r, l)) * k * r * r * mix(0.05, 1.0, runs) * select(0.95, 0.55, i == 1));
+                a *= 1.0 + k * (0.20 * (r - 0.5) + 0.14 * r * runs * smoothstep(0.80, 0.98, l));
+                g -= G.up.xyz * k * (smoothstep(0.78, 0.97, l) - smoothstep(0.12, 0.0, l)) * 0.50 * r * mix(0.2, 1.0, runs);
             }
             thick = 1.10;
         }
@@ -144,7 +146,7 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
     let seep = wave_at(tall + 71.0, 32.0).x + 0.6 * wave_at(tall + 7.0, 8.0).x * smoothstep(1.5, 4.0, 8.0 / fp);
     a = mix(a, a * vec3f(1.22, 0.80, 0.46), smoothstep(0.12, 0.42, seep) * mix(0.35, 0.80, wall));
     let run = wave_at(streaked + 33.0, 8.0).x + 0.6 * wave_at(streaked + 3.0, 2.0).x * smoothstep(1.5, 4.0, 2.0 / fp);
-    a = mix(a, a * vec3f(0.36, 0.37, 0.40), smoothstep(0.14, 0.42, run) * wall * 0.70);
+    a = mix(a, a * vec3f(0.42, 0.42, 0.43), smoothstep(0.16, 0.46, run) * wall * 0.58);
     // Pits and runnels of the rain on what lies open to it.
     let k1 = smoothstep(1.5, 4.0, 0.5 / fp) * (1.0 - wall);
     if (k1 > 0.0) {
@@ -298,4 +300,48 @@ fn sea_bottom(b: i32, body: vec3f, p: vec3f, depth: f32, v: vec3f, fp: f32) -> v
     let open = vec3f(0.0120, 0.1150, 0.1550);
     let c = a * through * 0.80 + open * (1.0 - exp(-path * vec3f(0.10, 0.075, 0.070)));
     return mix(body, mix(c, body, smoothstep(8.0, 22.0, depth)), show);
+}
+
+// ---------------------------------------------------------------- light among the rocks
+
+// Light that comes from everywhere: the sky above, paler towards the horizon, and the sun thrown
+// back by the white ground below. Shade is no bluer than it is in the open air.
+fn around(n: vec3f, L: Light) -> vec3f {
+    let grey = dot(L.sky, vec3f(0.30, 0.45, 0.25));
+    let above = mix(L.sky, vec3f(grey), 0.36) * 1.85;
+    let below = L.sun * vec3f(0.62, 0.55, 0.44) * 0.100 * max(G.sun.y, 0.0);
+    return mix(below + above * 0.30, above + below * 0.35, smoothstep(-0.9, 0.9, n.y));
+}
+
+// How open the ground is to that light: less at the foot of the walls and down the gullies.
+fn hemmed(q: vec2f, h: f32, near: f32) -> f32 {
+    if (near < 0.5) { return 1.0; }
+    var shut = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let a = f32(i) * 1.5708 + 0.4;
+        let far = select(26.0, 7.0, (i & 1) == 0);
+        shut += clamp((macro_height(q + vec2f(cos(a), sin(a)) * far) - h) / far - 0.15, 0.0, 2.0);
+    }
+    return 1.0 / (1.0 + 0.39 * shut);
+}
+
+// What calm water shows: the cliffs across the creek, where the ray meets them, or the sky.
+fn mirrored(p: vec3f, r: vec3f, L: Light, sky: vec3f) -> vec3f {
+    let d = normalize(vec3f(r.x, max(r.y, 0.03), r.z));
+    var t = 4.0;
+    for (var i = 0; i < 15; i++) {
+        let c = locate(p + d * t);
+        let ground = macro_height(c.xy);
+        if (ground > c.z && ground > 0.4) {
+            // Rock or scrub, lit or not, roughly.
+            let soil = soil_at(c.xy, max(t * 0.05, 4.0));
+            let e = max(t * 0.06, 3.0);
+            let g = vec2f(macro_height(c.xy + vec2f(e, 0.0)) - ground, macro_height(c.xy + vec2f(0.0, e)) - ground) / e;
+            let n = slope_normal(c.xy, g);
+            return soil.albedo * (L.sun / PI * max(dot(n, G.sun.xyz), 0.0) * 0.8 + around(n, L));
+        }
+        if (c.z > 420.0) { break; }
+        t *= 1.42;
+    }
+    return sky;
 }

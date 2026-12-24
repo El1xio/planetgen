@@ -600,7 +600,7 @@ impl Ground {
             cell_c: cells(anchor, 1.0, l2.powf(-1.5)),
             rock: rgb(pal.rock, p.liquid.level as f64),
             beach: rgb(pal.beach, far.max(1.0)),
-            wood: rgb(pal.lowland_wet, 700.0),
+            wood: rgb(pal.lowland_wet, if up_close(p) { 430.0 } else { 700.0 }),
             trop: rgb(if known { pal.tropical } else { pal.lowland_wet }, order.len() as f64),
             dry: rgb(pal.lowland_dry, 1.0 - far_look),
             right: v4(right, tx),
@@ -697,7 +697,7 @@ impl Ground {
         pass.draw_indexed(mesh.clone(), 0, 0..grids);
         if up_close(p) {
             // The sea, a sheet apart (vs_land).
-            pass.draw_indexed(mesh, 0, 32..32 + grids);
+            pass.draw_indexed(mesh.end..mesh.end + 64 * 64 * 6, 0, 32..32 + grids);
         }
     }
 }
@@ -734,7 +734,7 @@ fn source(parts: &[&str], variant: usize) -> String {
 
 /// The draw commands of a world's plants, none sown yet: list by list, the mesh of its flora.
 fn draws(parts: &[(u32, u32, i32)], biota: u32) -> Vec<u32> {
-    flora::slots(biota)
+    flora::middle(biota)
         .iter()
         .flat_map(|&form| [0, 1].map(|far| parts[form as usize * 2 + far]))
         .chain(flora::close(biota).iter().map(|&form| parts[form as usize * 2]))
@@ -963,14 +963,14 @@ impl Pipes {
             ],
         });
         // The usual grid, then the one of the worlds seen up close, twice as fine.
-        let [grid, fine] = [GRID, 2 * GRID].map(|side| {
+        let [grid, fine, flat] = [GRID, 2 * GRID, 64].map(|side| {
             let n = side + 1;
             (0..side).flat_map(|j| (0..side).flat_map(move |i| {
                 let v = j * n + i;
                 [v, v + 1, v + n, v + 1, v + n + 1, v + n]
             })).collect::<Vec<u32>>()
         });
-        let both = [&grid[..], &fine[..]].concat();
+        let both = [&grid[..], &fine[..], &flat[..]].concat();
         Pipes {
             programs: Default::default(),
             layouts: [lit, bare, compute],

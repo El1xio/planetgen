@@ -82,9 +82,14 @@ pub enum Form {
     StoneClose,
     LavenderClose,
     GrassClose,
+    PineMid,
+    OliveMid,
+    CypressMid,
+    OakMid,
+    ShrubMid,
 }
 
-pub const FORMS: [Form; 63] = {
+pub const FORMS: [Form; 68] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
@@ -93,6 +98,7 @@ pub const FORMS: [Form; 63] = {
         Tuft, Gum, Spinifex, Mound,
         Parasol, Olive, Lavender, Saguaro, Candelabra, Agave, Barrel, Juniper, Hoodoo, Welwitschia, Dome, Pillar,
         PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose,
+        PineMid, OliveMid, CypressMid, OakMid, ShrubMid,
     ]
 };
 
@@ -155,6 +161,12 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
 pub fn close(biota: u32) -> [Form; KINDS] {
     use Form::*;
     if biota == planetgen_core::PROVENCE { [PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose] } else { slots(biota) }
+}
+
+/// Between the two, on the same world: sprays of leaves rather than balls.
+pub fn middle(biota: u32) -> [Form; KINDS] {
+    use Form::*;
+    if biota == planetgen_core::PROVENCE { [PineMid, OliveMid, CypressMid, OakMid, ShrubMid, Boulder, Lavender, Tuft] } else { slots(biota) }
 }
 
 /// All the meshes in one pair of buffers.
@@ -1538,23 +1550,49 @@ impl Mesh {
             let normal = norm(add(norm([d[0] / r[0], d[1] / r[1] + 0.25, d[2] / r[2]]), scale(cross(dir, side), 0.45)));
             let light = ((0.55 + 0.45 * d[1]) * (0.35 + 0.65 * ((depth - 0.50) / 0.58))).clamp(0.10, 1.0);
             let base = self.v.len() as u32;
-            for q in [scale(dir, -0.2 * long), add(scale(dir, 0.35 * long), scale(side, wide)), scale(dir, long), add(scale(dir, 0.35 * long), scale(side, -wide))] {
-                self.v.push(Vertex { pos: add(p, q), normal, part: [6.0, light] });
+            // (How far across the leaf goes with its kind: 6, more or less 0.4 at its edges.)
+            for (q, s) in [(scale(dir, -0.2 * long), 0.0), (add(scale(dir, 0.35 * long), scale(side, wide)), 0.4), (scale(dir, long), 0.0), (add(scale(dir, 0.35 * long), scale(side, -wide)), -0.4)] {
+                self.v.push(Vertex { pos: add(p, q), normal, part: [6.0 + s, light] });
             }
             self.i.extend([0, 1, 2, 0, 2, 3].map(|x| x + base));
         }
     }
 }
 
+fn pine_mid(far: bool) -> Mesh {
+    if far { return dressed(Leaves { n: 60, long: 0.088, wide: 0.0400, out: 0.6, heart: 0.90 }, || parasol(true)); }
+    dressed(Leaves { n: 34, long: 0.064, wide: 0.0200, out: 0.8, heart: 0.82 }, || parasol(false))
+}
+
+fn olive_mid(far: bool) -> Mesh {
+    if far { return dressed(Leaves { n: 10, long: 0.150, wide: 0.0520, out: 0.6, heart: 0.86 }, || olive(true)); }
+    dressed(Leaves { n: 26, long: 0.060, wide: 0.0190, out: 0.6, heart: 0.78 }, || olive(false))
+}
+
+fn cypress_mid(far: bool) -> Mesh {
+    if far { return dressed(Leaves { n: 14, long: 0.110, wide: 0.0340, out: 0.5, heart: 0.92 }, || poplar(true)); }
+    dressed(Leaves { n: 34, long: 0.044, wide: 0.0120, out: 0.5, heart: 0.88 }, || poplar(false))
+}
+
+fn oak_mid(far: bool) -> Mesh {
+    if far { return dressed(Leaves { n: 9, long: 0.140, wide: 0.0560, out: 0.5, heart: 0.90 }, || broadleaf(true, false)); }
+    dressed(Leaves { n: 32, long: 0.054, wide: 0.0230, out: 0.5, heart: 0.82 }, || broadleaf(false, false))
+}
+
+fn shrub_mid(far: bool) -> Mesh {
+    if far { return dressed(Leaves { n: 36, long: 0.300, wide: 0.1000, out: 0.6, heart: 0.84 }, || shrub(true)); }
+    dressed(Leaves { n: 74, long: 0.140, wide: 0.0460, out: 0.7, heart: 0.80 }, || shrub(false))
+}
+
 /// Aleppo and umbrella pines: tufts of needles.
 fn pine_close(far: bool) -> Mesh {
     if far { return parasol(true); }
-    dressed(Leaves { n: 720, long: 0.024, wide: 0.0017, out: 1.0, heart: 0.16 }, || parasol(false))
+    dressed(Leaves { n: 740, long: 0.0140, wide: 0.0030, out: 1.3, heart: 0.04 }, || parasol(false))
 }
 
 fn olive_close(far: bool) -> Mesh {
     if far { return olive(true); }
-    dressed(Leaves { n: 420, long: 0.022, wide: 0.0042, out: 0.7, heart: 0.16 }, || olive(false))
+    dressed(Leaves { n: 420, long: 0.022, wide: 0.0042, out: 0.7, heart: 0.04 }, || olive(false))
 }
 
 fn cypress_close(far: bool) -> Mesh {
@@ -1571,13 +1609,13 @@ fn cypress_close(far: bool) -> Mesh {
 
 fn oak_close(far: bool) -> Mesh {
     if far { return broadleaf(true, false); }
-    dressed(Leaves { n: 640, long: 0.0165, wide: 0.0066, out: 0.6, heart: 0.18 }, || broadleaf(false, false))
+    dressed(Leaves { n: 640, long: 0.0165, wide: 0.0066, out: 0.6, heart: 0.04 }, || broadleaf(false, false))
 }
 
 /// Mastic, myrtle, rosemary: small leaves on twigs that show.
 fn shrub_close(far: bool) -> Mesh {
     if far { return shrub(true); }
-    let mut m = dressed(Leaves { n: 1500, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.14 }, || shrub(false));
+    let mut m = dressed(Leaves { n: 1500, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.04 }, || shrub(false));
     for k in 0..12 {
         let (s, c) = (k as f32 * 2.4).sin_cos();
         let out = 0.18 + 0.30 * rnd(461, k);
@@ -1831,6 +1869,11 @@ pub fn flora() -> Flora {
                 Form::StoneClose => stone_close(far),
                 Form::LavenderClose => lavender_close(far),
                 Form::GrassClose => grass_close(far),
+                Form::PineMid => pine_mid(far),
+                Form::OliveMid => olive_mid(far),
+                Form::CypressMid => cypress_mid(far),
+                Form::OakMid => oak_mid(far),
+                Form::ShrubMid => shrub_mid(far),
             };
             out.parts.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);
@@ -1858,6 +1901,7 @@ mod tests {
                 (false, super::Form::Floater) => 4000,
                 // At arm's length: some hundreds of them at most.
                 (false, f) if super::close(planetgen_core::PROVENCE).contains(&f) => 24_000,
+                (false, f) if super::middle(planetgen_core::PROVENCE).contains(&f) => 5_000,
                 (false, _) => 2600,
                 (true, super::Form::Floater) => 420,
                 (true, _) => 210,

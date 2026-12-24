@@ -3,9 +3,13 @@
 fn up_close() -> bool { return false; }
 fn grid_side() -> f32 { return GRID; }
 fn rock_blocks(p: vec3f, make: vec4f, steep: f32, fp: f32) -> vec4f { return vec4f(0.0); }
+fn sheet_side(sheet: u32) -> f32 { return GRID; }
 fn relief_steps() -> i32 { return 13; }
 fn wave_steps() -> i32 { return 6; }
 struct Skin { alb: vec3f, n: vec3f }
 fn skin(b: i32, alb: vec3f, n: vec3f, p: vec3f, h: f32, cliff: f32, soil: Soil, hidden: f32, fp: f32) -> Skin { return Skin(alb, n); }
 fn sea_bottom(b: i32, body: vec3f, p: vec3f, depth: f32, v: vec3f, fp: f32) -> vec3f { return body; }
 fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin { return Skin(base, vec3f(0.0)); }
+fn around(n: vec3f, L: Light) -> vec3f { return L.sky; }
+fn hemmed(q: vec2f, h: f32, near: f32) -> f32 { return 1.0; }
+fn mirrored(p: vec3f, r: vec3f, L: Light, sky: vec3f) -> vec3f { return sky; }
