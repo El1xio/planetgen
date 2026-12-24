@@ -7,7 +7,7 @@
 //! more than single precision is worked out here.
 
 use glam::{DVec3, Mat4, Vec3, Vec4};
-use planetgen_core::{BIOTAS, DESERT, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
+use planetgen_core::{ARID, BIOTAS, DESERT, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
 use wgpu::util::DeviceExt;
 
 use crate::flora::{self, Flora, KINDS};
@@ -23,9 +23,13 @@ const OCEAN_TONES: &str = include_str!("shaders/ground_ocean_tones.wgsl");
 const TROPIC: &str = include_str!("shaders/ground_tropic.wgsl");
 const TROPIC_SOW: &str = include_str!("shaders/ground_tropic_sow.wgsl");
 const TROPIC_TONES: &str = include_str!("shaders/ground_tropic_tones.wgsl");
+const DRYLANDS: &str = include_str!("shaders/ground_drylands.wgsl");
 const DRY: &str = include_str!("shaders/ground_dry.wgsl");
 const DRY_SOW: &str = include_str!("shaders/ground_dry_sow.wgsl");
 const DRY_TONES: &str = include_str!("shaders/ground_dry_tones.wgsl");
+const ARID_LAND: &str = include_str!("shaders/ground_arid.wgsl");
+const ARID_SOW: &str = include_str!("shaders/ground_arid_sow.wgsl");
+const ARID_TONES: &str = include_str!("shaders/ground_arid_tones.wgsl");
 const NO_TROPIC: &str = include_str!("shaders/ground_no_tropic.wgsl");
 const NO_TROPIC_SOW: &str = include_str!("shaders/ground_no_tropic_sow.wgsl");
 const NO_TROPIC_TONES: &str = include_str!("shaders/ground_no_tropic_tones.wgsl");
@@ -648,16 +652,17 @@ impl Ground {
 
 /// The parts of the shaders (land, trees, plants) of a `variant`.
 fn parts(variant: usize) -> [Vec<&'static str>; 3] {
-    let (own, sow, tones) = match variant {
-        0 => (NO_TROPIC, NO_TROPIC_SOW, NO_TROPIC_TONES),
-        v if v as u32 + TROPICAL > DESERT => (DRY, DRY_SOW, DRY_TONES),
-        _ => (TROPIC, TROPIC_SOW, TROPIC_TONES),
+    let (shared, own, sow, tones) = match variant as u32 {
+        0 => ("", NO_TROPIC, NO_TROPIC_SOW, NO_TROPIC_TONES),
+        v if v + TROPICAL > ARID => (DRYLANDS, ARID_LAND, ARID_SOW, ARID_TONES),
+        v if v + TROPICAL > DESERT => (DRYLANDS, DRY, DRY_SOW, DRY_TONES),
+        _ => ("", TROPIC, TROPIC_SOW, TROPIC_TONES),
     };
-    [vec![own, SHADE, LAND], vec![own, SHADE, TONES, OCEAN_TONES, tones, TREES], vec![own, SOW, OCEAN_SOW, sow, PLANTS]]
+    [vec![shared, own, SHADE, LAND], vec![shared, own, SHADE, TONES, OCEAN_TONES, tones, TREES], vec![shared, own, SOW, OCEAN_SOW, sow, PLANTS]]
 }
 
-/// Which programs a world has: 0 for all but the wet tropical ones and the deserts, each of
-/// which has its own.
+/// Which programs a world has: 0 for all but the wet tropical ones, the deserts and the arid
+/// lands, each of which has its own.
 fn variant(p: &Preset) -> usize {
     (p.biota() + 1).saturating_sub(TROPICAL) as usize
 }
@@ -938,7 +943,7 @@ mod tests {
     #[test]
     fn shaders_are_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([0, 1, BIOTAS.len() + 1 - TROPICAL as usize].into_iter().flat_map(parts)) {
+        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([0, 1, 1 + (DESERT - TROPICAL) as usize, BIOTAS.len() + 1 - TROPICAL as usize].into_iter().flat_map(parts)) {
             let text = source(&parts, 0);
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {

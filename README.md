@@ -154,6 +154,28 @@ Les dunes sont les mêmes de l'orbite au sol. Les planètes de ces trois types d
 au sol ; leur code, leurs côtes, leur relief et leurs fleuves ne changent pas (les dunes et les rochers isolés ne
 prennent du volume que dans la vue au sol).
 
+### Terres arides : neuf mondes, neuf paysages
+
+![Méditerranéenne au ras du sol : lavandes, maquis, falaise, lagune et criques](docs/images/mediterraneenne.png)
+
+![Les huit autres terres arides au ras du sol](docs/images/arides.png)
+
+| Monde | Vu d'orbite | Au sol |
+| --- | --- | --- |
+| Mésa | plaines rouges et orangées, plateaux boisés, lits de sable | tables de grès en gradins de 390 m, strates, cheminées de fées, genévriers, sauge |
+| Désert de brouillard | graviers et dunes pâles, ceinture de lichens le long des côtes, plancton | bancs de brume, croûtes de lichens orange, welwitschias, grandes dunes |
+| Méditerranéenne | forêts, maquis, garrigues, herbes dorées, crêtes blanches, incendies, mer bleu profond | pins parasols, oliviers, cyprès, chênes verts, genêts, lavandes, falaises et bancs de calcaire, lagunes bleues ou roses, herbiers |
+| Badlands | prairies dévorées par des argiles grises, roses ou dorées | collines rayées, ravins jusqu'au plus petit, troncs pétrifiés |
+| Succulentes | mosaïque jade, grise et rouge, plaines en fleurs, salines | forêts de cactus et d'euphorbes, agaves, tapis de couleurs, dômes de granite |
+| Striée | bandes plissées sur des pays entiers | terrasses de strates, canyons, cheminées de fées |
+| Améthyste | sables lilas, roche violette, veines blanches | géodes ouvertes, champs de cristaux, bois prune |
+| Primordiale | coulées noires, plaines rouille, voiles verts, mer verte de fer | sources chaudes en anneaux, geysers, cônes, orgues, stromatolites |
+| Corallienne | anneaux de récifs, bassins de craie, mer turquoise | coraux pétrifiés, dalles à méandres, terrasses |
+
+Les planètes de ces neuf types déjà créées en profitent et gagnent la vue au sol ; leur code, leurs côtes, leurs altitudes
+et leurs fleuves ne changent pas (mésas, ravins et falaises ne prennent du volume que dans la vue au sol). La palette
+de la planète teinte toujours son sol et ses plantes. Le ciel de la Méditerranéenne devient bleu.
+
 ## Descendre jusqu'au sol
 
 ![Le même monde habitable depuis 400 km, puis au ras du sol : savane, forêt boréale, aube](docs/images/sol.png)

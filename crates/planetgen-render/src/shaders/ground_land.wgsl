@@ -166,7 +166,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let bare = mix(G.beach.rgb, G.rock.rgb, 0.45) * 0.8;
     let gaps = smoothstep(0.05, 0.4, mott * 0.9 + 0.32 - grass * 0.6) * (1.0 - woods);
     // (Sand lies smooth.)
-    let rag = near * select(1.0, 1.0 - 0.92 * sandy(soil.make.z), DRY);
+    let rag = near * usual_floor() * select(1.0, 1.0 - 0.92 * sandy(soil.make.z), DRY);
     alb = mix(alb, mix(alb, bare, 0.55), gaps * rag);
     alb *= 1.0 + rag * 0.35 * mott;
     var own_g = vec2f(0.0);
@@ -195,7 +195,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let show = smoothstep(1.2, 3.5, 8.0 / fp);
         let crowns = 1.0 + show * (0.55 * c8.x + 0.45 * c16.x);
         let floor_col = mix(select(G.wood.rgb * 0.45, vec3f(0.078, 0.055, 0.034), DRY), bare * 0.35, 0.3 + 0.3 * n4);
-        alb = mix(alb, mix(floor_col, alb * crowns * (0.62 + 0.25 * n64), far_wood), smoothstep(0.1, 0.6, canopy));
+        alb = mix(alb, mix(floor_col, alb * crowns * (0.62 + 0.25 * n64), far_wood), smoothstep(0.1, 0.6, canopy) * mix(usual_floor(), 1.0, far_wood));
     }
     // Snow: what the fields hold, and the season's.
     let cover = seasonal_cover(dir_at(q), max(h, 0.0) / G.up.w - datum());

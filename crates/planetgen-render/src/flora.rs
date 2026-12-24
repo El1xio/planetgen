@@ -62,15 +62,28 @@ pub enum Form {
     Gum,
     Spinifex,
     Mound,
+    Parasol,
+    Olive,
+    Lavender,
+    Saguaro,
+    Candelabra,
+    Agave,
+    Barrel,
+    Juniper,
+    Hoodoo,
+    Welwitschia,
+    Dome,
+    Pillar,
 }
 
-pub const FORMS: [Form; 43] = {
+pub const FORMS: [Form; 55] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
         Cherry, Fern, Snag, Crystal, Palm, Treefern, Windbent, Column, Stack, Kelp, Barnacle, Frill,
         Mangrove, Spikes, Pagoda, Balloon, Floater, Lily, Lotus, Geyser, Terrace, Lantern,
         Tuft, Gum, Spinifex, Mound,
+        Parasol, Olive, Lavender, Saguaro, Candelabra, Agave, Barrel, Juniper, Hoodoo, Welwitschia, Dome, Pillar,
     ]
 };
 
@@ -115,6 +128,15 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         34 => [Acacia, Snag, Palm, Stack, Shrub, Boulder, Tuft, Log],
         35 => [Palm, Broadleaf, Acacia, Reeds, Shrub, Boulder, Tuft, Fern],
         36 => [Gum, Acacia, Mound, Snag, Shrub, Boulder, Spinifex, Log],
+        37 => [Juniper, Snag, Hoodoo, Stack, Shrub, Boulder, Tuft, Agave],
+        38 => [Acacia, Candelabra, Welwitschia, Snag, Shrub, Boulder, Tuft, Cushion],
+        39 => [Parasol, Olive, Poplar, Broadleaf, Shrub, Boulder, Lavender, Tuft],
+        40 => [Juniper, Snag, Hoodoo, Log, Shrub, Boulder, Tuft, Stump],
+        41 => [Saguaro, Candelabra, Barrel, Agave, Cushion, Boulder, Tuft, Shrub],
+        42 => [Juniper, Acacia, Hoodoo, Snag, Shrub, Boulder, Tuft, Agave],
+        43 => [Crystal, Acacia, Candelabra, Agave, Shrub, Boulder, Tuft, Crystal],
+        44 => [Pillar, Dome, Geyser, Terrace, Cushion, Boulder, Fern, Column],
+        45 => [Coral, Barnacle, Frill, Acacia, Shrub, Boulder, Tuft, Cushion],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
 }
@@ -1153,6 +1175,302 @@ fn mound(far: bool) -> Mesh {
     m.one_high()
 }
 
+/// An umbrella pine: a bare trunk that forks high, under a flat dome of needles.
+fn parasol(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    if far {
+        m.ball([0.03, 0.82, 0.0], [0.44, 0.17, 0.44], 1, 0.12, 1.0, 341);
+        m.limb([0.0, -0.08, 0.0], [0.03, 0.78, 0.0], 0.03, 0.018, 3);
+        return m;
+    }
+    m.bough([0.0, -0.08, 0.0], [0.045, 0.34, 0.01], 0.036, 0.027, 8, 0.0, 0.8);
+    m.bough([0.045, 0.34, 0.01], [0.03, 0.56, 0.0], 0.027, 0.022, 7, 0.0, 0.7);
+    for k in 0..15 {
+        let a = k as f32 * 2.4;
+        let ring = 0.37 * ((k as f32 + 0.3) / 15.0).sqrt();
+        let y = 0.90 - 0.62 * ring * ring - 0.03 * rnd(342, k);
+        let at = [0.03 + a.cos() * ring, y, a.sin() * ring];
+        if k % 2 == 0 {
+            m.bough([0.03, 0.55, 0.0], [at[0], at[1] - 0.05, at[2]], 0.013, 0.005, 4, 0.0, 0.45);
+        }
+        let r = 0.125 + 0.035 * rnd(343, k);
+        m.ball(at, [r, r * 0.52, r], 1, 0.16, 1.0, 1800 + k);
+    }
+    m
+}
+
+/// An olive tree: a hollow trunk in twisted strands, small clouds of silver leaves.
+fn olive(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    if far {
+        for k in 0..4 {
+            let a = k as f32 * 2.4;
+            let ring = if k == 0 { 0.0 } else { 0.27 };
+            m.ball([a.cos() * ring, 0.66 + 0.10 * rnd(351, k), a.sin() * ring], [0.34, 0.27, 0.34], 0, 0.2, 1.0, 1830 + k);
+        }
+        m.limb([0.0, -0.08, 0.0], [0.0, 0.5, 0.0], 0.10, 0.04, 4);
+        return m;
+    }
+    // Strands winding round one another, parting into boughs.
+    for k in 0..4 {
+        let a = k as f32 * 1.571;
+        let at = |t: f32| {
+            let b = a + t * 2.6;
+            let r = 0.075 - 0.03 * t + 0.55 * (t - 0.45).max(0.0).powf(1.3);
+            [b.cos() * r, -0.06 + 0.66 * t, b.sin() * r]
+        };
+        for j in 0..5 {
+            let t = j as f32 / 5.0;
+            m.bough(at(t), at(t + 0.2), 0.062 * (1.0 - 0.72 * t), 0.062 * (1.0 - 0.72 * (t + 0.2)), 6, 0.0, 0.75);
+        }
+        let end = at(1.0);
+        for j in 0..5 {
+            let b = a + 2.6 + (j as f32 - 2.0) * 0.6;
+            let out = 0.12 + 0.17 * rnd(352, k * 5 + j);
+            let tip = [end[0] + b.cos() * out, end[1] + 0.02 + 0.26 * rnd(353, k * 5 + j), end[2] + b.sin() * out];
+            m.bough(end, tip, 0.014, 0.005, 3, 0.0, 0.5);
+            let r = 0.115 + 0.055 * rnd(354, k * 5 + j);
+            m.ball(tip, [r, r * 0.78, r], 1, 0.24, 1.0, 1840 + k * 5 + j);
+        }
+    }
+    m.one_high()
+}
+
+/// Lavender: round tufts side by side, a sheaf of flower spikes out of each.
+fn lavender(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for j in 0..6 {
+        let a = j as f32 * 2.4;
+        let ring = if j == 0 { 0.0 } else { 1.0 + 1.7 * rnd(361, j) };
+        let tall = if j == 0 { 1.0 } else { 0.7 + 0.3 * rnd(362, j) };
+        let at = [a.cos() * ring, 0.0, a.sin() * ring];
+        if far {
+            m.ball([at[0], 0.42 * tall, at[2]], [0.68 * tall, 0.55 * tall, 0.68 * tall], 0, 0.15, 5.0, 1870 + j);
+            continue;
+        }
+        m.ball([at[0], 0.30 * tall, at[2]], [0.50 * tall, 0.36 * tall, 0.50 * tall], 1, 0.12, 5.0, 1870 + j);
+        for k in 0..30 {
+            let b = k as f32 * 2.4;
+            let out = tall * 0.78 * ((k as f32 + 0.5) / 30.0).sqrt();
+            m.blade([at[0], 0.1, at[2]], b + rnd(363, k), out, tall * (1.04 - 0.30 * (out / tall) * (out / tall)), 0.0, 0.045, 2);
+        }
+    }
+    m.one_high()
+}
+
+impl Mesh {
+    /// A fluted stem along points, as cacti have: `ribs` ribs, closed by a dome.
+    fn fluted(&mut self, path: &[V3], r: f32, ribs: u32, far: bool) {
+        let n = if far { ribs.min(5) } else { ribs * 2 };
+        let base = self.v.len() as u32;
+        let last = path.len() - 1;
+        let mut rings = 0;
+        for (j, &p) in path.iter().enumerate() {
+            let dir = norm(add(path[(j + 1).min(last)], scale(path[j.saturating_sub(1)], -1.0)));
+            // The same turn all along, so the ribs run straight.
+            let u = norm(cross(dir, [0.31, 0.12, 0.94]));
+            let w = cross(dir, u);
+            let caps: &[(f32, f32)] = if j == last && far { &[(1.0, 0.0), (0.03, 0.8)] } else if j == last { &[(1.0, 0.0), (0.72, 0.62), (0.03, 0.95)] } else { &[(1.0, 0.0)] };
+            for &(k, up) in caps {
+                for i in 0..n {
+                    let (s, c) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+                    let deep = !far && i % 2 == 1;
+                    let out = add(scale(u, c), scale(w, s));
+                    let q = r * k * if deep { 0.80 } else { 1.0 };
+                    let pos = add(add(p, scale(out, q)), scale(dir, r * up));
+                    self.v.push(Vertex { pos, normal: norm(add(out, scale(dir, up * 1.4))), part: [5.0, if deep { 0.42 } else { 0.95 }] });
+                }
+                rings += 1;
+            }
+        }
+        for j in 0..rings - 1 {
+            for k in 0..n {
+                let l = (k + 1) % n;
+                let (a, b) = (j * n, (j + 1) * n);
+                self.i.extend([a + k, a + l, b + k, a + l, b + l, b + k].map(|x| x + base));
+            }
+        }
+    }
+}
+
+/// A columnar cactus, its arms turned up like a candlestick's.
+fn saguaro(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    m.fluted(&[[0.0, -0.05, 0.0], [0.0, 0.3, 0.0], [0.0, 0.68, 0.0], [0.0, 0.93, 0.0]], 0.062, 12, far);
+    for k in 0..if far { 2 } else { 5 } {
+        let (s, c) = (k as f32 * 2.2 + 0.4).sin_cos();
+        let y = 0.34 + 0.055 * k as f32;
+        let out = 0.15 + 0.06 * rnd(371, k);
+        let top = 0.60 + 0.26 * rnd(372, k);
+        let at = |r: f32, y: f32| [c * r, y, s * r];
+        m.fluted(&[at(0.03, y), at(out * 0.7, y + 0.01), at(out, y + 0.08), at(out, top.max(y + 0.16))], 0.040, 8, far);
+    }
+    m.one_high()
+}
+
+/// A tree of fat stems: a short trunk, forks that all rise to one crown.
+fn candelabra(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    m.bough([0.0, -0.06, 0.0], [0.0, 0.30, 0.0], 0.055, 0.045, if far { 4 } else { 8 }, 0.0, 0.75);
+    for k in 0..if far { 6 } else { 17 } {
+        let a = k as f32 * 2.4;
+        let ring = 0.40 * ((k as f32 + 0.2) / if far { 6.0 } else { 17.0 }).sqrt();
+        let top = 0.97 - 0.75 * ring * ring - 0.05 * rnd(381, k);
+        let at = |r: f32, y: f32| [a.cos() * r, y, a.sin() * r];
+        m.fluted(&[at(0.01, 0.27), at(ring * 0.75, 0.38 + 0.12 * (1.0 - ring)), at(ring, 0.56), at(ring * 1.04, top)], 0.030, 4, far);
+    }
+    m.one_high()
+}
+
+/// A rosette of thick pointed leaves, a few to a clump.
+fn agave(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for j in 0..if far { 2 } else { 3 } {
+        let a = j as f32 * 2.4;
+        let big = if j == 0 { 1.0 } else { 0.5 + 0.2 * rnd(391, j) };
+        let ring = if j == 0 { 0.0 } else { 1.15 };
+        let at = [a.cos() * ring, -0.03, a.sin() * ring];
+        for k in 0..if far { 8 } else { 30 } {
+            let t = k as f32 / if far { 8.0 } else { 30.0 };
+            // Upright in the heart, flat outside, the tips turned up.
+            m.blade(at, k as f32 * 2.4, big * (0.22 + 0.80 * t), big * (1.05 - 0.75 * t), -0.10 * big, if far { 0.16 } else { 0.095 } * big, if far { 1 } else { 3 });
+        }
+    }
+    m.one_high()
+}
+
+/// Barrel cacti: ribbed globes in a heap.
+fn barrel(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for j in 0..if far { 3 } else { 6 } {
+        let a = j as f32 * 2.4;
+        let ring = if j == 0 { 0.0 } else { 0.62 + 0.42 * rnd(401, j) };
+        let r = if j == 0 { 0.50 } else { 0.22 + 0.16 * rnd(402, j) };
+        let c = [a.cos() * ring, 0.0, a.sin() * ring];
+        let at = |y: f32| [c[0], y, c[2]];
+        if far {
+            m.ball(at(r * 0.85), [r, r, r], 0, 0.05, 5.0, 1900 + j);
+            continue;
+        }
+        // Rings of a globe, fluted.
+        let base = m.v.len() as u32;
+        let n = 28u32;
+        for i in 0..7 {
+            let t = -0.7 + i as f32 * 0.378;
+            for k in 0..n {
+                let (s, co) = (k as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+                let deep = k % 2 == 1;
+                let q = r * t.cos().max(0.02) * if deep { 0.86 } else { 1.0 };
+                m.v.push(Vertex { pos: add(at(r * 0.62 + r * t.sin()), [co * q, 0.0, s * q]), normal: norm([co * t.cos(), t.sin(), s * t.cos()]), part: [5.0, if deep { 0.45 } else { 1.0 }] });
+            }
+        }
+        for i in 0..6 {
+            for k in 0..n {
+                let l = (k + 1) % n;
+                let (p, q) = (i * n, (i + 1) * n);
+                m.i.extend([p + k, p + l, q + k, p + l, q + l, q + k].map(|x| x + base));
+            }
+        }
+    }
+    m.one_high()
+}
+
+/// A juniper: a short split trunk, dense dark clumps low to the ground.
+fn juniper(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    if far {
+        m.ball([0.0, 0.46, 0.0], [0.40, 0.44, 0.38], 0, 0.18, 1.0, 411);
+        m.ball([0.16, 0.66, 0.05], [0.25, 0.30, 0.25], 0, 0.18, 1.0, 412);
+        return m;
+    }
+    for k in 0..3 {
+        let (s, c) = (k as f32 * 2.1).sin_cos();
+        m.bough([c * 0.03, -0.06, s * 0.03], [c * 0.16, 0.42, s * 0.16], 0.045, 0.02, 5, 0.0, 0.6);
+    }
+    for k in 0..16 {
+        let t = (k as f32 + 0.5) / 16.0;
+        let a = k as f32 * 2.4;
+        let ring = 0.31 * (1.0 - t * t) * (0.7 + 0.5 * rnd(413, k));
+        let r = 0.19 - 0.07 * t;
+        m.ball([a.cos() * ring + 0.05 * t, 0.22 + 0.68 * t, a.sin() * ring], [r, r * 0.95, r], 1, 0.20, 1.0, 1920 + k);
+    }
+    m
+}
+
+/// A hoodoo: a hard cap on a stem of softer beds, a smaller one beside it.
+fn hoodoo(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let n = if far { 6 } else { 13 };
+    let mut one = |x: f32, z: f32, k: f32, seed: u32| {
+        let ring = |r: f32, y: f32, l: f32| (r * k, if y < 0.0 { y } else { y * k }, 2.0, l);
+        m.lathe(
+            [x, 0.0, z],
+            &[
+                ring(0.24, -0.1, 0.5), ring(0.17, 0.10, 0.65), ring(0.115, 0.26, 0.75), ring(0.135, 0.34, 0.85), ring(0.095, 0.44, 0.7),
+                ring(0.115, 0.56, 0.85), ring(0.075, 0.70, 0.6), ring(0.080, 0.78, 0.5), ring(0.165, 0.81, 0.6), ring(0.180, 0.88, 1.0), ring(0.120, 0.97, 1.0), ring(0.001, 1.0, 1.0),
+            ],
+            n,
+            0.17,
+            seed,
+        );
+    };
+    one(0.0, 0.0, 1.0, 421);
+    if !far {
+        one(0.30, 0.12, 0.66, 422);
+        one(-0.17, 0.27, 0.42, 423);
+    }
+    m
+}
+
+/// Two leaves that never stop growing, split into ribbons, curling over the gravel.
+fn welwitschia(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    m.lathe([0.0; 3], &[(0.42, -0.05, 0.0, 0.5), (0.50, 0.22, 0.0, 0.7), (0.30, 0.40, 0.0, 0.8), (0.001, 0.32, 0.0, 0.6)], if far { 5 } else { 12 }, 0.2, 431);
+    for k in 0..if far { 8 } else { 34 } {
+        let side = if k % 2 == 0 { 0.0 } else { std::f32::consts::PI };
+        let a = side + (rnd(432, k) - 0.5) * 2.3;
+        let up = 1.0 + 0.8 * rnd(433, k);
+        m.blade([a.cos() * 0.35, 0.28, a.sin() * 0.35], a, 1.5 + 1.0 * rnd(434, k), up * 1.7, up * 1.95, if far { 0.30 } else { 0.13 }, if far { 2 } else { 6 });
+    }
+    m.one_high()
+}
+
+/// Stromatolites: domes of stone built layer by layer by microbes.
+fn dome(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for j in 0..if far { 3 } else { 7 } {
+        let a = j as f32 * 2.4;
+        let ring = if j == 0 { 0.0 } else { 0.75 + 0.55 * rnd(441, j) };
+        let k = if j == 0 { 1.0 } else { 0.45 + 0.4 * rnd(442, j) };
+        m.lathe(
+            [a.cos() * ring, 0.0, a.sin() * ring],
+            &[(0.34 * k, -0.06, 5.0, 0.4), (0.36 * k, 0.28 * k, 5.0, 0.6), (0.47 * k, 0.55 * k, 5.0, 0.8), (0.44 * k, 0.80 * k, 5.0, 0.95), (0.27 * k, 0.96 * k, 5.0, 1.0), (0.001, k, 5.0, 1.0)],
+            if far { 6 } else { 14 },
+            0.09,
+            443 + j,
+        );
+    }
+    m
+}
+
+/// Trunks without leaf or branch, the giants of the time before trees.
+fn pillar(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for j in 0..if far { 2 } else { 4 } {
+        let a = j as f32 * 2.4 + 0.6;
+        let ring = if j == 0 { 0.0 } else { 0.20 + 0.16 * rnd(451, j) };
+        let k = if j == 0 { 1.0 } else { 0.35 + 0.4 * rnd(452, j) };
+        m.lathe(
+            [a.cos() * ring, 0.0, a.sin() * ring],
+            &[(0.085 * k, -0.06, 5.0, 0.4), (0.062 * k, 0.10 * k, 5.0, 0.6), (0.056 * k, 0.45 * k, 5.0, 0.75), (0.050 * k, 0.80 * k, 5.0, 0.9), (0.034 * k, 0.95 * k, 5.0, 1.0), (0.001, k, 5.0, 1.0)],
+            if far { 5 } else { 12 },
+            0.10,
+            453 + j,
+        );
+    }
+    m
+}
+
 fn conifer(far: bool) -> Mesh {
     let mut m = Mesh::default();
     let (tiers, n) = if far { (3, 6) } else { (9, 14) };
@@ -1284,6 +1602,18 @@ pub fn flora() -> Flora {
                 Form::Gum => gum(far),
                 Form::Spinifex => spinifex(far),
                 Form::Mound => mound(far),
+                Form::Parasol => parasol(far),
+                Form::Olive => olive(far),
+                Form::Lavender => lavender(far),
+                Form::Saguaro => saguaro(far),
+                Form::Candelabra => candelabra(far),
+                Form::Agave => agave(far),
+                Form::Barrel => barrel(far),
+                Form::Juniper => juniper(far),
+                Form::Hoodoo => hoodoo(far),
+                Form::Welwitschia => welwitschia(far),
+                Form::Dome => dome(far),
+                Form::Pillar => pillar(far),
             };
             out.parts.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);

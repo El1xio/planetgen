@@ -224,6 +224,7 @@ fn living_ground(d: vec3f, nrm: vec3f, t1: vec3f, t2: vec3f, e: f32, alt: f32, t
 
     gr_make = vec4f(trees, max(sward, 0.6 * grass), sand_share * (1.0 - sward), bare_rock);
     if (TROPIC) { gr_make.z = own_step; }
+    if (DRY) { gr_make.w = max(gr_make.w, own_wall); }
     gr_life = vec2f(m, tc);
 
     // Hollows in their own shade, crests a little worn.

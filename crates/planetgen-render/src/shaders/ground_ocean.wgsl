@@ -145,13 +145,15 @@ fn ocean_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp:
 // The banks of fog of the misty world: they lie on the sea and in the woods, some ninety metres
 // deep. How much of what is at `rel` from the eye they hide, `h1` metres above the sea.
 fn fog_bank(b: i32, rel: vec3f, h1: f32, p: vec3f) -> f32 {
-    if (b != MISTS && b != VENTS && b != STORMS && b != ALOFT) { return 0.0; }
+    if (!foggy(b)) { return 0.0; }
     var deep = 90.0;
     var thick = 1.0;
     // Steam lying over the hot ground; rain that never stops; damp air under the floating meadows.
     if (b == VENTS) { deep = 45.0; thick = 0.22; }
     if (b == STORMS) { deep = 900.0; thick = 0.09; }
     if (b == ALOFT) { deep = 260.0; thick = 0.13; }
+    // The fog of a cold sea, lying on a desert.
+    if (b == 38) { deep = 130.0; thick = 0.20; }
     let h0 = locate(G.eye.xyz).z;
     let base = max(macro_height(G.eye.xz) - 20.0, 0.0);
     let a = max(h0 - base, 0.0) / deep;
@@ -162,7 +164,7 @@ fn fog_bank(b: i32, rel: vec3f, h1: f32, p: vec3f) -> f32 {
     return (1.0 - exp(-length(rel) * mean * bank * thick / 750.0)) * 0.88 * G.dry.w;
 }
 
-fn foggy(b: i32) -> bool { return b == MISTS || b == VENTS || b == STORMS || b == ALOFT; }
+fn foggy(b: i32) -> bool { return b == MISTS || b == VENTS || b == STORMS || b == ALOFT || b == 38; }
 
 fn fog_light(L: Light) -> vec3f { return (L.sun * 0.5 / PI + L.sky) * vec3f(0.62, 0.65, 0.67); }
 

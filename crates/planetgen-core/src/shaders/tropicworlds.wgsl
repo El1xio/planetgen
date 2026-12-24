@@ -24,6 +24,7 @@ const DRY: bool = false;
 var<private> own_lean: vec3f;
 var<private> own_bury: f32;
 var<private> own_damp: f32;
+var<private> own_wall: f32;
 // How much of the volcanoes' ash still lies bare: plants have taken it over (generate.rs puts it
 // into generate.wgsl).
 var<private> ash_left: f32 = 0.10;

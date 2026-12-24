@@ -45,7 +45,7 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     let fine = fine_relief(q, big, soil.make, 1.5);
     var h = big.x + fine.h * closeness();
     if (mono > 0) { h = big.x + settle(fine.h, soil.mat.x) * closeness(); }
-    if (stepped(mono)) { h += lift_of(mono, soil.make.z, lattice(q)) * closeness(); }
+    if (stepped(mono)) { h += lift_seen(mono, soil.make.z, q) * closeness(); }
     if (sea) { h = 0.0; }
     if (h < 1.0 && !sea) { return; }
     let slope = length(big.yz + fine.g);
@@ -95,7 +95,7 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     size *= smoothstep(select(reach, min(reach, far * 0.4), low), select(reach, min(reach, far * 0.4), low) * 0.82, dist);
     // A crown the camera would be in draws aside.
     if (giant) { size *= smoothstep(0.35, 0.95, flat_d / 250.0); }
-    if (size < 0.15) { return; }
+    if (size < 0.15 || sheer(q)) { return; }
     let list = u32(kind) * 2u + select(0u, 1u, dist > G.wood.w * select(select(select(1.0, 0.6, mono > 0), 0.5, kind >= 4 || low), 2.2, giant));
     let n = atomicAdd(&args[list].count, 1u);
     if (n >= lists[list].y) { atomicSub(&args[list].count, 1u); return; }

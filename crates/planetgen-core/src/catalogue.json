@@ -898,6 +898,14 @@
     "highland": "#a08a60",
     "rock": "#7a6a50"
    },
+   "atmosphere": {
+    "scattering": [
+     0.17,
+     0.41,
+     1.0
+    ],
+    "haze": 0.4
+   },
    "clouds": {
     "coverage": 0.19
    }

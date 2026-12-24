@@ -14,6 +14,15 @@ struct Added { keep: f32, h: f32, g: vec3f }
 fn dry_fine(p: vec3f, z: f32, fp: f32) -> Added { return Added(1.0, 0.0, vec3f(0.0)); }
 fn sandy(z: f32) -> f32 { return 0.0; }
 fn stepped(b: i32) -> bool { return false; }
+// Walls no plant holds on.
+fn sheer(q: vec2f) -> bool { return false; }
+
+// The same for a plant: as the ground is drawn there, coarser further away.
+fn lift_seen(b: i32, z: f32, q: vec2f) -> f32 { return lift_of(b, z, lattice(q)); }
+
+// How much of the usual ground shows: bare gaps in the grass, litter under the trees.
+fn usual_floor() -> f32 { return 1.0; }
+
 fn evenness(b: i32) -> f32 { return 1.0; }
 fn lift_of(b: i32, z: f32, p: vec3f) -> f32 { return 0.0; }
 fn lift_at(q: vec2f, fp: f32) -> f32 { return 0.0; }
