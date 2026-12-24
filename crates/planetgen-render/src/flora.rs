@@ -1549,12 +1549,12 @@ impl Mesh {
 /// Aleppo and umbrella pines: tufts of needles.
 fn pine_close(far: bool) -> Mesh {
     if far { return parasol(true); }
-    dressed(Leaves { n: 720, long: 0.024, wide: 0.0017, out: 1.0, heart: 0.58 }, || parasol(false))
+    dressed(Leaves { n: 720, long: 0.024, wide: 0.0017, out: 1.0, heart: 0.16 }, || parasol(false))
 }
 
 fn olive_close(far: bool) -> Mesh {
     if far { return olive(true); }
-    dressed(Leaves { n: 420, long: 0.022, wide: 0.0042, out: 0.7, heart: 0.52 }, || olive(false))
+    dressed(Leaves { n: 420, long: 0.022, wide: 0.0042, out: 0.7, heart: 0.16 }, || olive(false))
 }
 
 fn cypress_close(far: bool) -> Mesh {
@@ -1571,13 +1571,13 @@ fn cypress_close(far: bool) -> Mesh {
 
 fn oak_close(far: bool) -> Mesh {
     if far { return broadleaf(true, false); }
-    dressed(Leaves { n: 640, long: 0.0165, wide: 0.0066, out: 0.6, heart: 0.56 }, || broadleaf(false, false))
+    dressed(Leaves { n: 640, long: 0.0165, wide: 0.0066, out: 0.6, heart: 0.18 }, || broadleaf(false, false))
 }
 
 /// Mastic, myrtle, rosemary: small leaves on twigs that show.
 fn shrub_close(far: bool) -> Mesh {
     if far { return shrub(true); }
-    let mut m = dressed(Leaves { n: 1500, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.48 }, || shrub(false));
+    let mut m = dressed(Leaves { n: 1500, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.14 }, || shrub(false));
     for k in 0..12 {
         let (s, c) = (k as f32 * 2.4).sin_cos();
         let out = 0.18 + 0.30 * rnd(461, k);

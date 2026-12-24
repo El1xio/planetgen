@@ -24,7 +24,9 @@ fn stand(i: PlantIn) -> array<vec3f, 2> {
     let s = sin(i.look.x);
     // No two of a kind alike: slimmer, broader, leaning a little.
     let w = 0.85 + 0.35 * fract(i.look.y * 7.3);
-    let v = vec3f(i.pos.x * w + i.pos.y * i.pos.y * (i.look.y - 0.5) * 0.08, i.pos.y, i.pos.z * w);
+    // (Up close no two stones are cut alike either.)
+    let squat = select(1.0, mix(0.55, 1.30, fract(i.look.y * 5.3)), up_close() && i.part.x > 1.5 && i.part.x < 2.5);
+    let v = vec3f(1.0, squat, 1.0) * vec3f(i.pos.x * w + i.pos.y * i.pos.y * (i.look.y - 0.5) * 0.08, i.pos.y, i.pos.z * w);
     let p = i.at.xyz + vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z) * i.at.w;
     return array<vec3f, 2>(p, vec3f(c * i.normal.x - s * i.normal.z, i.normal.y, s * i.normal.x + c * i.normal.z));
 }

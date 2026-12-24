@@ -31,56 +31,131 @@ fn stones(p: vec3f, size: f32) -> Stone {
     return r;
 }
 
+// The same among the eight nearest only: three times lighter, for what is drawn over whole cliffs.
+fn blocks_at(p: vec3f, size: f32) -> Stone {
+    let q = p / size;
+    let c = floor(q - 0.5);
+    let n = i32(NOISE_PERIOD / size);
+    var f1 = 9.0;
+    var f2 = 9.0;
+    var r = Stone(0.0, vec2f(0.0), vec3f(0.0));
+    for (var k = 0; k < 8; k++) {
+        let o = c + vec3f(f32(k & 1), f32((k >> 1u) & 1), f32(k >> 2u));
+        let h = hash_u(vec3<i32>(o), n);
+        let to = q - (o + 0.5 + h * 0.28);
+        let l = length(to);
+        if (l < f1) { f2 = f1; f1 = l; r.id = h.zx * 0.5 + 0.5; r.o = to; } else if (l < f2) { f2 = l; }
+    }
+    r.x = f2 - f1;
+    return r;
+}
+
 fn to_frame(v: vec3f) -> vec3f { return vec3f(dot(v, G.t1.xyz), dot(v, G.up.xyz), dot(v, G.t2.xyz)); }
 
-// Limestone: blocks split by joints, flutes cut by the rain, pits, lichens.
+// Where the rock is bare: on the slopes, and in patches over the flats.
+fn bare_rock(p: vec3f, make: vec4f, steep: f32) -> f32 {
+    let flats = wave_at(p + 19.0, 128.0).x * 0.6 + 0.5 * wave_at(p + 7.0, 16.0).x + 0.5 * make.w - 0.25 * make.x;
+    return clamp(max(smoothstep(0.50, 0.95, steep), smoothstep(0.05, 0.22, flats)), 0.0, 1.0);
+}
+
+// Blocks a few metres wide and less, each tilted its own way: what the patches cannot hold.
+// x: metres, yzw: slope.
+fn rock_blocks(p: vec3f, make: vec4f, steep: f32, fp: f32) -> vec4f {
+    var o = vec4f(0.0);
+    if (fp > 1.6) { return o; }
+    let rock = bare_rock(p, make, steep);
+    if (rock <= 0.0) { return o; }
+    // Large on the walls, low on the flats.
+    let bulk = rock * mix(0.45, 1.0, smoothstep(0.4, 1.0, steep));
+    var size = 4.0;
+    for (var i = 0; i < 3; i++) {
+        let k = smoothstep(2.0, 5.0, size / fp);
+        if (k <= 0.0) { break; }
+        let s = blocks_at(p + wave_at(p + 13.0, size * 2.0).yzw * size * 0.14, size);
+        let tilt = (vec3f(s.id, fract(s.id.x * 7.0 + s.id.y * 3.0)) - 0.5) * 0.75;
+        let crack = 1.0 - smoothstep(0.0, 0.12, s.x);
+        o += k * bulk * vec4f(size * ((s.id.y - 0.5) * 0.30 + dot(tilt, s.o) - 0.12 * crack), tilt);
+        size *= 0.25;
+    }
+    return o;
+}
+
+// Limestone of the calanques: broken faces, beds and joints, flutes cut by the rain, pits,
+// rust where the water seeps and black streaks where it runs, lichens.
 fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
     var a = base;
     var g = vec3f(0.0);
+    let wall = 1.0 - smoothstep(0.45, 0.85, abs(up));
+    // Seen as if it were less high: what runs down the wall is drawn out, not what crosses it.
+    let tall = P - G.up.xyz * h * 0.62;
+    let streaked = P - G.up.xyz * h * 0.93;
     var lam = 64.0;
     var sum = 0.0;
-    // The great ribs and flutes run down the wall: seen as if it were less high.
-    let tall = P - G.up.xyz * h * 0.68;
-    for (var i = 0; i < 11; i++) {
+    for (var i = 0; i < 12; i++) {
         let k = smoothstep(1.5, 4.0, lam / fp);
         if (k <= 0.0) { break; }
         let w = noised(select(P, tall, lam > 3.0) / lam + f32(i) * 7.31, i32(NOISE_PERIOD / lam));
-        sum += w.x * k * select(0.42, 0.34, lam > 3.0);
-        g += w.yzw * k * select(0.62, 0.85 * (1.0 - 0.6 * abs(up)), lam > 3.0);
+        sum += w.x * k * select(0.34, 0.30, lam > 3.0);
+        g += w.yzw * k * select(0.46, 0.75 * (1.0 - 0.6 * abs(up)), lam > 3.0);
         lam *= 0.5;
     }
-    a *= clamp(1.0 + 0.95 * sum, 0.35, 1.6);
-    // Joints: two families across one another, opened here, closed there.
+    a *= clamp(1.0 + 0.9 * sum, 0.4, 1.55);
+    // Faces: each block turned its own way, split from the next by a joint more or less open.
     var j = 0.0;
-    var size = 4.0;
+    var size = 16.0;
     for (var i = 0; i < 4; i++) {
-        let k = smoothstep(1.5, 4.0, size * 0.10 / fp);
+        let k = smoothstep(2.0, 6.0, size * 0.3 / fp);
         if (k <= 0.0) { break; }
-        let bent = P + wave_at(P + 13.0, size).yzw * size * 0.05 + wave_at(P + 29.0, size * 0.25).yzw * size * 0.012;
-        let one = noised(bent * vec3f(1.0, 0.25, 0.5) / size + 5.0 * f32(i), i32(NOISE_PERIOD * 0.25 / size));
-        let two = noised(bent * vec3f(0.25, 0.5, 1.0) / size + 9.0 * f32(i) + 40.0, i32(NOISE_PERIOD * 0.25 / size));
-        let open = smoothstep(-0.10, 0.25, wave_at(P + 91.0, size).x);
-        let thin = 0.012 + 0.020 * open;
-        let c = max(1.0 - smoothstep(thin * 0.3, thin, abs(one.x)), (1.0 - smoothstep(thin * 0.3, thin, abs(two.x))) * 0.8) * open;
-        j = max(j, c * k);
-        // One side stands higher than the other.
-        a *= 1.0 + 0.10 * sign(one.x) * k * open;
+        let q = select(P, tall, i < 2);
+        let bent = q + wave_at(q + 13.0, size * 2.0).yzw * size * 0.22 + wave_at(q + 29.0, size * 0.5).yzw * size * 0.05;
+        let s = blocks_at(bent, size);
+        let face = vec3f(s.id, fract(s.id.x * 7.0 + s.id.y * 3.0)) - 0.5;
+        g += face * k * mix(0.45, 1.15, wall);
+        a *= 1.0 + 0.30 * (fract(s.id.y * 5.0) - 0.5) * k;
+        // Joints open for a while, then close: never a net.
+        let open = smoothstep(-0.12, 0.22, wave_at(P + 91.0 + 7.0 * f32(i), size * 2.0).x);
+        let thin = mix(0.008, 0.036, open);
+        j = max(j, (1.0 - smoothstep(thin * 0.25, thin, s.x)) * mix(0.25, 1.0, open) * k * mix(0.55, 1.0, wall) * select(1.0, 0.55, i == 0));
         size *= 0.25;
     }
-    // Beds: ledges that go round the cliff.
-    let y = h + 1.4 * wave_at(P, 64.0).x + 0.10 * wave_at(P, 4.0).x;
-    let ledge = fract(y / 1.7 + 0.35 * wave_at(P + 17.0, 32.0).x);
-    let shows = smoothstep(1.2, 4.0, 0.5 / fp) * (1.0 - abs(up));
-    j = max(j, (1.0 - smoothstep(0.02, 0.07, ledge)) * shows * 0.8);
-    a *= 1.0 + 0.18 * (ledge - 0.5) * shows;
-    a *= 1.0 - 0.48 * j;
-    // Ochre where water seeps, grey and orange lichens, black crusts on top.
-    let seep = wave_at(P * vec3f(1.0) + 71.0, 16.0).x + 0.5 * wave_at(P + 7.0, 4.0).x * smoothstep(1.5, 4.0, 4.0 / fp);
-    a = mix(a, a * vec3f(1.10, 0.80, 0.55), smoothstep(0.10, 0.40, seep) * 0.55);
+    // Beds, seen on the walls: shade under each ledge, a pale edge above.
+    if (wall > 0.0) {
+        // Thick and thin in turn, broken off, never quite level.
+        let y0 = h + 7.0 * wave_at(P, 128.0).x + 1.1 * wave_at(P + 3.0, 16.0).x + 0.16 * wave_at(P + 9.0, 2.0).x;
+        let y = y0 + 1.5 * sin(y0 * 0.43) + 0.33 * sin(y0 * 2.1 + 1.0);
+        let runs = smoothstep(-0.18, 0.16, wave_at(P + 61.0, 16.0).x + 0.4 * wave_at(P + 5.0, 4.0).x);
+        var thick = 4.6;
+        for (var i = 0; i < 2; i++) {
+            let k = smoothstep(1.5, 5.0, thick * 0.25 / fp) * wall;
+            if (k > 0.0) {
+                let t = y / thick;
+                let b = floor(t);
+                let r = fract(sin(b * 12.9898 + 3.0 * f32(i)) * 43758.547);
+                let l = fract(t);
+                j = max(j, (1.0 - smoothstep(0.015, 0.06 + 0.07 * r, l)) * k * (0.20 + 0.80 * r) * mix(0.15, 1.0, runs));
+                a *= 1.0 + k * (0.16 * (r - 0.5) + 0.20 * smoothstep(0.80, 0.98, l));
+                g -= G.up.xyz * k * (smoothstep(0.78, 0.97, l) - smoothstep(0.12, 0.0, l)) * 0.55;
+            }
+            thick = 1.10;
+        }
+    }
+    a *= 1.0 - 0.58 * j;
+    // Rust and ochre in the hollows, out of the rain; black where it runs down.
+    let seep = wave_at(tall + 71.0, 32.0).x + 0.6 * wave_at(tall + 7.0, 8.0).x * smoothstep(1.5, 4.0, 8.0 / fp);
+    a = mix(a, a * vec3f(1.22, 0.80, 0.46), smoothstep(0.12, 0.42, seep) * mix(0.35, 0.80, wall));
+    let run = wave_at(streaked + 33.0, 8.0).x + 0.6 * wave_at(streaked + 3.0, 2.0).x * smoothstep(1.5, 4.0, 2.0 / fp);
+    a = mix(a, a * vec3f(0.36, 0.37, 0.40), smoothstep(0.14, 0.42, run) * wall * 0.70);
+    // Pits and runnels of the rain on what lies open to it.
+    let k1 = smoothstep(1.5, 4.0, 0.5 / fp) * (1.0 - wall);
+    if (k1 > 0.0) {
+        let pit = wave_at(P + 51.0, 0.5).x + 0.6 * wave_at(P + 17.0, 0.125).x * smoothstep(1.5, 4.0, 0.125 / fp);
+        a *= 1.0 - 0.55 * smoothstep(0.16, 0.42, pit) * k1;
+        g += wave_at(P + 51.0, 0.5).yzw * 0.5 * k1;
+    }
     let k2 = smoothstep(1.5, 4.0, 0.25 / fp);
     if (k2 > 0.0) {
         let spot = wave_at(P + 3.0, 0.5).x + 0.6 * wave_at(P + 9.0, 0.125).x;
-        a = mix(a, vec3f(0.330, 0.330, 0.290), smoothstep(0.22, 0.30, spot) * 0.55 * k2);
+        a = mix(a, vec3f(0.330, 0.330, 0.290), smoothstep(0.22, 0.30, spot) * 0.45 * k2);
         let s2 = wave_at(P + 31.0, 0.25).x + 0.5 * wave_at(P + 5.0, 1.0).x;
         a = mix(a, vec3f(0.500, 0.260, 0.045), smoothstep(0.42, 0.50, s2) * 0.65 * k2 * max(up, 0.0));
         a = mix(a, vec3f(0.075, 0.075, 0.070), smoothstep(0.20, 0.42, -s2) * 0.35 * k2);
@@ -133,7 +208,7 @@ fn earth(P: vec3f, base: vec3f, litter: f32, green: f32, fp: f32) -> Skin {
     for (var i = 0; i < 3; i++) {
         let k = smoothstep(1.5, 4.0, size * 0.6 / fp);
         if (k <= 0.0) { break; }
-        let s = stones(P + 5.0 * f32(i), size);
+        let s = blocks_at(P + 5.0 * f32(i), size);
         let here = step(0.70 + 0.18 * litter, s.id.x) * smoothstep(0.10, 0.22, s.x) * k;
         a = mix(a, mix(vec3f(0.400, 0.370, 0.310), vec3f(0.600, 0.560, 0.480), s.id.y), here * 0.85);
         g = mix(g, -s.o * 1.7, here);

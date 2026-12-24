@@ -184,7 +184,9 @@ Un type à part (codes `PRV-…`). Ses côtes de calcaire sont entaillées dans 
 petites plages au fond des anses, îlots, falaises, quelques côtes de roche rouge ; derrière, maquis, garrigue et pinèdes.
 
 C'est le premier monde où l'on descend à hauteur d'homme (1,80 m au lieu de 100 m) : feuilles et aiguilles une à une,
-écorce, lichens, galets, herbes, fond de l'eau et ses reflets. Il demande plus à la carte graphique que les autres.
+écorce, lichens, galets, herbes, fond de l'eau et ses reflets. La pierre y est cassée comme le calcaire : parois à pic en
+bancs et en blocs, joints, coulées d'ocre et de noir, éboulis, rochers tombés dans l'eau. Il demande plus à la carte
+graphique que les autres.
 
 Ajouter un type ne change aucun code : ceux sans préfixe continuent de tirer parmi les types d'avant, et les systèmes
 stellaires ne placent pas de Provençale d'eux-mêmes.

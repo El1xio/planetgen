@@ -2,6 +2,7 @@
 
 fn up_close() -> bool { return false; }
 fn grid_side() -> f32 { return GRID; }
+fn rock_blocks(p: vec3f, make: vec4f, steep: f32, fp: f32) -> vec4f { return vec4f(0.0); }
 fn relief_steps() -> i32 { return 13; }
 fn wave_steps() -> i32 { return 6; }
 struct Skin { alb: vec3f, n: vec3f }

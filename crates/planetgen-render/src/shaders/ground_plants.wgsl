@@ -50,6 +50,13 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     var h = big.x + fine.h * closeness();
     if (mono > 0) { h = big.x + settle(fine.h, soil.mat.x) * closeness(); }
     if (stepped(mono)) { h += lift_seen(mono, soil.make.z, q) * closeness(); }
+    if (up_close() && !small && !sea) {
+        // On the ground as it is drawn there, coarser further away (vs_land).
+        let away = max(abs(q.x - G.eye.x), abs(q.y - G.eye.z)) / (grid_side() * 0.5);
+        let step_ = G.base.w * exp2(max(ceil(log2(max(away / G.base.w, 1e-3))), 0.0));
+        let fp = step_ * (1.0 + smoothstep(0.72, 0.94, away / step_)) * 0.8;
+        if (fp > 1.6) { h = relief(q, fp).x; }
+    }
     if (sea) { h = 0.0; }
     if (h < select(1.0, 0.25, small) && !sea) { return; }
     let slope = length(big.yz + fine.g);
@@ -100,6 +107,7 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     // A crown the camera would be in draws aside.
     if (giant) { size *= smoothstep(0.35, 0.95, flat_d / 250.0); }
     // Nor a bush round the eye.
+    if (up_close() && !small && kind < 4 && flat_d < size * 0.05 + 0.6) { return; }
     if (up_close() && dist < size * select(0.10, 1.15, kind >= 4 && !small) + 0.35) { return; }
     if (size < select(0.15, 0.02, small) || sheer(q)) { return; }
     var list = u32(kind) * 2u + select(0u, 1u, dist > G.wood.w * select(select(select(1.0, 0.6, mono > 0), 0.5, kind >= 4 || low), 2.2, giant));

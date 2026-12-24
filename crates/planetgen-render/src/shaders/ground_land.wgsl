@@ -101,7 +101,9 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     }
     var lp = lattice(q);
     // (Up close the patterns go round the rock in depth, instead of being drawn out down it.)
-    if (up_close() && wet < 0.5) { lp += G.up.xyz * h; }
+    // (The height of the mesh itself: on a wall, that of the fields leaps from pixel to pixel.)
+    let at_h = select(h, locate(p).z, up_close());
+    if (up_close() && wet < 0.5) { lp += G.up.xyz * at_h; }
     // Ponds and marsh pools lie above the sea, at the level of the ground.
     let pool = smoothstep(0.42, 0.5, soil.mat.x + min(soil.mat.x * 4.0, 1.0) * (0.25 * wave_at(lp + 9.0, 32.0).x + 0.12 * wave_at(lp + 9.0, 8.0).x)) * near * smoothstep(0.25, 0.1, length(big.yz));
     if (wet > 0.5 || (pool > 0.5 && fp < soil.texel * 2.0)) {
@@ -220,7 +222,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         alb = mix(alb, mix(floor_col, alb * crowns * (0.62 + 0.25 * n64), far_wood), smoothstep(0.1, 0.6, canopy) * mix(usual_floor(), 1.0, far_wood));
     }
     if (up_close() && near > 0.0) {
-        let sk = skin(mono, alb, n, lp, h, cliff, soil, canopy * far_wood, fp);
+        let sk = skin(mono, alb, n, lp, at_h, cliff, soil, canopy * far_wood, fp);
         alb = sk.alb;
         n = sk.n;
     }
@@ -233,7 +235,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let ndl = max(dot(n, G.sun.xyz), 0.0);
     // From the relief of the fields, the one the shadows are looked for in: a hollow of the fine
     // relief alone would seem buried.
-    var shade = cs * mix(1.0, relief_shade(place(q, base_h + 4.0), fp), near);
+    var shade = cs * mix(1.0, relief_shade(place(q, base_h + select(4.0, 0.7 + fp * 2.0, up_close())), fp), near);
     if (near > 0.5) { shade *= tree_shade(p); }
     let ao = mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
     col = alb / PI * L.sun * ndl * shade + alb * L.sky * ao * select(1.0, 1.6, up_close());

@@ -333,6 +333,11 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
         h = h * own.keep + own.h;
         g = g * own.keep + own.g;
     }
+    if (up_close()) {
+        let b = rock_blocks(p, make0, steep, fp);
+        h += b.x;
+        g += b.yzw;
+    }
     let sand = smoothstep(0.15, 0.6, make.z);
     if (sand > 0.0) {
         let d = dunes(p, fp);
@@ -402,7 +407,7 @@ fn relief_shade(p: vec3f, fp: f32) -> f32 {
     let l = G.sun.xyz;
     if (l.y < -0.05) { return 1.0; }
     var lit = 1.0;
-    var t = max(fp * 4.0, 25.0);
+    var t = max(fp * 4.0, select(25.0, 3.0, up_close()));
     for (var i = 0; i < 22; i++) {
         let c = locate(p + l * t);
         let gap = c.z - macro_height(c.xy);

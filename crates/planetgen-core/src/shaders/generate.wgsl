@@ -201,32 +201,77 @@ fn cliff_rise(d: vec3f, e: f32, bold: f32, s: vec3f) -> f32 {
     let texel = 2.0 / g.v[0].w;
     // Shelves: walls where a noise passes a few levels.
     var shelf = 0.0;
-    let n = rock_noise(d, 620.0, s.zxy, 13.0);
-    let w = max(0.030, 3.2 * 620.0 * texel);
+    let n = rock_noise(d, 620.0, s.zxy, 4.0);
+    let w = max(0.040, 3.2 * 620.0 * texel);
     for (var i = 0; i < 3; i++) {
         let at = -0.02 + 0.105 * f32(i);
-        shelf += 0.24 * (0.40 * smoothstep(at - 3.0 * w, at, n) + 0.60 * smoothstep(at, at + w, n));
+        shelf += 0.17 * (0.40 * smoothstep(at - 3.0 * w, at, n) + 0.60 * smoothstep(at, at + w, n));
     }
     let hill = smoothstep(-0.10, 0.45, rock_noise(d, 900.0, s.yzx, 5.0));
     let back = (shelf + 0.75 * hill) * smoothstep(0.0010, 0.009, e);
     // The rim of the coast: high and low in turn, notched, ribbed.
-    let rough = 0.60 + 0.75 * rock_noise(d, 520.0, s.yzx, 5.0) + 0.50 * rock_noise(d, 3100.0, s, 5.0);
-    let ribs = 1.0 - 1.1 * abs(rock_noise(d, 17000.0, s.xzy, 5.0)) * seen(1.0 / 17000.0);
-    let edge = bold * smoothstep(0.00012, 0.00085, e) * (1.0 - 0.70 * smoothstep(0.004, 0.022, e)) * max(rough, 0.12) * ribs;
+    let rough = 0.60 + 0.75 * rock_noise(d, 520.0, s.yzx, 4.0) + 0.50 * rock_noise(d, 3100.0, s, 3.0);
+    let ribs = 1.0 - 0.7 * abs(rock_noise(d, 17000.0, s.xzy, 3.0)) * seen(1.0 / 17000.0);
+    // Gullies that cut the rim into towers and prows.
+    let rim = 1.0 - smoothstep(0.0010, 0.0034, e);
+    let cut1 = (1.0 - smoothstep(0.0, 0.34, abs(rock_noise(d, 21000.0, s.zyx, 2.0)))) * seen(1.0 / 26000.0);
+    let cut2 = (1.0 - smoothstep(0.0, 0.30, abs(rock_noise(d, 61000.0, s.yxz, 1.0)))) * seen(1.0 / 78000.0);
+    // Sheer here, a slope of scrub and scree there.
+    let soft = smoothstep(-0.12, 0.25, rock_noise(d, 5200.0, s.xzy, 3.0));
+    let edge = bold * smoothstep(0.00012, mix(0.0009, 0.0030, soft), e) * (1.0 - 0.70 * smoothstep(0.004, 0.022, e)) * max(rough, 0.12) * ribs * (1.0 - 0.30 * cut1 * rim) * (1.0 - 0.09 * cut2 * rim);
     // Off the bold coasts the ground comes up gently from the beach.
     // (From high up, slopes are drawn some ten times too steep: there the rock only shows.)
-    return 0.0118 * mix(0.22, 1.0, smoothstep(9.0e-5, 1.5e-5, texel)) * clamp(max(back, edge), 0.0, 1.1);
+    let up = 0.0118 * mix(0.22, 1.0, smoothstep(9.0e-5, 1.5e-5, texel)) * clamp(max(back, edge), 0.0, 1.1);
+    // Broken along the walls; the plateaus behind lie quieter.
+    let walls = smoothstep(0.00008, 0.00035, e) * (1.0 - smoothstep(0.0012, 0.0036, e));
+    return broken_rock(d, up, bold * mix(0.16, 1.0, walls) * mix(1.0, 0.55, soft), s);
 }
 
-// Calanques: valleys cut in the rock down to the sea, then drowned. They run in from the coast,
-// narrower and narrower, to a beach at the head; bays hold inlets, inlets hold creeks. Islets off
-// the capes, deep water at the foot of the rock. `h`: the height as any world has it.
-fn calanques(d: vec3f, h: f32) -> f32 {
-    let level = g.v[3].x;
-    if (level < -0.4 || abs(h - level) > 0.075) { return h; }
-    let s = g.v[5].xyz;
-    let bold = bold_coast(d);
-    var e = h - level;
+// Limestone does not come rounded: it breaks along its beds and its joints. `up`: height of the
+// rock, units of height; the same, in steps and blocks.
+fn broken_rock(d: vec3f, up: f32, bold: f32, s: vec3f) -> f32 {
+    let show = seen(1.0 / 60000.0);
+    if (show <= 0.0 || up <= 0.0) { return up; }
+    var m = up * 21000.0;
+    // (Not down on the beach.)
+    let rock = smoothstep(3.0, 14.0, m) * bold;
+    // Blocks parted by joints, some forty metres wide, then fifteen, then five: each has moved a
+    // little on its own, one in ten stands up as a needle.
+    var f = 170000.0;
+    var size = 43.0;
+    for (var i = 0; i < 3; i++) {
+        let v = seen(0.55 / f);
+        if (v <= 0.0) { break; }
+        let q = d * f + s.zxy;
+        let c = cells_id(q + vec3f(snoise(q * 1.3), snoise(q * 1.3 + 5.0), snoise(q * 1.3 + 11.0)) * 0.16);
+        let needle = smoothstep(0.90, 0.96, c.z) * 0.20;
+        // A crack all round.
+        let crack = (1.0 - smoothstep(0.02, 0.10, c.x)) * 0.06;
+        m += rock * v * size * ((c.y - 0.5) * 0.24 + needle - crack);
+        f *= 2.9;
+        size /= 2.9;
+    }
+    // Beds: treads and risers, of two thicknesses, dipping gently.
+    let dip = 16.0 * rock_noise(d, 3000.0, s.xzy, 3.0) + 2.6 * rock_noise(d, 60000.0, s, 3.0);
+    let fine = seen(1.0 / 200000.0);
+    for (var i = 0; i < 2; i++) {
+        let thick = select(4.6, 15.0, i == 0);
+        let y = (m + dip) / thick;
+        let k = floor(y);
+        let t = y - k;
+        let step_ = k + 0.22 * t + 0.78 * smoothstep(0.52, 0.86, t);
+        // Some beds are soft and leave no step.
+        let hard = smoothstep(0.15, 0.45, fract(sin(k * 12.9898 + 4.1) * 43758.547));
+        m = mix(m, step_ * thick - dip, rock * hard * select(0.62 * fine, 0.80 * show, i == 0));
+    }
+    return max(m, 0.4) / 21000.0;
+}
+
+// The valleys. `e0`: height above the sea. x: the same once they are cut, which says where the
+// water is; y: what to put back in those that stay dry, or the land behind would be a maze of pits.
+fn drowned_valleys(d: vec3f, e0: f32, bold: f32, s: vec3f) -> vec2f {
+    var e = e0;
+    var back = 0.0;
     var f = 105.0;
     var depth = 0.0210;
     for (var i = 0; i < 4; i++) {
@@ -245,9 +290,23 @@ fn calanques(d: vec3f, h: f32) -> f32 {
         let near = 1.0 - smoothstep(depth, depth * 3.0, e);
         let floor_ = -min(0.22 * drop, 0.0016);
         e = select(min(e, floor_), max(e - drop * near, floor_), e > 0.0);
+        back += 0.88 * drop * near * smoothstep(0.0, 0.30 * depth, e);
         f *= 4.4;
         depth *= 0.47;
     }
+    return vec2f(e, back * smoothstep(0.0, 0.0010, e));
+}
+
+// Calanques: valleys cut in the rock down to the sea, then drowned. They run in from the coast,
+// narrower and narrower, to a beach at the head; bays hold inlets, inlets hold creeks. Islets off
+// the capes, deep water at the foot of the rock. `h`: the height as any world has it.
+fn calanques(d: vec3f, h: f32) -> f32 {
+    let level = g.v[3].x;
+    if (level < -0.4 || abs(h - level) > 0.075) { return h; }
+    let s = g.v[5].xyz;
+    let bold = bold_coast(d);
+    let cut = drowned_valleys(d, h - level, bold, s);
+    var e = cut.x;
     if (e < 0.0) {
         // Islets and stacks, in strings off the capes.
         var k = 900.0;
@@ -260,6 +319,7 @@ fn calanques(d: vec3f, h: f32) -> f32 {
             k *= 3.7;
         }
     }
+    if (e > 0.0) { e += select(0.0, cut.y, cut.x > 0.0); }
     if (e > 0.0) { e += cliff_rise(d, e, bold, s) * (1.0 - smoothstep(0.045, 0.070, e)); }
     // The bottom falls away under the cliffs, gently off the beaches.
     if (e < 0.0) { e *= 1.0 + 1.6 * bold * smoothstep(0.0002, 0.0016, -e) * (1.0 - smoothstep(0.02, 0.06, -e)); }

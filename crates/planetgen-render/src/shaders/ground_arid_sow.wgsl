@@ -6,6 +6,12 @@ fn tropic_sea_pick(b: i32, s: Spot, depth: f32) -> Pick {
     let drift = wave_at(s.p + 7.0, 64.0).x;
     // Rocks awash, domes built by microbes.
     if (b == YOUNG && depth < 7.0 && s.r < smoothstep(0.3, 0.7, s.make.x + 0.4 * drift) * 0.55) { return Pick(1, mix(1.5, 3.4, s.k)); }
+    if (b == PROVENCE && depth < 6.0) {
+        // Rocks fallen from the cliffs, awash, in heaps under the bold shores.
+        let heap = smoothstep(-0.05, 0.25, wave_at(s.p + 133.0, 256.0).x + 0.5 * drift);
+        if (s.r < 0.34 * heap) { return Pick(5, mix(1.0, 8.5, s.k * s.k * s.k)); }
+        return Pick(-1, 0.0);
+    }
     if (medi(b) && depth < 5.0 && s.r < 0.10 * smoothstep(0.10, 0.35, drift)) { return Pick(5, mix(1.5, 6.0, s.k * s.k)); }
     if (b == FOSSIL && depth < 5.0 && s.r < smoothstep(0.4, 0.8, s.make.x + 0.4 * drift) * 0.35) { return Pick(select(0, 2, s.k > 0.5), 2.6); }
     return Pick(-1, 0.0);
@@ -220,7 +226,13 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
         }
         default: { return none; }
     }
-    if (b == PROVENCE) { stones *= smoothstep(0.95, 0.55, s.slope); }
+    if (b == PROVENCE) {
+        // Scree and fallen blocks where the ground steepens towards the walls.
+        let scree = smoothstep(0.28, 0.50, s.slope) * smoothstep(1.05, 0.75, s.slope) * smoothstep(-0.15, 0.20, wave_at(s.p + 133.0, 128.0).x + 0.4 * patchy);
+        let shore = smoothstep(9.0, 2.0, h) * smoothstep(0.0, 0.25, wave_at(s.p + 133.0, 256.0).x);
+        if (left < max(scree * 0.42, shore * 0.30)) { return Pick(5, mix(0.6, 5.5, s.k * s.k * s.k)); }
+        stones *= smoothstep(0.95, 0.55, s.slope);
+    }
     if (left < s.rocks * stones * (1.0 - sand)) { return Pick(5, mix(0.5, 4.5, s.k * s.k * s.k)); }
     return none;
 }
@@ -241,8 +253,8 @@ fn near_pick(b: i32, s: Spot, h: f32) -> Pick {
     let live = land * (1.0 - bare);
     let k2 = fract(s.k * 9.7);
     // Stones everywhere, more of them on the shore and the screes.
-    let loose = 0.05 + 0.16 * smoothstep(3.0, 1.0, h) + 0.10 * bare * smoothstep(1.0, 0.6, s.slope);
-    if (left < loose) { return Pick(5, mix(0.05, 0.42, s.k * s.k * s.k)); }
+    let loose = 0.09 + 0.18 * smoothstep(3.0, 1.0, h) + 0.24 * max(bare, smoothstep(0.25, 0.5, s.slope)) * smoothstep(1.0, 0.7, s.slope);
+    if (left < loose) { return Pick(5, mix(0.05, 0.62, s.k * s.k * s.k)); }
     left -= loose;
     let wood = smoothstep(0.2, 0.6, s.woods);
     let grass = live * mix(0.36, 0.14, wood) * smoothstep(-0.35, 0.20, patchy);

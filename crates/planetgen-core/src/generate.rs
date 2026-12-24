@@ -799,8 +799,9 @@ impl Generator {
             let v = variant(preset.biota());
             job.materials = pipes.materials[v].get_or_init(|| living_pipeline(device, "materials_ground", v)).clone();
             job.relief = if sim.is_some() { &pipes.relief_hd } else { &pipes.relief }.clone();
-            // Thirty metres on the Earth, in texels.
-            let sigma = 4.4e-6 / (2.0 * spec.half_tan / spec.size as f32);
+            // Thirty metres on the Earth, in texels; hardly four where the rock itself is modelled.
+            let wide = if preset.biota() == crate::preset::PROVENCE { 6.0e-7 } else { 4.4e-6 };
+            let sigma = wide / (2.0 * spec.half_tan / spec.size as f32);
             if sigma > 0.5 {
                 job.smooth = Some((pipes.smooth.clone(), smoothing(device, queue, &pipes.smooth, &job.fields.height, sigma)));
             }
