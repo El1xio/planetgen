@@ -26,6 +26,12 @@ fn stand(i: PlantIn) -> array<vec3f, 2> {
     let w = 0.85 + 0.35 * fract(i.look.y * 7.3);
     // (Up close no two stones are cut alike either.)
     let squat = select(1.0, mix(0.55, 1.30, fract(i.look.y * 5.3)), up_close() && i.part.x > 1.5 && i.part.x < 2.5);
+    if (up_close() && i.part.x > 2.05 && i.part.x < 2.45) {
+        // Caves and arches stand as they were cut.
+        let z = i.pos.z * select(1.0, i.look.y, i.part.x > 2.25);
+        let q = i.at.xyz + vec3f(c * i.pos.x - s * z, i.pos.y, s * i.pos.x + c * z) * i.at.w;
+        return array<vec3f, 2>(q, vec3f(c * i.normal.x - s * i.normal.z, i.normal.y, s * i.normal.x + c * i.normal.z));
+    }
     let v = vec3f(1.0, squat, 1.0) * vec3f(i.pos.x * w + i.pos.y * i.pos.y * (i.look.y - 0.5) * 0.08, i.pos.y, i.pos.z * w);
     let p = i.at.xyz + vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z) * i.at.w;
     return array<vec3f, 2>(p, vec3f(c * i.normal.x - s * i.normal.z, i.normal.y, s * i.normal.x + c * i.normal.z));
@@ -51,7 +57,8 @@ fn vs_plant_near(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.
 fn vs_plant_wide(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[1] * vec4f(stand(i)[0], 1.0)); }
 
 // Steam casts no shadow: its triangles shrink to a point.
-fn casts(i: PlantIn) -> vec4f { return select(vec4f(1.0), vec4f(0.0, 0.0, 0.0, 1.0), TROPIC && i.part.x > 7.5 && i.part.x < 8.5); }
+// (Nor do the walls of a cave: they are inside.)
+fn casts(i: PlantIn) -> vec4f { return select(vec4f(1.0), vec4f(0.0, 0.0, 0.0, 1.0), (TROPIC && i.part.x > 7.5 && i.part.x < 8.5) || (up_close() && i.part.x > 2.15 && i.part.x < 2.45)); }
 
 @fragment
 fn fs_plant(i: PlantOut) -> @location(0) vec4f {
@@ -64,6 +71,16 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     var n = normalize(i.normal);
     var alb: vec3f;
     var through = 0.0;
+    let cave = up_close() && i.part.x > 2.15 && i.part.x < 2.45;
+    if (cave) {
+        // Only what lies in the rock: before it there is air.
+        let at = locate(i.at);
+        let over = macro_height(at.xy);
+        if (at.z > over - 0.45 * smoothstep(0.0, 4.0, over) - 0.05) { discard; }
+        // Nor what the rock before it is too thin to hide.
+        if (at.z > over - 5.0 && cave_at(i.at, at.z, 1.16).y <= 0.0) { discard; }
+        if (dot(n, v) < 0.0) { n = -n; }
+    }
     let mono = biota();
     if (i.part.x > 8.5) {
         // Bladders full of gas, and lanterns: thin skins veined like leaves.
@@ -203,6 +220,10 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     }
     if (up_close() && i.part.x > 1.5 && i.part.x < 2.5) {
         // The same stone as the cliffs.
+        if (i.part.x > 2.05) {
+            let warm = smoothstep(2.2, 3.4, i.tone.r / max(i.tone.b, 1e-3));
+            alb = mix(mix(i.tone.rgb, vec3f(0.485, 0.455, 0.395), 0.72), mix(i.tone.rgb, vec3f(0.400, 0.150, 0.075), 0.5), warm * 0.6);
+        }
         lay_stone(i.model + tint * 40.0);
         let r = limestone(i.model + tint * 40.0, i.model.y, alb, n.y, fp);
         alb = r.alb;
@@ -236,6 +257,13 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             alb = mix(alb, alb * vec3f(0.40, 0.38, 0.30), in_sea * smoothstep(0.55, 0.30, line));
             alb = mix(alb, vec3f(0.060, 0.072, 0.024), in_sea * smoothstep(0.24, 0.08, line) * 0.75);
         }
+    }
+    if (cave) {
+        let z = locate(i.at).z;
+        shade = cloud_shade(locate(i.at).xy) * relief_shade(i.at + n * 0.5, 1.0) * i.part.y;
+        ambient = cave_light(i.at, n, z, i.part.y, L);
+        // Soaked and green near the water, black where it never dries.
+        alb *= mix(vec3f(0.42, 0.46, 0.34), vec3f(0.85), smoothstep(0.2, 2.2, z + 0.5 * noised(i.model * 0.7, 1024).x));
     }
     var col = alb / PI * L.sun * lit * shade + alb * ambient;
     if (mono == GLASS && (i.part.x > 6.5 || kind == 5)) { col += glass_shine(n, v, L, 1.0 - snow, shade); }

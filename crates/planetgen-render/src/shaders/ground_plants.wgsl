@@ -6,9 +6,9 @@ struct Args { index_count: u32, count: atomic<u32>, first: u32, base: i32, start
 struct Plant { at: vec4f, look: vec4f, tone: vec4f }
 
 @group(2) @binding(0) var<storage, read_write> plants: array<Plant>;
-@group(2) @binding(1) var<storage, read_write> args: array<Args, 24>;
+@group(2) @binding(1) var<storage, read_write> args: array<Args, 26>;
 // First plant and room of each list: kind x 2 + far, then the kinds at arm's length.
-@group(2) @binding(2) var<uniform> lists: array<vec4u, 24>;
+@group(2) @binding(2) var<uniform> lists: array<vec4u, 26>;
 
 fn cell_hash(c: vec2<i32>) -> vec4f {
     var v = vec4u(bitcast<u32>(c.x), bitcast<u32>(c.y), u32(G.cell.w), 77u);
@@ -101,6 +101,7 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     if (giant) { size = size / bulk * (0.85 + 0.3 * r.w); }
     // Boulders lie on the bottom, not on the water.
     if (up_close() && sea && kind == 5) { h = -0.16 * size; }
+    if (up_close() && dug(q, max(h, 0.0))) { return; }
     let p = place(q, h);
     let dist = distance(p, G.eye.xyz);
     // Small things go first with the distance, the trees melt into the canopy's own colour.
@@ -141,6 +142,8 @@ fn sound() {
         let h = max(relief(G.eye.xz + vec2f(cos(a), sin(a)) * r * k, fp).x, 0.0);
         top = max(top, h - r * k * 0.5);
     }
+    let floor_ = under_vault();
+    if (floor_ >= 0.0) { top = floor_; }
     probe[0] = top;
     probe[1] = max(relief(G.eye.xz, fp).x, 0.0);
 }

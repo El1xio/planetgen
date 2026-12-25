@@ -1077,3 +1077,25 @@ fn ring_density(r: f32) -> f32 {
     d *= smoothstep(0.0, 0.06, x) * smoothstep(1.0, 0.9, x);
     return clamp(d, 0.0, 1.0) * u.ring.z;
 }
+
+// ---------------------------------------------------------------- the sun on the sea, from far up
+
+// What the sun leaves on a sea seen from high up: not a disc, a broad sheen, brighter where the
+// water lies calm and drawn out along the wind. `d`: planet-fixed direction; `fp`: size of a pixel
+// there, radians.
+fn sea_glint(n: vec3f, v: vec3f, l: vec3f, d: vec3f, fp: f32) -> f32 {
+    let h = normalize(v + l);
+    let ndh = max(dot(n, h), 0.0);
+    if (ndh < 0.80) { return 0.0; }
+    let fade = vec3f(smoothstep(2.0, 6.0, 0.10 / fp), smoothstep(2.0, 6.0, 0.022 / fp), smoothstep(2.0, 6.0, 0.005 / fp));
+    let q = vec3f(d.x, d.y * 2.6, d.z);
+    let bend = snoise(d * 7.0) * 0.5;
+    let wind = 0.55 * snoise(q * 9.0 + bend) * fade.x + 0.35 * snoise(q * 41.0 + bend * 3.0) * fade.y + 0.25 * snoise(q * 190.0 + bend * 9.0) * fade.z;
+    // Slope of the waves: 0.13 where it is calm, 0.27 in the wind.
+    let s = mix(0.13, 0.27, smoothstep(-0.55, 0.55, wind));
+    let c2 = ndh * ndh;
+    let spread = exp(-(1.0 - c2) / (c2 * s * s)) / (PI * s * s * c2 * c2);
+    let ndv = max(dot(n, v), 0.12);
+    let f = 0.02 + 0.98 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    return spread * f / (4.0 * ndv) * max(dot(n, l), 0.0) * 1.3;
+}

@@ -87,9 +87,12 @@ pub enum Form {
     CypressMid,
     OakMid,
     ShrubMid,
+    /// Pieces of the limestone coasts, set apart from the flora (`dig`).
+    Cave,
+    Tunnel,
 }
 
-pub const FORMS: [Form; 68] = {
+pub const FORMS: [Form; 70] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
@@ -98,7 +101,7 @@ pub const FORMS: [Form; 68] = {
         Tuft, Gum, Spinifex, Mound,
         Parasol, Olive, Lavender, Saguaro, Candelabra, Agave, Barrel, Juniper, Hoodoo, Welwitschia, Dome, Pillar,
         PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose,
-        PineMid, OliveMid, CypressMid, OakMid, ShrubMid,
+        PineMid, OliveMid, CypressMid, OakMid, ShrubMid, Cave, Tunnel,
     ]
 };
 
@@ -1801,6 +1804,110 @@ fn boulder(far: bool) -> Mesh {
     m
 }
 
+/// Rings of points closed into a skin; `heart`: the middle of each ring, what the normals turn from.
+fn skinned(rings: &[Vec<V3>], heart: &[V3], part: impl Fn(usize) -> [f32; 2]) -> Mesh {
+    let n = rings[0].len();
+    let mut m = Mesh::default();
+    for (k, ring) in rings.iter().enumerate() {
+        m.v.extend(ring.iter().map(|&pos| Vertex { pos, normal: [0.0, 1.0, 0.0], part: part(k) }));
+    }
+    for k in 0..rings.len() - 1 {
+        for j in 0..n {
+            let (a, b) = ((k * n + j) as u32, (k * n + (j + 1) % n) as u32);
+            m.i.extend([a, b, a + n as u32, b, b + n as u32, a + n as u32]);
+        }
+    }
+    let mut sum = vec![[0.0f32; 3]; m.v.len()];
+    for t in m.i.chunks(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|k| m.v[k as usize].pos);
+        let f = cross(add(b, scale(a, -1.0)), add(c, scale(a, -1.0)));
+        for &k in t {
+            let out = add(m.v[k as usize].pos, scale(heart[k as usize / n], -1.0));
+            let side = if f[0] * out[0] + f[1] * out[1] + f[2] * out[2] < 0.0 { -1.0 } else { 1.0 };
+            sum[k as usize] = add(sum[k as usize], scale(f, side));
+        }
+    }
+    for (v, s) in m.v.iter_mut().zip(sum) {
+        let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+        v.normal = if l > 1e-9 { scale(s, 1.0 / l) } else { [0.0, 1.0, 0.0] };
+    }
+    m
+}
+
+/// A sea cave, seen from inside: a vault along z from its mouth (0) into the rock, its floor under
+/// the water, a small beach at the bottom. The same section as `cave_section` (ground_caves.wgsl).
+fn cave(far: bool) -> Mesh {
+    if far { return boulder(true); }
+    const LONG: f32 = 3.0;
+    let (along, round) = (64, 48);
+    let (mut rings, mut heart) = (Vec::new(), Vec::new());
+    let mut lit = Vec::new();
+    for k in 0..=along {
+        let z = -0.6 + (LONG + 0.6) * k as f32 / along as f32;
+        let t = (z / LONG).clamp(0.0, 1.0);
+        let shut = (1.0 - t.powi(5)).max(0.0).sqrt().max(0.02);
+        let a = (0.62 - 0.22 * t + 0.10 * (z * 2.6 + 1.0).sin()) * shut;
+        let c = (1.0 - 0.42 * t + 0.08 * (z * 3.7).sin()) * shut;
+        let s = ((t - 0.50) / 0.40).clamp(0.0, 1.0);
+        let beach = s * s * (3.0 - 2.0 * s);
+        let floor = 0.50 - 0.56 * beach;
+        rings.push((0..round).map(|j| {
+            let (sin, cos) = (j as f32 / round as f32 * std::f32::consts::TAU).sin_cos();
+            let mut p = if sin >= 0.0 {
+                let r = ((cos / a).abs().powf(2.4) + (sin / c).abs().powf(2.4)).powf(-1.0 / 2.4);
+                [cos * r, sin * r, z]
+            } else {
+                // The floor, flat between the walls.
+                let x = cos.signum() * a * (cos.abs() * 1.35).min(1.0);
+                [x, -floor * ((-sin) * 1.6).min(1.0), z]
+            };
+            let q = [p[0] * 3.1, p[1] * 3.1, z * 2.3];
+            let f = 1.08 + 0.17 * bumps(q, 21) + 0.09 * bumps(scale(q, 2.7), 22) + 0.045 * bumps(scale(q, 6.5), 23);
+            // (Beds stand out all along.)
+            let bed = 0.035 * (p[1] * 21.0 + 3.0 * bumps([z * 1.5, 0.0, 0.0], 24)).sin() * (p[1] * 6.0).clamp(0.0, 1.0);
+            p[0] *= f + bed;
+            p[1] *= if p[1] > 0.0 { f } else { 1.0 + 0.25 * bumps(scale(q, 2.0), 25) };
+            p
+        }).collect::<Vec<V3>>());
+        heart.push([0.0, 0.25 * c, z]);
+        lit.push((-z.max(0.0) * 0.85).exp());
+    }
+    skinned(&rings, &heart, |k| [2.2, lit[k]])
+}
+
+/// A passage right through a point of rock, one high: along z from 0 to 1 (stretched to its length by
+/// `stand`, ground_trees.wgsl), a little more at both ends. The same section as `cave_section`.
+fn tunnel(far: bool) -> Mesh {
+    if far { return boulder(true); }
+    let (along, round) = (56, 48);
+    let (mut rings, mut heart) = (Vec::new(), Vec::new());
+    for k in 0..=along {
+        let t = -0.2 + 1.4 * k as f32 / along as f32;
+        let z = t * 4.0;
+        let (a, c) = (0.56 + 0.07 * (t * 9.0 + 1.0).sin(), 0.96 + 0.06 * (t * 7.0).sin());
+        rings.push((0..round).map(|j| {
+            let (sin, cos) = (j as f32 / round as f32 * std::f32::consts::TAU).sin_cos();
+            let mut p = if sin >= 0.0 {
+                let r = ((cos / a).abs().powf(2.4) + (sin / c).abs().powf(2.4)).powf(-1.0 / 2.4);
+                [cos * r, sin * r, t]
+            } else {
+                [cos.signum() * a * (cos.abs() * 1.35).min(1.0), -0.5 * ((-sin) * 1.6).min(1.0), t]
+            };
+            let q = [p[0] * 3.1, p[1] * 3.1, z * 2.3];
+            let f = 1.08 + 0.17 * bumps(q, 41) + 0.09 * bumps(scale(q, 2.7), 42) + 0.045 * bumps(scale(q, 6.5), 43);
+            let bed = 0.035 * (p[1] * 21.0 + 3.0 * bumps([z * 1.5, 0.0, 0.0], 44)).sin() * (p[1] * 6.0).clamp(0.0, 1.0);
+            p[0] *= f + bed;
+            if p[1] > 0.0 { p[1] *= f; }
+            p
+        }).collect::<Vec<V3>>());
+        heart.push([0.0, 0.25, t]);
+    }
+    skinned(&rings, &heart, |k| {
+        let t = (-0.2 + 1.4 * k as f32 / along as f32).clamp(0.0, 1.0);
+        [2.3, 1.0 - 0.45 * (t * std::f32::consts::PI).sin()]
+    })
+}
+
 pub fn flora() -> Flora {
     let mut out = Flora::default();
     for form in FORMS {
@@ -1874,6 +1981,8 @@ pub fn flora() -> Flora {
                 Form::CypressMid => cypress_mid(far),
                 Form::OakMid => oak_mid(far),
                 Form::ShrubMid => shrub_mid(far),
+                Form::Cave => cave(far),
+                Form::Tunnel => tunnel(far),
             };
             out.parts.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);
@@ -1892,13 +2001,17 @@ mod tests {
         for (k, &(first, count, base)) in f.parts.iter().enumerate() {
             let ys = f.indices[first as usize..(first + count) as usize].iter().map(|&i| f.vertices[(i as i32 + base) as usize].pos[1]);
             let top = ys.fold(0.0f32, f32::max);
-            assert!((0.7..1.25).contains(&top), "{k}: {top}");
+            // (The vault of a cave swells over its one.)
+            let most = if matches!(super::FORMS[k / 2], super::Form::Cave | super::Form::Tunnel) { 1.4 } else { 1.25 };
+            assert!((0.7..most).contains(&top), "{k}: {top}");
             // Light enough to be sown by the thousand; the far ones by the hundred thousand.
             let form = super::FORMS[k / 2];
             let most = match (k % 2 == 1, form) {
                 (false, super::Form::Giant) => 9000,
                 // One or none to a hectare.
                 (false, super::Form::Floater) => 4000,
+                // A few dozen of them.
+                (false, super::Form::Cave | super::Form::Tunnel) => 7_000,
                 // At arm's length: some hundreds of them at most.
                 (false, f) if super::close(planetgen_core::PROVENCE).contains(&f) => 24_000,
                 (false, f) if super::middle(planetgen_core::PROVENCE).contains(&f) => 5_000,

@@ -50,14 +50,6 @@ fn sky_towards(r: vec3f, l: Light) -> vec3f {
     return e * mix(mix(vec3f(0.8), sky_tint(), 0.35), sky_tint() * vec3f(0.55, 0.6, 0.7), pow(z, 0.45)) * 0.16 * u.atm2.y;
 }
 
-// The sky over the sea of the worlds seen up close: white at the horizon, blue above.
-fn sea_sky(r: vec3f, l: Light) -> vec3f {
-    let z = clamp(r.y, 0.0, 1.0);
-    let e = l.sun + l.sky;
-    let sun = pow(max(dot(r, G.sun.xyz), 0.0), 8.0);
-    return e * (mix(vec3f(0.66, 0.74, 0.84), vec3f(0.20, 0.36, 0.66), pow(z, 0.42)) * 0.150 + vec3f(1.0, 0.9, 0.75) * 0.10 * sun) * u.atm2.y;
-}
-
 @fragment
 fn fs_land(in: LandOut) -> @location(0) vec4f {
     let face = cross(dpdy(in.rel), dpdx(in.rel));
@@ -70,6 +62,16 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         if (max(d.x, d.y) < side * 0.5 * s) { discard; }
     }
     var q = in.q;
+    if (up_close() && in.level < 32u) {
+        // The mouth of a cave.
+        let o = in.rel + G.eye.xyz;
+        let at = locate(o).z;
+        if (at < 34.0) {
+            // (Ragged, as rock breaks.)
+            let edge = 1.0 + 0.20 * noised((lattice(q) + G.up.xyz * at) / 8.0, 4096).x + 0.05 * noised((lattice(q) + G.up.xyz * at) / 2.0, 16384).x;
+            if (cave_at(o, at, edge).y > 0.0) { discard; }
+        }
+    }
     let dist = length(in.rel);
     let v = -in.rel / dist;
     let up_l = normalize(vec3f(q.x / G.t1.w, 1.0, q.y / G.t1.w));
@@ -110,6 +112,9 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let cs = cloud_shade(q);
     // Fields coarser than the ground (far away) carry their water in the material alone.
     var wet = select(0.0, 1.0, h <= 0.0);
+    // The foot of a cliff, on a coarse mesh: it stands above the water, it is no water.
+    let foot = !up_close() && wet > 0.5 && locate(p).z > 2.0 + 0.5 * fp;
+    if (foot) { wet = 0.0; h = locate(p).z; }
     if (up_close()) {
         // (Far away a wall is a few wide triangles: where they stand, they are rock down to the water.)
         if (in.level >= 32u) { wet = 1.0; } else { wet = 0.0; h = max(h, max(locate(p).z, 0.05)); }
@@ -121,7 +126,9 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let at_h = select(h, locate(p).z, up_close());
     if (up_close() && wet < 0.5) { lp = G.base.xyz + to_fixed(p); }
     if (up_close() && wet > 0.5) {
-        let depth = max(-big.x, 0.0);
+        let hole = cave_at(p, 0.0, 1.3);
+        let inside = hole.y > 0.0 && big.x > -0.05;
+        let depth = max(max(-big.x, 0.0), select(3.2 * hole.w, mix(3.2 + 5.0 * (1.0 - hole.x), 0.25, hole.z), inside));
         // Sheltered at the head of the creeks, choppy out at sea.
         let calm = mix(0.30, 1.0, smoothstep(2.0, 45.0, depth)) * near;
         let s = swell(lp, fp, calm);
@@ -131,20 +138,29 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         // Light goes into the water and comes back out of it, whatever way the ripples lean.
         let shallow = mix(vec3f(0.520, 0.480, 0.390), soil.albedo, smoothstep(20.0, 60.0, fp));
         var body = clear_water(lp, depth, v, s.xy, fp, shallow);
-        let down = L.sun / PI * max(G.sun.y, 0.0) * shade * 0.94 + L.sky * 0.95;
+        var down = L.sun / PI * max(G.sun.y, 0.0) * shade * 0.94 + L.sky * 0.95;
+        let open = select(1.0, hole.x, inside);
+        // (Little by little from the mouth.)
+        let deep_in = clamp((1.0 - open) * 4.0, 0.0, 1.0);
+        if (inside) {
+            // No sun down here: the sea outside lights it from below.
+            down = mix(down, L.sky * open * open + L.sun / PI * 0.10 * open * open, deep_in);
+            body += L.sun * vec3f(0.004, 0.090, 0.130) * (0.14 + 0.86 * open) * 0.62 * deep_in / max(down, vec3f(1e-4)) * smoothstep(0.0, 2.5, depth);
+        }
         // Rough water mirrors less at a grazing angle.
         let f = 0.02 + 0.98 * pow(1.0 - nv, 5.0) / (1.0 + 14.0 * s.z);
         col = body * down * (1.0 - f);
         var r = reflect(-v, normalize(mix(n, up_l, 0.35)));
         r.y = abs(r.y) + 0.35 * sqrt(s.z);
-        let seen_ = mirrored(p, normalize(r), L, sea_sky(normalize(r), L));
+        var seen_ = mirrored(p, normalize(r), L, sea_sky(normalize(r), L));
+        if (inside) { seen_ = mix(seen_, vec3f(0.22, 0.21, 0.19) * cave_light(p, vec3f(0.0, -1.0, 0.0), 3.0, open, L), deep_in); }
         col += seen_ * f;
         // The path of the sun: one mirror for each facet a pixel can show, a sheen for the rest.
         let hv = normalize(v + G.sun.xyz);
         let a2 = clamp(0.0009 + 0.9 * s.z, 0.0009, 0.05);
         let ndh = max(dot(n, hv), 0.0);
         let dd = ndh * ndh * (a2 - 1.0) + 1.0;
-        col += L.sun * shade * min(a2 / (PI * dd * dd), 220.0) * (0.02 + 0.98 * pow(1.0 - max(dot(v, hv), 0.0), 5.0)) * max(dot(n, G.sun.xyz), 0.0) * 0.11 / max(nv, 0.3);
+        if (!inside) { col += L.sun * shade * min(a2 / (PI * dd * dd), 220.0) * (0.02 + 0.98 * pow(1.0 - max(dot(v, hv), 0.0), 5.0)) * max(dot(n, G.sun.xyz), 0.0) * 0.11 / max(nv, 0.3); }
         // Surf: the last wave drawn on the shore, the lace of the one before.
         let t = u.cam.w;
         let beat = t * 0.55 + wave_at(lp, 64.0).x * 6.0;
@@ -154,66 +170,51 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         var foam = smoothstep(0.42, 0.02, edge) * clamp(0.35 + 0.8 * web + far_web, 0.0, 1.0);
         let ring = depth - 1.1 - 0.5 * sin(beat * 0.7);
         foam += smoothstep(0.35, 0.0, abs(ring)) * clamp(web + far_web * 0.5, 0.0, 1.0) * 0.45 * smoothstep(-0.05, 0.25, wave_at(lp + 9.0, 32.0).x);
-        col = mix(col, vec3f(0.80, 0.83, 0.84) * (L.sun * shade * max(G.sun.y, 0.0) / PI + L.sky), clamp(foam, 0.0, 0.92) * near * smoothstep(30.0, 8.0, fp));
+        col = mix(col, vec3f(0.80, 0.83, 0.84) * (L.sun * shade * max(G.sun.y, 0.0) / PI + L.sky), clamp(foam, 0.0, 0.92) * select(1.0, 0.15, inside) * near * smoothstep(30.0, 8.0, fp));
         return vec4f(col, max(dist * 1e-3, 1e-6));
     }
     // Ponds and marsh pools lie above the sea, at the level of the ground.
     let pool = smoothstep(0.42, 0.5, soil.mat.x + min(soil.mat.x * 4.0, 1.0) * (0.25 * wave_at(lp + 9.0, 32.0).x + 0.12 * wave_at(lp + 9.0, 8.0).x)) * near * smoothstep(0.25, 0.1, length(big.yz));
     if (wet > 0.5 || (pool > 0.5 && fp < soil.texel * 2.0)) {
-        // Waves, from swell to ripples, fading into roughness with the distance.
-        var g = vec3f(0.0);
-        let t = u.cam.w;
-        for (var i = 0; i < wave_steps(); i++) {
-            let lam = 64.0 / f32(1u << u32(i));
-            let fade = smoothstep(2.0, 5.0, lam / fp);
-            if (fade <= 0.0) { break; }
-            let drift = vec3f(t * sqrt(lam) * 0.6, 0.0, t * sqrt(lam) * 0.35 * (1.0 - 2.0 * f32(i & 1)));
-            g += fade * 0.075 * wave_at(lp + fract(drift / NOISE_PERIOD) * NOISE_PERIOD, lam).yzw;
-        }
-        let calm = select(0.0, smoothstep(0.0, 600.0, -big.x + 40.0), wet > 0.5);
-        let gl = vec2f(dot(g, G.t1.xyz), dot(g, G.t2.xyz)) * mix(0.35, 1.0, calm) * near;
+        let near_ = near;
+        let state = sea_state(mono);
+        let depth = select(mix(0.8, 11.0, smoothstep(0.5, 1.0, pool)), max(-big.x, 0.0), wet > 0.5);
+        lay_fine(p);
+        let calm = select(0.16, mix(0.35, 1.0, smoothstep(1.0, 40.0, depth)) * state, wet > 0.5);
+        let s = swell(lp, fp, calm * near_);
+        let gl = s.xy;
         let n = normalize(up_l - vec3f(gl.x, 0.0, gl.y));
-        let f = 0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
-        let ndl = max(dot(n, G.sun.xyz), 0.0);
+        let nv = clamp(dot(n, v), 0.0, 1.0);
         // (Shadows are looked for over the broad relief: a flat pond may lie under it.)
         var over = p + up_l;
         if (mono > 0 && wet < 0.5) { over = place(q, base_h + 4.0); }
         let shade = cs * mix(1.0, relief_shade(over, fp), near);
-        // Clear shallows show the sand under them.
-        let deep = select(0.75, 1.0 - exp(big.x / 14.0), wet > 0.5);
-        var body = mix(soil.albedo, mix(G.beach.rgb * vec3f(0.35, 0.6, 0.6), soil.albedo, deep), near);
+        // From far up, the colour the generator gives; nearer, water of that colour.
+        var body = mix(soil.albedo, through_water(lp, soil.albedo, depth, v, gl, fp), near);
         var matte = 0.0;
         if (TROPIC) {
             var w = vec4f(0.0);
-            if (wet > 0.5) { w = tropic_water(mono, body, lp, -big.x, soil.make, fp); } else { w = tropic_pool(mono, soil.albedo, lp, fp); }
+            if (wet > 0.5) { w = tropic_water(mono, body, lp, depth, soil.make, fp); } else { w = tropic_pool(mono, body, lp, fp); }
             body = mix(body, w.rgb, near);
             matte = w.a * near;
-            if (wet > 0.5) { body = sea_bottom(mono, body, lp, -big.x, v, fp); }
         } else if (mono >= CASCADE && wet > 0.5) {
-            let w = ocean_water(mono, body, lp, -big.x, soil.make.x, fp);
+            let w = ocean_water(mono, body, lp, depth, soil.make.x, fp);
             body = mix(body, w.rgb, near);
             matte = w.a * near;
         }
-        col = body / PI * L.sun * ndl * shade + body * L.sky * 0.8;
-        let r = reflect(-v, n);
-        var seen_ = sky_towards(r, L) * mix(1.0, cs, 0.3);
-        if (up_close()) { seen_ = mirrored(p, r, L, seen_); }
-        col = mix(col, seen_, f * near * (1.0 - 0.75 * matte));
-        let hv = normalize(v + G.sun.xyz);
-        let rough = mix(u.planet.w, max(u.planet.w * 0.45, 0.06), near);
-        let a2 = pow(rough, 4.0) + 1e-5;
-        let ndh = max(dot(n, hv), 0.0);
-        let dd = ndh * ndh * (a2 - 1.0) + 1.0;
-        col += L.sun * ndl * shade * min(a2 / (PI * dd * dd), 60.0) * (0.02 + 0.98 * pow(1.0 - max(dot(v, hv), 0.0), 5.0)) * 0.25 * (1.0 - 0.9 * matte);
-        // Surf along the shore.
-        var foam = smoothstep(-2.6, -0.1, big.x + 1.3 * sin(t * 0.7 + wave_at(lp, 64.0).x * 9.0)) * smoothstep(-0.15, 0.3, wave_at(lp, 4.0).x + 0.35 * wave_at(lp, 16.0).x) * smoothstep(12.0, 3.0, fp) * wet;
-        if (up_close()) {
-            // From close by, a lace of bubbles left by each wave.
-            let lace = pow(1.0 - min(abs(wave_at(lp + t * 0.08, 1.0).x) * 2.4, 1.0), 3.0) + 0.7 * pow(1.0 - min(abs(wave_at(lp + 7.0, 0.25).x) * 2.4, 1.0), 3.0);
-            let line = smoothstep(-0.55, -0.02, big.x + 0.22 * sin(t * 0.7 + wave_at(lp, 32.0).x * 9.0));
-            foam = mix(line * clamp(lace, 0.0, 1.0), foam, smoothstep(0.05, 0.6, fp));
-        }
-        col = mix(col, vec3f(0.8) * (L.sun * shade / PI + L.sky), foam * 0.75 * near);
+        let ndl = mix(max(dot(n, G.sun.xyz), 0.0), max(G.sun.y, 0.0), near);
+        col = body / PI * L.sun * ndl * shade + body * L.sky * 0.9;
+        let f = (0.02 + 0.98 * pow(1.0 - nv, 5.0) / (1.0 + 14.0 * s.z)) * near * (1.0 - 0.75 * matte);
+        var r = reflect(-v, normalize(mix(n, up_l, 0.10)));
+        r.y = abs(r.y) + 0.35 * sqrt(s.z);
+        r = normalize(r);
+        var seen_ = sea_sky(r, L) * mix(1.0, cs, 0.3);
+        if (f > 0.03 && fp < 12.0) { seen_ = mirrored(p, r, L, seen_); }
+        col = mix(col, seen_, f);
+        col += L.sun * shade * mix(sea_glint(n, v, G.sun.xyz, to_fixed(up_l), fp / G.t1.w), sun_path(n, v, s.z), near) * (1.0 - 0.9 * matte);
+        let t = u.cam.w;
+        let foam = sea_foam(lp, depth, fp, state) * wet * (1.0 - matte);
+        col = mix(col, vec3f(0.80, 0.83, 0.84) * (L.sun * shade * max(G.sun.y, 0.0) / PI + L.sky), foam * near);
         // Pack ice.
         let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y);
         col = mix(col, vec3f(0.72, 0.78, 0.84) * (L.sun * shade * max(dot(up_l, G.sun.xyz), 0.0) / PI + L.sky), ice);
@@ -232,6 +233,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
 
     // The generated colours, then what they are made of as it shows from closer and closer.
     var alb = soil.albedo;
+    if (foot) { alb = G.rock.rgb; }
     // The foot of a far wall, over what the fields hold for sea: rock, not water.
     if (up_close()) {
         let stands = smoothstep(0.30, 0.60, length(face.xz) / max(abs(face.y), 1e-9)) * smoothstep(1.0, 2.0, locate(p).z / (1.0 + 0.5 * fp));

@@ -30,6 +30,10 @@ const DRY_TONES: &str = include_str!("shaders/ground_dry_tones.wgsl");
 const ARID_LAND: &str = include_str!("shaders/ground_arid.wgsl");
 const ARID_SOW: &str = include_str!("shaders/ground_arid_sow.wgsl");
 const ARID_TONES: &str = include_str!("shaders/ground_arid_tones.wgsl");
+const SEA: &str = include_str!("shaders/ground_sea.wgsl");
+const CAVES: &str = include_str!("shaders/ground_caves.wgsl");
+const CAVES_LIT: &str = include_str!("shaders/ground_caves_lit.wgsl");
+const DIG: &str = include_str!("shaders/ground_dig.wgsl");
 const FAR: &str = include_str!("shaders/ground_far.wgsl");
 const CLOSE: &str = include_str!("shaders/ground_close.wgsl");
 const NO_TROPIC: &str = include_str!("shaders/ground_no_tropic.wgsl");
@@ -72,6 +76,9 @@ const CELL: f64 = 7.0;
 const ROOM_NEAR: u32 = 20_000;
 /// At arm's length, leaf by leaf.
 const ROOM_CLOSE: [u32; KINDS] = [1_500, 1_500, 800, 1_500, 5_000, 8_000, 5_000, 12_000];
+/// Lists of plants: near and far, then at arm's length, then the caves and the arches.
+const LISTS: usize = KINDS * 3 + 2;
+const ROOM_CAVES: u32 = 48;
 const ROOM_FAR: [u32; KINDS] = [260_000, 260_000, 260_000, 60_000, 60_000, 60_000, 60_000, 60_000];
 const PERIOD: f64 = 32768.0;
 
@@ -292,6 +299,8 @@ struct Programs {
     shadows: [wgpu::RenderPipeline; 2],
     sow: wgpu::ComputePipeline,
     sound: wgpu::ComputePipeline,
+    /// Sets the caves and the arches, where there are some.
+    dig: Option<[wgpu::ComputePipeline; 2]>,
 }
 
 struct Pipes {
@@ -304,6 +313,8 @@ struct Pipes {
     plants_bg: wgpu::BindGroup,
     plants: wgpu::Buffer,
     args: wgpu::Buffer,
+    /// The caves around the camera: how many, then where (ground_caves.wgsl).
+    caves: wgpu::Buffer,
     /// Index ranges of the meshes, by form x 2 + far.
     parts: Vec<(u32, u32, i32)>,
     firsts: Vec<u32>,
@@ -631,12 +642,20 @@ impl Ground {
         let programs = pipes.programs(device, variant(p));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
         queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&draws(&pipes.parts, p.biota())));
+        encoder.clear_buffer(&pipes.caves, 0, None);
         let plants = u.cell[2] > 0 && u.beach[3] > 50.0;
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants"), timestamp_writes: None });
             pass.set_bind_group(0, planet_bg, &[]);
             pass.set_bind_group(1, &arrays.bg, &[]);
             pass.set_bind_group(2, &pipes.plants_bg, &[]);
+            if let (true, Some(dig)) = (plants, &programs.dig) {
+                let g = (u.cell[2] as u32 / 16 + 2).div_ceil(8);
+                for step in dig {
+                    pass.set_pipeline(step);
+                    pass.dispatch_workgroups(g, g, 1);
+                }
+            }
             if plants {
                 pass.set_pipeline(&programs.sow);
                 let g = (u.cell[2] as u32).div_ceil(8);
@@ -774,8 +793,19 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
         v if v + TROPICAL > DESERT => (DRYLANDS, DRY, DRY_SOW, DRY_TONES),
         _ => ("", TROPIC, TROPIC_SOW, TROPIC_TONES),
     };
-    let near = if variant as u32 + TROPICAL > ARID { CLOSE } else { FAR };
-    [vec![shared, own, near, SHADE, LAND], vec![shared, own, near, SHADE, TONES, OCEAN_TONES, tones, TREES], vec![shared, own, near, SOW, OCEAN_SOW, sow, PLANTS]]
+    // (Caves and arches only where one comes down to eye height.)
+    let near = if with_caves(variant) { [CAVES, CLOSE, CAVES_LIT, CAVES, CLOSE, DIG] } else { [FAR, "", "", FAR, "", ""] };
+    let [a, b, c, d, e, f] = near;
+    [
+        vec![shared, own, a, b, c, SHADE, LAND],
+        vec![shared, own, a, b, c, SHADE, TONES, OCEAN_TONES, tones, TREES],
+        vec![shared, own, d, e, f, SOW, OCEAN_SOW, sow, PLANTS],
+    ]
+}
+
+/// Whether a variant is that of the world seen up close (`up_close`).
+fn with_caves(variant: usize) -> bool {
+    variant as u32 + TROPICAL == planetgen_core::PROVENCE + 1
 }
 
 /// Which programs a world has: 0 for all but the wet tropical ones, the deserts and the arid
@@ -786,7 +816,7 @@ fn variant(p: &Preset) -> usize {
 
 /// A shader of the ground view: what they all share, then its own parts.
 fn source(parts: &[&str], variant: usize) -> String {
-    let text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"));
+    let text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{SEA}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"));
     if variant == 0 {
         return text;
     }
@@ -802,6 +832,7 @@ fn draws(parts: &[(u32, u32, i32)], biota: u32) -> Vec<u32> {
         .iter()
         .flat_map(|&form| [0, 1].map(|far| parts[form as usize * 2 + far]))
         .chain(flora::close(biota).iter().map(|&form| parts[form as usize * 2]))
+        .chain([flora::Form::Cave, flora::Form::Tunnel].map(|form| parts[form as usize * 2]))
         .flat_map(|(first, count, base)| [count, 0, first, base as u32, 0])
         .collect()
 }
@@ -928,6 +959,7 @@ impl Programs {
                 shadows: ["vs_plant_near", "vs_plant_wide"].map(|vs| render("plant shadows", bare, &tree_m, vs, None, &plant_buffers)),
                 sow: compute_p("sow"),
                 sound: compute_p("sound"),
+                dig: with_caves(variant).then(|| ["survey", "dig"].map(compute_p)),
             }
         })
     }
@@ -954,12 +986,13 @@ impl Pipes {
             entries: &[
                 entry(0, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }),
                 entry(1, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+                entry(2, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }),
             ],
         });
         let c = wgpu::ShaderStages::COMPUTE;
         let plants_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("plants"),
-            entries: &[entry(0, c, storage), entry(1, c, storage), entry(2, c, uniform), entry(3, c, storage)],
+            entries: &[entry(0, c, storage), entry(1, c, storage), entry(2, c, uniform), entry(3, c, storage), entry(4, c, storage)],
         });
         let pl = |third: Option<&wgpu::BindGroupLayout>| {
             let mut l = vec![Some(&layout0), Some(&layout)];
@@ -971,8 +1004,8 @@ impl Pipes {
         let mut firsts = Vec::new();
         let mut lists = Vec::new();
         let mut total = 0u32;
-        for k in 0..KINDS * 3 {
-            let room = if k >= KINDS * 2 { ROOM_CLOSE[k - KINDS * 2] } else if k % 2 == 0 { ROOM_NEAR } else { ROOM_FAR[k / 2] };
+        for k in 0..LISTS {
+            let room = if k >= KINDS * 3 { ROOM_CAVES } else if k >= KINDS * 2 { ROOM_CLOSE[k - KINDS * 2] } else if k % 2 == 0 { ROOM_NEAR } else { ROOM_FAR[k / 2] };
             firsts.push(total);
             lists.push([total, room, 0, 0]);
             total += room;
@@ -980,8 +1013,9 @@ impl Pipes {
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         use wgpu::BufferUsages as U;
         let plants = buffer("plants", total as u64 * 48, U::STORAGE | U::VERTEX);
-        let args = buffer("plant draws", KINDS as u64 * 3 * 20, U::STORAGE | U::INDIRECT | U::COPY_DST);
+        let args = buffer("plant draws", LISTS as u64 * 20, U::STORAGE | U::INDIRECT | U::COPY_DST);
         let lists = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&lists), usage: U::UNIFORM });
+        let caves = buffer("caves", 16 + 48 * 32 + 4096 * 4, U::STORAGE | U::COPY_DST);
         let probe = buffer("ground probe", 16, U::STORAGE | U::COPY_SRC);
         let probe_read = buffer("ground probe read", 16, U::MAP_READ | U::COPY_DST);
         let uniforms = buffer("ground uniforms", std::mem::size_of::<Uniforms>() as u64, U::UNIFORM | U::COPY_DST);
@@ -993,6 +1027,7 @@ impl Pipes {
                 wgpu::BindGroupEntry { binding: 1, resource: args.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: lists.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: probe.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: caves.as_entire_binding() },
             ],
         });
         let shadow = device.create_texture(&wgpu::TextureDescriptor {
@@ -1024,6 +1059,7 @@ impl Pipes {
                     resource: wgpu::BindingResource::TextureView(&shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })),
                 },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: caves.as_entire_binding() },
             ],
         });
         // The usual grid, then the one of the worlds seen up close, twice as fine.
@@ -1045,6 +1081,7 @@ impl Pipes {
             plants_bg,
             plants,
             args,
+            caves,
             parts: f.parts,
             firsts,
             grid_count: grid.len() as u32,

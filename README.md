@@ -191,8 +191,18 @@ C'est le premier monde où l'on descend à hauteur d'homme (1,80 m au lieu de 10
 corniches et des versants (`carve.wgsl`). La mer est calculée en profondeur : sable, herbiers et rochers vus à travers une
 eau qui absorbe la lumière. L'image finale ajoute les creux sombres, le lissage des bords et le halo du soleil.
 
+Des grottes marines s'ouvrent au pied des falaises, et des arches là où un cap ou un îlot est assez mince pour être percé
+de part en part. On y entre au ras de l'eau (`ground_dig.wgsl`, `ground_caves.wgsl`).
+
 Ajouter un type ne change aucun code : ceux sans préfixe continuent de tirer parmi les types d'avant, et les systèmes
 stellaires ne placent pas de Provençale d'eux-mêmes.
+
+### Les mers
+
+![Neuf mers vues de 900 m : chacune garde sa couleur](docs/images/mers.png)
+
+Tous les mondes à eau partagent la même mer (`ground_sea.wgsl`) : trains de houle et clapot, risées, fonds vus à travers une
+eau de la couleur du monde, reflets des falaises et du ciel, écume. Depuis l'orbite, le soleil s'y étale en nappe.
 
 ## Descendre jusqu'au sol
 

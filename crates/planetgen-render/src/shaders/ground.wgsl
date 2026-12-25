@@ -57,10 +57,8 @@ const GRID: f32 = 256.0;
 // ---------------------------------------------------------------- noise
 
 fn hash_u(c: vec3<i32>, n: i32) -> vec3f {
-    // (`n` is a power of two: the same thing, without the divisions. The worlds seen up close
-    // need it.)
-    var w: vec3<u32>;
-    if (up_close()) { w = vec3<u32>(c & vec3<i32>(n - 1)); } else { w = vec3<u32>(((c % n) + n) % n); }
+    // (`n` is always a power of two: c modulo n, without the divisions.)
+    let w = vec3<u32>(c & vec3<i32>(n - 1));
     var v = w * vec3u(1664525u, 1013904223u, 1597334677u) + vec3u(1013904223u, 1664525u, 3812015801u);
     v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
     v ^= v >> vec3u(16u);

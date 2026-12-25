@@ -8,7 +8,6 @@ fn grid_side() -> f32 { return select(GRID, 2.0 * GRID, up_close()); }
 // (The sea is flat: a few wide squares.)
 fn sheet_side(sheet: u32) -> f32 { return select(grid_side(), 64.0, sheet >= 32u && up_close()); }
 fn relief_steps() -> i32 { return select(13, 16, up_close()); }
-fn wave_steps() -> i32 { return select(6, 10, up_close()); }
 
 // The mesh bridges a wall from one row of points to the next, wherever they happen to fall: what
 // the fields say at `q` is then the plateau half-way down, or the foot half-way up, and the wall
@@ -36,20 +35,6 @@ fn on_the_wall(q: vec2f, z: f32, face: vec3f, reach: f32, fp: f32) -> vec2f {
     }
     return q + way * mix(a, b, fa / (fa - fb));
 }
-
-// On the lattice of the noise single precision stops at a few millimetres: what is smaller than a
-// metre is laid on one that comes back every 64 m instead. Where the point is on it, and which
-// way is up there (a lone stone has its own frame).
-var<private> fine_at: vec3f;
-var<private> rock_up: vec3f;
-const FINE_PERIOD: f32 = 64.0;
-fn lay_fine(p: vec3f) {
-    fine_at = G.base.xyz - floor(G.base.xyz / FINE_PERIOD) * FINE_PERIOD + to_fixed(p);
-    rock_up = G.up.xyz;
-}
-fn lay_stone(model: vec3f) { fine_at = model; rock_up = vec3f(0.0, 1.0, 0.0); }
-fn fine_wave(off: f32, lam: f32) -> vec4f { return noised((fine_at + off) / lam, i32(FINE_PERIOD / lam)); }
-fn period(size: f32) -> f32 { return select(NOISE_PERIOD, FINE_PERIOD, size <= 0.5); }
 
 struct Skin { alb: vec3f, n: vec3f }
 
@@ -321,59 +306,6 @@ fn skin(b: i32, alb: vec3f, n: vec3f, p: vec3f, h: f32, cliff: f32, soil: Soil, 
     return Skin(mix(alb, a, show), normalize(mix(n, bump, show)));
 }
 
-// The swell: long-crested waves spread round the wind, sharp at the top, and the ripples they
-// carry. xy: slope along x and z of the frame; z: the slope left out, too small for a pixel.
-fn swell(p: vec3f, fp: f32, calm: f32) -> vec3f {
-    let t = u.cam.w;
-    var g = vec2f(0.0);
-    var lost = 0.0;
-    // Gusts darken the water in patches.
-    let gust = 0.55 + 0.75 * smoothstep(-0.30, 0.35, wave_at(p + G.t1.xyz * t * 1.5, 512.0).x + 0.6 * wave_at(p + G.t2.xyz * t, 128.0).x);
-    // A few trains of long waves, each strong here and lost there.
-    let wide = FINE_PERIOD * 4.0;
-    let q = p - floor(p / wide) * wide;
-    var lam = 41.0;
-    for (var i = 0; i < 4; i++) {
-        let side = f32(i) * 2.399963;
-        let a = 0.7 + 0.55 * sin(side * 1.7 + 1.0);
-        let dir = vec2f(cos(a), sin(a));
-        let k3 = round((G.t1.xyz * dir.x + G.t2.xyz * dir.y) * wide / lam) / wide;
-        let k = 6.28318 / lam;
-        let own = wave_at(p + 77.0 * f32(i + 1), 256.0).x;
-        let f = 6.28318 * fract(dot(k3, q)) - sqrt(9.81 * k) * t + side + 2.4 * wave_at(p + 31.0 * f32(i + 1), 128.0).x;
-        let steep = 0.050 * calm * gust * smoothstep(-0.35, 0.30, own);
-        let show = smoothstep(3.0, 9.0, lam / fp);
-        g += dir * steep * show * cos(f) * exp(sin(f) - 0.6);
-        lost += (1.0 - show * show) * steep * steep * 0.6;
-        lam *= 0.71;
-    }
-    // Then the chop, crossed and never twice the same.
-    var chop = 16.0;
-    for (var i = 0; i < 4; i++) {
-        let show = smoothstep(2.5, 7.0, chop / fp);
-        let s = 0.085 * gust * calm;
-        if (show > 0.0) {
-            let way = G.t1.xyz * (0.8 - 0.5 * f32(i & 1)) + G.t2.xyz * 0.6 * (1.0 - 2.0 * f32(i & 1));
-            let w = noised((p + fract(way * t * sqrt(chop) * 0.9 / NOISE_PERIOD) * NOISE_PERIOD) / chop + f32(i) * 5.3, i32(NOISE_PERIOD / chop)).yzw;
-            g += vec2f(dot(w, G.t1.xyz), dot(w, G.t2.xyz)) * s * show;
-        }
-        lost += (1.0 - show * show) * s * s * 0.5;
-        chop *= 0.5;
-    }
-    var size = 1.0;
-    for (var i = 0; i < 4; i++) {
-        let show = smoothstep(2.0, 5.0, size / fp);
-        let s = 0.105 * gust * mix(0.55, 1.0, calm);
-        if (show > 0.0) {
-            let w = noised((fine_at + (G.t1.xyz * (0.55 - 0.2 * f32(i & 1)) + G.t2.xyz * 0.35 * (1.0 - 2.0 * f32(i & 1))) * t * sqrt(size)) / size, i32(FINE_PERIOD / size)).yzw;
-            g += vec2f(dot(w, G.t1.xyz), dot(w, G.t2.xyz)) * s * show;
-        }
-        lost += (1.0 - show * show) * s * s * 0.5;
-        size *= 0.5;
-    }
-    return vec3f(g, lost);
-}
-
 // The sea in depth: what is left of the bottom after the way down and back, and the blue the water
 // itself sends back. Turquoise over sand, ink over the deeps: nothing is painted.
 fn clear_water(p: vec3f, depth: f32, v: vec3f, bend: vec2f, fp: f32, ground: vec3f) -> vec3f {
@@ -466,25 +398,4 @@ fn hemmed(q: vec2f, h: f32, near: f32) -> f32 {
         shut += clamp((macro_height(q + vec2f(cos(a), sin(a)) * far) - h) / far - 0.15, 0.0, 2.0);
     }
     return 1.0 / (1.0 + 0.39 * shut);
-}
-
-// What calm water shows: the cliffs across the creek, where the ray meets them, or the sky.
-fn mirrored(p: vec3f, r: vec3f, L: Light, sky: vec3f) -> vec3f {
-    let d = normalize(vec3f(r.x, max(r.y, 0.03), r.z));
-    var t = 4.0;
-    for (var i = 0; i < 15; i++) {
-        let c = locate(p + d * t);
-        let ground = macro_height(c.xy);
-        if (ground > c.z && ground > 0.4) {
-            // Rock or scrub, lit or not, roughly.
-            let soil = soil_at(c.xy, max(t * 0.05, 4.0));
-            let e = max(t * 0.06, 3.0);
-            let g = vec2f(macro_height(c.xy + vec2f(e, 0.0)) - ground, macro_height(c.xy + vec2f(0.0, e)) - ground) / e;
-            let n = slope_normal(c.xy, g);
-            return soil.albedo * (L.sun / PI * max(dot(n, G.sun.xyz), 0.0) * 0.8 + around(n, L));
-        }
-        if (c.z > 420.0) { break; }
-        t *= 1.42;
-    }
-    return sky;
 }

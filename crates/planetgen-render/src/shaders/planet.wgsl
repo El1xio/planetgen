@@ -368,8 +368,16 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     }
     // Giants are flagged liquid (smooth shading) but have no sea to glint.
     if (liquid > 0.0 && u.detail.z > 0.5) {
-        let spec = ggx_specular(n, v, l, u.planet.w, 0.02);
-        col += liquid * spec * e * ndl * day * shadow;
+        if (u.planet.z > 0.0) {
+            let spec = ggx_specular(n, v, l, u.planet.w, 0.02);
+            col += liquid * spec * e * ndl * day * shadow;
+        } else {
+            // A sea: the sun spread by the waves, and the sky it mirrors towards the edge.
+            col += liquid * sea_glint(n, v, l, d, footprint) * e * day * shadow;
+            let rim = 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0) * 0.45;
+            let sky = u.atm.xyz / max(max(u.atm.x, u.atm.y), max(u.atm.z, 1e-3));
+            col += liquid * rim * e * ndl * day * shadow * mix(vec3f(0.6), sky, 0.7) * 0.10 * min(u.atm2.y, 1.0);
+        }
     }
     // Giants: limb darkening. Light leaving near the edge crosses more of the upper haze,
     // which is what makes a giant read as a deep ball of gas rather than a painted sphere.
