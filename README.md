@@ -137,6 +137,9 @@ changent pas.
 Comme pour les deux autres familles, les planètes déjà créées en profitent et gardent leur code, leurs côtes, leurs
 altitudes et leurs fleuves. Au ras du sol seulement, les tables des Tepuys et les puits des Cénotes prennent du volume.
 
+Au lancement, l'application prépare tous ses programmes graphiques en même temps, derrière un écran de chargement :
+moins d'une seconde quand ils sont dans `cache-shaders`, jusqu'à une minute la première fois après une mise à jour.
+
 La première visite d'un de ces mondes demande jusqu'à une trentaine de secondes de préparation à la carte graphique ; le résultat est gardé
 dans `cache-shaders`, à côté du programme (ce dossier peut être supprimé sans risque).
 
@@ -346,6 +349,7 @@ planetgen-app --zoom 0:5 --screenshot tailles.png   # une tranche de la planche 
 planetgen-app --system CODE --mode planete --select 7 --eclipse --cap -0.95 --hauteur 0.28 --screenshot eclipse.png
                                                     # le corps 7 dans son système, à sa prochaine éclipse (--jour D : à ce jour)
 planetgen-app --system CODE --lumiere-relative --screenshot mondes.png
+planetgen-app --chargement 0.6 --screenshot chargement.png   # l'écran de chargement, rempli à 60 %
                                                     # tous les mondes sous la lumière de la Terre (bouton « Lumière relative »)
 ```
 

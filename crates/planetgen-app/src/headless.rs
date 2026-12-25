@@ -13,7 +13,7 @@ use planetgen_core::{ARCHETYPES, Generator};
 use planetgen_render::Renderer;
 
 use crate::types::{COLUMNS, TILE};
-use crate::{App, Args, GroundCam, system_view};
+use crate::{Args, GroundCam, system_view};
 
 /// Frames between two clicks of `--clics`.
 const CLICK: u32 = 12;
@@ -37,7 +37,23 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         renderer: Arc::new(egui::mutex::RwLock::new(renderer)),
     };
     let ctx = egui::Context::default();
-    let mut app = App::create(&ctx, &rs)?;
+    // Loaded as in a window, the loading screen drawn meanwhile.
+    let t0 = std::time::Instant::now();
+    let mut launch = crate::loading::Launch::start(&ctx, &rs)?;
+    let (mut frames, mut slowest) = (0, 0.0f32);
+    while !launch.listen() {
+        let f = std::time::Instant::now();
+        loading_frame(a, &rs, &ctx, |ui| launch.frame(ui, &rs))?;
+        slowest = slowest.max(f.elapsed().as_secs_f32());
+        frames += 1;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut app = launch.into_app()?;
+    eprintln!("chargé en {:.2} s ({frames} images de l'écran de chargement, la plus lente {:.0} ms)", t0.elapsed().as_secs_f32(), slowest * 1000.0);
+    if let Some(p) = a.loading {
+        loading_frame(a, &rs, &ctx, |ui| crate::loading::draw(ui, p, 6.0))?.save(&path)?;
+        return Ok(());
+    }
     // `--test-crash avis`: the notice of a bad end; `app`: a crash once everything is drawn.
     if a.test_crash.as_deref() == Some("avis") {
         app.crash_notice = Some("crash.txt".into());
@@ -138,6 +154,25 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         }
     }
     anyhow::bail!("les rendus ne se sont pas terminés")
+}
+
+/// A frame of the loading screen.
+fn loading_frame(a: &Args, rs: &egui_wgpu::RenderState, ctx: &egui::Context, ui: impl FnMut(&mut egui::Ui)) -> anyhow::Result<image::RgbaImage> {
+    let [w, h] = a.size.unwrap_or([1600.0, 1000.0]);
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), ..Default::default() };
+    let out = ctx.run_ui(input, ui);
+    let mut er = rs.renderer.write();
+    for (id, deltas) in &out.textures_delta.set {
+        for d in deltas {
+            er.update_texture(&rs.device, &rs.queue, *id, d);
+        }
+    }
+    let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
+    let img = paint(rs, &mut er, &prims, [w as u32, h as u32], out.pixels_per_point)?;
+    for id in &out.textures_delta.free {
+        er.free_texture(id);
+    }
+    Ok(img)
 }
 
 /// Pointer events of `--drag` for a frame: move, press, glide over a few frames, maybe let go.

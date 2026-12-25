@@ -133,28 +133,25 @@ impl MapMaker {
             })
         };
         let pipeline = |fmt_name: &str, bgl: &wgpu::BindGroupLayout, entry: &str| {
+            let source = SHADER.replace("OUT_FORMAT", fmt_name);
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("planetgen map"),
-                source: wgpu::ShaderSource::Wgsl(SHADER.replace("OUT_FORMAT", fmt_name).into()),
+                source: wgpu::ShaderSource::Wgsl(source.as_str().into()),
             });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("map"),
                 bind_group_layouts: &[Some(bgl)],
                 ..Default::default()
             });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&pl),
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
+            crate::pipelines::compute(device, entry, &source, &module, Some(&pl), entry)
         };
         let image_bgl = layout(wgpu::TextureFormat::Rgba8Unorm);
         let stats_bgl = layout(wgpu::TextureFormat::Rgba32Float);
-        let image = pipeline("rgba8unorm", &image_bgl, "map_main");
-        let stats = pipeline("rgba32float", &stats_bgl, "stats_main");
+        let (image, stats) = std::thread::scope(|s| {
+            let image = s.spawn(|| pipeline("rgba8unorm", &image_bgl, "map_main"));
+            let stats = pipeline("rgba32float", &stats_bgl, "stats_main");
+            (image.join().expect("map pipeline"), stats)
+        });
         let lin = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("map linear"),
             mag_filter: wgpu::FilterMode::Linear,

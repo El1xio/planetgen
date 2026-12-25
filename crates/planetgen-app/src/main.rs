@@ -19,11 +19,12 @@ mod crash;
 mod headless;
 mod gallery;
 mod info;
+mod loading;
 mod sky;
 mod system_view;
 mod types;
 mod variants;
-use planetgen_render::{GROUND_BELOW, GroundCam, Layer, Legend, Renderer, View, axis_tilt, detail_patch, spin_angle};
+use planetgen_render::{GROUND_BELOW, GroundCam, Layer, Legend, Programs, Renderer, View, axis_tilt, detail_patch, spin_angle};
 
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Texels per cube face while a slider is being dragged.
@@ -77,6 +78,8 @@ struct Args {
     relative_light: bool,
     /// `--par-type`: the gallery of one planet per type, open.
     gallery: bool,
+    /// `--chargement P`: the loading screen, that far (0 to 1), with --screenshot.
+    loading: Option<f32>,
     /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
     test_crash: Option<String>,
 }
@@ -90,6 +93,7 @@ fn args() -> Args {
         match v[i].as_str() {
             "--system" => a.system = next,
             "--mode" => a.mode = next,
+            "--chargement" => a.loading = next.and_then(|x| x.parse().ok()),
             "--test-crash" => a.test_crash = next,
             "--select" => a.select = next.and_then(|x| x.parse().ok()),
             "--screenshot" => a.screenshot = next.map(PathBuf::from),
@@ -209,7 +213,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size(a.size.unwrap_or([1500.0, 940.0])),
         ..Default::default()
     };
-    let ended = eframe::run_native("planetgen", options, Box::new(|cc| Ok(Box::new(App::new(cc)?))));
+    let ended = eframe::run_native("planetgen", options, Box::new(|cc| Ok(Box::new(loading::Launch::new(cc)?))));
     match &ended {
         Ok(()) => crash::end_session(),
         // Without a console, the window would just never show.
@@ -227,6 +231,8 @@ struct Viewport {
 
 struct App {
     generator: Generator,
+    /// What every renderer here is made from.
+    programs: Programs,
     renderer: Renderer,
     preset: Preset,
     view: View,
@@ -387,21 +393,14 @@ struct MapWindow {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
-        let rs = cc.wgpu_render_state.as_ref().ok_or_else(|| anyhow::anyhow!("wgpu renderer required"))?;
-        crash::watch_gpu(&rs.adapter, &rs.device);
-        let mut app = Self::create(&cc.egui_ctx, rs)?;
-        app.crash_notice = crash::previous();
-        Ok(app)
-    }
-
-    /// The app on a GPU and an egui context (a window's, or an off-screen one).
+    /// The app on a GPU and an egui context (a window's, or an off-screen one), which has the
+    /// fonts already. Takes seconds, more when the shaders are not in their cache: a window
+    /// leaves it to a thread (loading.rs).
     fn create(ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> anyhow::Result<Self> {
         let presets_dir = find_presets_dir();
         let presets = types::list_presets(&presets_dir);
         let preset = Preset::generate(&ARCHETYPES[0], 0x2c4d2c02).simulated().faulted();
         let code_input = preset.exact_code();
-        system_view::install_fonts(ctx);
         let a = args();
         let sys = a
             .system
@@ -409,7 +408,23 @@ impl App {
             .and_then(|c| planetgen_core::StarSystem::from_code(c).ok())
             .unwrap_or_else(|| planetgen_core::StarSystem::random(launch_seed(), None).simulated().faulted());
         let systems_dir = presets_dir.parent().map_or_else(|| PathBuf::from("systemes"), |p| p.join("systemes"));
-        let mut system = system_view::SystemUi::new(&rs.device, sys, systems_dir);
+        // Every shader the first pictures need, all at once.
+        let device = &rs.device;
+        let mut worlds: Vec<&Preset> = sys.bodies.iter().map(|b| &b.preset).collect();
+        worlds.push(&preset);
+        let (generator, maps, programs) = std::thread::scope(|s| {
+            let generator = s.spawn(|| {
+                let g = Generator::new(device);
+                g.ready(device, &rs.queue, &worlds);
+                g
+            });
+            let maps = s.spawn(|| MapMaker::new(device));
+            let programs = Programs::new(device, OUTPUT_FORMAT);
+            (generator.join().expect("generator"), maps.join().expect("maps"), programs)
+        });
+        // The ones of the other worlds follow in the background.
+        generator.prepare(device);
+        let mut system = system_view::SystemUi::new(&rs.device, &programs, sys, systems_dir);
         system.selected = a.select;
         system.set_relative_light(a.relative_light);
         if let Some(d) = a.day {
@@ -431,8 +446,6 @@ impl App {
             }
             _ => Mode::System,
         };
-        let generator = Generator::new(&rs.device);
-        generator.prepare(&rs.device);
         Ok(App {
             mode,
             system,
@@ -458,7 +471,8 @@ impl App {
             crash_notice: None,
             noted: (String::new(), Mode::System, None),
             generator,
-            renderer: Renderer::new(&rs.device, OUTPUT_FORMAT),
+            renderer: Renderer::with(&rs.device, &programs),
+            programs,
             preset,
             view: View::default(),
             resolution: 2048,
@@ -487,7 +501,7 @@ impl App {
             aspect: 1.5,
             last_render: None,
             scene_serial: 0,
-            maps: MapMaker::new(&rs.device),
+            maps,
             stats: None,
             map: MapWindow {
                 open: false,
@@ -1416,17 +1430,6 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let Some(rs) = frame.wgpu_render_state().cloned() else { return };
-        self.frame_ui(root, &rs);
-    }
-
-    fn on_exit(&mut self) {
-        crash::closing();
-    }
-}
-
 impl App {
     /// Whether pictures are still being rendered (an off-screen capture waits for them).
     fn busy(&self) -> bool {
@@ -2035,7 +2038,7 @@ impl App {
             let planet = self.generator.generate(&rs.device, &rs.queue, &b.preset, NEIGHBOUR_RESOLUTION);
             let mut renderer = match self.neighbour.take() {
                 Some(n) => n.renderer,
-                None => Renderer::new(&rs.device, OUTPUT_FORMAT),
+                None => Renderer::with(&rs.device, &self.programs),
             };
             renderer.set_planet(&rs.device, &planet);
             self.neighbour = Some(Neighbour { id, key, renderer });

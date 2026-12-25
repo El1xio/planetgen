@@ -329,6 +329,8 @@ pub struct Generator {
     no_rivers: wgpu::TextureView,
     /// River network of the last planet: its key and textures (rivers, lakes; None: none).
     rivers: Mutex<Option<(String, Option<(wgpu::TextureView, wgpu::TextureView)>)>>,
+    /// River networks worked out ahead (`ready`), each until its planet is generated.
+    ahead: Mutex<std::collections::HashMap<String, Option<rivers::RiverMaps>>>,
     materials: wgpu::ComputePipeline,
     downsample: wgpu::ComputePipeline,
     uniforms: wgpu::Buffer,
@@ -383,14 +385,7 @@ impl Hd {
                 bind_group_layouts: &[Some(&bgl)],
                 ..Default::default()
             });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(name),
-                layout: Some(&layout),
-                module: &module,
-                entry_point: Some(name),
-                compilation_options: Default::default(),
-                cache: None,
-            })
+            crate::pipelines::compute(device, name, SHADER_HD, &module, Some(&layout), name)
         };
         // Each takes seconds to compile the first time: all at once, on as many threads.
         std::thread::scope(|s| {
@@ -537,16 +532,6 @@ impl Generator {
             bind_group_layouts: &[Some(&materials_bgl)],
             ..Default::default()
         });
-        let pipeline = |entry: &str, layout: Option<&wgpu::PipelineLayout>| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout,
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("planetgen gen uniforms"),
             size: std::mem::size_of::<GenUniforms>() as u64,
@@ -557,17 +542,16 @@ impl Generator {
             label: Some("planetgen nearest"),
             ..Default::default()
         });
+        let down = include_str!("shaders/downsample.wgsl");
         let down_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planetgen downsample"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/downsample.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(down.into()),
         });
-        let downsample = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("downsample"),
-            layout: None,
-            module: &down_module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
+        let (relief, materials, downsample) = std::thread::scope(|s| {
+            let relief = s.spawn(|| crate::pipelines::compute(device, "relief_main", SHADER, &module, Some(&relief_layout), "relief_main"));
+            let materials = s.spawn(|| crate::pipelines::compute(device, "materials_main", SHADER, &module, Some(&materials_layout), "materials_main"));
+            let downsample = crate::pipelines::compute(device, "downsample", down, &down_module, None, "main");
+            (relief.join().expect("relief pipeline"), materials.join().expect("materials pipeline"), downsample)
         });
         let linear = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("planetgen rivers"),
@@ -581,12 +565,13 @@ impl Generator {
         });
         Generator {
             downsample,
-            relief: pipeline("relief_main", Some(&relief_layout)),
+            relief,
             relief_bgl,
             linear,
             no_rivers,
             rivers: Mutex::new(None),
-            materials: pipeline("materials_main", Some(&materials_layout)),
+            ahead: Default::default(),
+            materials,
             uniforms,
             nearest,
             hd: Arc::new(OnceLock::new()),
@@ -610,6 +595,36 @@ impl Generator {
             // The first one serves all worlds but the wet tropical ones.
             for (v, pipeline) in living.iter().enumerate() {
                 pipeline.get_or_init(|| living_pipeline(&dev, "materials_living", v));
+            }
+        });
+    }
+
+    /// Compiles now whatever `presets` need and works out their rivers, all at once: none of
+    /// them then waits long in `generate`.
+    pub fn ready(&self, device: &wgpu::Device, queue: &wgpu::Queue, presets: &[&Preset]) {
+        let mut living: Vec<usize> = presets.iter().filter(|p| p.is_living()).map(|p| variant(p.biota())).collect();
+        living.sort_unstable();
+        living.dedup();
+        std::thread::scope(|s| {
+            if presets.iter().any(|p| p.simulation() > 0.0) {
+                s.spawn(|| self.hd(device));
+            }
+            for v in living {
+                s.spawn(move || self.living[v].get_or_init(|| living_pipeline(device, "materials_living", v)));
+            }
+            let mut asked = std::collections::HashSet::new();
+            for p in presets.iter().filter(|p| rivers::has_rivers(p)) {
+                let key = rivers::key(p);
+                if !asked.insert(key.clone()) {
+                    continue;
+                }
+                // The heights one after the other (they share their uniforms), then a thread each.
+                if let Some(h) = self.coarse_heights(device, queue, p) {
+                    s.spawn(move || {
+                        let map = rivers::river_field(p, &h);
+                        self.ahead.lock().unwrap_or_else(|e| e.into_inner()).insert(key, map);
+                    });
+                }
             }
         });
     }
@@ -858,9 +873,9 @@ impl Generator {
                 };
             }
         }
-        let views = self
-            .coarse_heights(device, queue, preset)
-            .and_then(|h| rivers::river_field(preset, &h))
+        let ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        let views = ahead
+            .unwrap_or_else(|| self.coarse_heights(device, queue, preset).and_then(|h| rivers::river_field(preset, &h)))
             .map(|m| (upload_cube(device, queue, &m.rivers, rivers::FINE), upload_cube(device, queue, &m.lakes, rivers::LAKE_RES)));
         *cache = Some((key, views.clone()));
         match views {
@@ -1213,16 +1228,10 @@ fn exact(source: &str) -> String {
 
 impl GroundPipes {
     fn new(device: &wgpu::Device, relief: &wgpu::PipelineLayout, hd: &Hd) -> Self {
-        let make = |source: &str, layout: &wgpu::PipelineLayout, name: &str| {
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("planetgen ground"), source: wgpu::ShaderSource::Wgsl(exact(source).into()) });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(name),
-                layout: Some(layout),
-                module: &module,
-                entry_point: Some(name),
-                compilation_options: Default::default(),
-                cache: None,
-            })
+        let make = |text: &str, layout: &wgpu::PipelineLayout, name: &str| {
+            let source = exact(text);
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("planetgen ground"), source: wgpu::ShaderSource::Wgsl(source.as_str().into()) });
+            crate::pipelines::compute(device, &format!("ground-{name}"), &source, &module, Some(layout), name)
         };
         let hd_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("relief hd"),

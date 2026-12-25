@@ -9,7 +9,7 @@ use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Painter, Pos2, Rec
 use eframe::egui_wgpu;
 use eframe::wgpu;
 use planetgen_core::{AU_KM, BeltKind, Body, Generator, LIGHT_YEAR_KM, Orbit, Preset, Role, Spin, StarInfo, StarSystem, Zone, role_label};
-use planetgen_render::{Camera, Renderer, View};
+use planetgen_render::{Camera, Programs, Renderer, View};
 
 use crate::info::num;
 
@@ -262,9 +262,9 @@ pub fn portrait(p: &Preset) -> View {
 }
 
 impl Thumbs {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, programs: &Programs) -> Self {
         Thumbs {
-            renderer: Renderer::new(device, wgpu::TextureFormat::Rgba8UnormSrgb),
+            renderer: Renderer::with(device, programs),
             map: HashMap::new(),
             pending: Vec::new(),
             wanted_hi: Default::default(),
@@ -610,7 +610,7 @@ const COUNTS: [(Option<u8>, &str, &str); 4] = [
 ];
 
 impl SystemUi {
-    pub fn new(device: &wgpu::Device, sys: StarSystem, dir: PathBuf) -> Self {
+    pub fn new(device: &wgpu::Device, programs: &Programs, sys: StarSystem, dir: PathBuf) -> Self {
         let mut r = 0x1234_5678u32;
         let mut next = || {
             r ^= r << 13;
@@ -627,7 +627,7 @@ impl SystemUi {
             selected: None,
             star_class: None,
             star_count: None,
-            thumbs: Thumbs::new(device),
+            thumbs: Thumbs::new(device, programs),
             status: String::new(),
             dir,
             saved,

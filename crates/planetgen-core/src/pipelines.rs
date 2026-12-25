@@ -4,6 +4,16 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static BEGUN: AtomicUsize = AtomicUsize::new(0);
+static DONE: AtomicUsize = AtomicUsize::new(0);
+
+/// Shaders compiled since the program started, and those asked for: for a progress bar.
+pub fn progress() -> (usize, usize) {
+    let done = DONE.load(Ordering::Relaxed);
+    (done, BEGUN.load(Ordering::Relaxed).max(done))
+}
 
 /// What a device needs for it, as far as the adapter has it.
 pub fn cache_features(adapter: &wgpu::Adapter) -> wgpu::Features {
@@ -23,6 +33,13 @@ fn folder() -> PathBuf {
 
 /// Runs `compile` with the cache of the shader `source`, known on disk as `name`.
 pub fn with_cache<T>(device: &wgpu::Device, name: &str, source: &str, compile: impl FnOnce(Option<&wgpu::PipelineCache>) -> T) -> T {
+    BEGUN.fetch_add(1, Ordering::Relaxed);
+    let made = cached(device, name, source, compile);
+    DONE.fetch_add(1, Ordering::Relaxed);
+    made
+}
+
+fn cached<T>(device: &wgpu::Device, name: &str, source: &str, compile: impl FnOnce(Option<&wgpu::PipelineCache>) -> T) -> T {
     if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
         return compile(None);
     }
@@ -45,4 +62,18 @@ pub fn with_cache<T>(device: &wgpu::Device, name: &str, source: &str, compile: i
         }
     }
     made
+}
+
+/// A compute pipeline by way of the cache, known on disk as `name`; `module` was made from `source`.
+pub fn compute(device: &wgpu::Device, name: &str, source: &str, module: &wgpu::ShaderModule, layout: Option<&wgpu::PipelineLayout>, entry: &str) -> wgpu::ComputePipeline {
+    with_cache(device, name, source, |cache| {
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(entry),
+            layout,
+            module,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            cache,
+        })
+    })
 }

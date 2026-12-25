@@ -53,9 +53,10 @@ pub struct Geology {
 
 impl Geology {
     pub fn new(device: &wgpu::Device) -> Self {
+        let source = concat!(include_str!("shaders/noise.wgsl"), "\n", include_str!("shaders/erode.wgsl"));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planetgen erode"),
-            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/noise.wgsl"), "\n", include_str!("shaders/erode.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
         let read = || wgpu::BindingType::Texture {
@@ -85,17 +86,11 @@ impl Geology {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        let pipeline = |name: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(name),
-                layout: Some(&pl),
-                module: &module,
-                entry_point: Some(name),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
-        Geology { start: pipeline("start"), prolong: pipeline("prolong"), step: pipeline("step_main"), finish: pipeline("finish"), layout }
+        let pipeline = |name: &str| crate::pipelines::compute(device, &format!("erode-{name}"), source, &module, Some(&pl), name);
+        let [start, prolong, step, finish] = std::thread::scope(|s| {
+            ["start", "prolong", "step_main", "finish"].map(|n| s.spawn(move || pipeline(n))).map(|t| t.join().expect("erosion pipeline"))
+        });
+        Geology { start, prolong, step, finish, layout }
     }
 
     /// Runs the simulation. `relief` draws the relief before erosion into a height texture of

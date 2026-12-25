@@ -70,12 +70,22 @@ fn fields(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat, count
     (Field { _tex: tex.clone(), view }, tex)
 }
 
-pub struct Atmosphere {
+/// The compiled passes of the atmosphere, the same for every one.
+#[derive(Clone)]
+pub struct Programs {
     init: wgpu::ComputePipeline,
     wind: wgpu::ComputePipeline,
     scalar: wgpu::ComputePipeline,
     view: wgpu::ComputePipeline,
     lag: wgpu::ComputePipeline,
+    step_layout: wgpu::BindGroupLayout,
+    view_layout: wgpu::BindGroupLayout,
+    lag_layout: wgpu::BindGroupLayout,
+    params_layout: wgpu::BindGroupLayout,
+}
+
+pub struct Atmosphere {
+    programs: Programs,
     params: wgpu::Buffer,
     params_bg: wgpu::BindGroup,
     /// Bind groups by parity of the current state: init (writes state 0), wind and scalar
@@ -109,23 +119,7 @@ pub struct Atmosphere {
     pub epoch: u64,
 }
 
-impl Atmosphere {
-    /// Simulated time the state has reached, hours.
-    pub fn time(&self) -> f64 {
-        self.t
-    }
-
-    /// Whether advancing with this key starts another planet's atmosphere: set_conveyor first.
-    pub fn is_new(&self, key: &str) -> bool {
-        key != self.key
-    }
-
-    /// Hands over the great overturning of the planet's seas, SIM_CELLS a side.
-    pub fn set_conveyor(&mut self, queue: &wgpu::Queue, c: &Conveyor) {
-        self.conveyor_strength = c.strength;
-        queue.write_buffer(&self.conveyor, 0, bytemuck::cast_slice(&c.fields));
-    }
-
+impl Programs {
     pub fn new(device: &wgpu::Device, layout0: &wgpu::BindGroupLayout, sim_src: String, view_src: String, lag_src: String) -> Self {
         let sampled = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -181,15 +175,15 @@ impl Atmosphere {
         });
         let sim_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("atmosphere"),
-            source: wgpu::ShaderSource::Wgsl(sim_src.into()),
+            source: wgpu::ShaderSource::Wgsl(sim_src.as_str().into()),
         });
         let view_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("atmosphere view"),
-            source: wgpu::ShaderSource::Wgsl(view_src.into()),
+            source: wgpu::ShaderSource::Wgsl(view_src.as_str().into()),
         });
         let lag_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cloud trajectories"),
-            source: wgpu::ShaderSource::Wgsl(lag_src.into()),
+            source: wgpu::ShaderSource::Wgsl(lag_src.as_str().into()),
         });
         let lag_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("cloud trajectories"),
@@ -206,22 +200,41 @@ impl Atmosphere {
             bind_group_layouts: &[Some(layout0), Some(&view_layout)],
             ..Default::default()
         });
-        let pipeline = |layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, entry: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(layout),
-                module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
+        let pipeline = |layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, source: &str, entry: &str| {
+            planetgen_core::pipelines::compute(device, &format!("atmosphere-{entry}"), source, module, Some(layout), entry)
         };
-        let init = pipeline(&step_pl, &sim_module, "init_main");
-        let wind = pipeline(&step_pl, &sim_module, "wind_main");
-        let scalar = pipeline(&step_pl, &sim_module, "scalar_main");
-        let view = pipeline(&view_pl, &view_module, "view_main");
-        let lag = pipeline(&lag_pl, &lag_module, "lag_main");
+        let (init, wind, scalar, view, lag) = std::thread::scope(|s| {
+            let init = s.spawn(|| pipeline(&step_pl, &sim_module, &sim_src, "init_main"));
+            let wind = s.spawn(|| pipeline(&step_pl, &sim_module, &sim_src, "wind_main"));
+            let scalar = s.spawn(|| pipeline(&step_pl, &sim_module, &sim_src, "scalar_main"));
+            let view = s.spawn(|| pipeline(&view_pl, &view_module, &view_src, "view_main"));
+            let lag = pipeline(&lag_pl, &lag_module, &lag_src, "lag_main");
+            let done = "atmosphere pipeline";
+            (init.join().expect(done), wind.join().expect(done), scalar.join().expect(done), view.join().expect(done), lag)
+        });
+        Programs { init, wind, scalar, view, lag, step_layout, view_layout, lag_layout, params_layout }
+    }
+}
 
+impl Atmosphere {
+    /// Simulated time the state has reached, hours.
+    pub fn time(&self) -> f64 {
+        self.t
+    }
+
+    /// Whether advancing with this key starts another planet's atmosphere: set_conveyor first.
+    pub fn is_new(&self, key: &str) -> bool {
+        key != self.key
+    }
+
+    /// Hands over the great overturning of the planet's seas, SIM_CELLS a side.
+    pub fn set_conveyor(&mut self, queue: &wgpu::Queue, c: &Conveyor) {
+        self.conveyor_strength = c.strength;
+        queue.write_buffer(&self.conveyor, 0, bytemuck::cast_slice(&c.fields));
+    }
+
+    pub fn new(device: &wgpu::Device, programs: Programs) -> Self {
+        let Programs { step_layout, view_layout, lag_layout, params_layout, .. } = &programs;
         // State a holds six fields: the air (layers 0..5), its clouds and ground (6..11), the
         // sea's surface (12..17), its depths (18..23), the winds' push on it and its circulation
         // (24..29), and the temperatures near the ground (30..35).
@@ -273,7 +286,7 @@ impl Atmosphere {
         });
         let params_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("atmosphere steps"),
-            layout: &params_layout,
+            layout: params_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &params, offset: 0, size: wgpu::BufferSize::new(32) }),
@@ -285,35 +298,30 @@ impl Atmosphere {
             let v: [&wgpu::TextureView; 5] = [i, b[si], c[si], o, &lv.view];
             let entries: Vec<wgpu::BindGroupEntry> =
                 (0..5).map(|i| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v[i]) }).collect();
-            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("cloud trajectories"), layout: &lag_layout, entries: &entries })
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("cloud trajectories"), layout: lag_layout, entries: &entries })
         };
         let lag_bg = [[lag_group(0, 0), lag_group(0, 1)], [lag_group(1, 0), lag_group(1, 1)]];
         Atmosphere {
-            lag,
             lag_bg,
             lag_cur: 0,
             lag_view: lv_tex.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::CubeArray),
                 ..Default::default()
             }),
-            init,
-            wind,
-            scalar,
-            view,
-            init_bg: group(&step_layout, "atmosphere init", [a[1], b[1], a[0], b[0], c[1], c[0]]),
+            init_bg: group(step_layout, "atmosphere init", [a[1], b[1], a[0], b[0], c[1], c[0]]),
             // Winds: read state cur, write the winds of the other state.
             wind_bg: [
-                group(&step_layout, "atmosphere wind", [a[0], b[0], s, b[1], c[0], c[1]]),
-                group(&step_layout, "atmosphere wind", [a[1], b[1], s, b[0], c[1], c[0]]),
+                group(step_layout, "atmosphere wind", [a[0], b[0], s, b[1], c[0], c[1]]),
+                group(step_layout, "atmosphere wind", [a[1], b[1], s, b[0], c[1], c[0]]),
             ],
             // Scalars: read state cur and the new winds, write the other state.
             scalar_bg: [
-                group(&step_layout, "atmosphere heat", [a[0], b[1], a[1], s, c[1], s2]),
-                group(&step_layout, "atmosphere heat", [a[1], b[0], a[0], s, c[0], s2]),
+                group(step_layout, "atmosphere heat", [a[0], b[1], a[1], s, c[1], s2]),
+                group(step_layout, "atmosphere heat", [a[1], b[0], a[0], s, c[0], s2]),
             ],
             view_bg: [
-                group(&view_layout, "atmosphere view", [a[0], b[0], &va.view, &vb.view, c[0], &vc.view]),
-                group(&view_layout, "atmosphere view", [a[1], b[1], &va.view, &vb.view, c[1], &vc.view]),
+                group(view_layout, "atmosphere view", [a[0], b[0], &va.view, &vb.view, c[0], &vc.view]),
+                group(view_layout, "atmosphere view", [a[1], b[1], &va.view, &vb.view, c[1], &vc.view]),
             ],
             params,
             params_bg,
@@ -325,6 +333,7 @@ impl Atmosphere {
             view_c: cube(&vc_tex),
             state_tex: [[a0t, b0t, c0t], [a1t, b1t, c1t]],
             conveyor,
+            programs,
             conveyor_strength: 0.0,
             cur: 0,
             t: 0.0,
@@ -439,7 +448,7 @@ impl Atmosphere {
             pass.set_bind_group(0, bg0, &[]);
             let mut k = 0u32;
             if restart {
-                pass.set_pipeline(&self.init);
+                pass.set_pipeline(&self.programs.init);
                 pass.set_bind_group(1, &self.init_bg, &[]);
                 pass.set_bind_group(2, &self.params_bg, &[0]);
                 pass.dispatch_workgroups(groups, groups, 6);
@@ -448,21 +457,21 @@ impl Atmosphere {
             }
             for _ in 0..steps {
                 let off = (k as u64 * PARAM_STRIDE) as u32;
-                pass.set_pipeline(&self.wind);
+                pass.set_pipeline(&self.programs.wind);
                 pass.set_bind_group(1, &self.wind_bg[self.cur], &[]);
                 pass.set_bind_group(2, &self.params_bg, &[off]);
                 pass.dispatch_workgroups(groups, groups, 6);
-                pass.set_pipeline(&self.scalar);
+                pass.set_pipeline(&self.programs.scalar);
                 pass.set_bind_group(1, &self.scalar_bg[self.cur], &[]);
                 pass.dispatch_workgroups(groups, groups, 6);
                 self.cur = 1 - self.cur;
-                pass.set_pipeline(&self.lag);
+                pass.set_pipeline(&self.programs.lag);
                 pass.set_bind_group(1, &self.lag_bg[self.lag_cur][self.cur], &[]);
                 pass.dispatch_workgroups(groups, groups, 6);
                 self.lag_cur = 1 - self.lag_cur;
                 k += 1;
             }
-            pass.set_pipeline(&self.view);
+            pass.set_pipeline(&self.programs.view);
             pass.set_bind_group(1, &self.view_bg[self.cur], &[]);
             pass.dispatch_workgroups(groups, groups, 6);
         }

@@ -692,13 +692,30 @@ struct Targets {
     composite_bg: wgpu::BindGroup,
 }
 
-pub struct Renderer {
+/// Everything a [`Renderer`] compiles: the slow part, which several can share.
+#[derive(Clone)]
+pub struct Programs {
     planet_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
     layout0: wgpu::BindGroupLayout,
-    /// The same for the ground view, and its bind group.
+    /// The same for the ground view.
     layout_low: wgpu::BindGroupLayout,
     layout1: wgpu::BindGroupLayout,
+    /// Cloud cover calibration.
+    calibrate: wgpu::ComputePipeline,
+    calib_layout: wgpu::BindGroupLayout,
+    /// Weather baking and mip downsampling.
+    bake_cube: wgpu::RenderPipeline,
+    bake_patch: wgpu::RenderPipeline,
+    bake_chain: wgpu::RenderPipeline,
+    bake_fresh: wgpu::RenderPipeline,
+    weather_mip: wgpu::RenderPipeline,
+    /// The passes of the stateful atmosphere.
+    sim: sim::Programs,
+}
+
+pub struct Renderer {
+    programs: Programs,
     frame: wgpu::Buffer,
     sampler: wgpu::Sampler,
     vertices: wgpu::Buffer,
@@ -712,24 +729,14 @@ pub struct Renderer {
     /// Where the planet's seas lie, for the great overturning of their water.
     seas: std::sync::Arc<Vec<f32>>,
     overturning: Option<Conveyor>,
-    /// Cloud cover calibration: pipeline, and the threshold measured for the current planet
-    /// and cloud settings (with the key it was measured for).
-    calibrate: wgpu::ComputePipeline,
-    calib_layout: wgpu::BindGroupLayout,
-    /// The clouds' calibration and whether the stateful atmosphere makes them (cloud_threshold).
+    /// The cloud cover threshold measured for the current planet and cloud settings (with the
+    /// key it was measured for), and whether the stateful atmosphere makes them (cloud_threshold).
     cloud_threshold: Option<(String, [f32; 3])>,
     planet_serial: u64,
     patch_views: Option<([wgpu::TextureView; 3], PatchSpec)>,
     /// How much the detail patch shows over the cube (0..1): a new one fades in.
     patch_fade: f32,
     dummy: wgpu::TextureView,
-    /// Weather baking: pipeline, output layout, mip downsampling, and the baked cube (with
-    /// the key of the planet and cloud settings it was baked for). Until then, a blank cube.
-    bake_cube: wgpu::RenderPipeline,
-    bake_patch: wgpu::RenderPipeline,
-    bake_chain: wgpu::RenderPipeline,
-    bake_fresh: wgpu::RenderPipeline,
-    weather_mip: wgpu::RenderPipeline,
     /// What the baked keyframes were baked for (planet, cloud settings, calibration,
     /// resolution), the keyframes themselves, and the two bound (A, B).
     weather_base: String,
@@ -755,17 +762,21 @@ pub struct Renderer {
     ground: ground::Ground,
 }
 
-impl Renderer {
+impl Programs {
     /// `output_format` is the format of the views passed to [`Renderer::render`].
     pub fn new(device: &wgpu::Device, output_format: wgpu::TextureFormat) -> Self {
+        use planetgen_core::pipelines::{self, with_cache};
+        let on = if output_format == wgpu::TextureFormat::Rgba8UnormSrgb { String::new() } else { format!("-{output_format:?}").to_lowercase() };
         let source = |body: &str| format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{body}");
+        let planet_text = source(PLANET_WGSL);
         let planet_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planet layer"),
-            source: wgpu::ShaderSource::Wgsl(source(PLANET_WGSL).into()),
+            source: wgpu::ShaderSource::Wgsl(planet_text.as_str().into()),
         });
+        let composite_text = source(COMPOSITE_WGSL);
         let composite_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("composite layer"),
-            source: wgpu::ShaderSource::Wgsl(source(COMPOSITE_WGSL).into()),
+            source: wgpu::ShaderSource::Wgsl(composite_text.as_str().into()),
         });
 
         let layout0 = planet_layout(device, false);
@@ -795,7 +806,7 @@ impl Renderer {
             ..Default::default()
         });
 
-        let planet_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let planet_pipeline = || with_cache(device, "planet", &planet_text, |cache| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("planet layer"),
             layout: Some(&planet_layout),
             vertex: wgpu::VertexState {
@@ -824,9 +835,9 @@ impl Renderer {
             }),
             multisample: Default::default(),
             multiview_mask: None,
-            cache: None,
-        });
-        let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            cache,
+        }));
+        let composite_pipeline = || with_cache(device, &format!("composite{on}"), &composite_text, |cache| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("composite layer"),
             layout: Some(&composite_layout),
             vertex: wgpu::VertexState {
@@ -845,8 +856,8 @@ impl Renderer {
             depth_stencil: None,
             multisample: Default::default(),
             multiview_mask: None,
-            cache: None,
-        });
+            cache,
+        }));
 
         let calib_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cloud calibration"),
@@ -861,35 +872,30 @@ impl Renderer {
                 count: None,
             }],
         });
+        let calib_text = source(CALIBRATE_WGSL);
         let calib_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cloud calibration"),
-            source: wgpu::ShaderSource::Wgsl(source(CALIBRATE_WGSL).into()),
+            source: wgpu::ShaderSource::Wgsl(calib_text.as_str().into()),
         });
         let calib_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("cloud calibration"),
             bind_group_layouts: &[Some(&layout0), Some(&calib_layout)],
             ..Default::default()
         });
-        let calibrate = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("cloud calibration"),
-            layout: Some(&calib_pl),
-            module: &calib_module,
-            entry_point: Some("calibrate_main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let calibrate = || pipelines::compute(device, "calibrate", &calib_text, &calib_module, Some(&calib_pl), "calibrate_main");
 
+        let bake_text = source(BAKE_WEATHER_WGSL);
         let bake_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("weather bake"),
-            source: wgpu::ShaderSource::Wgsl(source(BAKE_WEATHER_WGSL).into()),
+            source: wgpu::ShaderSource::Wgsl(bake_text.as_str().into()),
         });
         let bake_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("weather bake"),
             bind_group_layouts: &[Some(&layout0)],
             ..Default::default()
         });
-        let fullscreen = |label, layout: Option<&wgpu::PipelineLayout>, module: &wgpu::ShaderModule, vs, fs| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let fullscreen = |label: &str, layout: Option<&wgpu::PipelineLayout>, module: &wgpu::ShaderModule, text: &str, vs: &str, fs: &str| {
+            with_cache(device, &label.replace(' ', "-"), text, |cache| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout,
                 vertex: wgpu::VertexState { module, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
@@ -903,18 +909,60 @@ impl Renderer {
                 depth_stencil: None,
                 multisample: Default::default(),
                 multiview_mask: None,
-                cache: None,
-            })
+                cache,
+            }))
         };
-        let bake_cube = fullscreen("weather bake", Some(&bake_pl), &bake_module, "vs_bake", "fs_cube");
-        let bake_patch = fullscreen("weather patch bake", Some(&bake_pl), &bake_module, "vs_bake", "fs_patch");
-        let bake_chain = fullscreen("weather chain", Some(&bake_pl), &bake_module, "vs_bake", "fs_chain");
-        let bake_fresh = fullscreen("weather chain start", Some(&bake_pl), &bake_module, "vs_bake", "fs_fresh");
         let mip_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("weather mips"),
             source: wgpu::ShaderSource::Wgsl(WEATHER_MIP_WGSL.into()),
         });
-        let weather_mip = fullscreen("weather mips", None, &mip_module, "vs_mip", "fs_mip");
+        let sim_programs = || sim::Programs::new(
+            device,
+            &layout0,
+            source(&format!("{SIM_GRID_WGSL}\n{SIM_WGSL}")),
+            source(SIM_VIEW_WGSL),
+            source(&format!("{SIM_GRID_WGSL}\n{SIM_LAG_WGSL}")),
+        );
+        // All at once, on as many threads.
+        let bake = |label, fs| fullscreen(label, Some(&bake_pl), &bake_module, &bake_text, "vs_bake", fs);
+        std::thread::scope(|s| {
+            let planet_pipeline = s.spawn(planet_pipeline);
+            let composite_pipeline = s.spawn(composite_pipeline);
+            let calibrate = s.spawn(calibrate);
+            let bakes = [("weather bake", "fs_cube"), ("weather patch bake", "fs_patch"), ("weather chain", "fs_chain"), ("weather chain start", "fs_fresh")];
+            let bakes = bakes.map(|(label, fs)| s.spawn(move || bake(label, fs)));
+            let weather_mip = s.spawn(|| fullscreen("weather mips", None, &mip_module, WEATHER_MIP_WGSL, "vs_mip", "fs_mip"));
+            let sim = sim_programs();
+            let done = "render pipeline";
+            let [bake_cube, bake_patch, bake_chain, bake_fresh] = bakes.map(|b| b.join().expect(done));
+            Programs {
+                planet_pipeline: planet_pipeline.join().expect(done),
+                composite_pipeline: composite_pipeline.join().expect(done),
+                calibrate: calibrate.join().expect(done),
+                bake_cube,
+                bake_patch,
+                bake_chain,
+                bake_fresh,
+                weather_mip: weather_mip.join().expect(done),
+                sim,
+                layout0: layout0.clone(),
+                layout_low: layout_low.clone(),
+                layout1: layout1.clone(),
+                calib_layout: calib_layout.clone(),
+            }
+        })
+    }
+}
+
+impl Renderer {
+    /// `output_format` is the format of the views passed to [`Renderer::render`].
+    pub fn new(device: &wgpu::Device, output_format: wgpu::TextureFormat) -> Self {
+        Self::with(device, &Programs::new(device, output_format))
+    }
+
+    /// One more renderer from programs already compiled: at once.
+    pub fn with(device: &wgpu::Device, programs: &Programs) -> Self {
+        let programs = programs.clone();
         let dummy_cube = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("no weather"),
@@ -977,19 +1025,9 @@ impl Renderer {
         let vertices = buffer_init(device, "cube-sphere vertices", bytemuck::cast_slice(&verts), wgpu::BufferUsages::VERTEX);
         let indices = buffer_init(device, "cube-sphere indices", bytemuck::cast_slice(&idx), wgpu::BufferUsages::INDEX);
 
-        let atmos = sim::Atmosphere::new(
-            device,
-            &layout0,
-            source(&format!("{SIM_GRID_WGSL}\n{SIM_WGSL}")),
-            source(SIM_VIEW_WGSL),
-            source(&format!("{SIM_GRID_WGSL}\n{SIM_LAG_WGSL}")),
-        );
+        let atmos = sim::Atmosphere::new(device, programs.sim.clone());
         Renderer {
-            planet_pipeline,
-            composite_pipeline,
-            layout0,
-            layout_low,
-            layout1,
+            programs,
             frame,
             sampler,
             vertices,
@@ -1001,13 +1039,6 @@ impl Renderer {
             planet_views: None,
             seas: Default::default(),
             overturning: None,
-            calibrate,
-            calib_layout,
-            bake_cube,
-            bake_patch,
-            bake_chain,
-            bake_fresh,
-            weather_mip,
             weather_base: String::new(),
             weather_keys: Vec::new(),
             weather_bound: None,
@@ -1268,7 +1299,7 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.bake_cube);
+            pass.set_pipeline(&self.programs.bake_cube);
             pass.set_bind_group(0, bg, &[]);
             if !whole {
                 let y = (part % WEATHER_STRIPS) * strip;
@@ -1308,7 +1339,7 @@ impl Renderer {
             });
             let mip_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("weather mips"),
-                layout: &self.weather_mip.get_bind_group_layout(0),
+                layout: &self.programs.weather_mip.get_bind_group_layout(0),
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&above) },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
@@ -1317,7 +1348,7 @@ impl Renderer {
             for face in 0..6 {
                 let view = face_view(mip, face);
                 let mut pass = fill_pass(encoder, &view, "weather mips");
-                pass.set_pipeline(&self.weather_mip);
+                pass.set_pipeline(&self.programs.weather_mip);
                 pass.set_bind_group(0, &mip_bg, &[]);
                 pass.draw(0..3, face..face + 1);
             }
@@ -1374,7 +1405,7 @@ impl Renderer {
                 ..Default::default()
             });
             let mut pass = fill_pass(encoder, &view, "weather chain");
-            pass.set_pipeline(if prev.is_some() { &self.bake_chain } else { &self.bake_fresh });
+            pass.set_pipeline(if prev.is_some() { &self.programs.bake_chain } else { &self.programs.bake_fresh });
             pass.set_bind_group(0, &cbg, &[]);
             let inst = face + 6 * k;
             pass.draw(0..3, inst..inst + 1);
@@ -1472,7 +1503,7 @@ impl Renderer {
         let view = tex.create_view(&Default::default());
         {
             let mut pass = fill_pass(encoder, &view, "weather patch bake");
-            pass.set_pipeline(&self.bake_patch);
+            pass.set_pipeline(&self.programs.bake_patch);
             pass.set_bind_group(0, &bg, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -1497,13 +1528,13 @@ impl Renderer {
         });
         let calib_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cloud calibration"),
-            layout: &self.calib_layout,
+            layout: &self.programs.calib_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: out.as_entire_binding() }],
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("cloud calibration") });
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("cloud calibration"), timestamp_writes: None });
-            pass.set_pipeline(&self.calibrate);
+            pass.set_pipeline(&self.programs.calibrate);
             pass.set_bind_group(0, &bg, &[]);
             pass.set_bind_group(1, &calib_bg, &[]);
             pass.dispatch_workgroups(CLOUD_SAMPLES.div_ceil(64), 1, 1);
@@ -1549,7 +1580,7 @@ impl Renderer {
         let tv = |v| wgpu::BindingResource::TextureView(v);
         Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("planet data"),
-            layout: if low { &self.layout_low } else { &self.layout0 },
+            layout: if low { &self.programs.layout_low } else { &self.programs.layout0 },
             entries: &([
                 wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
@@ -1596,7 +1627,7 @@ impl Renderer {
         let depth_view = tex("depth", DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let composite_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("hdr input"),
-            layout: &self.layout1,
+            layout: &self.programs.layout1,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&hdr_view) }],
         });
         self.targets = Some(Targets { width, height, hdr_view, depth_view, composite_bg });
@@ -1694,7 +1725,7 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.planet_pipeline);
+            pass.set_pipeline(&self.programs.planet_pipeline);
             pass.set_bind_group(0, &planet_bg, &[]);
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -1713,7 +1744,7 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.composite_pipeline);
+            pass.set_pipeline(&self.programs.composite_pipeline);
             pass.set_bind_group(0, &planet_bg, &[]);
             pass.set_bind_group(1, &t.composite_bg, &[]);
             pass.draw(0..3, 0..1);
