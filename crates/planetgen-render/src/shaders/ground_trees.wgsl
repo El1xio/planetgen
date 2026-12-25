@@ -197,6 +197,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     }
     if (up_close() && i.part.x > 1.5 && i.part.x < 2.5) {
         // The same stone as the cliffs.
+        lay_stone(i.model + tint * 40.0);
         let r = limestone(i.model + tint * 40.0, i.model.y, alb, n.y, fp);
         alb = r.alb;
         n = normalize(n - (r.n - n * dot(r.n, n)) * 0.45);

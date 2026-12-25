@@ -59,6 +59,12 @@ const LAYERS: usize = 7;
 /// Quads a side of each grid (GRID in ground.wgsl), and grids.
 const GRID: u32 = 256;
 const GRIDS: u32 = 13;
+/// Quads a side of the tiles the fine grid is drawn by, and the heights they may span, metres.
+const TILE: u32 = 32;
+/// Quads a side of the grids of the worlds seen up close (grid_side in ground_close.wgsl).
+const FINE_GRID: u32 = 512;
+const LOW: f64 = -500.0;
+const HIGH: f64 = 20_000.0;
 const SHADOW: u32 = 2048;
 /// Size of a plant's cell, metres at the middle of a face.
 const CELL: f64 = 7.0;
@@ -693,9 +699,17 @@ impl Ground {
         pass.set_pipeline(&programs.land);
         pass.set_index_buffer(pipes.grid_indices.slice(..), wgpu::IndexFormat::Uint32);
         let grids = GRIDS + (-u.base[3].log2()).max(0.0) as u32;
-        let mesh = if up_close(p) { pipes.grid_count..pipes.grid_count * 5 } else { 0..pipes.grid_count };
-        pass.draw_indexed(mesh.clone(), 0, 0..grids);
-        if up_close(p) {
+        let mesh = if up_close(p) { pipes.grid_count..pipes.grid_count * (1 + (FINE_GRID / GRID).pow(2)) } else { 0..pipes.grid_count };
+        if !up_close(p) {
+            pass.draw_indexed(mesh.clone(), 0, 0..grids);
+        } else {
+            let each = TILE * TILE * 6;
+            for level in 0..grids {
+                for k in tiles_in_view(&u, level) {
+                    let first = mesh.start + k * each;
+                    pass.draw_indexed(first..first + each, 0, level..level + 1);
+                }
+            }
             // The sea, a sheet apart (vs_land).
             pass.draw_indexed(mesh.end..mesh.end + 64 * 64 * 6, 0, 32..32 + grids);
         }
@@ -703,6 +717,56 @@ impl Ground {
 }
 
 /// The parts of the shaders (land, trees, plants) of a `variant`.
+/// The tiles of a fine grid that may show, nearest first: those behind the camera and those a
+/// finer grid covers are left out. (The same grids as `vs_land`.)
+fn tiles_in_view(u: &Uniforms, level: u32) -> Vec<u32> {
+    let (side, across) = (FINE_GRID, FINE_GRID / TILE);
+    let half = side as f64 * 0.5;
+    let r = u.t1[3] as f64;
+    let eye = DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64);
+    let step = |level: u32| u.base[3] as f64 * 2f64.powi(level as i32);
+    let centre = |s: f64, v: f64| (v / (2.0 * s) + 0.5).floor() * 2.0 * s;
+    let s = step(level);
+    let (cx, cz) = (centre(s, eye.x), centre(s, eye.z));
+    // Lines of the view matrix: across, up, forward.
+    let line = |k: usize| DVec3::new(u.view_proj[0][k] as f64, u.view_proj[1][k] as f64, u.view_proj[2][k] as f64);
+    let (x, y, w) = (line(0), line(1), line(3));
+    let sides = [w + x, w - x, w + y, w - y, w];
+    let place = |qx: f64, qz: f64, e: f64| {
+        let l = (1.0 + (qx * qx + qz * qz) / (r * r)).sqrt();
+        let k = (1.0 + e / r) / l;
+        DVec3::new(qx * k, r * (k - 1.0), qz * k) - eye
+    };
+    let mut seen = Vec::new();
+    for j in 0..across {
+        for i in 0..across {
+            // Points slide by up to two steps where the grids melt into one another.
+            let span = |k: u32, c: f64| (c + ((k * TILE) as f64 - half - 2.0) * s, c + (((k + 1) * TILE) as f64 - half + 2.0) * s);
+            let ((x0, x1), (z0, z1)) = (span(i, cx), span(j, cz));
+            if level > 0 {
+                let f = step(level - 1);
+                let (fx, fz) = (centre(f, eye.x), centre(f, eye.z));
+                let reach = half * f;
+                if x0 > fx - reach && x1 < fx + reach && z0 > fz - reach && z1 < fz + reach {
+                    continue;
+                }
+            }
+            // (Very wide tiles bend round the planet: their corners say little.)
+            if x0.abs().max(x1.abs()).max(z0.abs()).max(z1.abs()) < 0.3 * r {
+                let bend = (x1 - x0).powi(2) / (2.0 * r);
+                let corners = [(x0, z0), (x1, z0), (x0, z1), (x1, z1)].map(|(a, b)| [place(a, b, LOW - bend), place(a, b, HIGH + bend)]);
+                if sides.iter().any(|n| corners.iter().flatten().all(|c| n.dot(*c) < 0.0)) {
+                    continue;
+                }
+            }
+            let away = DVec3::new((x0 + x1) * 0.5 - eye.x, 0.0, (z0 + z1) * 0.5 - eye.z).length();
+            seen.push((away, j * across + i));
+        }
+    }
+    seen.sort_by(|a, b| a.0.total_cmp(&b.0));
+    seen.into_iter().map(|t| t.1).collect()
+}
+
 fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     let (shared, own, sow, tones) = match variant as u32 {
         0 => ("", NO_TROPIC, NO_TROPIC_SOW, NO_TROPIC_TONES),
@@ -963,9 +1027,11 @@ impl Pipes {
             ],
         });
         // The usual grid, then the one of the worlds seen up close, twice as fine.
-        let [grid, fine, flat] = [GRID, 2 * GRID, 64].map(|side| {
-            let n = side + 1;
-            (0..side).flat_map(|j| (0..side).flat_map(move |i| {
+        // (That one tile after tile, for `tiles_in_view`.)
+        let [grid, fine, flat] = [(GRID, GRID), (FINE_GRID, TILE), (64, 64)].map(|(side, tile)| {
+            let (n, across) = (side + 1, side / tile);
+            (0..across * across).flat_map(|t| (0..tile * tile).flat_map(move |k| {
+                let (i, j) = (t % across * tile + k % tile, t / across * tile + k / tile);
                 let v = j * n + i;
                 [v, v + 1, v + n, v + 1, v + n + 1, v + n]
             })).collect::<Vec<u32>>()

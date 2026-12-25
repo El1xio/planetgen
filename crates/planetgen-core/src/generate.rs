@@ -801,9 +801,16 @@ impl Generator {
             job.relief = if sim.is_some() { &pipes.relief_hd } else { &pipes.relief }.clone();
             // Thirty metres on the Earth, in texels; hardly four where the rock itself is modelled.
             let wide = if preset.biota() == crate::preset::PROVENCE { 6.0e-7 } else { 4.4e-6 };
-            let sigma = wide / (2.0 * spec.half_tan / spec.size as f32);
+            let texel = 2.0 * spec.half_tan / spec.size as f32;
+            let mut sigma = wide / texel;
+            if preset.biota() == crate::preset::PROVENCE {
+                // Blocks smaller than the texels of a wide patch would come out as so many spikes.
+                sigma = sigma.max(1.3);
+            }
             if sigma > 0.5 {
-                job.smooth = Some((pipes.smooth.clone(), smoothing(device, queue, &pipes.smooth, &job.fields.height, sigma)));
+                // Where the rock is modelled, blades of it some fifteen metres thin are planed down first.
+                let blades = (preset.biota() == crate::preset::PROVENCE).then(|| ((1.1e-6 / texel).round().clamp(1.0, 8.0), preset.liquid.level));
+                job.smooth = Some((pipes.smooth.clone(), smoothing(device, queue, &pipes.smooth, &job.fields.height, sigma, blades)));
             }
         }
         PatchJob { spec, job }
@@ -1149,7 +1156,7 @@ struct Job {
     relief_done: u32,
     materials_done: u32,
     /// Smooths the relief before the materials read it (ground view).
-    smooth: Option<(wgpu::ComputePipeline, [wgpu::BindGroup; 2])>,
+    smooth: Option<(wgpu::ComputePipeline, Vec<wgpu::BindGroup>)>,
     fields: Fields,
 }
 
@@ -1249,8 +1256,9 @@ impl GroundPipes {
     }
 }
 
-/// The two passes that smooth `height` in place, by way of another texture.
-fn smoothing(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::ComputePipeline, height: &wgpu::Texture, sigma: f32) -> [wgpu::BindGroup; 2] {
+/// The passes that smooth `height` in place, by way of another texture. `blades`: what is thinner
+/// than this many texels each way is planed down, but for the land under that level.
+fn smoothing(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::ComputePipeline, height: &wgpu::Texture, sigma: f32, blades: Option<(f32, f32)>) -> Vec<wgpu::BindGroup> {
     let other = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("smoothed height"),
         size: height.size(),
@@ -1263,9 +1271,12 @@ fn smoothing(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::Comput
     });
     let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
     let (a, b) = (view(height), view(&other));
-    [(&a, &b, 0.0f32), (&b, &a, 1.0)].map(|(from, to, axis)| {
+    let planed = blades.into_iter().flat_map(|(r, level)| [[r, 0.0, 1.0, level], [r, 1.0, 1.0, level], [r, 0.0, 2.0, level], [r, 1.0, 2.0, level]]);
+    let passes: Vec<[f32; 4]> = planed.chain([[sigma, 0.0, 0.0, 0.0], [sigma, 1.0, 0.0, 0.0]]).collect();
+    passes.iter().enumerate().map(|(i, how)| {
+        let (from, to) = if i % 2 == 0 { (&a, &b) } else { (&b, &a) };
         let k = device.create_buffer(&wgpu::BufferDescriptor { label: Some("smooth"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        queue.write_buffer(&k, 0, bytemuck::cast_slice(&[sigma, axis, 0.0, 0.0]));
+        queue.write_buffer(&k, 0, bytemuck::cast_slice(how));
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("smooth"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -1275,7 +1286,7 @@ fn smoothing(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::Comput
                 wgpu::BindGroupEntry { binding: 2, resource: k.as_entire_binding() },
             ],
         })
-    })
+    }).collect()
 }
 
 /// The materials pass of the living worlds (biomes.wgsl).

@@ -13,3 +13,6 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin { return S
 fn around(n: vec3f, L: Light) -> vec3f { return L.sky; }
 fn hemmed(q: vec2f, h: f32, near: f32) -> f32 { return 1.0; }
 fn mirrored(p: vec3f, r: vec3f, L: Light, sky: vec3f) -> vec3f { return sky; }
+fn on_the_wall(q: vec2f, z: f32, face: vec3f, reach: f32, fp: f32) -> vec2f { return q; }
+fn lay_fine(p: vec3f) {}
+fn lay_stone(model: vec3f) {}

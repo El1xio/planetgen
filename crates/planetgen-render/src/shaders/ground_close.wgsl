@@ -3,12 +3,53 @@
 // Each size comes in as a pixel gets small enough to show it.
 
 fn up_close() -> bool { return biota() == 46; }
-// (Cliffs need a mesh twice as fine.)
+// (Cliffs need a mesh twice as fine: FINE_GRID.)
 fn grid_side() -> f32 { return select(GRID, 2.0 * GRID, up_close()); }
 // (The sea is flat: a few wide squares.)
 fn sheet_side(sheet: u32) -> f32 { return select(grid_side(), 64.0, sheet >= 32u && up_close()); }
 fn relief_steps() -> i32 { return select(13, 16, up_close()); }
 fn wave_steps() -> i32 { return select(6, 10, up_close()); }
+
+// The mesh bridges a wall from one row of points to the next, wherever they happen to fall: what
+// the fields say at `q` is then the plateau half-way down, or the foot half-way up, and the wall
+// shows a comb of teeth. The point of the fields which is really at the height `z` of the mesh,
+// at most `reach` metres away. `face`: normal of the triangle.
+fn on_the_wall(q: vec2f, z: f32, face: vec3f, reach: f32, fp: f32) -> vec2f {
+    if (!up_close()) { return q; }
+    let n = face * sign(face.y);
+    let flat_ = length(n.xz);
+    if (flat_ < 0.62 * max(n.y, 1e-4) || reach < 0.15) { return q; }
+    let h0 = max(z, 0.0);
+    let off = macro_height(q) - h0;
+    if (abs(off) < 1.0 + fp) { return q; }
+    // Down from the plateau, or up from the foot.
+    let way = n.xz / flat_ * sign(off) * reach;
+    var a = 0.0;
+    var fa = off;
+    var b = 1.0;
+    var fb = macro_height(q + way) - h0;
+    if (fa * fb > 0.0) { return q; }
+    for (var i = 0; i < 4; i++) {
+        let m = 0.5 * (a + b);
+        let f = macro_height(q + way * m) - h0;
+        if (f * fa > 0.0) { a = m; fa = f; } else { b = m; fb = f; }
+    }
+    return q + way * mix(a, b, fa / (fa - fb));
+}
+
+// On the lattice of the noise single precision stops at a few millimetres: what is smaller than a
+// metre is laid on one that comes back every 64 m instead. Where the point is on it, and which
+// way is up there (a lone stone has its own frame).
+var<private> fine_at: vec3f;
+var<private> rock_up: vec3f;
+const FINE_PERIOD: f32 = 64.0;
+fn lay_fine(p: vec3f) {
+    fine_at = G.base.xyz - floor(G.base.xyz / FINE_PERIOD) * FINE_PERIOD + to_fixed(p);
+    rock_up = G.up.xyz;
+}
+fn lay_stone(model: vec3f) { fine_at = model; rock_up = vec3f(0.0, 1.0, 0.0); }
+fn fine_wave(off: f32, lam: f32) -> vec4f { return noised((fine_at + off) / lam, i32(FINE_PERIOD / lam)); }
+fn period(size: f32) -> f32 { return select(NOISE_PERIOD, FINE_PERIOD, size <= 0.5); }
 
 struct Skin { alb: vec3f, n: vec3f }
 
@@ -18,7 +59,7 @@ struct Stone { x: f32, id: vec2f, o: vec3f }
 fn stones(p: vec3f, size: f32) -> Stone {
     let q = p / size;
     let c = floor(q);
-    let n = i32(NOISE_PERIOD / size);
+    let n = i32(period(size) / size);
     var f1 = 9.0;
     var f2 = 9.0;
     var r = Stone(0.0, vec2f(0.0), vec3f(0.0));
@@ -37,7 +78,7 @@ fn stones(p: vec3f, size: f32) -> Stone {
 fn blocks_at(p: vec3f, size: f32) -> Stone {
     let q = p / size;
     let c = floor(q - 0.5);
-    let n = i32(NOISE_PERIOD / size);
+    let n = i32(period(size) / size);
     var f1 = 9.0;
     var f2 = 9.0;
     var r = Stone(0.0, vec2f(0.0), vec3f(0.0));
@@ -89,16 +130,16 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
     var g = vec3f(0.0);
     let wall = 1.0 - smoothstep(0.45, 0.85, abs(up));
     // Seen as if it were less high: what runs down the wall is drawn out, not what crosses it.
-    let tall = P - G.up.xyz * h * 0.62;
-    let streaked = P - G.up.xyz * h * 0.93;
+    let tall = P - rock_up * h * 0.62;
+    let streaked = P - rock_up * h * 0.93;
     var lam = 64.0;
     var sum = 0.0;
-    for (var i = 0; i < 12; i++) {
+    for (var i = 0; i < 15; i++) {
         let k = smoothstep(1.5, 4.0, lam / fp);
         if (k <= 0.0) { break; }
-        let w = noised(select(P, tall, lam > 3.0) / lam + f32(i) * 7.31, i32(NOISE_PERIOD / lam));
+        let w = noised(select(select(P, fine_at, lam <= 0.5), tall, lam > 3.0) / lam + f32(i) * 7.31, i32(period(lam) / lam));
         sum += w.x * k * select(0.34, 0.30, lam > 3.0);
-        g += w.yzw * k * select(0.46, 0.75 * (1.0 - 0.6 * abs(up)), lam > 3.0);
+        g += w.yzw * k * select(select(0.46, 0.60, lam < 0.2), 0.75 * (1.0 - 0.6 * abs(up)), lam > 3.0);
         lam *= 0.5;
     }
     a *= clamp(1.0 + 0.9 * sum, 0.4, 1.55);
@@ -108,8 +149,8 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
     for (var i = 0; i < 4; i++) {
         let k = smoothstep(2.0, 6.0, size * 0.3 / fp);
         if (k <= 0.0) { break; }
-        let q = select(P, tall, i < 2);
-        let bent = q + wave_at(q + 13.0, size * 2.0).yzw * size * 0.22 + wave_at(q + 29.0, size * 0.5).yzw * size * 0.05;
+        let q = select(select(P, tall, i < 2), fine_at, i == 3);
+        let bent = q + noised((q + 13.0) / (size * 2.0), i32(period(size) / (size * 2.0))).yzw * size * 0.22 + noised((q + 29.0) / (size * 0.5), i32(period(size) / (size * 0.5))).yzw * size * 0.05;
         let s = blocks_at(bent, size);
         let face = vec3f(s.id, fract(s.id.x * 7.0 + s.id.y * 3.0)) - 0.5;
         g += face * k * mix(0.45, 1.15, wall);
@@ -136,7 +177,7 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
                 let l = fract(t);
                 j = max(j, (1.0 - smoothstep(0.012, 0.05 + 0.08 * r, l)) * k * r * r * mix(0.05, 1.0, runs) * select(0.95, 0.55, i == 1));
                 a *= 1.0 + k * (0.20 * (r - 0.5) + 0.14 * r * runs * smoothstep(0.80, 0.98, l));
-                g -= G.up.xyz * k * (smoothstep(0.78, 0.97, l) - smoothstep(0.12, 0.0, l)) * 0.50 * r * mix(0.2, 1.0, runs);
+                g -= rock_up * k * (smoothstep(0.78, 0.97, l) - smoothstep(0.12, 0.0, l)) * 0.50 * r * mix(0.2, 1.0, runs);
             }
             thick = 1.10;
         }
@@ -150,17 +191,24 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
     // Pits and runnels of the rain on what lies open to it.
     let k1 = smoothstep(1.5, 4.0, 0.5 / fp) * (1.0 - wall);
     if (k1 > 0.0) {
-        let pit = wave_at(P + 51.0, 0.5).x + 0.6 * wave_at(P + 17.0, 0.125).x * smoothstep(1.5, 4.0, 0.125 / fp);
+        let pit = fine_wave(51.0, 0.5).x + 0.6 * fine_wave(17.0, 0.125).x * smoothstep(1.5, 4.0, 0.125 / fp);
         a *= 1.0 - 0.55 * smoothstep(0.16, 0.42, pit) * k1;
-        g += wave_at(P + 51.0, 0.5).yzw * 0.5 * k1;
+        g += fine_wave(51.0, 0.5).yzw * 0.5 * k1;
     }
     let k2 = smoothstep(1.5, 4.0, 0.25 / fp);
     if (k2 > 0.0) {
-        let spot = wave_at(P + 3.0, 0.5).x + 0.6 * wave_at(P + 9.0, 0.125).x;
+        let spot = fine_wave(3.0, 0.5).x + 0.6 * fine_wave(9.0, 0.125).x;
         a = mix(a, vec3f(0.330, 0.330, 0.290), smoothstep(0.22, 0.30, spot) * 0.45 * k2);
-        let s2 = wave_at(P + 31.0, 0.25).x + 0.5 * wave_at(P + 5.0, 1.0).x;
+        let s2 = fine_wave(31.0, 0.25).x + 0.5 * wave_at(P + 5.0, 1.0).x;
         a = mix(a, vec3f(0.500, 0.260, 0.045), smoothstep(0.42, 0.50, s2) * 0.65 * k2 * max(up, 0.0));
         a = mix(a, vec3f(0.075, 0.075, 0.070), smoothstep(0.20, 0.42, -s2) * 0.35 * k2);
+    }
+    // From a step away: the skin of the stone, pricked with holes, sharp to the touch.
+    let k3 = smoothstep(1.5, 4.0, 0.0625 / fp);
+    if (k3 > 0.0) {
+        let holes = fine_wave(23.0, 0.0625).x + 0.6 * fine_wave(37.0, 0.015625).x * smoothstep(1.5, 4.0, 0.015625 / fp);
+        a *= 1.0 - 0.50 * k3 * smoothstep(0.24, 0.42, holes);
+        a *= 1.0 + 0.20 * k3 * smoothstep(0.10, 0.40, -holes);
     }
     return Skin(a, g);
 }
@@ -173,7 +221,7 @@ fn shingle(P: vec3f, base: vec3f, fp: f32) -> Skin {
     for (var i = 0; i < 4; i++) {
         let k = smoothstep(1.5, 4.0, size * 0.6 / fp);
         if (k <= 0.0) { break; }
-        let s = stones(P + 0.10 * wave_at(P, 4.0).yzw, size);
+        let s = stones(fine_at + 0.10 * wave_at(P, 4.0).yzw, size);
         let here = step(select(0.55, 0.18, i > 0), s.id.x) * k;
         let body = smoothstep(0.03, 0.14, s.x) * here;
         var tone = mix(vec3f(0.420, 0.395, 0.350), vec3f(0.690, 0.655, 0.590), s.id.y);
@@ -188,7 +236,7 @@ fn shingle(P: vec3f, base: vec3f, fp: f32) -> Skin {
         if (i == 2) { size = 0.03125; }
     }
     let k = smoothstep(1.5, 4.0, 0.03 / fp);
-    a *= 1.0 + 0.6 * wave_at(P, 0.03125).x * k;
+    a *= 1.0 + 0.6 * fine_wave(0.0, 0.03125).x * k;
     return Skin(a, g);
 }
 
@@ -200,7 +248,7 @@ fn earth(P: vec3f, base: vec3f, litter: f32, green: f32, fp: f32) -> Skin {
     for (var i = 0; i < 6; i++) {
         let k = smoothstep(1.5, 4.0, lam / fp);
         if (k <= 0.0) { break; }
-        let w = noised(P / lam + f32(i) * 3.77, i32(NOISE_PERIOD / lam));
+        let w = noised(select(P, fine_at, lam <= 0.5) / lam + f32(i) * 3.77, i32(period(lam) / lam));
         a *= 1.0 + 0.42 * w.x * k;
         g += w.yzw * 0.32 * k;
         lam *= 0.5;
@@ -210,7 +258,7 @@ fn earth(P: vec3f, base: vec3f, litter: f32, green: f32, fp: f32) -> Skin {
     for (var i = 0; i < 3; i++) {
         let k = smoothstep(1.5, 4.0, size * 0.6 / fp);
         if (k <= 0.0) { break; }
-        let s = blocks_at(P + 5.0 * f32(i), size);
+        let s = blocks_at(fine_at + 5.0 * f32(i), size);
         let here = step(0.70 + 0.18 * litter, s.id.x) * smoothstep(0.10, 0.22, s.x) * k;
         a = mix(a, mix(vec3f(0.400, 0.370, 0.310), vec3f(0.600, 0.560, 0.480), s.id.y), here * 0.85);
         g = mix(g, -s.o * 1.7, here);
@@ -224,13 +272,13 @@ fn earth(P: vec3f, base: vec3f, litter: f32, green: f32, fp: f32) -> Skin {
             let c = f32(i) * 0.8;
             let u = G.t1.xyz * cos(c) + G.t2.xyz * sin(c);
             let along = G.t2.xyz * cos(c) - G.t1.xyz * sin(c);
-            let q = P + 0.03 * wave_at(P, 0.25).yzw;
+            let q = fine_at + 0.03 * fine_wave(0.0, 0.25).yzw;
             let s = noised(vec3f(dot(q, u) * 90.0, dot(q, along) * 7.0, f32(i) * 11.0), 1048576).x;
             a = mix(a, mix(vec3f(0.300, 0.170, 0.080), vec3f(0.420, 0.290, 0.150), fract(f32(i) * 0.37 + 0.2)), smoothstep(0.16, 0.30, s) * 0.75 * k);
         }
     }
     // Thyme and dry moss close to the soil.
-    let m = wave_at(P + 21.0, 0.5).x + 0.6 * wave_at(P + 2.0, 0.125).x * smoothstep(1.5, 4.0, 0.125 / fp);
+    let m = fine_wave(21.0, 0.5).x + 0.6 * fine_wave(2.0, 0.125).x * smoothstep(1.5, 4.0, 0.125 / fp);
     a = mix(a, vec3f(0.130, 0.140, 0.060) * (1.0 + 0.8 * m), smoothstep(0.12, 0.35, m) * green * 0.55 * smoothstep(1.5, 4.0, 0.5 / fp));
     return Skin(a, g);
 }
@@ -284,7 +332,10 @@ fn sea_bottom(b: i32, body: vec3f, p: vec3f, depth: f32, v: vec3f, fp: f32) -> v
     let away = r.xz / max(-r.y, 0.2) * depth;
     let P = p + G.t1.xyz * away.x + G.t2.xyz * away.y - G.up.xyz * depth;
     let sand = smoothstep(-0.10, 0.18, wave_at(P + 5.0, 32.0).x + 0.4 * wave_at(P, 8.0).x);
+    let before = fine_at;
+    fine_at += G.t1.xyz * away.x + G.t2.xyz * away.y - G.up.xyz * depth;
     let s = shingle(P, vec3f(0.520, 0.480, 0.400), fp * 1.3);
+    fine_at = before;
     let rib = ripples(P, 1.0).x * smoothstep(1.5, 4.0, 1.0 / fp);
     var a = mix(s.alb * (0.75 + 0.35 * clamp(1.0 - dot(s.n, s.n) * 0.3, 0.0, 1.0)), vec3f(0.560, 0.520, 0.430) * (1.0 + 0.5 * rib), sand);
     // Weeds and rocks.

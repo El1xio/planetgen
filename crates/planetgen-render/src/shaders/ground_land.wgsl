@@ -52,6 +52,7 @@ fn sky_towards(r: vec3f, l: Light) -> vec3f {
 
 @fragment
 fn fs_land(in: LandOut) -> @location(0) vec4f {
+    let face = cross(dpdy(in.rel), dpdx(in.rel));
     // Where the finer grid already draws the ground.
     let level = in.level & 31u;
     if (level > 0u) {
@@ -60,13 +61,16 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let d = abs(in.q - grid_centre(s));
         if (max(d.x, d.y) < side * 0.5 * s) { discard; }
     }
-    let q = in.q;
+    var q = in.q;
     let dist = length(in.rel);
     let v = -in.rel / dist;
     let up_l = normalize(vec3f(q.x / G.t1.w, 1.0, q.y / G.t1.w));
     // Size of a pixel on the ground, across the view (the finer the relief, the more it shows).
     let across = dist * u.screen.z;
     let fp = across / clamp(sqrt(abs(dot(v, up_l))), 0.25, 1.0);
+    if (up_close() && in.level < 32u) {
+        q = on_the_wall(q, locate(in.rel + G.eye.xyz).z, normalize(face), G.base.w * f32(1u << level) * 1.8, fp);
+    }
     var big = macro_relief(q);
     // (The sheet of water shows a little past the shore, under the edge of a coarse mesh.)
     if (up_close() && in.level >= 32u) { big.x = min(big.x, -0.04); }
@@ -103,6 +107,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         if (in.level >= 32u) { wet = 1.0; } else { wet = 0.0; h = max(h, max(locate(p).z, 0.05)); }
     }
     var lp = lattice(q);
+    if (up_close()) { lay_fine(p); }
     // (Up close the patterns go round the rock in depth, instead of being drawn out down it.)
     // (The height of the mesh itself: on a wall, that of the fields leaps from pixel to pixel.)
     let at_h = select(h, locate(p).z, up_close());
@@ -183,7 +188,11 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     // The generated colours, then what they are made of as it shows from closer and closer.
     var alb = soil.albedo;
     // The foot of a far wall, over what the fields hold for sea: rock, not water.
-    if (up_close() && big.x <= 0.0) { alb = vec3f(0.400, 0.370, 0.315); }
+    if (up_close()) {
+        let stands = smoothstep(0.30, 0.60, length(face.xz) / max(abs(face.y), 1e-9)) * smoothstep(1.0, 2.0, locate(p).z / (1.0 + 0.5 * fp));
+        let sea_like = max(select(0.0, 1.0, big.x <= 0.0), stands * smoothstep(0.02, 0.18, soil.mat.x));
+        alb = mix(alb, vec3f(0.400, 0.370, 0.315), sea_like);
+    }
     let close = near * smoothstep(1.2, 0.35, fp / max(soil.texel, 6.0) * 0.6);
     let n64 = wave_at(lp, 64.0).x * smoothstep(1.5, 4.0, 64.0 / fp);
     let n16 = wave_at(lp + 5.0, 16.0).x * smoothstep(1.5, 4.0, 16.0 / fp);
@@ -242,8 +251,12 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let ndl = max(dot(n, G.sun.xyz), 0.0);
     // From the relief of the fields, the one the shadows are looked for in: a hollow of the fine
     // relief alone would seem buried.
-    var shade = cs * mix(1.0, relief_shade(place(q, base_h + select(4.0, 0.7 + fp * 2.0, up_close())), fp), near);
-    if (near > 0.5) { shade *= tree_shade(p); }
+    var shade = 0.0;
+    // (What is turned away from the sun has no use for shadows.)
+    if (ndl > 0.0 || !up_close()) {
+        shade = cs * mix(1.0, relief_shade(place(q, base_h + select(4.0, 0.7 + fp * 2.0, up_close())), fp), near);
+        if (near > 0.5) { shade *= tree_shade(p); }
+    }
     let ao = mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
     col = alb / PI * L.sun * ndl * shade;
     if (up_close()) { col += alb * around(n, L) * ao * hemmed(q, base_h, near); } else { col += alb * L.sky * ao; }

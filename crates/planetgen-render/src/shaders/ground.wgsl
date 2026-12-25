@@ -57,7 +57,10 @@ const GRID: f32 = 256.0;
 // ---------------------------------------------------------------- noise
 
 fn hash_u(c: vec3<i32>, n: i32) -> vec3f {
-    let w = vec3<u32>(((c % n) + n) % n);
+    // (`n` is a power of two: the same thing, without the divisions. The worlds seen up close
+    // need it.)
+    var w: vec3<u32>;
+    if (up_close()) { w = vec3<u32>(c & vec3<i32>(n - 1)); } else { w = vec3<u32>(((c % n) + n) % n); }
     var v = w * vec3u(1664525u, 1013904223u, 1597334677u) + vec3u(1013904223u, 1664525u, 3812015801u);
     v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
     v ^= v >> vec3u(16u);
@@ -189,7 +192,7 @@ fn macro_relief_at(q: vec2f, gap: f32) -> vec3f {
     let used = i32(G.trop.w);
     for (var k = 0; k < used; k++) {
         var s = slot_at(k, q);
-        if (gap > 0.0 && s.texel < G.slots[used - 1].c.w * 0.9) { s.w *= smoothstep(0.35, 0.8, s.texel / gap); }
+        if (gap > 0.0 && s.texel < G.slots[used - 1].c.w * 0.9) { s.w *= smoothstep(select(0.35, 0.75, up_close()), select(0.8, 1.5, up_close()), s.texel / gap); }
         if (s.w <= 0.001) { continue; }
         let h = patch_height(s.uv, s.layer);
         // Texels -> uv -> metres.
