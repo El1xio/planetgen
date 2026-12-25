@@ -19,6 +19,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 anyhow = "1"
 log = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
+winresource = "0.1"
 clap = { version = "4", features = ["derive"] }
 planetgen-core = { path = "crates/planetgen-core" }
 planetgen-render = { path = "crates/planetgen-render" }

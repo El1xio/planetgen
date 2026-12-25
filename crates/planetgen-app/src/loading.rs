@@ -112,7 +112,7 @@ pub fn draw(ui: &mut egui::Ui, p: f32, t: f32) {
     paint.rect_filled(rect, 0.0, Color32::from_rgb(6, 7, 10));
     let c = rect.center() - vec2(0.0, 70.0);
     // The far half of the orbits, the world, then the near half.
-    let orbits = [(74.0, 2.6, 4.0, 0.0), (112.0, 4.3, 3.0, 2.1), (150.0, 7.1, 5.0, 4.0)];
+    let orbits = [(84.0, 2.6, 4.0, 0.0), (120.0, 4.3, 3.0, 2.1), (156.0, 7.1, 5.0, 4.0)];
     let at = |r: f32, a: f32| -> Pos2 { c + vec2(a.cos(), a.sin() * 0.3) * r };
     let half = |near: bool| {
         let from = if near { 0.0 } else { std::f32::consts::PI };
@@ -126,19 +126,18 @@ pub fn draw(ui: &mut egui::Ui, p: f32, t: f32) {
         }
     };
     half(false);
-    // Lit from the upper left: a fan from the bright spot to the dark limb (whose own disc,
-    // underneath, has the smooth edge).
-    let limb = Color32::from_rgb(14, 26, 44);
-    paint.circle_filled(c, 40.0, limb);
-    let mut globe = egui::Mesh::default();
-    globe.colored_vertex(c - Vec2::splat(14.0), Color32::from_rgb(150, 190, 215));
-    const SIDES: u32 = 96;
-    for k in 0..SIDES {
-        let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
-        globe.colored_vertex(c + vec2(a.cos(), a.sin()) * 39.5, limb);
-        globe.add_triangle(0, k + 1, (k + 1) % SIDES + 1);
-    }
-    paint.add(globe);
+    // The world is the logo, kept in egui's memory from one frame to the next.
+    let id = egui::Id::unique("logo");
+    let logo = ui.data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+        let img = image::load_from_memory(include_bytes!("../assets/logo.png")).expect("logo built in").to_rgba8();
+        let img = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
+        let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+        let logo = ui.ctx().load_texture("logo", img, options);
+        ui.data_mut(|d| d.insert_temp(id, logo.clone()));
+        logo
+    });
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    paint.image(logo.id(), Rect::from_center_size(c, Vec2::splat(112.0)), uv, Color32::WHITE);
     half(true);
 
     let y = rect.center().y + 40.0;

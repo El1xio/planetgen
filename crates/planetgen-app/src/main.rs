@@ -210,6 +210,7 @@ fn main() -> eframe::Result<()> {
         wgpu_options,
         viewport: egui::ViewportBuilder::default()
             .with_title("planetgen")
+            .with_icon(window_icon())
             .with_inner_size(a.size.unwrap_or([1500.0, 940.0])),
         ..Default::default()
     };
@@ -220,6 +221,13 @@ fn main() -> eframe::Result<()> {
         Err(e) => crash::fatal(&format!("L'application n'a pas pu s'ouvrir ou s'est arrêtée : {e}")),
     }
     ended
+}
+
+/// The logo in the title bar and the taskbar, in its version for small sizes. Made with the
+/// .ico by assets/logo/icone.py.
+fn window_icon() -> egui::IconData {
+    let icon = image::load_from_memory(include_bytes!("../assets/icone-fenetre.png")).expect("icon built in").to_rgba8();
+    egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() }
 }
 
 struct Viewport {
