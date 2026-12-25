@@ -147,7 +147,8 @@ struct Args {
     /// Climate layer over the globe: vent, temperature, humidite, pression, nuages, pluie, courants, circulation (la grande boucle des océans).
     #[arg(long)]
     layer: Option<String>,
-    /// Décrit un système stellaire (code SYS-XXXXXXXX, SYS2-… binaire, SYS3-… ternaire, ou
+    /// Décrit un système stellaire (code SYS-XXXXXXXX, SYS2-… binaire, SYS3-… ternaire,
+    /// SYSC-… deux soleils au centre, SYSN-… naine brune, ou
     /// fichier JSON) : étoiles, zones, corps.
     #[arg(long)]
     system: Option<String>,
@@ -740,8 +741,9 @@ fn render_to_image(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &V
 fn print_system(sys: &planetgen_core::StarSystem) {
     use planetgen_core::{EARTH_MASS_KG, Role, role_label};
     let st = sys.star_info(0).unwrap_or(&sys.star);
-    println!("{}  {}  étoile {} ({}), {:.0} K, {:.2} M☉, {:.2} R☉, {:.3} L☉, âge {:.1} Ga, [Fe/H] {:+.2}",
-        sys.code(), sys.name, sys.star_body().code, st.spectral, st.temperature, st.mass_sun, st.radius_sun, st.luminosity, sys.age_gyr, sys.metallicity);
+    println!("{}  {}  {} {} ({}), {:.0} K, {:.2} M☉, {:.2} R☉, {} L☉, âge {:.1} Ga, [Fe/H] {:+.2}",
+        sys.code(), sys.name, if sys.is_brown_dwarf() { "naine brune" } else { "étoile" }, sys.star_body().code, st.spectral, st.temperature, st.mass_sun, st.radius_sun,
+        if st.luminosity < 0.001 { format!("{:.1e}", st.luminosity) } else { format!("{:.3}", st.luminosity) }, sys.age_gyr, sys.metallicity);
     for b in sys.star_bodies().skip(1) {
         let Some(s) = sys.star_info(b.id) else { continue };
         let what = match b.parent {

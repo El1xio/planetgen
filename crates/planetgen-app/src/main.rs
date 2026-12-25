@@ -889,7 +889,7 @@ impl App {
                     color(ui, &mut p.gas.haze_color, "Brume haute");
                 });
                 section(ui, "Chaleur interne", |ui| {
-                    slider(ui, &mut p.gas.glow, 0.0..=2.0, "Lueur thermique");
+                    slider(ui, &mut p.gas.glow, 0.0..=8.0, "Lueur thermique");
                     if p.gas.glow > 0.0 {
                         ui.add(egui::Slider::new(&mut p.gas.glow_temperature, 500.0..=3000.0).text("Température de la lueur (K)"));
                     }
@@ -1116,7 +1116,7 @@ impl App {
             });
             section(ui, "Étoile et vue", |ui| {
                 // Under relative light the body keeps its own value, but it is not what is seen.
-                ui.add_enabled_ui(!self.system.relative_light(), |ui| slider(ui, &mut p.star.intensity, 1.0..=40.0, "Intensité"))
+                ui.add_enabled_ui(!self.system.relative_light(), |ui| slider(ui, &mut p.star.intensity, 0.0..=40.0, "Intensité"))
                     .response
                     .on_disabled_hover_text("Sans effet tant que « Lumière relative » est active");
                 color(ui, &mut p.star.color, "Couleur");

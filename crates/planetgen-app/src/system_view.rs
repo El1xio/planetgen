@@ -90,7 +90,9 @@ pub(crate) fn body_color(p: &Preset) -> Color32 {
 /// Star light colour for the plates: its black body, softened towards cream.
 pub(crate) fn tint_of(star: &StarInfo) -> Color32 {
     let c = star.color.map(|v| v.powf(0.45));
-    rgb([0, 1, 2].map(|k| c[k] * 0.55 + [0.97, 0.9, 0.72][k] * 0.45))
+    // A brown dwarf (classes L, T, Y) is an ember: hardly any cream in it.
+    let cream = if star.spectral.starts_with(['L', 'T', 'Y']) { 0.12 } else { 0.45 };
+    rgb([0, 1, 2].map(|k| c[k] * (1.0 - cream) + [0.97, 0.9, 0.72][k] * cream))
 }
 
 /// The same, of star `id` of a system.
@@ -229,7 +231,8 @@ pub const EARTH_LIGHT: f32 = 10.0;
 /// A body as it is drawn: under relative light, a world gets the Earth's light whatever its
 /// distance to the star. Display only: the body itself, its code and its fields do not change.
 pub fn drawn(p: &Preset, relative: bool) -> std::borrow::Cow<'_, Preset> {
-    if !relative || p.stellar.enabled || p.star.intensity == EARTH_LIGHT {
+    // (No light at all: a brown dwarf at the centre of its system, that only glows.)
+    if !relative || p.stellar.enabled || p.star.intensity <= 0.0 || p.star.intensity == EARTH_LIGHT {
         return std::borrow::Cow::Borrowed(p);
     }
     let mut p = p.clone();
@@ -502,7 +505,7 @@ pub struct SystemUi {
     code_input: String,
     star_class: Option<&'static str>,
     /// Stars of the next systems drawn (none: at random).
-    star_count: Option<u8>,
+    star_count: Draw,
     pub thumbs: Thumbs,
     pub status: String,
     dir: PathBuf,
@@ -602,11 +605,22 @@ const CLASSES: [(Option<&str>, &str); 8] = [
     (Some("STM"), "M (naine rouge)"),
 ];
 
-const COUNTS: [(Option<u8>, &str, &str); 4] = [
-    (None, "au hasard", "simple, binaire ou ternaire, aussi souvent qu'autour du Soleil (56 %, 33 %, 11 %)"),
-    (Some(1), "simple", "une seule étoile"),
-    (Some(2), "binaire", "deux étoiles : une paire serrée dont les mondes font le tour, ou une compagne lointaine"),
-    (Some(3), "ternaire", "trois étoiles : une paire serrée et une troisième au loin, ou une étoile et une paire lointaine"),
+/// What the next systems drawn are.
+#[derive(Clone, Copy, PartialEq)]
+enum Draw {
+    Any,
+    Stars(u8),
+    TwinSuns,
+    BrownDwarf,
+}
+
+const COUNTS: [(Draw, &str, &str); 6] = [
+    (Draw::Any, "au hasard", "une seule étoile 4 fois sur 5, sinon le plus souvent deux soleils au centre ; une naine brune une fois sur 500"),
+    (Draw::Stars(1), "simple", "une seule étoile"),
+    (Draw::TwinSuns, "deux soleils au centre", "deux étoiles bien séparées au centre, toutes les planètes tournent autour des deux"),
+    (Draw::Stars(2), "binaire", "deux étoiles : une paire serrée dont les mondes font le tour, ou une compagne lointaine"),
+    (Draw::Stars(3), "ternaire", "trois étoiles : une paire serrée et une troisième au loin, ou une étoile et une paire lointaine"),
+    (Draw::BrownDwarf, "naine brune", "un astre trop léger pour être une étoile, qui rougeoie, et quelques mondes serrés autour ; le type d'étoile ne compte pas"),
 ];
 
 impl SystemUi {
@@ -626,7 +640,7 @@ impl SystemUi {
             mode: SysMode::Relative,
             selected: None,
             star_class: None,
-            star_count: None,
+            star_count: Draw::Any,
             thumbs: Thumbs::new(device, programs),
             status: String::new(),
             dir,
@@ -895,8 +909,10 @@ impl SystemUi {
         ui.horizontal(|ui| {
             if ui.button("🎲 Nouveau système").on_hover_text("Tire un système complet : étoiles, planètes, lunes, ceintures").clicked() {
                 self.set_system(match self.star_count {
-                    Some(n) => StarSystem::generate_multiple(fresh, self.star_class, n),
-                    None => StarSystem::random(fresh, self.star_class),
+                    Draw::Any => StarSystem::random(fresh, self.star_class),
+                    Draw::Stars(n) => StarSystem::generate_multiple(fresh, self.star_class, n),
+                    Draw::TwinSuns => StarSystem::twin_suns(fresh, self.star_class),
+                    Draw::BrownDwarf => StarSystem::brown_dwarf(fresh),
                 }
                 .simulated()
                 .faulted());
@@ -917,14 +933,14 @@ impl SystemUi {
             ui.label("Nombre d'étoiles");
             egui::ComboBox::from_id_salt("star_count")
                 .selected_text(COUNTS.iter().find(|c| c.0 == self.star_count).map_or("au hasard", |c| c.1))
-                .width(110.0)
+                .width(150.0)
                 .show_ui(ui, |ui| {
                     for (c, name, hint) in COUNTS {
                         ui.selectable_value(&mut self.star_count, c, name).on_hover_text(hint);
                     }
                 })
                 .response
-                .on_hover_text("Systèmes simples, binaires ou ternaires pour les prochains tirages");
+                .on_hover_text("Étoiles au centre des prochains systèmes tirés");
         });
         ui.horizontal(|ui| {
             if !self.sys.is_simulated()
@@ -966,13 +982,13 @@ impl SystemUi {
         ui.small(format!(
             "{} K · {} L☉ · {} M☉ · {} milliards d'années",
             num(st.temperature, 0),
-            num(st.luminosity, if st.luminosity < 0.1 { 3 } else { 2 }),
+            num(st.luminosity, if st.luminosity < 0.001 { 6 } else if st.luminosity < 0.1 { 3 } else { 2 }),
             num(st.mass_sun, 2),
             num(self.sys.age_gyr, 1)
         ));
         for b in self.sys.star_bodies().skip(1) {
             let how = match b.parent {
-                Some(0) => "paire serrée".to_string(),
+                Some(0) => "au centre avec l'étoile principale".to_string(),
                 Some(h) => format!("en paire avec {}", self.sys.body(h).map_or("?", |h| h.name.as_str())),
                 None => "au loin".to_string(),
             };
@@ -988,8 +1004,9 @@ impl SystemUi {
             };
             ui.small(text).on_hover_text("Domaine où une planète n'est ni éjectée ni arrachée par les étoiles (Holman et Wiegert 1999)");
         }
-        ui.small(format!("Zone habitable : {} – {} UA", num(st.hz_inner, 2), num(st.hz_outer, 2)));
-        ui.small(format!("Ligne des glaces : {} UA", num(st.frost_line, 2)));
+        let fine = if st.hz_outer < 0.05 { 4 } else { 2 };
+        ui.small(format!("Zone habitable : {} – {} UA", num(st.hz_inner, fine), num(st.hz_outer, fine)));
+        ui.small(format!("Ligne des glaces : {} UA", num(st.frost_line, fine)));
 
         ui.separator();
         ui.horizontal(|ui| {
@@ -1018,7 +1035,7 @@ impl SystemUi {
                     };
                     ui.add_space(indent);
                     let (r, painter) = ui.allocate_painter(vec2(16.0, 16.0), Sense::hover());
-                    painter.circle_filled(r.rect.center(), if b.role == Role::Moon { 4.0 } else { 6.0 }, body_color(&b.preset));
+                    painter.circle_filled(r.rect.center(), if b.role == Role::Moon { 4.0 } else { 6.0 }, if b.id == 0 && self.sys.is_brown_dwarf() { star_tint(&self.sys, 0) } else { body_color(&b.preset) });
                     let label = format!("{}  ·  {}", b.name, role_label(&self.sys, b));
                     let sel = self.selected == Some(b.id);
                     let label = egui::RichText::new(label);
@@ -1164,16 +1181,17 @@ impl SystemUi {
                     row("Période orbitale", days_text(i.period_days));
                 }
                 row("Type spectral", st.spectral.clone());
-                row("Luminosité", format!("{} Soleil", num(st.luminosity, 3)));
+                row("Luminosité", format!("{} Soleil", num(st.luminosity, if st.luminosity < 0.001 { 6 } else { 3 })));
                 row("Masse", format!("{} M☉", num(st.mass_sun, 2)));
                 row("Âge", format!("{} milliards d'années", num(self.sys.age_gyr, 1)));
-                row("Durée de vie", format!("{} milliards d'années", num(st.lifetime_gyr, 1)));
+                row("Durée de vie", if st.lifetime_gyr.is_finite() { format!("{} milliards d'années", num(st.lifetime_gyr, 1)) } else { "sans fin : elle refroidit".into() });
                 row("Métallicité", format!("[Fe/H] {:+.2}", self.sys.metallicity));
                 // The zones are those of the light at the centre, the pair's together.
                 let st = whole;
-                row("Zone habitable", format!("{} – {} UA", num(st.hz_inner, 2), num(st.hz_outer, 2)));
-                row("  optimiste", format!("{} – {} UA", num(st.hz_optimistic.0, 2), num(st.hz_optimistic.1, 2)));
-                row("Ligne des glaces", format!("{} UA", num(st.frost_line, 2)));
+                let fine = if st.hz_outer < 0.05 { 4 } else { 2 };
+                row("Zone habitable", format!("{} – {} UA", num(st.hz_inner, fine), num(st.hz_outer, fine)));
+                row("  optimiste", format!("{} – {} UA", num(st.hz_optimistic.0, fine), num(st.hz_optimistic.1, fine)));
+                row("Ligne des glaces", format!("{} UA", num(st.frost_line, fine)));
             } else {
                 let moon = b.role == Role::Moon;
                 if moon {

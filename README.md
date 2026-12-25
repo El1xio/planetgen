@@ -292,10 +292,14 @@ ajoute une planète, tire à nouveau le corps 3, retire le corps 5.
 
 ![Un monde devant ses deux soleils](docs/images/double-soleil.png)
 
-Le réglage « Nombre d'étoiles » choisit des systèmes simples, binaires ou ternaires ; au hasard, ils sortent aussi
-souvent qu'autour des étoiles comme le Soleil (56 %, 33 %, 11 %). Leurs codes commencent par `SYS2-` et `SYS3-`
+Le réglage « Nombre d'étoiles » choisit ce qui est tiré. Au hasard : une seule étoile 80 % du temps, deux soleils au
+centre 11 %, une binaire quelconque 5 %, une ternaire 4 %, et une naine brune une fois sur 500. Les codes des binaires et ternaires commencent par `SYS2-` et `SYS3-`
 (`SYS2-STG-00000001`, `SYS3-00000003`…). **Les codes `SYS-` d'avant ne changent pas** : une étoile, les mêmes mondes.
 
+- **Deux soleils au centre** (`SYSC-00000003`) : deux étoiles de masses voisines, bien séparées, et toutes les planètes
+  autour des deux.
+- **Naine brune** (`SYSN-00000003`) : pas une étoile, un astre qui rougeoie en refroidissant (types L, T, Y selon sa masse
+  et son âge), et quelques mondes serrés tout près, presque tous verrouillés.
 - **Paire serrée** : deux étoiles tournent l'une autour de l'autre en quelques jours ou semaines, et les mondes font
   le tour des deux.
 - **Compagne lointaine** : les mondes tournent autour de l'étoile principale, l'autre passe au loin.

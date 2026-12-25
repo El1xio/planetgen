@@ -14,6 +14,9 @@
 //! two stars would throw them out; or round one star, near enough for the far companion not
 //! to pull them away (Holman & Wiegert 1999). Codes in `SYS-` never have companions.
 //!
+//! `SYSC-1A2B3C4D` always has two suns at its centre, well apart, and every world round both;
+//! `SYSN-1A2B3C4D` is a brown dwarf and the few worlds huddled round it.
+//!
 //! Every change made afterwards is appended to the code, so the code alone still recreates
 //! the system: `SYS-1A2B3C4D~+0BADCAFE~r3+00000007~x5` adds a planet, draws body 3 again,
 //! removes body 5. Each body is an ordinary planet code (`TER-…`), rendered like any other.
@@ -252,6 +255,26 @@ pub struct StarInfo {
     pub color: [f32; 3],
 }
 
+/// What a system was drawn as, when its number of stars does not say it all. Each has codes
+/// of its own, so those shared before it keep their systems.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Layout {
+    /// `SYS-`, `SYS2-`, `SYS3-`.
+    #[default]
+    Usual,
+    /// `SYSC-`: two suns at the centre, the worlds round both.
+    TwinSuns,
+    /// `SYSN-`: a brown dwarf instead of a star.
+    BrownDwarf,
+}
+
+impl Layout {
+    fn is_usual(&self) -> bool {
+        *self == Layout::Usual
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StarSystem {
     pub format: String,
@@ -263,6 +286,8 @@ pub struct StarSystem {
     /// Stars the system was drawn with (1 to 3), as its code says.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub multiplicity: u8,
+    #[serde(default, skip_serializing_if = "Layout::is_usual")]
+    pub layout: Layout,
     /// Age, billions of years.
     pub age_gyr: f64,
     /// Metallicity [Fe/H] (0: the Sun's); metal-rich stars have more giants.
@@ -459,6 +484,44 @@ fn dress_star(p: &mut Preset) -> StarInfo {
         s_outer: s_out,
         frost_line: 2.7 * lum.sqrt(),
         lifetime_gyr: 10.0 * m.powf(-2.5),
+        color: blackbody(t as f32),
+    }
+}
+
+/// A brown dwarf of `age_gyr`: it burns no hydrogen and only cools, the lighter the faster
+/// (Burrows & Liebert 1993: T ≈ 1550 K × (1 Gyr / t)^0.32 × (M / 0.05 M☉)^0.83).
+fn dress_brown_dwarf(p: &mut Preset, age_gyr: f64, edited: bool) -> StarInfo {
+    let (r_km, kg, _) = mass_of(p);
+    let m = (kg / SUN_MASS_KG).clamp(0.013, 0.075);
+    let t = (1550.0 * age_gyr.max(0.01).powf(-0.32) * (m / 0.05).powf(0.83)).clamp(500.0, 2400.0);
+    let radius = r_km / SUN_RADIUS_KM;
+    let lum = radius * radius * (t / 5772.0).powi(4);
+    // Lit by nothing but itself. The gaps in its clouds show hotter depths than its mean.
+    p.star.intensity = 0.0;
+    if !edited {
+        p.gas.glow_temperature = (t * 1.15) as f32;
+        // The eye adapts to it, as nothing else is bright there.
+        p.gas.glow = 4.5;
+        // Without a sun, clouds in relief would only be black bars across it.
+        p.gas.volumetric = false;
+        p.rings.enabled = false;
+    }
+    let (class, hi, lo) = if t >= 1300.0 { ("L", 2400.0, 1300.0) } else if t >= 700.0 { ("T", 1300.0, 700.0) } else { ("Y", 700.0, 400.0) };
+    let sub = ((hi - t) / (hi - lo) * 10.0).floor().clamp(0.0, 9.0);
+    let (s_in, s_out) = (kopparapu(t, RUNAWAY), kopparapu(t, MAX_GREENHOUSE));
+    StarInfo {
+        spectral: format!("{class}{sub}"),
+        temperature: t,
+        mass_sun: kg / SUN_MASS_KG,
+        radius_sun: radius,
+        luminosity: lum,
+        hz_inner: (lum / s_in).sqrt(),
+        hz_outer: (lum / s_out).sqrt(),
+        hz_optimistic: ((lum / kopparapu(t, RECENT_VENUS)).sqrt(), (lum / kopparapu(t, EARLY_MARS)).sqrt()),
+        s_inner: s_in,
+        s_outer: s_out,
+        frost_line: 2.7 * lum.sqrt(),
+        lifetime_gyr: f64::INFINITY,
         color: blackbody(t as f32),
     }
 }
@@ -723,26 +786,56 @@ impl StarSystem {
         Self::generate_multiple(seed, class, 1)
     }
 
-    /// A system of any kind: single, binary or ternary, as often as around stars like the Sun
-    /// (56 %, 33 % and 11 %, Raghavan et al. 2010). The seed decides.
+    /// A system of any kind: a single star four times in five, else most often two suns at the
+    /// centre, now and then a binary or ternary of any arrangement, and once in 500 a brown
+    /// dwarf (never when a class of star is asked for). The seed decides.
     pub fn random(seed: u32, class: Option<&str>) -> StarSystem {
         let x = Rng::new(seed, 0x57a2).unit();
-        Self::generate_multiple(seed, class, if x < 0.56 { 1 } else if x < 0.89 { 2 } else { 3 })
+        if x < 0.80 {
+            Self::generate(seed, class)
+        } else if x < 0.91 {
+            Self::twin_suns(seed, class)
+        } else if x < 0.96 {
+            Self::generate_multiple(seed, class, 2)
+        } else if x < 0.998 {
+            Self::generate_multiple(seed, class, 3)
+        } else if class.is_none() {
+            Self::brown_dwarf(seed)
+        } else {
+            Self::generate(seed, class)
+        }
     }
 
     /// The system of a seed with `stars` stars (1 to 3). One star: [`Self::generate`].
     pub fn generate_multiple(seed: u32, class: Option<&str>, stars: u8) -> StarSystem {
+        Self::draw(seed, class, stars, Layout::Usual)
+    }
+
+    /// Two suns at the centre, well apart, and the worlds round both.
+    pub fn twin_suns(seed: u32, class: Option<&str>) -> StarSystem {
+        Self::draw(seed, class, 2, Layout::TwinSuns)
+    }
+
+    /// A brown dwarf and its worlds.
+    pub fn brown_dwarf(seed: u32) -> StarSystem {
+        Self::draw(seed, None, 1, Layout::BrownDwarf)
+    }
+
+    fn draw(seed: u32, class: Option<&str>, stars: u8, layout: Layout) -> StarSystem {
         let mut r = Rng::new(seed, 0x5157);
         let class = class.and_then(Archetype::by_prefix).filter(|a| a.prefix.starts_with("ST"));
         let star_arch = class.unwrap_or_else(|| Archetype::by_prefix(pick(&mut r, STAR_CLASSES)).expect("star archetype"));
         let star_seed = r.next_u32();
+        let star_arch = if layout == Layout::BrownDwarf { Archetype::by_prefix("NBR").expect("NBR") } else { star_arch };
         let mut sys = StarSystem {
             format: "system/0".into(),
             name: String::new(),
             seed,
             class: class.map(|a| a.prefix.to_string()),
             multiplicity: stars.clamp(1, 3),
-            age_gyr: 0.0,
+            layout,
+            // A brown dwarf's heat depends on its age: known before anything else.
+            age_gyr: if layout == Layout::BrownDwarf { log_range(&mut Rng::new(seed, 0xa6e0), 0.2, 6.0) } else { 0.0 },
             metallicity: 0.0,
             bodies: Vec::new(),
             belts: Vec::new(),
@@ -767,15 +860,44 @@ impl StarSystem {
         sys.update();
         // (Drawn aside: a single star's system takes nothing from it.)
         if sys.multiplicity > 1 {
-            sys.draw_companions(&mut Rng::new(seed, 0xb17a));
+            let mut cr = Rng::new(seed, 0xb17a);
+            if layout == Layout::TwinSuns { sys.draw_twin(&mut cr) } else { sys.draw_companions(&mut cr) }
             sys.update();
         }
         // A star lives on the main sequence for ~10 Gyr × M^-2.5: massive stars are young.
-        sys.age_gyr = range(&mut r, 0.4, sys.star.lifetime_gyr.min(12.0) * 0.9).max(0.02).min(sys.star.lifetime_gyr * 0.9);
+        if layout != Layout::BrownDwarf {
+            sys.age_gyr = range(&mut r, 0.4, sys.star.lifetime_gyr.min(12.0) * 0.9).max(0.02).min(sys.star.lifetime_gyr * 0.9);
+        }
         sys.metallicity = (r.unit() + r.unit() + r.unit() - 1.5) as f64 * 0.35 - 0.05;
         sys.form_planets(&mut r);
         sys.update();
         sys
+    }
+
+    /// The second sun of [`Layout::TwinSuns`]: not much lighter than the first, and as far from
+    /// it as a habitable zone past their reach allows, so the two show apart.
+    fn draw_twin(&mut self, r: &mut Rng) {
+        let a = self.star.clone();
+        let own = self.bodies[0].code.clone();
+        let target = a.mass_sun * range(r, 0.55, 1.0);
+        let (code, m) = draw_companion(r, target, a.mass_sun).unwrap_or((own, a.mass_sun));
+        let radii = (a.radius_sun + dress_star(&mut Preset::from_code(&code).unwrap_or_default()).radius_sun) * SUN_RADIUS_KM / AU_KM;
+        let e = rayleigh(r, 0.08).min(0.25);
+        let reach = stable_outside(m / (m + a.mass_sun), e);
+        let sep = (a.hz_inner / reach * range(r, 0.55, 0.95)).max(radii * 4.0);
+        let orbit = Orbit { a: sep, e, i: rayleigh(r, 0.8).min(4.0), node: range(r, 0.0, 360.0), peri: range(r, 0.0, 360.0), m0: range(r, 0.0, 360.0) };
+        let b = Body {
+            id: self.next_id(),
+            name: format!("{} B", self.name),
+            role: Role::Star,
+            parent: Some(0),
+            code,
+            edited: false,
+            orbit,
+            preset: Preset::default(),
+            info: BodyInfo::default(),
+        };
+        self.bodies.push(b);
     }
 
     /// The companion stars: their masses, then an arrangement whose orbits stay stable with
@@ -863,9 +985,11 @@ impl StarSystem {
 
     /// The code of a system: seed, star class if asked for, then every change.
     pub fn code(&self) -> String {
-        let sys = match self.multiplicity {
-            0 | 1 => "SYS",
-            2 => "SYS2",
+        let sys = match (self.layout, self.multiplicity) {
+            (Layout::TwinSuns, _) => "SYSC",
+            (Layout::BrownDwarf, _) => "SYSN",
+            (_, 0 | 1) => "SYS",
+            (_, 2) => "SYS2",
             _ => "SYS3",
         };
         let mut c = match &self.class {
@@ -885,14 +1009,17 @@ impl StarSystem {
         let mut parts = code.split('~');
         let base = parts.next().unwrap_or_default();
         let fields: Vec<&str> = base.split('-').collect();
-        let stars = match fields.first().map(|f| f.to_ascii_uppercase()).as_deref() {
-            Some("SYS") => 1,
-            Some("SYS2") => 2,
-            Some("SYS3") => 3,
-            _ => anyhow::bail!("un code système commence par SYS- (SYS2- : binaire, SYS3- : ternaire)"),
+        let (stars, layout) = match fields.first().map(|f| f.to_ascii_uppercase()).as_deref() {
+            Some("SYS") => (1, Layout::Usual),
+            Some("SYS2") => (2, Layout::Usual),
+            Some("SYS3") => (3, Layout::Usual),
+            Some("SYSC") => (2, Layout::TwinSuns),
+            Some("SYSN") => (1, Layout::BrownDwarf),
+            _ => anyhow::bail!("un code système commence par SYS- (SYS2- : binaire, SYS3- : ternaire, SYSC- : deux soleils au centre, SYSN- : naine brune)"),
         };
         let (class, hex) = match fields.as_slice() {
             [_, hex] => (None, *hex),
+            _ if layout == Layout::BrownDwarf => anyhow::bail!("un système de naine brune n'a pas de classe d'étoile : SYSN-1A2B3C4D"),
             [_, class, hex] => {
                 let a = Archetype::by_prefix(class).filter(|a| a.prefix.starts_with("ST"));
                 (Some(a.ok_or_else(|| anyhow::anyhow!("classe d'étoile inconnue : {class}"))?.prefix), *hex)
@@ -900,7 +1027,7 @@ impl StarSystem {
             _ => anyhow::bail!("code système illisible : {base}"),
         };
         let seed = u32::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("graine invalide : {hex}"))?;
-        let mut sys = StarSystem::generate_multiple(seed, class, stars);
+        let mut sys = StarSystem::draw(seed, class, stars, layout);
         for op in parts.filter(|p| !p.is_empty()) {
             sys.apply_op(op)?;
         }
@@ -1436,6 +1563,18 @@ impl StarSystem {
         }
     }
 
+    /// Whether a brown dwarf stands at the centre (it may have been replaced by hand).
+    pub fn is_brown_dwarf(&self) -> bool {
+        self.layout == Layout::BrownDwarf && self.bodies[0].preset.gas.enabled
+    }
+
+    /// Nearest orbit for a world, AU: scales with the star (sublimation of dust), never inside
+    /// it. Worlds of a brown dwarf huddle closer, just clear of its tides' reach.
+    fn nearest_orbit(&self) -> f64 {
+        let radius = self.star.radius_sun * SUN_RADIUS_KM / AU_KM;
+        if self.is_brown_dwarf() { radius * 7.0 } else { (radius * 4.0).max(0.008) }
+    }
+
     /// Lays out the planets from the inner edge of the disc outwards, then belts, dwarfs and
     /// the comet cloud.
     fn form_planets(&mut self, r: &mut Rng) {
@@ -1444,10 +1583,12 @@ impl StarSystem {
         let (reach, limit) = (reach * 1.15, limit * 0.85);
         let st = self.star.clone();
         let (l, m) = (st.luminosity, st.mass_sun);
-        // Innermost orbit: scales with the light (sublimation of dust), never inside the star.
-        let a_min = (st.radius_sun * SUN_RADIUS_KM / AU_KM * 4.0).max(0.008);
-        let a_max = log_range(r, 25.0, 70.0) * m.powf(0.6);
+        let a_min = self.nearest_orbit();
+        // The disc of a brown dwarf is small, and so is its family (TRAPPIST-1, smaller still).
+        let brown = self.is_brown_dwarf();
+        let a_max = log_range(r, 25.0, 70.0) * m.powf(0.6) * if brown { 0.05 } else { 1.0 };
         let count = [3, 4, 5, 5, 6, 6, 7, 7, 8, 9, 10, 12][(r.next_u32() % 12) as usize];
+        let count = if brown { count.min(7) } else { count };
         let mut a = (log_range(r, 0.15, 0.9) * l.sqrt()).max(a_min).max(reach);
         let mut f = Formation::default();
         let mut placed = 0;
@@ -1579,7 +1720,8 @@ impl StarSystem {
         let s = self.light_at(a);
         let zone = zone_of(s, st);
         let metal = 10f64.powf(1.3 * self.metallicity);
-        let gfac = (st.mass_sun.powf(0.7) * metal).clamp(0.2, 2.0);
+        // A brown dwarf's disc has hardly the matter of one giant.
+        let gfac = if self.is_brown_dwarf() { 0.04 } else { (st.mass_sun.powf(0.7) * metal).clamp(0.2, 2.0) };
         if role == Role::Dwarf {
             return if s > 0.05 { "AST" } else { pick(r, DWARFS) };
         }
@@ -1687,7 +1829,7 @@ impl StarSystem {
     fn free_slot(&self, r: &mut Rng) -> Option<f64> {
         let mut order: Vec<&Body> = self.planets().filter(|p| p.orbit.e < 0.5).collect();
         order.sort_by(|p, q| p.orbit.a.total_cmp(&q.orbit.a));
-        let a_min = (self.star.radius_sun * SUN_RADIUS_KM / AU_KM * 4.0).max(0.008) * 1.5;
+        let a_min = self.nearest_orbit() * 1.5;
         let (reach, limit) = self.stable_range();
         let (reach, limit) = (reach * 1.35, limit * 0.7);
         let k = 1.35;
@@ -1849,7 +1991,7 @@ impl StarSystem {
     /// adjusted to the system, periods, temperatures, locking. Then sorts the bodies.
     pub fn update(&mut self) {
         let mut star = Preset::from_code(&self.bodies[0].code).unwrap_or_default();
-        self.star = dress_star(&mut star);
+        self.star = if self.layout == Layout::BrownDwarf && star.gas.enabled { dress_brown_dwarf(&mut star, self.age_gyr, self.bodies[0].edited) } else { dress_star(&mut star) };
         star.star.direction = SYSTEM_LIGHT;
         self.bodies[0].preset = star;
         self.stars = vec![(0, self.star.clone())];
@@ -2124,6 +2266,7 @@ pub fn star_intensity(insolation: f64) -> f32 {
 /// Kind of a body for display: "monde", "lune de X", "planète naine", "errante"...
 pub fn role_label(sys: &StarSystem, b: &Body) -> String {
     match b.role {
+        Role::Star if b.id == 0 && sys.is_brown_dwarf() => "naine brune".into(),
         Role::Star if sys.star_bodies().nth(1).is_none() => "étoile".into(),
         Role::Star if b.id == 0 => "étoile principale".into(),
         Role::Star => "étoile compagne".into(),
@@ -2293,6 +2436,63 @@ mod tests {
         }
         println!("paires au centre {close}, compagnes lointaines {wide}, mondes en zone habitable {hz}");
         assert!(close > 50 && wide > 50 && hz > 50);
+    }
+
+    #[test]
+    fn twin_suns_stand_apart_with_their_worlds_round_both() {
+        for seed in 0..150u32 {
+            let class = [None, None, Some("STM"), Some("STG"), Some("STO")][seed as usize % 5];
+            let s = StarSystem::twin_suns(seed.wrapping_mul(2_654_435_761), class).simulated().faulted();
+            let code = s.code();
+            assert!(code.starts_with("SYSC-") && s.is_circumbinary() && s.far_stars().next().is_none(), "{code}");
+            same(&StarSystem::from_code(&code).unwrap().to_json(), &s.to_json());
+            same(&StarSystem::from_json(&s.to_json()).unwrap().to_json(), &s.to_json());
+            let b = s.partner(0).unwrap();
+            let radii = s.stars.iter().map(|x| x.1.radius_sun).sum::<f64>() * SUN_RADIUS_KM / AU_KM;
+            assert!(b.orbit.periapsis() > radii * 2.0, "{code} : étoiles en contact");
+            assert!(b.info.mass_kg <= s.bodies[0].info.mass_kg * 1.000_001, "{code}");
+            let lo = s.stable_range().0;
+            assert!(lo < s.star.hz_inner * 1.2, "{code} : zone habitable instable");
+            assert!(s.planets().count() > 0, "{code} : aucun monde");
+            assert!(s.planets().all(|p| p.orbit.periapsis() > lo), "{code}");
+        }
+    }
+
+    #[test]
+    fn brown_dwarfs_glow_and_keep_worlds() {
+        let mut hz = 0;
+        for seed in 0..150u32 {
+            let mut s = StarSystem::brown_dwarf(seed.wrapping_mul(2_654_435_761)).simulated().faulted();
+            let code = s.code();
+            assert!(code.starts_with("SYSN-") && s.is_brown_dwarf(), "{code}");
+            same(&StarSystem::from_code(&code).unwrap().to_json(), &s.to_json());
+            same(&StarSystem::from_json(&s.to_json()).unwrap().to_json(), &s.to_json());
+            assert!((0.012..0.08).contains(&s.star.mass_sun) && s.star.temperature <= 2400.0 && s.star.luminosity < 1e-3, "{code}");
+            assert!(s.planets().count() > 0, "{code} : aucun monde");
+            for p in s.planets() {
+                assert!(p.orbit.periapsis() * AU_KM > s.bodies[0].info.radius_km * 4.0, "{code} : {}", p.name);
+                assert!(p.info.mass_kg < s.bodies[0].info.mass_kg * 0.5, "{code} : {}", p.name);
+                hz += usize::from(p.info.zone == Zone::Habitable);
+            }
+            s.regenerate(0, seed).unwrap();
+            s.add_planet(0xcafe);
+            same(&StarSystem::from_code(&s.code()).unwrap().to_json(), &s.to_json());
+        }
+        println!("mondes en zone habitable {hz}");
+        assert!(hz > 10);
+        assert!(StarSystem::from_code("SYSN-STG-00000001").is_err());
+    }
+
+    #[test]
+    fn random_systems_are_mostly_single() {
+        let (mut single, mut centre, mut far, mut brown) = (0, 0, 0, 0);
+        let n = 4000;
+        for seed in 0..n as u32 {
+            let s = StarSystem::random(seed.wrapping_mul(2_654_435_761), None);
+            if s.is_brown_dwarf() { brown += 1 } else if s.is_circumbinary() { centre += 1 } else if s.multiplicity > 1 { far += 1 } else { single += 1 }
+        }
+        println!("simples {single}, deux soleils au centre {centre}, compagne lointaine {far}, naines brunes {brown}");
+        assert!(single > n * 3 / 4 && centre > far * 2 && (1..n / 200).contains(&brown));
     }
 
     #[test]
