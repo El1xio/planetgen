@@ -311,11 +311,19 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
     var make = make0;
     if (TROPIC) { make.z = 0.0; }
     let steep = length(big.yz);
-    let rough = 0.3 + 0.9 * make.w + 0.8 * smoothstep(0.08, 0.6, steep);
+    var rough = 0.3 + 0.9 * make.w + 0.8 * smoothstep(0.08, 0.6, steep);
     var h = 0.0;
     var g = vec3f(0.0);
     var lam = 4096.0;
-    for (var i = 0; i < relief_steps(); i++) {
+    var from_ = 0;
+    if (up_close()) {
+        // The patches hold all but the last metres there; and what is added must not grow with the
+        // slope, or it raises a blade along the edge of each cliff.
+        rough = 0.35 + 0.45 * make.w;
+        lam = 32.0;
+        from_ = 7;
+    }
+    for (var i = from_; i < relief_steps(); i++) {
         let fade = smoothstep(1.6, 4.0, lam / fp);
         if (fade <= 0.0) { break; }
         let n = wave_at(p + vec3f(f32(i) * 37.0), lam);
@@ -359,7 +367,8 @@ fn relief(q: vec2f, fp: f32) -> vec3f {
     var big = macro_relief_at(q, fp);
     if (up_close() && fp > 1.6) {
         // Between two points of a wide mesh a cliff would stand as a row of teeth: their mean.
-        let o = fp * 0.55;
+        // (Wider and wider: no step where it begins.)
+        let o = fp * 0.55 * smoothstep(1.6, 2.6, fp);
         big = (big + macro_relief_at(q + vec2f(o, 0.6 * o), fp) + macro_relief_at(q + vec2f(-o, 0.6 * o), fp) + macro_relief_at(q + vec2f(0.0, -1.1 * o), fp)) * 0.25;
     }
     if (big.x <= 0.0) { return big; }

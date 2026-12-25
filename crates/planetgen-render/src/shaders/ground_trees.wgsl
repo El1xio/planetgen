@@ -128,6 +128,12 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
                     alb *= 1.0 + 0.22 * sign(s) * smoothstep(0.0, 0.25, abs(s));
                     alb = mix(alb, alb * 1.5 + 0.015, smoothstep(0.12, 0.0, abs(s)) * step(1e-4, abs(s)) * 0.6);
                 }
+                if (kind < 4 && dist > 22.0) {
+                    // From further away a card stands for a spray: ragged, sky between its twigs.
+                    let seen_ = smoothstep(0.34, 0.10, fp) * smoothstep(22.0, 40.0, dist);
+                    let twigs = noised(i.model * 3.6 + tint * 29.0, 1024).x + 0.55 * noised(i.model * 8.3, 1024).x * smoothstep(0.16, 0.05, fp);
+                    if (twigs > mix(0.9, 0.10, seen_)) { discard; }
+                }
                 // No two sprigs of one green: dry ones, young ones.
                 alb *= clamp(1.0 + 0.55 * a.x + 0.75 * b.x, 0.4, 1.8);
                 alb = mix(alb, alb * vec3f(1.55, 1.18, 0.70), smoothstep(0.10, 0.45, b.x + 0.5 * a.x) * 0.55);
@@ -215,7 +221,12 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     if (mono == GIANT) { sky *= 1.7; }
     var ambient = L.sky * sky;
     if (up_close()) {
-        ambient = around(n, L) * (0.45 + 0.55 * i.part.y) * 1.25;
+        ambient = around(n, L) * (0.50 + 0.50 * i.part.y) * 1.25;
+        if (i.part.x > 5.5 && i.part.x < 6.5) {
+            // Leaves let the sun through, yellower than it came.
+            alb *= 1.0 + 0.35 * i.part.y;
+            ambient += L.sun / PI * vec3f(0.95, 1.15, 0.35) * max(-nl, 0.0) * shade * 0.55;
+        }
         if (i.part.x > 1.5 && i.part.x < 2.5) {
             // Stones in the water: soaked at the foot, weed on them, a pale line of salt above.
             let z = locate(i.at).z;

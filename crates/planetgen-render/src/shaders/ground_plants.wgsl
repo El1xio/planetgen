@@ -95,8 +95,12 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     } else { return; }
     // Here and there a giant stands out of the canopy, or a gap opens.
     size *= bulk * select(1.0, 1.35, r.w > 0.93) * (1.0 + 0.5 * wave_at(lp + 3.0, 32.0).x);
+    // (Seen up close, no pine is as high as a tower.)
+    if (up_close() && kind < 4) { size = min(size, 14.0 + 4.0 * r.w); }
     let giant = mono == GIANT && kind == 2;
     if (giant) { size = size / bulk * (0.85 + 0.3 * r.w); }
+    // Boulders lie on the bottom, not on the water.
+    if (up_close() && sea && kind == 5) { h = -0.16 * size; }
     let p = place(q, h);
     let dist = distance(p, G.eye.xyz);
     // Small things go first with the distance, the trees melt into the canopy's own colour.

@@ -815,17 +815,14 @@ impl Generator {
             job.materials = pipes.materials[v].get_or_init(|| living_pipeline(device, "materials_ground", v)).clone();
             job.relief = if sim.is_some() { &pipes.relief_hd } else { &pipes.relief }.clone();
             // Thirty metres on the Earth, in texels; hardly four where the rock itself is modelled.
-            let wide = if preset.biota() == crate::preset::PROVENCE { 6.0e-7 } else { 4.4e-6 };
+            let rocky = preset.biota() == crate::preset::PROVENCE;
             let texel = 2.0 * spec.half_tan / spec.size as f32;
-            let mut sigma = wide / texel;
-            if preset.biota() == crate::preset::PROVENCE {
-                // Blocks smaller than the texels of a wide patch would come out as so many spikes.
-                sigma = sigma.max(1.3);
+            let sigma = if rocky { (6.0e-7 / texel).max(1.3) } else { 4.4e-6 / texel };
+            if rocky {
+                job.smooth = carving(device, queue, &pipes.carve, &job.fields.height, preset, &spec, &u);
             }
             if sigma > 0.5 {
-                // Where the rock is modelled, blades of it some fifteen metres thin are planed down first.
-                let blades = (preset.biota() == crate::preset::PROVENCE).then(|| ((1.1e-6 / texel).round().clamp(1.0, 8.0), preset.liquid.level));
-                job.smooth = Some((pipes.smooth.clone(), smoothing(device, queue, &pipes.smooth, &job.fields.height, sigma, blades)));
+                job.smooth.extend(smoothing(device, queue, &pipes.smooth, &job.fields.height, sigma).map(|bg| (pipes.smooth.clone(), bg)));
             }
         }
         PatchJob { spec, job }
@@ -1047,7 +1044,7 @@ impl Generator {
             materials_bg,
             relief_done: 0,
             materials_done: 0,
-            smooth: None,
+            smooth: Vec::new(),
             fields: Fields { height, surface, albedo, material },
         }
     }
@@ -1071,11 +1068,10 @@ impl Generator {
             queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
         };
         let smooth = |encoder: &mut wgpu::CommandEncoder, job: &mut Job| {
-            let Some((pipeline, groups2)) = job.smooth.take() else { return };
-            for bg in &groups2 {
+            for (pipeline, bg) in job.smooth.drain(..) {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("smooth"), timestamp_writes: None });
                 pass.set_pipeline(&pipeline);
-                pass.set_bind_group(0, bg, &[]);
+                pass.set_bind_group(0, &bg, &[]);
                 pass.dispatch_workgroups(groups, groups, 1);
             }
         };
@@ -1171,7 +1167,7 @@ struct Job {
     relief_done: u32,
     materials_done: u32,
     /// Smooths the relief before the materials read it (ground view).
-    smooth: Option<(wgpu::ComputePipeline, Vec<wgpu::BindGroup>)>,
+    smooth: Vec<(wgpu::ComputePipeline, wgpu::BindGroup)>,
     fields: Fields,
 }
 
@@ -1207,6 +1203,7 @@ struct GroundPipes {
     relief_hd: wgpu::ComputePipeline,
     materials: Variants,
     smooth: wgpu::ComputePipeline,
+    carve: wgpu::ComputePipeline,
 }
 
 fn exact(source: &str) -> String {
@@ -1241,7 +1238,6 @@ impl GroundPipes {
         std::thread::scope(|s| {
             let a = s.spawn(|| make(SHADER, relief, "relief_main"));
             let b = s.spawn(|| make(SHADER_HD, &hd_layout, "relief_hd"));
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("planetgen smooth"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/smooth.wgsl").into()) });
             let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
             let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("smooth"),
@@ -1252,22 +1248,51 @@ impl GroundPipes {
                 ],
             });
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("smooth"), bind_group_layouts: &[Some(&bgl)], ..Default::default() });
-            let smooth = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("smooth"),
-                layout: Some(&layout),
-                module: &module,
-                entry_point: Some("main"),
-                compilation_options: Default::default(),
-                cache: None,
+            let [smooth, carve] = [("smooth", include_str!("shaders/smooth.wgsl")), ("carve", concat!(include_str!("shaders/noise.wgsl"), "\n", include_str!("shaders/carve.wgsl")))].map(|(label, source)| {
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&layout),
+                    module: &module,
+                    entry_point: Some("main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
             });
-            GroundPipes { smooth, relief: a.join().expect("relief"), relief_hd: b.join().expect("relief hd"), materials: Default::default() }
+            GroundPipes { smooth, carve, relief: a.join().expect("relief"), relief_hd: b.join().expect("relief hd"), materials: Default::default() }
         })
     }
 }
 
-/// The passes that smooth `height` in place, by way of another texture. `blades`: what is thinner
-/// than this many texels each way is planed down, but for the land under that level.
-fn smoothing(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::ComputePipeline, height: &wgpu::Texture, sigma: f32, blades: Option<(f32, f32)>) -> Vec<wgpu::BindGroup> {
+/// The two passes that smooth `height` in place, by way of another texture.
+fn smoothing(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::ComputePipeline, height: &wgpu::Texture, sigma: f32) -> [wgpu::BindGroup; 2] {
+    let v = back_and_forth(device, queue, pipeline, height, &[[sigma, 0.0, 0.0, 0.0], [sigma, 1.0, 0.0, 0.0]]);
+    v.try_into().expect("two passes")
+}
+
+/// The passes that carve the coasts of `height` (carve.wgsl): wide steps first, then finer ones.
+fn carving(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::ComputePipeline, height: &wgpu::Texture, preset: &Preset, spec: &PatchSpec, u: &GenUniforms) -> Vec<(wgpu::ComputePipeline, wgpu::BindGroup)> {
+    let facts = crate::facts(preset);
+    let radius = 1000.0 * if preset.physical.radius_km > 0.0 { preset.physical.radius_km } else { 6371.0 * preset.size.max(0.1) };
+    let texel = 2.0 * spec.half_tan / spec.size as f32 * radius;
+    let mut passes: Vec<[[f32; 4]; 5]> = Vec::new();
+    let steps = [64, 32, 16, 8, 4, 2, 1].into_iter().filter(|&s| s == 1 || s as f32 * texel <= 200.0);
+    for (step, fill) in [(1, 2.0)].into_iter().chain(steps.clone().map(|s| (s, 1.0))).chain(steps.map(|s| (s, 0.0))) {
+        let with = |v: [f32; 4], w: f32| [v[0], v[1], v[2], w];
+        let one = [[step as f32, texel, facts.km_per_height * 1000.0, preset.liquid.level], u.v[32], with(u.v[33], radius), with(u.v[34], fill), u.v[5]];
+        passes.extend(std::iter::repeat_n(one, if fill > 1.5 { 1 } else if step == 1 && fill < 0.5 { 8 } else { 4 }));
+    }
+    // (An even number of them: they end where they began.)
+    if passes.len() % 2 == 1 {
+        passes.extend(passes.last().copied());
+    }
+    back_and_forth(device, queue, pipeline, height, &passes).into_iter().map(|bg| (pipeline.clone(), bg)).collect()
+}
+
+/// Passes over `height`, each from what the one before left (an even number of them), with what
+/// each is told.
+fn back_and_forth<T: bytemuck::Pod>(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::ComputePipeline, height: &wgpu::Texture, passes: &[T]) -> Vec<wgpu::BindGroup> {
+    debug_assert!(passes.len() % 2 == 0);
     let other = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("smoothed height"),
         size: height.size(),
@@ -1279,23 +1304,21 @@ fn smoothing(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &wgpu::Comput
         view_formats: &[],
     });
     let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-    let (a, b) = (view(height), view(&other));
-    let planed = blades.into_iter().flat_map(|(r, level)| [[r, 0.0, 1.0, level], [r, 1.0, 1.0, level], [r, 0.0, 2.0, level], [r, 1.0, 2.0, level]]);
-    let passes: Vec<[f32; 4]> = planed.chain([[sigma, 0.0, 0.0, 0.0], [sigma, 1.0, 0.0, 0.0]]).collect();
-    passes.iter().enumerate().map(|(i, how)| {
-        let (from, to) = if i % 2 == 0 { (&a, &b) } else { (&b, &a) };
-        let k = device.create_buffer(&wgpu::BufferDescriptor { label: Some("smooth"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        queue.write_buffer(&k, 0, bytemuck::cast_slice(how));
+    let views = [view(height), view(&other)];
+    let bind = |(i, how): (usize, &T)| {
+        let k = device.create_buffer(&wgpu::BufferDescriptor { label: Some("smooth"), size: std::mem::size_of::<T>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        queue.write_buffer(&k, 0, bytemuck::bytes_of(how));
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("smooth"),
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(from) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(to) },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&views[i % 2]) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&views[1 - i % 2]) },
                 wgpu::BindGroupEntry { binding: 2, resource: k.as_entire_binding() },
             ],
         })
-    }).collect()
+    };
+    passes.iter().enumerate().map(bind).collect()
 }
 
 /// The materials pass of the living worlds (biomes.wgsl).

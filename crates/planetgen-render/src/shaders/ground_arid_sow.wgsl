@@ -87,13 +87,27 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
             // One kind to a wood, mostly: umbrella pines near the sea and on the ridges.
             let kin = 0.5 + 1.15 * wave_at(s.p + 401.0, 1024.0).x + 0.35 * wave_at(s.p + 91.0, 256.0).x + select(0.28 * smoothstep(260.0, 60.0, h), 0.22 + 0.25 * smoothstep(420.0, 120.0, h), b == PROVENCE) + (s.k - 0.5) * 0.45;
             let t = forest * alive * smoothstep(-0.30, 0.10, s.woods - 0.45 + 0.45 * grove);
-            if (left < t * 0.58) {
+            if (b == PROVENCE) {
+                // Woods with the sun in them: old pines apart from one another, young ones and
+                // holm oaks between, clearings of scrub and stone.
+                let glade = smoothstep(-0.22, 0.16, patchy + 0.7 * wave_at(s.p + 211.0, 64.0).x + 0.35 * grove) * smoothstep(1.0, 0.55, s.slope);
+                let stand_ = t * (0.05 + 0.27 * glade);
+                if (left < stand_) {
+                    if (s.k < 0.05) { return Pick(2, 12.0); }
+                    if (s.k < 0.12) { return Pick(1, 6.5); }
+                    return either(Pick(3, mix(5.0, 9.5, k2)), Pick(0, mix(7.0, 15.0, sqrt(k2))), kin > 0.58);
+                }
+                left -= stand_;
+                let under = t * mix(0.46, 0.24, glade);
+                if (left < under) { return Pick(4, mix(0.9, 2.9, k2 * k2)); }
+                left -= under;
+            } else if (left < t * 0.58) {
                 if (s.k < 0.035) { return Pick(2, 13.0); }
                 return either(Pick(3, 9.5), Pick(0, 13.5), kin > 0.52);
             }
-            left -= t * 0.58;
-            if (left < t * 0.26) { return either(Pick(4, 1.9), Pick(4, 1.2), k2 > 0.5); }
-            left -= t * 0.26;
+            else { left -= t * 0.58; }
+            if (b != PROVENCE && left < t * 0.26) { return either(Pick(4, 1.9), Pick(4, 1.2), k2 > 0.5); }
+            if (b != PROVENCE) { left -= t * 0.26; }
             if (left < gallery * woods * 0.55) { return either(Pick(3, 11.0), Pick(4, 3.0), s.k > 0.55); }
             left -= gallery * woods * 0.55;
             // Maquis: shrubs shoulder to shoulder, a small oak or a pine over them.

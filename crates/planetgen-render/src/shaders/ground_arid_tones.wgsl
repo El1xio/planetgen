@@ -32,6 +32,13 @@ fn tropic_leaf(b: i32, kind: i32, tint: f32, tone: vec3f) -> vec3f {
             }
             if (kind == 6) { c = mix(vec3f(0.190, 0.105, 0.330), vec3f(0.320, 0.205, 0.470), own); k = 0.05; }
             if (kind == 7) { c = mix(vec3f(0.500, 0.375, 0.155), vec3f(0.350, 0.290, 0.110), own); }
+            if (b == PROVENCE) {
+                // In the full light: Aleppo pines almost yellow, holm oaks grey-green.
+                if (kind == 0) { c = mix(vec3f(0.088, 0.128, 0.034), vec3f(0.165, 0.195, 0.058), own); }
+                if (kind == 2) { c = mix(vec3f(0.040, 0.066, 0.028), vec3f(0.066, 0.094, 0.036), own); }
+                if (kind == 3) { c = mix(vec3f(0.070, 0.095, 0.036), vec3f(0.125, 0.145, 0.060), own); }
+                if (kind == 4 && own > 0.06 && own < 0.90) { c = mix(vec3f(0.078, 0.108, 0.038), vec3f(0.165, 0.178, 0.085), own); }
+            }
         }
         case GULLIED: { if (kind == 0) { c = juniper; } }
         case FLESHY: {

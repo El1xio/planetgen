@@ -105,14 +105,14 @@ fn bare_rock(p: vec3f, make: vec4f, steep: f32) -> f32 {
 // x: metres, yzw: slope.
 fn rock_blocks(p: vec3f, make: vec4f, steep: f32, fp: f32) -> vec4f {
     var o = vec4f(0.0);
-    if (fp > 1.6) { return o; }
+    if (fp > 6.0) { return o; }
     let rock = bare_rock(p, make, steep);
     if (rock <= 0.0) { return o; }
     // Large on the walls, low on the flats.
     let bulk = rock * mix(0.45, 1.0, smoothstep(0.4, 1.0, steep));
-    var size = 4.0;
-    for (var i = 0; i < 3; i++) {
-        let k = smoothstep(2.0, 5.0, size / fp);
+    var size = 16.0;
+    for (var i = 0; i < 4; i++) {
+        let k = smoothstep(2.0, 5.0, size / fp) * select(1.0, 0.75, i == 0);
         if (k <= 0.0) { break; }
         let s = blocks_at(p + wave_at(p + 13.0, size * 2.0).yzw * size * 0.14, size);
         let tilt = (vec3f(s.id, fract(s.id.x * 7.0 + s.id.y * 3.0)) - 0.5) * 0.75;
@@ -130,8 +130,8 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
     var g = vec3f(0.0);
     let wall = 1.0 - smoothstep(0.45, 0.85, abs(up));
     // Seen as if it were less high: what runs down the wall is drawn out, not what crosses it.
-    let tall = P - rock_up * h * 0.62;
-    let streaked = P - rock_up * h * 0.93;
+    let tall = P - rock_up * h * 0.25;
+    let streaked = P - rock_up * h * 0.85;
     var lam = 64.0;
     var sum = 0.0;
     for (var i = 0; i < 15; i++) {
@@ -142,7 +142,7 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
         g += w.yzw * k * select(select(0.46, 0.60, lam < 0.2), 0.75 * (1.0 - 0.6 * abs(up)), lam > 3.0);
         lam *= 0.5;
     }
-    a *= clamp(1.0 + 0.9 * sum, 0.4, 1.55);
+    a *= clamp(1.0 + 0.62 * sum, 0.55, 1.40);
     // Faces: each block turned its own way, split from the next by a joint more or less open.
     var j = 0.0;
     var size = 16.0;
@@ -150,11 +150,11 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
         let k = smoothstep(2.0, 6.0, size * 0.3 / fp);
         if (k <= 0.0) { break; }
         let q = select(select(P, tall, i < 2), fine_at, i == 3);
-        let bent = q + noised((q + 13.0) / (size * 2.0), i32(period(size) / (size * 2.0))).yzw * size * 0.22 + noised((q + 29.0) / (size * 0.5), i32(period(size) / (size * 0.5))).yzw * size * 0.05;
+        let bent = q + noised((q + 13.0) / (size * 2.0), i32(period(size) / (size * 2.0))).yzw * size * 0.42 + noised((q + 29.0) / (size * 0.5), i32(period(size) / (size * 0.5))).yzw * size * 0.05;
         let s = blocks_at(bent, size);
         let face = vec3f(s.id, fract(s.id.x * 7.0 + s.id.y * 3.0)) - 0.5;
         g += face * k * mix(0.45, 1.15, wall);
-        a *= 1.0 + 0.30 * (fract(s.id.y * 5.0) - 0.5) * k;
+        a *= 1.0 + 0.13 * (fract(s.id.y * 5.0) - 0.5) * k;
         // Joints open for a while, then close: never a net.
         let open = smoothstep(-0.12, 0.22, wave_at(P + 91.0 + 7.0 * f32(i), size * 2.0).x);
         let thin = mix(0.008, 0.036, open);
@@ -182,12 +182,12 @@ fn limestone(P: vec3f, h: f32, base: vec3f, up: f32, fp: f32) -> Skin {
             thick = 1.10;
         }
     }
-    a *= 1.0 - 0.58 * j;
+    a *= 1.0 - 0.42 * j;
     // Rust and ochre in the hollows, out of the rain; black where it runs down.
     let seep = wave_at(tall + 71.0, 32.0).x + 0.6 * wave_at(tall + 7.0, 8.0).x * smoothstep(1.5, 4.0, 8.0 / fp);
-    a = mix(a, a * vec3f(1.22, 0.80, 0.46), smoothstep(0.12, 0.42, seep) * mix(0.35, 0.80, wall));
+    a = mix(a, a * vec3f(1.22, 0.80, 0.46), smoothstep(0.22, 0.52, seep) * mix(0.30, 0.70, wall));
     let run = wave_at(streaked + 33.0, 8.0).x + 0.6 * wave_at(streaked + 3.0, 2.0).x * smoothstep(1.5, 4.0, 2.0 / fp);
-    a = mix(a, a * vec3f(0.42, 0.42, 0.43), smoothstep(0.16, 0.46, run) * wall * 0.58);
+    a = mix(a, a * vec3f(0.42, 0.42, 0.43), smoothstep(0.20, 0.52, run) * wall * 0.40);
     // Pits and runnels of the rain on what lies open to it.
     let k1 = smoothstep(1.5, 4.0, 0.5 / fp) * (1.0 - wall);
     if (k1 > 0.0) {
@@ -304,7 +304,7 @@ fn skin(b: i32, alb: vec3f, n: vec3f, p: vec3f, h: f32, cliff: f32, soil: Soil, 
     if (rocky > 0.0) {
         // Its own colour, white or red, brought together from what is around.
         let warm = smoothstep(2.2, 3.4, alb.r / max(alb.b, 1e-3));
-        let bone = mix(mix(alb, vec3f(0.455, 0.425, 0.365), 0.62), mix(alb, vec3f(0.400, 0.150, 0.075), 0.5), warm);
+        let bone = mix(mix(alb, vec3f(0.485, 0.455, 0.395), 0.72), mix(alb, vec3f(0.400, 0.150, 0.075), 0.5), warm);
         let r = limestone(P, h, bone, n.y, fp);
         a = mix(a, r.alb, rocky);
         g = mix(g, r.n, rocky);
@@ -319,6 +319,98 @@ fn skin(b: i32, alb: vec3f, n: vec3f, p: vec3f, h: f32, cliff: f32, soil: Soil, 
     let gl = to_frame(g);
     let bump = normalize(n - (gl - n * dot(gl, n)) * 0.55);
     return Skin(mix(alb, a, show), normalize(mix(n, bump, show)));
+}
+
+// The swell: long-crested waves spread round the wind, sharp at the top, and the ripples they
+// carry. xy: slope along x and z of the frame; z: the slope left out, too small for a pixel.
+fn swell(p: vec3f, fp: f32, calm: f32) -> vec3f {
+    let t = u.cam.w;
+    var g = vec2f(0.0);
+    var lost = 0.0;
+    // Gusts darken the water in patches.
+    let gust = 0.55 + 0.75 * smoothstep(-0.30, 0.35, wave_at(p + G.t1.xyz * t * 1.5, 512.0).x + 0.6 * wave_at(p + G.t2.xyz * t, 128.0).x);
+    // A few trains of long waves, each strong here and lost there.
+    let wide = FINE_PERIOD * 4.0;
+    let q = p - floor(p / wide) * wide;
+    var lam = 41.0;
+    for (var i = 0; i < 4; i++) {
+        let side = f32(i) * 2.399963;
+        let a = 0.7 + 0.55 * sin(side * 1.7 + 1.0);
+        let dir = vec2f(cos(a), sin(a));
+        let k3 = round((G.t1.xyz * dir.x + G.t2.xyz * dir.y) * wide / lam) / wide;
+        let k = 6.28318 / lam;
+        let own = wave_at(p + 77.0 * f32(i + 1), 256.0).x;
+        let f = 6.28318 * fract(dot(k3, q)) - sqrt(9.81 * k) * t + side + 2.4 * wave_at(p + 31.0 * f32(i + 1), 128.0).x;
+        let steep = 0.050 * calm * gust * smoothstep(-0.35, 0.30, own);
+        let show = smoothstep(3.0, 9.0, lam / fp);
+        g += dir * steep * show * cos(f) * exp(sin(f) - 0.6);
+        lost += (1.0 - show * show) * steep * steep * 0.6;
+        lam *= 0.71;
+    }
+    // Then the chop, crossed and never twice the same.
+    var chop = 16.0;
+    for (var i = 0; i < 4; i++) {
+        let show = smoothstep(2.5, 7.0, chop / fp);
+        let s = 0.085 * gust * calm;
+        if (show > 0.0) {
+            let way = G.t1.xyz * (0.8 - 0.5 * f32(i & 1)) + G.t2.xyz * 0.6 * (1.0 - 2.0 * f32(i & 1));
+            let w = noised((p + fract(way * t * sqrt(chop) * 0.9 / NOISE_PERIOD) * NOISE_PERIOD) / chop + f32(i) * 5.3, i32(NOISE_PERIOD / chop)).yzw;
+            g += vec2f(dot(w, G.t1.xyz), dot(w, G.t2.xyz)) * s * show;
+        }
+        lost += (1.0 - show * show) * s * s * 0.5;
+        chop *= 0.5;
+    }
+    var size = 1.0;
+    for (var i = 0; i < 4; i++) {
+        let show = smoothstep(2.0, 5.0, size / fp);
+        let s = 0.105 * gust * mix(0.55, 1.0, calm);
+        if (show > 0.0) {
+            let w = noised((fine_at + (G.t1.xyz * (0.55 - 0.2 * f32(i & 1)) + G.t2.xyz * 0.35 * (1.0 - 2.0 * f32(i & 1))) * t * sqrt(size)) / size, i32(FINE_PERIOD / size)).yzw;
+            g += vec2f(dot(w, G.t1.xyz), dot(w, G.t2.xyz)) * s * show;
+        }
+        lost += (1.0 - show * show) * s * s * 0.5;
+        size *= 0.5;
+    }
+    return vec3f(g, lost);
+}
+
+// The sea in depth: what is left of the bottom after the way down and back, and the blue the water
+// itself sends back. Turquoise over sand, ink over the deeps: nothing is painted.
+fn clear_water(p: vec3f, depth: f32, v: vec3f, bend: vec2f, fp: f32, ground: vec3f) -> vec3f {
+    let r = refract(-v, normalize(vec3f(-bend.x, 1.0, -bend.y)), 0.75);
+    let away = r.xz / max(-r.y, 0.25) * min(depth, 30.0);
+    let P = p + G.t1.xyz * away.x + G.t2.xyz * away.y;
+    // Sand, pebbles near the shore, meadows of posidonia, boulders.
+    let s256 = wave_at(P + 41.0, 256.0).x;
+    let s64 = wave_at(P + 11.0, 64.0).x * smoothstep(1.5, 4.0, 64.0 / fp);
+    let s16 = wave_at(P + 77.0, 16.0).x * smoothstep(1.5, 4.0, 16.0 / fp);
+    let s4 = wave_at(P + 3.0, 4.0).x * smoothstep(1.5, 4.0, 4.0 / fp);
+    var a = vec3f(0.600, 0.550, 0.440) * (1.0 + 0.16 * s64 + 0.12 * s16);
+    a = mix(a, ground, smoothstep(1.6, 0.2, depth));
+    let meadow = smoothstep(0.02, 0.16, s256 + 0.55 * s64 + 0.35 * s16 + 0.22 * s4) * smoothstep(1.5, 5.0, depth);
+    a = mix(a, vec3f(0.030, 0.050, 0.020) * (1.0 + 1.1 * s4), meadow * 0.90);
+    let rocks = smoothstep(0.20, 0.32, wave_at(P + 133.0, 128.0).x + 0.5 * s16 + 0.45 * s4) * smoothstep(14.0, 4.0, depth);
+    a = mix(a, vec3f(0.170, 0.160, 0.110) * (1.0 + 0.9 * s4), rocks * 0.8);
+    let show = smoothstep(2.2, 0.8, fp) * smoothstep(20.0, 12.0, depth);
+    if (show > 0.0) {
+        let keep = fine_at;
+        fine_at += G.t1.xyz * away.x + G.t2.xyz * away.y;
+        let s = shingle(P, a, fp * 1.3);
+        let rib = ripples(P, 1.0).x * smoothstep(1.5, 4.0, 1.0 / fp);
+        let stony = smoothstep(4.0, 0.8, depth + 3.0 * s16) * (1.0 - meadow);
+        a = mix(a, mix(a * (1.0 + 0.45 * rib * (1.0 - meadow)), s.alb, stony), show);
+        let t = u.cam.w;
+        // The net of light the waves cast.
+        let q = fine_at + G.t1.xyz * t * 0.35 + 0.8 * fine_wave(t * 0.2, 4.0).yzw;
+        let n1 = pow(1.0 - min(abs(noised(q / 2.0, 32).x) * 2.6, 1.0), 5.0);
+        let n2 = pow(1.0 - min(abs(noised(q + 9.0 - G.t2.xyz * t * 0.5, 64).x) * 2.6, 1.0), 5.0);
+        a *= 1.0 + show * (0.75 * (n1 + 0.6 * n2) - 0.16) * exp(-depth * 0.16) * smoothstep(0.05, 0.6, depth);
+        fine_at = keep;
+    }
+    let path = depth * (1.0 + 1.0 / max(-r.y, 0.3));
+    let left = exp(-path * vec3f(0.300, 0.052, 0.043));
+    let own = mix(vec3f(0.0090, 0.0800, 0.1000), vec3f(0.0035, 0.0230, 0.0640), smoothstep(8.0, 60.0, depth));
+    return a * left * 0.92 + own * (1.0 - exp(-path * vec3f(0.12, 0.070, 0.055)));
 }
 
 // Through clear water: the bottom, with the net of light the waves cast on it, bluer and dimmer
@@ -359,8 +451,8 @@ fn sea_bottom(b: i32, body: vec3f, p: vec3f, depth: f32, v: vec3f, fp: f32) -> v
 // back by the white ground below. Shade is no bluer than it is in the open air.
 fn around(n: vec3f, L: Light) -> vec3f {
     let grey = dot(L.sky, vec3f(0.30, 0.45, 0.25));
-    let above = mix(L.sky, vec3f(grey), 0.36) * 1.85;
-    let below = L.sun * vec3f(0.62, 0.55, 0.44) * 0.100 * max(G.sun.y, 0.0);
+    let above = mix(L.sky, vec3f(grey), 0.30) * 2.35;
+    let below = L.sun * vec3f(0.62, 0.55, 0.44) * 0.135 * max(G.sun.y, 0.0);
     return mix(below + above * 0.30, above + below * 0.35, smoothstep(-0.9, 0.9, n.y));
 }
 

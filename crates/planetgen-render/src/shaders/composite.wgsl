@@ -640,11 +640,97 @@ fn aces(x: vec3f) -> vec3f {
 // closest to it, at the limb): clouds, haze and air are lit by it. 1 with no eclipse.
 var<private> ecl_view: f32 = 1.0;
 
+// The finer picture of the worlds seen up close (occl_n.w), out of what the ground pass left:
+// colour, and the distance in alpha (0: sky).
+fn hdr_at(p: vec2i) -> vec4f { return textureLoad(hdr_tex, clamp(p, vec2i(0), vec2i(textureDimensions(hdr_tex)) - 1), 0); }
+fn squeeze(c: vec3f) -> vec3f { return c / (1.0 + luma3(c) * u.sun_color.w); }
+
+// Edges drawn over again along their own direction: leaves and ridges do not crawl.
+fn smooth_edges(px: vec2i, mid: vec4f) -> vec4f {
+    let n = hdr_at(px + vec2i(0, -1));
+    let s = hdr_at(px + vec2i(0, 1));
+    let e = hdr_at(px + vec2i(1, 0));
+    let w = hdr_at(px + vec2i(-1, 0));
+    let l = vec4f(luma3(squeeze(n.rgb)), luma3(squeeze(s.rgb)), luma3(squeeze(e.rgb)), luma3(squeeze(w.rgb)));
+    let m = luma3(squeeze(mid.rgb));
+    let hi = max(m, max(max(l.x, l.y), max(l.z, l.w)));
+    let lo = min(m, min(min(l.x, l.y), min(l.z, l.w)));
+    if (mid.a <= 0.0 || min(min(n.a, s.a), min(e.a, w.a)) <= 0.0) { return mid; }
+    let k = smoothstep(0.10, 0.40, (hi - lo) / max(hi, 1e-4));
+    if (k <= 0.0) { return mid; }
+    // Across the strongest change: mostly along the edge, a little across.
+    let g = vec2f(abs(l.z - l.w), abs(l.x - l.y));
+    let t = g / max(g.x + g.y, 1e-4);
+    let along = (n.rgb + s.rgb) * 0.5 * t.x + (e.rgb + w.rgb) * 0.5 * t.y;
+    let all = (n.rgb + s.rgb + e.rgb + w.rgb) * 0.25;
+    return vec4f(mix(mid.rgb, mix(along, all, 0.35), 0.52 * k), mid.a);
+}
+
+// How much of the sky the hollows around a point hide: distances compared round it.
+fn hollows(px: vec2i, d0: f32) -> f32 {
+    if (d0 <= 0.0) { return 1.0; }
+    // A seam of the mesh, a pixel wide, is no crevice.
+    let across = max(hdr_at(px + vec2i(2, 0)).a, hdr_at(px - vec2i(2, 0)).a);
+    let along = max(hdr_at(px + vec2i(0, 2)).a, hdr_at(px - vec2i(0, 2)).a);
+    var d = d0;
+    if (across > 0.0) { d = min(d, across); }
+    if (along > 0.0) { d = min(d, along); }
+    let turn = fract(52.9829189 * fract(dot(vec2f(px), vec2f(0.06711056, 0.00583715)))) * 6.2832;
+    // Two reaches: half a metre to a few, and tens of metres.
+    var shut = 0.0;
+    for (var i = 0; i < 16; i++) {
+        let a = turn + f32(i) * 2.399963;
+        let far = select(1.6, 14.0, (i & 1) == 0) * (0.25 + 0.75 * f32(i) / 15.0);
+        let r = min(far * 0.001 / (d * u.screen.z), 90.0);
+        // (Closer than that it is the mesh one would see, not the ground.)
+        if (r < 4.0) { continue; }
+        let o = vec2f(cos(a), sin(a)) * r;
+        let p = hdr_at(px + vec2i(round(o))).a;
+        let q = hdr_at(px - vec2i(round(o))).a;
+        if (p <= 0.0 || q <= 0.0) { continue; }
+        // (Both sides together: a slope seen aslant hides nothing.)
+        let size = r * u.screen.z * d;
+        // (Half floats: what their last digits could make up, and ditches far off, do not count.)
+        let near_ = (2.0 * d - p - q - 0.0110 * d) / size;
+        shut += clamp(near_ - 0.08, 0.0, 1.0) * smoothstep(6.0, 2.5, near_);
+    }
+    return 1.0 - 0.62 * clamp(shut / 16.0 * 2.1, 0.0, 1.0);
+}
+
+// Light spilling from what is very bright.
+fn spill(px: vec2i) -> vec3f {
+    var sum = vec3f(0.0);
+    let turn = fract(52.9829189 * fract(dot(vec2f(px), vec2f(0.06711056, 0.00583715)))) * 6.2832;
+    let wide = u.screen.y * 0.030;
+    for (var i = 0; i < 18; i++) {
+        let a = turn + f32(i) * 2.399963;
+        let r = wide * pow((f32(i) + 0.5) / 18.0, 1.4);
+        let c = hdr_at(px + vec2i(vec2f(cos(a), sin(a)) * r));
+        let l = luma3(c.rgb) * u.sun_color.w;
+        sum += c.rgb * smoothstep(1.3, 3.5, l) * min(1.0, 7.0 / max(l, 1e-3)) * select(0.0, 1.0, c.a > 0.0);
+    }
+    return sum / 18.0;
+}
+
+// Colours of a clear day by the sea: warm lights, cool shadows, a little more of each colour.
+fn grade(c0: vec3f) -> vec3f {
+    let l = luma3(c0);
+    var c = mix(vec3f(l), c0, 1.13);
+    c *= mix(vec3f(0.980, 1.000, 1.030), vec3f(1.030, 1.005, 0.960), smoothstep(0.06, 0.55, l));
+    return max(mix(c, c * c * (3.0 - 2.0 * c), 0.16), vec3f(0.0));
+}
+
 @fragment
 fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     let frag = in.pos;
     let px = vec2i(frag.xy);
-    let hdr = textureLoad(hdr_tex, px, 0);
+    var hdr = textureLoad(hdr_tex, px, 0);
+    let fine = u.occl_n.w > 0.5 && u.occl_n.z > 0.0;
+    if (fine) {
+        let d = hdr.a;
+        hdr = smooth_edges(px, hdr);
+        hdr = vec4f(hdr.rgb * hollows(px, d) + spill(px) * 0.16, hdr.a);
+    }
     let uv = frag.xy / u.screen.xy;
     let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let far = u.inv_view_proj * vec4f(ndc, 1.0, 1.0);
@@ -825,8 +911,11 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
         if (on_planet) { path = min(path * 2.0, hdr.a); }
         let veil_l = (1.0 - exp(-path / 62.0)) * near;
         let toward = pow(max(dot(rds, ls), 0.0), 6.0);
-        let haze = e * (mix(tint, vec3f(1.0), 0.35 + 0.4 * veil_l) * 0.115 + u.sun_color.rgb * 0.09 * toward);
+        if (fine) { col = mix(col, col * vec3f(0.90, 0.98, 1.10), veil_l); }
+        let pale = select(mix(tint, vec3f(1.0), 0.35 + 0.4 * veil_l), mix(vec3f(0.42, 0.62, 0.95), vec3f(0.86, 0.93, 1.0), 0.25 + 0.6 * veil_l), fine);
+        let haze = e * (pale * 0.115 + u.sun_color.rgb * 0.09 * toward);
         if (!on_planet) { col += e * tint * 0.05 * near; }
+        if (!on_planet && fine) { col = col * vec3f(0.80, 0.94, 1.10) + e * vec3f(0.006, 0.020, 0.050) * near * smoothstep(0.0, 0.5, dot(rds, n)); }
         col = col * (1.0 - veil_l) + haze * veil_l;
     }
     if (u.shine_color.w > 0.5) {
@@ -880,6 +969,7 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     // Exposure is set like a photo from orbit: sunlit clouds just below white. ACES at
     // full exposure crushed the clouds and lifted the mid-tones, which washed out the ground.
     var mapped = aces(col * u.sun_color.w * 0.5);
+    if (fine) { mapped = grade(mapped); }
     if (veil > 0.0) {
         // The glare fades over hundreds of pixels: a half-step of noise hides its bands.
         let n = fract(52.9829189 * fract(dot(frag.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
