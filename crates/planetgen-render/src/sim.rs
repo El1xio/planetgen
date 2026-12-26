@@ -420,12 +420,19 @@ impl Atmosphere {
         // Each step also carries the clouds' trajectories, resetting a phase when it passes a
         // weather keyframe (sim_lag.wgsl).
         let key_h = crate::WEATHER_KEY_DAYS as f64 * 24.0;
+        // The step that last resets each phase.
+        let mut last = [None; 2];
         for i in 0..steps {
             let (t0, t1) = (self.t + dt * i as f64, self.t + dt * (i as f64 + 1.0));
             let (k0, k1) = ((t0 / key_h).floor() as i64, (t1 / key_h).floor() as i64);
             let (mut reset, since) = if k1 > k0 { ((k1.rem_euclid(2) + 1) as f32, (t1 - k1 as f64 * key_h) as f32) } else { (0.0, 0.0) };
             if skipped > 0.0 && i == 0 {
                 reset = 3.0;
+            }
+            for (phase, last) in last.iter_mut().enumerate() {
+                if reset == 3.0 || reset == (phase + 1) as f32 {
+                    *last = Some(i);
+                }
             }
             // The sea runs faster through a spin-up: its currents and temperatures take weeks
             // to settle.
@@ -437,6 +444,9 @@ impl Atmosphere {
         if params.is_empty() {
             return false;
         }
+        // What the trajectories were before both phases start anew is lost: a spin-up only
+        // follows them from there.
+        let follow = last[0].zip(last[1]).map_or(0, |(a, b)| a.min(b));
         let mut bytes = vec![0u8; params.len() * PARAM_STRIDE as usize];
         for (i, p) in params.iter().enumerate() {
             bytes[i * PARAM_STRIDE as usize..i * PARAM_STRIDE as usize + 32].copy_from_slice(bytemuck::bytes_of(p));
@@ -455,7 +465,7 @@ impl Atmosphere {
                 self.cur = 0;
                 k = 1;
             }
-            for _ in 0..steps {
+            for i in 0..steps {
                 let off = (k as u64 * PARAM_STRIDE) as u32;
                 pass.set_pipeline(&self.programs.wind);
                 pass.set_bind_group(1, &self.wind_bg[self.cur], &[]);
@@ -465,10 +475,12 @@ impl Atmosphere {
                 pass.set_bind_group(1, &self.scalar_bg[self.cur], &[]);
                 pass.dispatch_workgroups(groups, groups, 6);
                 self.cur = 1 - self.cur;
-                pass.set_pipeline(&self.programs.lag);
-                pass.set_bind_group(1, &self.lag_bg[self.lag_cur][self.cur], &[]);
-                pass.dispatch_workgroups(groups, groups, 6);
-                self.lag_cur = 1 - self.lag_cur;
+                if i >= follow {
+                    pass.set_pipeline(&self.programs.lag);
+                    pass.set_bind_group(1, &self.lag_bg[self.lag_cur][self.cur], &[]);
+                    pass.dispatch_workgroups(groups, groups, 6);
+                    self.lag_cur = 1 - self.lag_cur;
+                }
                 k += 1;
             }
             pass.set_pipeline(&self.programs.view);
@@ -499,27 +511,47 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Share of the sky the simulated clouds cover with a gain `g` (as sim_clouds in
-/// common.wgsl reads them), over the cells of a state read back by `Atmosphere::read`, each
-/// weighed by the area it covers on the sphere.
-fn cloud_share(cells: &[[f32; FIELDS]], g: f32) -> f32 {
+/// What the clouds of a cell take from its state, whatever the gain.
+struct Sky {
+    /// Area it covers on the sphere.
+    w: f64,
+    humid: f32,
+    water: f32,
+    convective: f32,
+}
+
+fn sky(cells: &[[f32; FIELDS]]) -> Vec<Sky> {
     let n = SIM_CELLS as usize;
-    let mut sum = 0.0f64;
-    let mut wsum = 0.0f64;
-    for (i, c) in cells.iter().enumerate() {
+    let one = |i: usize, c: &[f32; FIELDS]| {
         let (x, y) = (i % n, (i / n) % n);
         let a = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
         let b = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-        let w = (1.0 + a * a + b * b).powf(-1.5) as f64;
         let rh = (c[1] / qsat(c[0])).clamp(0.0, 1.2);
-        let humid = smoothstep(0.3, 0.72, rh) * (0.95 - 0.7 * smoothstep(-8.0, 8.0, c[3])) * g.min(1.0);
-        let la = smoothstep(0.0, 0.1, c[2] * g).max(humid).clamp(0.0, 1.0);
-        let ca = smoothstep(0.0, 0.3, c[12] * g);
+        Sky {
+            w: (1.0 + a * a + b * b).powf(-1.5) as f64,
+            humid: smoothstep(0.3, 0.72, rh) * (0.95 - 0.7 * smoothstep(-8.0, 8.0, c[3])),
+            water: c[2],
+            convective: c[12],
+        }
+    };
+    cells.iter().enumerate().map(|(i, c)| one(i, c)).collect()
+}
+
+/// Share of the sky the simulated clouds cover with a gain `g` (as sim_clouds in
+/// common.wgsl reads them), over the cells of a state read back by `Atmosphere::read`, each
+/// weighed by the area it covers on the sphere.
+fn cloud_share(sky: &[Sky], g: f32) -> f32 {
+    let mut sum = 0.0f64;
+    let mut wsum = 0.0f64;
+    for c in sky {
+        let humid = c.humid * g.min(1.0);
+        let la = smoothstep(0.0, 0.1, c.water * g).max(humid).clamp(0.0, 1.0);
+        let ca = smoothstep(0.0, 0.3, c.convective * g);
         // Share of the texture above each kind's threshold (it spreads over about 0.1..0.9).
         let fl = ((0.72 * la - 0.1) / 0.8).clamp(0.0, 1.0);
         let fc = ((ca * 0.75 - 0.08) / 0.8).clamp(0.0, 1.0);
-        sum += w * (1.0 - (1.0 - fl) * (1.0 - fc)) as f64;
-        wsum += w;
+        sum += c.w * (1.0 - (1.0 - fl) * (1.0 - fc)) as f64;
+        wsum += c.w;
     }
     (sum / wsum.max(1e-9)) as f32
 }
@@ -528,7 +560,8 @@ fn cloud_share(cells: &[[f32; FIELDS]], g: f32) -> f32 {
 /// when the atmosphere holds too little water for half of it.
 pub fn cloud_gain(cells: &[[f32; FIELDS]], coverage: f32) -> Option<f32> {
     let (mut lo, mut hi) = (0.01f32, 200.0f32);
-    let most = cloud_share(cells, hi);
+    let sky = sky(cells);
+    let most = cloud_share(&sky, hi);
     if most < coverage * 0.5 {
         return None;
     }
@@ -537,7 +570,7 @@ pub fn cloud_gain(cells: &[[f32; FIELDS]], coverage: f32) -> Option<f32> {
     }
     for _ in 0..30 {
         let mid = (lo * hi).sqrt();
-        if cloud_share(cells, mid) < coverage {
+        if cloud_share(&sky, mid) < coverage {
             lo = mid;
         } else {
             hi = mid;

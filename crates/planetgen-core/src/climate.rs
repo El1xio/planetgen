@@ -9,6 +9,10 @@
 //!
 //! The result is a small cube texture the ground is coloured from (biomes.wgsl).
 
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+use crate::par;
 use crate::preset::Preset;
 use crate::rivers::{COARSE, cell_dir, cell_of, f16_bits, face_of, face_point};
 
@@ -90,7 +94,7 @@ pub fn climate_field(p: &Preset, height: &[f32]) -> Vec<u16> {
         e[c] *= k;
         land[c] *= k;
     }
-    let dirs: Vec<V3> = (0..total).map(|c| cell_dir(c, RES)).collect();
+    let dirs: Vec<V3> = par::make(total, |c| cell_dir(c, RES));
     let locked = p.climate.tidal;
     let star = norm(p.star.direction);
     // The slower a world turns, the wider its cells of air: one per hemisphere at the limit.
@@ -103,10 +107,13 @@ pub fn climate_field(p: &Preset, height: &[f32]) -> Vec<u16> {
 
     let season = |lat0: f32| -> Vec<f32> {
         // Where the air of each cell comes from, how fast it rains there, what it can hold.
-        let mut from = Vec::with_capacity(total);
-        let mut lift = Vec::with_capacity(total);
-        let mut hold = Vec::with_capacity(total);
-        for c in 0..total {
+        #[derive(Clone, Copy, Default)]
+        struct Air {
+            from: [(u32, f32); 4],
+            lift: (f32, f32),
+            hold: f32,
+        }
+        let air = par::make(total, |c| {
             let d = dirs[c];
             let (wind, belt, t);
             if locked {
@@ -139,43 +146,47 @@ pub fn climate_field(p: &Preset, height: &[f32]) -> Vec<u16> {
             let st = stencil(up);
             let before: f32 = st.iter().map(|&(k, w)| e[k as usize] * w).sum();
             let tc = celsius(t - p.climate.lapse_rate * e[c], p.climate.freezing);
-            from.push(st);
-            lift.push((belt * 0.034, ((e[c] - before) * 14.0).clamp(0.0, 0.45)));
+            let lift = (belt * 0.034, ((e[c] - before) * 14.0).clamp(0.0, 0.45));
             // Warm air holds more water. (Past the boiling point of a scorched face the seas are gone.)
             let dry = 1.0 - smooth(p.climate.boiling - 0.7, p.climate.boiling, t);
-            hold.push(((tc.min(40.0) - 26.0) * 0.05).exp().max(0.04) * dry);
-        }
-        let mut q: Vec<f32> = (0..total).map(|c| hold[c] * 0.6).collect();
-        let mut next = vec![0.0f32; total];
+            Air { from: st, lift, hold: ((tc.min(40.0) - 26.0) * 0.05).exp().max(0.04) * dry }
+        });
+        // The same threads go through all the steps, each with its share of the cells, and wait
+        // for one another in between. (Atomics only so that all may read what each writes.)
+        let cells = |f: &dyn Fn(usize) -> f32| -> Vec<AtomicU32> { (0..total).map(|c| AtomicU32::new(f(c).to_bits())).collect() };
+        let q = [cells(&|c| air[c].hold * 0.6), cells(&|_| 0.0)];
         let mut rain = vec![0.0f32; total];
-        let size = (RES * RES) as usize;
-        for _ in 0..STEPS {
-            std::thread::scope(|s| {
-                for (f, (nx, rn)) in next.chunks_mut(size).zip(rain.chunks_mut(size)).enumerate() {
-                    let (q, from, lift, hold, land) = (&q, &from, &lift, &hold, &land);
-                    s.spawn(move || {
-                        for i in 0..size {
-                            let c = f * size + i;
-                            let mut a: f32 = from[c].iter().map(|&(k, w)| q[k as usize] * w).sum();
+        // (Two seasons at a time.)
+        let share = total.div_ceil((par::threads() / 2).max(1));
+        let gate = Barrier::new(total.div_ceil(share));
+        std::thread::scope(|s| {
+            for (k, rn) in rain.chunks_mut(share).enumerate() {
+                let (q, air, land, gate) = (&q, &air, &land, &gate);
+                s.spawn(move || {
+                    for step in 0..STEPS {
+                        let (q, next) = (&q[step % 2], &q[1 - step % 2]);
+                        for (i, rn) in rn.iter_mut().enumerate() {
+                            let c = k * share + i;
+                            let Air { from, lift: (belt, climb), hold } = air[c];
+                            let mut a: f32 = from.iter().map(|&(k, w)| f32::from_bits(q[k as usize].load(Relaxed)) * w).sum();
                             // Eddies mix the air a little with what was there.
-                            a = a * 0.93 + q[c] * 0.07;
+                            a = a * 0.93 + f32::from_bits(q[c].load(Relaxed)) * 0.07;
                             // Over the sea it fills up again.
                             let sea = 1.0 - land[c];
-                            a += (hold[c] * 0.85 - a).max(0.0) * 0.16 * sea;
-                            let (belt, climb) = lift[c];
+                            a += (hold * 0.85 - a).max(0.0) * 0.16 * sea;
                             let shower = a * (belt + climb);
                             // Whatever the colder air can no longer hold falls too.
-                            let excess = (a - shower - hold[c]).max(0.0) * 0.6;
+                            let excess = (a - shower - hold).max(0.0) * 0.6;
                             // Forests and wet ground give about half of it back.
                             let kept = 0.5 * land[c];
-                            nx[i] = (a - shower * (1.0 - kept) - excess).max(0.0);
-                            rn[i] = shower + excess;
+                            next[c].store((a - shower * (1.0 - kept) - excess).max(0.0).to_bits(), Relaxed);
+                            *rn = shower + excess;
                         }
-                    });
-                }
-            });
-            std::mem::swap(&mut q, &mut next);
-        }
+                        gate.wait();
+                    }
+                });
+            }
+        });
         rain
     };
     let (a, b) = std::thread::scope(|s| {
@@ -186,25 +197,30 @@ pub fn climate_field(p: &Preset, height: &[f32]) -> Vec<u16> {
 
     // Distance to the sea, spread cell by cell.
     let mut far: Vec<f32> = land.iter().map(|&l| if l < 0.5 { 0.0 } else { 1e3 }).collect();
-    let around: Vec<[(u32, f32); 4]> = {
+    let around: Vec<[u32; 4]> = {
         let s = std::f32::consts::FRAC_PI_2 / RES as f32;
-        (0..total)
-            .map(|c| {
-                let d = dirs[c];
-                let t = if d[1].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
-                let t1 = norm([t[1] * d[2] - t[2] * d[1], t[2] * d[0] - t[0] * d[2], t[0] * d[1] - t[1] * d[0]]);
-                let t2 = [d[1] * t1[2] - d[2] * t1[1], d[2] * t1[0] - d[0] * t1[2], d[0] * t1[1] - d[1] * t1[0]];
-                let go = |v: V3, k: f32| cell_of(norm([d[0] + v[0] * s * k, d[1] + v[1] * s * k, d[2] + v[2] * s * k]), RES) as u32;
-                [(go(t1, 1.0), 1.0), (go(t1, -1.0), 1.0), (go(t2, 1.0), 1.0), (go(t2, -1.0), 1.0)]
-            })
-            .collect()
+        par::make(total, |c| {
+            let d = dirs[c];
+            let t = if d[1].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+            let t1 = norm([t[1] * d[2] - t[2] * d[1], t[2] * d[0] - t[0] * d[2], t[0] * d[1] - t[1] * d[0]]);
+            let t2 = [d[1] * t1[2] - d[2] * t1[1], d[2] * t1[0] - d[0] * t1[2], d[0] * t1[1] - d[1] * t1[0]];
+            let go = |v: V3, k: f32| cell_of(norm([d[0] + v[0] * s * k, d[1] + v[1] * s * k, d[2] + v[2] * s * k]), RES) as u32;
+            [go(t1, 1.0), go(t1, -1.0), go(t2, 1.0), go(t2, -1.0)]
+        })
     };
-    for _ in 0..40 {
-        let prev = far.clone();
-        for c in 0..total {
-            for &(k, w) in &around[c] {
-                far[c] = far[c].min(prev[k as usize] + w);
+    // (Each round reaches the cells one farther than the last.)
+    let mut left: Vec<u32> = (0..total as u32).filter(|&c| far[c as usize] > 0.0).collect();
+    for ring in 0..40 {
+        let before = left.len();
+        left.retain(|&c| {
+            let near = around[c as usize].iter().any(|&k| far[k as usize] == ring as f32);
+            if near {
+                far[c as usize] = ring as f32 + 1.0;
             }
+            !near
+        });
+        if left.len() == before {
+            break;
         }
     }
 
@@ -212,7 +228,7 @@ pub fn climate_field(p: &Preset, height: &[f32]) -> Vec<u16> {
     let blur = |v: Vec<f32>| -> Vec<f32> {
         let mut v = v;
         for _ in 0..2 {
-            v = (0..total).map(|c| v[c] * 0.4 + around[c].iter().map(|&(k, _)| v[k as usize]).sum::<f32>() * 0.15).collect();
+            v = par::make(total, |c| v[c] * 0.4 + around[c].iter().map(|&k| v[k as usize]).sum::<f32>() * 0.15);
         }
         v
     };

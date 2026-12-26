@@ -16,6 +16,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
+use crate::par;
 use crate::preset::Climate;
 use crate::rivers::{cell_dir, cell_of, face_point};
 
@@ -128,8 +129,24 @@ struct Grid {
 }
 
 impl Grid {
-    /// Least effort from the cells `from` to every cell; `effort(a, b)`: that of one step.
-    fn spread(&self, from: &[u32], effort: impl Fn(usize, usize) -> f32) -> (Vec<f32>, Vec<u32>) {
+    /// The effort of each step between two cells of water, `effort(a, b)`: for every cell, to
+    /// each of those near it. Worked out once for all the paths looked for with it.
+    fn efforts(&self, effort: impl Fn(usize, usize) -> f32 + Sync) -> Vec<[f32; 8]> {
+        par::make(self.dir.len(), |c| {
+            let mut out = [f32::INFINITY; 8];
+            if self.wet[c] {
+                for (e, &b) in out.iter_mut().zip(&self.near[c]) {
+                    if self.wet[b as usize] {
+                        *e = effort(c, b as usize);
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// Least effort from the cells `from` (of water) to every cell.
+    fn spread(&self, from: &[u32], efforts: &[[f32; 8]]) -> (Vec<f32>, Vec<u32>) {
         let mut cost = vec![f32::INFINITY; self.dir.len()];
         let mut back = vec![u32::MAX; self.dir.len()];
         let mut heap = BinaryHeap::new();
@@ -142,12 +159,9 @@ impl Grid {
             if k > cost[c] {
                 continue;
             }
-            for &b in &self.near[c] {
+            for (&b, &effort) in self.near[c].iter().zip(&efforts[c]) {
                 let j = b as usize;
-                if !self.wet[j] {
-                    continue;
-                }
-                let t = k + effort(c, j);
+                let t = k + effort;
                 if t < cost[j] {
                     cost[j] = t;
                     back[j] = c as u32;
@@ -372,7 +386,7 @@ impl Conveyor {
 
         // It comes up far from there, in mild seas: the farthest by sea.
         let step = |a: usize, b: usize| dist(g.dir[a], g.dir[b]);
-        let (away, _) = g.spread(&sinks, |a, b| step(a, b) * if g.shore[b] < 2.0 { 1.5 } else { 1.0 });
+        let (away, _) = g.spread(&sinks, &g.efforts(|a, b| step(a, b) * if g.shore[b] < 2.0 { 1.5 } else { 1.0 }));
         let farthest = main.iter().map(|&k| away[k]).fold(0.0, f32::max);
         let warmest = main.iter().map(|&k| g.temp[k]).fold(f32::MIN, f32::max);
         let mut rise = vec![0.0f32; total];
@@ -418,7 +432,7 @@ impl Conveyor {
             let ew = 1.0 + turning * (0.9 * (1.0 - belt) - if x > 0.0 { 0.45 * belt } else { -0.3 * belt });
             step(a, b) * (ns * y * y + ew * x * x) * uneven(g.dir[b]) * if g.shore[b] < 2.0 { 2.2 } else { 1.0 }
         };
-        let mut deep = network(&g, &sinks, &wells, &deep_effort);
+        let mut deep = network(&g, &sinks, &wells, &g.efforts(deep_effort));
         // Above: with the trade winds then the westerlies, poleward along the western shores,
         // back along the eastern ones; not under the ice, nor right over the deep current.
         let below: Vec<f32> = {
@@ -447,7 +461,7 @@ impl Conveyor {
             let ice = 1.0 + 3.0 * smooth(-0.04, -0.25, g.temp[b]);
             step(a, b) * (ns * y * y + ew * x * x) * ice * uneven(g.dir[b]) * (1.0 + 2.2 * below[b]) * if g.shore[b] < 2.0 { 1.8 } else { 1.0 }
         };
-        let mut top = network(&g, &wells, &sinks, &top_effort);
+        let mut top = network(&g, &wells, &sinks, &g.efforts(top_effort));
         if deep.is_empty() || top.is_empty() {
             return Conveyor::none(cells);
         }
@@ -525,8 +539,8 @@ fn grid(seas: &Seas) -> Grid {
 
 /// The paths that take the water from the places `from` to the places `to`: a trunk between
 /// the first of each, which the others join (upstream) and leave (downstream).
-fn network(g: &Grid, from: &[u32], to: &[u32], effort: &impl Fn(usize, usize) -> f32) -> Vec<Stretch> {
-    let (cost, back) = g.spread(&from[..1], effort);
+fn network(g: &Grid, from: &[u32], to: &[u32], efforts: &[[f32; 8]]) -> Vec<Stretch> {
+    let (cost, back) = g.spread(&from[..1], efforts);
     if !cost[to[0] as usize].is_finite() {
         return Vec::new();
     }
@@ -537,7 +551,7 @@ fn network(g: &Grid, from: &[u32], to: &[u32], effort: &impl Fn(usize, usize) ->
     const LEAD: usize = 5;
     let nearest = |q: V3, p: &[V3]| (0..p.len()).min_by(|&a, &b| dist(q, p[a]).total_cmp(&dist(q, p[b]))).unwrap_or(0);
     for (i, &s) in from.iter().enumerate().skip(1) {
-        let (cost, back) = g.spread(&[s], effort);
+        let (cost, back) = g.spread(&[s], efforts);
         // At the nearest point of it, be it its end, or it would run beside it against the stream.
         let last = net[0].p.len() - 1;
         let Some(j) = (0..=last).min_by(|&a, &b| cost[cell_of(net[0].p[a], CONVEYOR_GRID)].total_cmp(&cost[cell_of(net[0].p[b], CONVEYOR_GRID)])) else { continue };
@@ -560,7 +574,7 @@ fn network(g: &Grid, from: &[u32], to: &[u32], effort: &impl Fn(usize, usize) ->
     }
     for (i, &t) in to.iter().enumerate().skip(1) {
         let starts: Vec<u32> = net[0].p.iter().map(|&q| cell_of(q, CONVEYOR_GRID) as u32).filter(|&c| g.wet[c as usize]).collect();
-        let (cost, back) = g.spread(&starts, effort);
+        let (cost, back) = g.spread(&starts, efforts);
         if !cost[t as usize].is_finite() {
             continue;
         }
@@ -626,20 +640,10 @@ fn paint(seas: &Seas, top: &[Stretch], deep: &[Stretch], sinks: &[V3], wells: &[
     let layers = [pieces(top, &ends, |n| sea_temperature(seas, n)), pieces(deep, &ends, |_| 0.0)];
     let face = (cells * cells) as usize;
     let mut fields = vec![[0.0f32; 4]; face * CONVEYOR_LAYERS as usize];
-    let faces: Vec<Vec<[[f32; 4]; 4]>> = std::thread::scope(|sc| {
-        let jobs: Vec<_> = (0..6)
-            .map(|f| {
-                let layers = &layers;
-                sc.spawn(move || (0..face).map(|i| at(cell_dir(f * face + i, cells), layers, sinks, wells, strength)).collect::<Vec<_>>())
-            })
-            .collect();
-        jobs.into_iter().map(|j| j.join().expect("conveyor")).collect()
-    });
-    for (f, v) in faces.iter().enumerate() {
-        for (i, q) in v.iter().enumerate() {
-            for (k, x) in q.iter().enumerate() {
-                fields[(k * 6 + f) * face + i] = *x;
-            }
+    let painted = par::make(6 * face, |c| at(cell_dir(c, cells), &layers, sinks, wells, strength));
+    for (c, q) in painted.iter().enumerate() {
+        for (k, x) in q.iter().enumerate() {
+            fields[k * 6 * face + c] = *x;
         }
     }
     fields
@@ -738,7 +742,7 @@ mod tests {
         };
         let from = [cell(55.0, -20.0), cell(-60.0, 40.0), cell(50.0, 120.0)];
         let to = [cell(20.0, 170.0), cell(10.0, -30.0)];
-        let net = network(&g, &from, &to, &|a, b| dist(g.dir[a], g.dir[b]));
+        let net = network(&g, &from, &to, &g.efforts(|a, b| dist(g.dir[a], g.dir[b])));
         assert_eq!(net.len(), 4);
         for b in &net[1..] {
             for k in 1..b.p.len() - 1 {

@@ -141,7 +141,7 @@ pub struct PlanetTextures {
     pub material_cube: wgpu::TextureView,
     /// Share of each cell below the sea level (6 faces of CONVEYOR_GRID a side), from the
     /// relief at a set size: the same whatever `resolution`. Empty on worlds without ground.
-    pub seas: std::sync::Arc<Vec<f32>>,
+    pub seas: Arc<Vec<f32>>,
 }
 
 /// Where a local detail patch sits: a square on the tangent plane at `center`, `half_tan`
@@ -346,6 +346,30 @@ impl GenUniforms {
     }
 }
 
+/// What was worked out for the last few planets, by key, the latest first: the worlds of a system
+/// come back in turn (picture, lit face, closer picture, editor).
+struct Recent<T>(Mutex<Vec<(String, T)>>, usize);
+
+impl<T: Clone> Recent<T> {
+    fn new(kept: usize) -> Self {
+        Recent(Mutex::new(Vec::new()), kept)
+    }
+
+    /// The one of this key, worked out by `make` if it is not there (None is not kept).
+    fn get(&self, key: String, make: impl FnOnce() -> Option<T>) -> Option<T> {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = all.iter().position(|(k, _)| *k == key) {
+            all[..=i].rotate_right(1);
+            return Some(all[0].1.clone());
+        }
+        // Let the oldest go before the new one takes its place in memory.
+        all.truncate(self.1 - 1);
+        let made = make()?;
+        all.insert(0, (key, made.clone()));
+        Some(made)
+    }
+}
+
 /// Compiled generation pipelines. Create once, call [`Generator::generate`] as often as needed.
 pub struct Generator {
     relief: wgpu::ComputePipeline,
@@ -355,8 +379,10 @@ pub struct Generator {
     linear: wgpu::Sampler,
     /// Stand-in river texture for planets without rivers and the coarse pre-pass.
     no_rivers: wgpu::TextureView,
-    /// River network of the last planet: its key and textures (rivers, lakes; None: none).
-    rivers: Mutex<Option<(String, Option<(wgpu::TextureView, wgpu::TextureView)>)>>,
+    /// The relief of the last planets on the coarse grid, read back.
+    heights: Recent<Arc<Vec<f32>>>,
+    /// River networks: textures (rivers, lakes; None: none), some 60 MB each.
+    rivers: Recent<Option<(wgpu::TextureView, wgpu::TextureView)>>,
     /// River networks worked out ahead (`ready`), each until its planet is generated.
     ahead: Mutex<std::collections::HashMap<String, Option<rivers::RiverMaps>>>,
     materials: wgpu::ComputePipeline,
@@ -369,10 +395,9 @@ pub struct Generator {
     living: Arc<Variants>,
     /// The same for the ground view (materials_ground).
     ground: Arc<OnceLock<GroundPipes>>,
-    /// Climate of the last one, its key and texture.
-    climate: Mutex<Option<(String, wgpu::TextureView)>>,
-    /// Where the seas of the last planet lie (PlanetTextures::seas), and what they were made for.
-    seas: Mutex<Option<(String, std::sync::Arc<Vec<f32>>)>>,
+    climate: Recent<wgpu::TextureView>,
+    /// Where the seas lie (PlanetTextures::seas).
+    seas: Recent<Arc<Vec<f32>>>,
     /// The simulation of the last such planet, its key and textures.
     simulated: Mutex<Option<(String, geology::SimTextures)>>,
 }
@@ -626,7 +651,8 @@ impl Generator {
             relief_bgl,
             linear,
             no_rivers,
-            rivers: Mutex::new(None),
+            heights: Recent::new(2),
+            rivers: Recent::new(4),
             ahead: Default::default(),
             materials,
             uniforms,
@@ -634,8 +660,8 @@ impl Generator {
             hd: Arc::new(OnceLock::new()),
             living: Arc::new(std::array::from_fn(|_| OnceLock::new())),
             ground: Arc::new(OnceLock::new()),
-            climate: Mutex::new(None),
-            seas: Mutex::new(None),
+            climate: Recent::new(16),
+            seas: Recent::new(16),
             simulated: Mutex::new(None),
         }
     }
@@ -750,44 +776,32 @@ impl Generator {
         if !preset.is_living() {
             return None;
         }
-        let key = climate::key(preset);
-        let mut cache = self.climate.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((k, v)) = cache.as_ref() {
-            if *k == key {
-                return Some(v.clone());
-            }
-        }
-        let heights = self.coarse_heights(device, queue, preset)?;
-        let view = upload_cube(device, queue, &climate::climate_field(preset, &heights), climate::RES);
-        *cache = Some((key, view.clone()));
-        Some(view)
+        self.climate.get(climate::key(preset), || {
+            let heights = self.coarse_heights(device, queue, preset)?;
+            Some(upload_cube(device, queue, &climate::climate_field(preset, &heights), climate::RES))
+        })
     }
 
     /// Where the seas of `preset` lie, cached like its rivers (see PlanetTextures::seas).
-    fn seas(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> std::sync::Arc<Vec<f32>> {
+    fn seas(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> Arc<Vec<f32>> {
         if preset.gas.enabled || preset.stellar.enabled {
             return Default::default();
         }
         let key = format!("{} {}", rivers::key(preset), preset.liquid.level);
-        let mut cache = self.seas.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((k, v)) = cache.as_ref() {
-            if *k == key {
-                return v.clone();
+        let make = || {
+            let height = self.coarse_heights(device, queue, preset)?;
+            let (n, m) = (rivers::COARSE as usize, crate::conveyor::CONVEYOR_GRID as usize);
+            let r = n / m;
+            let mut v = vec![0.0f32; 6 * m * m];
+            for (i, &h) in height.iter().enumerate() {
+                if h < preset.liquid.level {
+                    let (f, j, i) = (i / (n * n), i / n % n, i % n);
+                    v[(f * m + j / r) * m + i / r] += 1.0 / (r * r) as f32;
+                }
             }
-        }
-        let Some(height) = self.coarse_heights(device, queue, preset) else { return Default::default() };
-        let (n, m) = (rivers::COARSE as usize, crate::conveyor::CONVEYOR_GRID as usize);
-        let r = n / m;
-        let mut v = vec![0.0f32; 6 * m * m];
-        for (i, &h) in height.iter().enumerate() {
-            if h < preset.liquid.level {
-                let (f, j, i) = (i / (n * n), i / n % n, i % n);
-                v[(f * m + j / r) * m + i / r] += 1.0 / (r * r) as f32;
-            }
-        }
-        let v = std::sync::Arc::new(v);
-        *cache = Some((key, v.clone()));
-        v
+            Some(Arc::new(v))
+        };
+        self.seas.get(key, make).unwrap_or_default()
     }
 
     fn relief_bindings(&self, device: &wgpu::Device, height: &wgpu::TextureView, rivers: (&wgpu::TextureView, &wgpu::TextureView)) -> wgpu::BindGroup {
@@ -936,28 +950,23 @@ impl Generator {
             return (none, false);
         }
         let key = rivers::key(preset);
-        let mut cache = self.rivers.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((k, v)) = cache.as_ref() {
-            if *k == key {
-                return match v {
-                    Some(v) => (v.clone(), true),
-                    None => (none, false),
-                };
-            }
-        }
-        let ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-        let views = ahead
-            .unwrap_or_else(|| self.coarse_heights(device, queue, preset).and_then(|h| rivers::river_field(preset, &h)))
-            .map(|m| (upload_cube(device, queue, &m.rivers, rivers::FINE), upload_cube(device, queue, &m.lakes, rivers::LAKE_RES)));
-        *cache = Some((key, views.clone()));
-        match views {
+        let make = || {
+            let ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            let maps = ahead.unwrap_or_else(|| self.coarse_heights(device, queue, preset).and_then(|h| rivers::river_field(preset, &h)));
+            Some(maps.map(|m| (upload_cube(device, queue, &m.rivers, rivers::FINE), upload_cube(device, queue, &m.lakes, rivers::LAKE_RES))))
+        };
+        match self.rivers.get(key.clone(), make).flatten() {
             Some(v) => (v, true),
             None => (none, false),
         }
     }
 
     /// The relief without rivers on the coarse drainage grid, read back to the CPU.
-    fn coarse_heights(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> Option<Vec<f32>> {
+    fn coarse_heights(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> Option<Arc<Vec<f32>>> {
+        self.heights.get(rivers::key(preset), || self.read_heights(device, queue, preset).map(Arc::new))
+    }
+
+    fn read_heights(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> Option<Vec<f32>> {
         let n = rivers::COARSE;
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&GenUniforms::new(preset, n, None)));
         let height = device.create_texture(&wgpu::TextureDescriptor {

@@ -10,6 +10,7 @@ mod conveyor;
 mod generate;
 mod geology;
 mod gpu;
+mod par;
 mod preset;
 mod physics;
 mod random;

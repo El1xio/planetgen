@@ -10,9 +10,10 @@
 //! depression there (the filled depressions are the lakes) and how close that lake is, which the relief pass reads to carve the
 //! channels and valleys (adding meanders at the scales the coarse grid cannot hold).
 
-use std::cmp::Ordering;
+use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+use crate::par;
 use crate::preset::Preset;
 
 /// Texels per cube face of the grid the drainage is computed on.
@@ -108,43 +109,41 @@ fn hash(c: u32, k: u32) -> f32 {
 
 /// The 8 neighbours of every cell, across face edges too.
 fn neighbours(n: u32) -> Vec<[u32; 8]> {
-    let total = 6 * (n * n) as usize;
-    let mut out = vec![[NONE; 8]; total];
-    for (c, slot) in out.iter_mut().enumerate() {
-        let nn = (n * n) as usize;
+    let nn = (n * n) as usize;
+    crate::par::make(6 * nn, |c| {
+        let mut slot = [NONE; 8];
         let f = c / nn;
         let r = c % nn;
-        let (j, i) = ((r / n as usize) as f32, (r % n as usize) as f32);
+        let (j, i) = (r as u32 / n, r as u32 % n);
+        // Inside a face they are the cells next to it (cube_cells_round_trip).
+        let inside = i > 0 && j > 0 && i < n - 1 && j < n - 1;
         let mut k = 0;
         for dj in -1i32..=1 {
             for di in -1i32..=1 {
                 if di == 0 && dj == 0 {
                     continue;
                 }
-                let a = (i + di as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-                let b = (j + dj as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-                let nb = cell_of(face_point(f, a, b), n);
-                slot[k] = if nb == c { NONE } else { nb as u32 };
+                if inside {
+                    slot[k] = (c as i32 + dj * n as i32 + di) as u32;
+                } else {
+                    let a = (i as f32 + di as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                    let b = (j as f32 + dj as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                    let nb = cell_of(face_point(f, a, b), n);
+                    slot[k] = if nb == c { NONE } else { nb as u32 };
+                }
                 k += 1;
             }
         }
-    }
-    out
+        slot
+    })
 }
 
-#[derive(PartialEq)]
-struct Item(f64, u32);
-impl Eq for Item {}
-impl PartialOrd for Item {
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
-        Some(self.cmp(o))
-    }
-}
-impl Ord for Item {
-    // Min-heap on the elevation.
-    fn cmp(&self, o: &Self) -> Ordering {
-        o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
-    }
+/// A cell of the flood and its level in one number, of the same order as the levels then the
+/// cells (f64::total_cmp).
+fn item(h: f64, c: u32) -> Reverse<u128> {
+    let b = h.to_bits() as i64;
+    let level = (b ^ (((b >> 63) as u64) >> 1) as i64) as u64 ^ (1 << 63);
+    Reverse((level as u128) << 32 | c as u128)
 }
 
 /// Whether a planet gets rivers at all: rocky, with a sea to drain into.
@@ -154,7 +153,9 @@ pub fn has_rivers(p: &Preset) -> bool {
 
 /// Key of everything the river network depends on.
 pub fn key(p: &Preset) -> String {
-    format!("{} {:?} {:?} {} {} {:?}", p.seed, p.terrain, p.climate, p.liquid.level, p.palette.biomes, p.star.direction)
+    // (The kind of world, before the dash, has a say in the relief too.)
+    let kind = p.code.split('-').next().unwrap_or("");
+    format!("{kind} {} {:?} {:?} {} {} {:?}", p.seed, p.terrain, p.climate, p.liquid.level, p.palette.biomes, p.star.direction)
 }
 
 /// Builds the river and lake textures (see [`RiverMaps`]; 6 layers of FINE x FINE, cube layout) from the
@@ -167,7 +168,7 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
     }
     let level = p.liquid.level;
     let nb = neighbours(n);
-    let dirs: Vec<V3> = (0..total).map(|c| cell_dir(c, n)).collect();
+    let dirs: Vec<V3> = par::make(total, |c| cell_dir(c, n));
     let sea: Vec<bool> = height[..total].iter().map(|h| *h < level).collect();
     if !sea.iter().any(|s| *s) {
         return None;
@@ -181,13 +182,15 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
         if sea[c] {
             done[c] = true;
             if nb[c].iter().any(|&k| k != NONE && !sea[k as usize]) {
-                heap.push(Item(filled[c], c as u32));
+                heap.push(item(filled[c], c as u32));
             }
         }
     }
     let mut order: Vec<u32> = Vec::with_capacity(total);
     const EPS: f64 = 1e-7;
-    while let Some(Item(h, c)) = heap.pop() {
+    while let Some(Reverse(next)) = heap.pop() {
+        let c = next as u32;
+        let h = filled[c as usize];
         if !sea[c as usize] {
             order.push(c);
         }
@@ -197,16 +200,17 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
             }
             done[k as usize] = true;
             filled[k as usize] = filled[k as usize].max(h + EPS);
-            heap.push(Item(filled[k as usize], k));
+            heap.push(item(filled[k as usize], k));
         }
     }
 
     // Each land cell drains to its steepest lower neighbour on the filled surface (always
     // lower than the cell, so the paths end in the sea).
-    let mut down = vec![NONE; total];
-    for &c in &order {
-        let c = c as usize;
-        let mut best = 0.0f64;
+    let down = par::make(total, |c| {
+        let (mut best, mut to) = (0.0f64, NONE);
+        if sea[c] || !done[c] {
+            return to;
+        }
         for &k in &nb[c] {
             if k == NONE {
                 continue;
@@ -220,21 +224,23 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
             let slope = drop / dist;
             if slope > best {
                 best = slope;
-                down[c] = k as u32;
+                to = k as u32;
             }
         }
-    }
+        to
+    });
 
     // Rain: less in the subtropical desert belts when the planet has climate biomes.
     let biomes = p.palette.biomes.clamp(0.0, 1.0);
     let tidal = if p.climate.tidal { 1.0f32 } else { 0.0 };
-    let mut acc = vec![0.0f32; total];
-    for &c in &order {
-        let c = c as usize;
+    let mut acc = par::make(total, |c| {
+        if sea[c] || !done[c] {
+            return 0.0f32;
+        }
         let lat = dirs[c][1].clamp(-1.0, 1.0).asin().abs().to_degrees();
         let g = (-((lat - 26.0) / 9.0).powi(2)).exp();
-        acc[c] = 1.0 - 0.85 * biomes * g * (1.0 - tidal);
-    }
+        1.0 - 0.85 * biomes * g * (1.0 - tidal)
+    });
     for &c in order.iter().rev() {
         let c = c as usize;
         if down[c] != NONE {
@@ -287,23 +293,26 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
     // Spread around each lake: its surface, and a weight fading over three rings.
     let mut lake_near = lake.clone();
     let mut lake_w: Vec<f32> = lake.iter().map(|l| if l.is_finite() { 1.0 } else { 0.0 }).collect();
-    for ring in 1..=3 {
-        let prev = lake_near.clone();
-        let prev_w = lake_w.clone();
-        let wr = 1.0 - ring as f32 / 4.0;
-        for c in 0..total {
-            for &k in &nb[c] {
-                if k == NONE {
-                    continue;
+    if lake.iter().any(|l| l.is_finite()) {
+        for ring in 1..=3 {
+            let wr = 1.0 - ring as f32 / 4.0;
+            let spread = par::make(total, |c| {
+                let (mut near, mut w) = (lake_near[c], lake_w[c]);
+                for &k in &nb[c] {
+                    if k == NONE {
+                        continue;
+                    }
+                    let k = k as usize;
+                    if lake_near[k] > near {
+                        near = lake_near[k];
+                    }
+                    if lake_w[k] > 0.0 && w < wr {
+                        w = wr;
+                    }
                 }
-                let k = k as usize;
-                if prev[k] > lake_near[c] {
-                    lake_near[c] = prev[k];
-                }
-                if prev_w[k] > 0.0 && lake_w[c] < wr {
-                    lake_w[c] = wr;
-                }
-            }
+                (near, w)
+            });
+            (lake_near, lake_w) = spread.into_iter().unzip();
         }
     }
 
@@ -341,6 +350,11 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
     struct Reach {
         pts: [V3; SUB + 1],
         hw: f32,
+        /// From each point to the next, and its length squared; a ball around them all.
+        ab: [V3; SUB],
+        ab2: [f32; SUB],
+        mid: V3,
+        reach: f32,
     }
     let mut reaches: Vec<Reach> = Vec::new();
     let mut reach_of = vec![NONE; total];
@@ -368,38 +382,57 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
             ]);
         }
         reach_of[c] = reaches.len() as u32;
-        reaches.push(Reach { pts, hw: half_width(acc[c]) });
+        let ab: [V3; SUB] = std::array::from_fn(|s| sub(pts[s + 1], pts[s]));
+        let mid = pts[SUB / 2];
+        let reach = pts.iter().map(|&p| dot(sub(p, mid), sub(p, mid))).fold(0.0, f32::max).sqrt();
+        reaches.push(Reach { pts, hw: half_width(acc[c]), ab, ab2: ab.map(|v| dot(v, v).max(1e-14)), mid, reach });
     }
 
     // For every coarse cell, the reaches that may pass near it (starting within two rings).
-    let mut near: Vec<Vec<u32>> = vec![Vec::new(); total];
-    for c in 0..total {
-        if reach_of[c] == NONE {
-            continue;
-        }
-        let r = reach_of[c];
-        let mut ring: Vec<usize> = vec![c];
-        for &k in &nb[c] {
-            if k != NONE {
-                ring.push(k as usize);
+    let around: Vec<([u32; 25], u8)> = {
+        let from: Vec<usize> = (0..total).filter(|&c| reach_of[c] != NONE).collect();
+        par::make(from.len(), |r| {
+            let mut ring = [NONE; 25];
+            let mut len = 0;
+            let mut add = |k: u32| {
+                if k != NONE && !ring[..len].contains(&k) {
+                    ring[len] = k;
+                    len += 1;
+                }
+            };
+            let c = from[r];
+            add(c as u32);
+            for &k in &nb[c] {
+                add(k);
             }
-        }
-        let first = ring.clone();
-        for &k in &first {
-            for &k2 in &nb[k] {
-                if k2 != NONE {
-                    ring.push(k2 as usize);
+            for &k in nb[c].iter().chain([&(c as u32)]).filter(|&&k| k != NONE) {
+                for &k2 in &nb[k as usize] {
+                    add(k2);
                 }
             }
+            (ring, len as u8)
+        })
+    };
+    // Those of cell c: near[starts[c]..starts[c + 1]], in the order of the reaches.
+    let mut starts = vec![0u32; total + 1];
+    for (ring, len) in &around {
+        for &k in &ring[..*len as usize] {
+            starts[k as usize + 1] += 1;
         }
-        ring.sort_unstable();
-        ring.dedup();
-        for k in ring {
-            near[k].push(r);
+    }
+    for c in 0..total {
+        starts[c + 1] += starts[c];
+    }
+    let mut near = vec![0u32; starts[total] as usize];
+    let mut free = starts.clone();
+    for (r, (ring, len)) in around.iter().enumerate() {
+        for &k in &ring[..*len as usize] {
+            near[free[k as usize] as usize] = r as u32;
+            free[k as usize] += 1;
         }
     }
 
-    // The river texture, a face per thread: for each texel the vector to the nearest point of
+    // The river texture: for each texel the vector to the nearest point of
     // a river and that river's half-width. A vector, not a distance: for a locally straight
     // river it varies linearly, so the GPU's interpolation stays exact and the channel stays
     // sharp at any zoom, far below the texture's own texel size.
@@ -408,52 +441,55 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
     let mut rivers_out = vec![0u16; 6 * fine * fine * 4];
     // Far from any river: a huge offset, so interpolating with it never fakes a river.
     let far = f16_bits(FAR_OFFSET * SCALE);
-    std::thread::scope(|scope| {
-        for (f, chunk) in rivers_out.chunks_mut(fine * fine * 4).enumerate() {
-            let near = &near;
-            let reaches = &reaches;
-            scope.spawn(move || {
-                for j in 0..fine {
-                    for i in 0..fine {
-                        let o = (j * fine + i) * 4;
-                        let cc = f * (n * n) as usize + (j / ratio) * n as usize + (i / ratio);
-                        let list = &near[cc];
-                        if list.is_empty() {
-                            chunk[o] = far;
-                            chunk[o + 1] = far;
-                            chunk[o + 2] = far;
-                            chunk[o + 3] = 0;
-                            continue;
+    // (Bands of rows of a coarse cell's height.)
+    par::chunks(&mut rivers_out, ratio * fine * 4, |band, chunk| {
+        let (f, top) = (band / n as usize, band % n as usize);
+        for y in 0..ratio {
+            let j = top * ratio + y;
+            for i in 0..fine {
+                let o = (y * fine + i) * 4;
+                let cc = (f * n as usize + top) * n as usize + i / ratio;
+                let list = &near[starts[cc] as usize..starts[cc + 1] as usize];
+                if list.is_empty() {
+                    chunk[o] = far;
+                    chunk[o + 1] = far;
+                    chunk[o + 2] = far;
+                    chunk[o + 3] = 0;
+                    continue;
+                }
+                let pdir = face_point(f, (i as f32 + 0.5) / fine as f32 * 2.0 - 1.0, (j as f32 + 0.5) / fine as f32 * 2.0 - 1.0);
+                let mut best = f32::MAX;
+                let mut off = [FAR_OFFSET; 3];
+                let mut hw = 0.0;
+                for &r in list {
+                    let rc = &reaches[r as usize];
+                    // No point of it can be nearer than the ball around it (far enough from
+                    // the best so far that no rounding decides).
+                    let m = sub(rc.mid, pdir);
+                    let least = best + rc.hw + rc.reach + 1e-5;
+                    if least < 1.0 && dot(m, m) > least * least {
+                        continue;
+                    }
+                    for s in 0..SUB {
+                        let a = rc.pts[s];
+                        let ab = rc.ab[s];
+                        let t = (dot(sub(pdir, a), ab) / rc.ab2[s]).clamp(0.0, 1.0);
+                        let q = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+                        let dq = sub(q, pdir);
+                        // Distance minus the half-width: wider rivers win their banks.
+                        let score = dot(dq, dq).sqrt() - rc.hw;
+                        if score < best {
+                            best = score;
+                            off = dq;
+                            hw = rc.hw;
                         }
-                        let pdir = face_point(f, (i as f32 + 0.5) / fine as f32 * 2.0 - 1.0, (j as f32 + 0.5) / fine as f32 * 2.0 - 1.0);
-                        let mut best = f32::MAX;
-                        let mut off = [FAR_OFFSET; 3];
-                        let mut hw = 0.0;
-                        for &r in list {
-                            let rc = &reaches[r as usize];
-                            for s in 0..SUB {
-                                let a = rc.pts[s];
-                                let b = rc.pts[s + 1];
-                                let ab = sub(b, a);
-                                let t = (dot(sub(pdir, a), ab) / dot(ab, ab).max(1e-14)).clamp(0.0, 1.0);
-                                let q = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
-                                let dq = sub(q, pdir);
-                                // Distance minus the half-width: wider rivers win their banks.
-                                let score = dot(dq, dq).sqrt() - rc.hw;
-                                if score < best {
-                                    best = score;
-                                    off = dq;
-                                    hw = rc.hw;
-                                }
-                            }
-                        }
-                        chunk[o] = f16_bits(off[0] * SCALE);
-                        chunk[o + 1] = f16_bits(off[1] * SCALE);
-                        chunk[o + 2] = f16_bits(off[2] * SCALE);
-                        chunk[o + 3] = f16_bits(hw * SCALE);
                     }
                 }
-            });
+                chunk[o] = f16_bits(off[0] * SCALE);
+                chunk[o + 1] = f16_bits(off[1] * SCALE);
+                chunk[o + 2] = f16_bits(off[2] * SCALE);
+                chunk[o + 3] = f16_bits(hw * SCALE);
+            }
         }
     });
 
@@ -461,31 +497,34 @@ pub fn river_field(p: &Preset, height: &[f32]) -> Option<RiverMaps> {
     // so the lowering around the shores has no steps.
     let lr = LAKE_RES as usize;
     let mut lakes_out = vec![0u16; 6 * lr * lr * 4];
-    for f in 0..6 {
-        for j in 0..lr {
-            for i in 0..lr {
-                let x = (i as f32 + 0.5) / lr as f32 * n as f32 - 0.5;
-                let y = (j as f32 + 0.5) / lr as f32 * n as f32 - 0.5;
-                let (x0, y0) = (x.floor(), y.floor());
-                let (fx, fy) = (x - x0, y - y0);
-                let mut sv = 0.0;
-                let mut wv = 0.0;
-                for (dx, dy, w) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+    par::chunks(&mut lakes_out, lr * 4, |row, chunk| {
+        let (f, j) = (row / lr, row % lr);
+        for i in 0..lr {
+            let x = (i as f32 + 0.5) / lr as f32 * n as f32 - 0.5;
+            let y = (j as f32 + 0.5) / lr as f32 * n as f32 - 0.5;
+            let (x0, y0) = (x.floor(), y.floor());
+            let (fx, fy) = (x - x0, y - y0);
+            let inside = x0 >= 0.0 && y0 >= 0.0 && x0 + 1.0 < n as f32 && y0 + 1.0 < n as f32;
+            let mut sv = 0.0;
+            let mut wv = 0.0;
+            for (dx, dy, w) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+                let c = if inside {
+                    (f * n as usize + y0 as usize + dy) * n as usize + x0 as usize + dx
+                } else {
                     // The sample's cell, across face edges too (no seams along the cube's edges).
                     let a = (x0 + dx as f32 + 0.5) / n as f32 * 2.0 - 1.0;
                     let b = (y0 + dy as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-                    let c = cell_of(face_point(f, a, b), n);
-                    if lake_near[c].is_finite() {
-                        sv += lake_near[c].max(0.0) * w;
-                    }
-                    wv += lake_w[c] * w;
+                    cell_of(face_point(f, a, b), n)
+                };
+                if lake_near[c].is_finite() {
+                    sv += lake_near[c].max(0.0) * w;
                 }
-                let o = ((f * lr + j) * lr + i) * 4;
-                lakes_out[o] = f16_bits(sv);
-                lakes_out[o + 1] = f16_bits(wv);
+                wv += lake_w[c] * w;
             }
+            chunk[i * 4] = f16_bits(sv);
+            chunk[i * 4 + 1] = f16_bits(wv);
         }
-    }
+    });
     Some(RiverMaps { rivers: rivers_out, lakes: lakes_out })
 }
 
@@ -516,10 +555,30 @@ mod tests {
 
     #[test]
     fn cube_cells_round_trip() {
-        let n = 32;
-        for c in 0..6 * (n * n) as usize {
-            assert_eq!(cell_of(cell_dir(c, n), n), c);
+        for n in [32, 128, COARSE] {
+            for c in 0..6 * (n * n) as usize {
+                assert_eq!(cell_of(cell_dir(c, n), n), c);
+            }
         }
+    }
+
+    /// A river touches at most the 25 cells within two rings of it (river_field).
+    #[test]
+    fn two_rings() {
+        let nb = neighbours(COARSE);
+        for c in 0..nb.len() {
+            let mut ring: Vec<u32> = nb[c].iter().chain([&(c as u32)]).filter(|&&k| k != NONE).flat_map(|&k| nb[k as usize].into_iter().chain([k])).filter(|&k| k != NONE).collect();
+            ring.sort_unstable();
+            ring.dedup();
+            assert!(ring.len() <= 25, "{c}: {}", ring.len());
+        }
+    }
+
+    #[test]
+    fn flood_order() {
+        let mut v = [0.25, -3.0, 0.0, -0.0, 1e-9, -1e-9, 7.0];
+        v.sort_by(f64::total_cmp);
+        assert!(v.windows(2).all(|w| item(w[0], 9).0 < item(w[1], 0).0) && item(1.0, 1).0 < item(1.0, 2).0);
     }
 
     #[test]
