@@ -179,7 +179,7 @@ Les planètes de ces neuf types déjà créées en profitent et gagnent la vue a
 et leurs fleuves ne changent pas (mésas, ravins et falaises ne prennent du volume que dans la vue au sol). La palette
 de la planète teinte toujours son sol et ses plantes. Le ciel de la Méditerranéenne devient bleu.
 
-### Savanes et prairies : dix mondes d'herbe
+### Savanes et prairies : douze mondes d'herbe
 
 ![Steppe, lac salé, prairie en fleurs, veld, semi-aride et trembles au ras du sol](docs/images/savanes.png)
 
@@ -195,12 +195,27 @@ de la planète teinte toujours son sol et ses plantes. Le ciel de la Méditerran
 | Calcite | terres blanches, vallées sèches boisées, sources bleues | dallages fendus, champs d'aiguilles, falaises de craie, fleurs |
 | Mousson | plaines vertes inondées, rivières à plusieurs bras, forêts, savane dorée | eau brune, tecks, palmiers, banians, roseaux, dômes de granite |
 | Herbes d'argent | plaines d'argent moirées par le vent, dos d'ardoise | herbe métallique, bois bleu-gris, lames d'ardoise, linaigrettes, lacs noirs |
+| Dolines | pâturages et forêts criblés de puits ronds, lacs bleus | parois de calcaire, forêts englouties, fougères arborescentes, fleurs |
+| Supercontinent | forêts sombres sur les bords, cœur rouge, dunes et salines | conifères géants, prêles, cycas, grès en gradins, grandes dunes |
 
 ![Grès, Turquoise, Calcite, Mousson et Herbes d'argent](docs/images/savanes-2.png)
 
-Les planètes de ces dix types déjà créées en profitent ; leur code, leurs côtes, leurs altitudes et leurs fleuves ne
+Les planètes de ces douze types déjà créées en profitent ; leur code, leurs côtes, leurs altitudes et leurs fleuves ne
 changent pas (gradins, collines et amas de rochers ne prennent du volume que dans la vue au sol). Ce qui était forêt,
 herbe ou terre sèche le reste pour l'essentiel, et la palette de la planète teinte toujours son sol et ses plantes.
+
+### Mondes froids : Pics de glace, Crevasses, Travertin
+
+![Dolines, Supercontinent, Pics de glace, Crevasses et Travertin au ras du sol](docs/images/froids.png)
+
+| Monde | Au sol |
+| --- | --- |
+| Pics de glace | cornes de glace bleue et de roche noire, champs de lames de glace, mousse et fleurs près de l'équateur |
+| Crevasses | crevasses bleues par centaines, rivières et lacs de fonte, îlots de mousse |
+| Travertin | terrasses et bassins turquoise ou verts, fumerolles, mélèzes, toundra |
+
+Ces trois types gagnent la vue au sol, qui leur manquait. Les planètes déjà créées en profitent ; leur code, leurs côtes,
+leurs altitudes et leurs fleuves ne changent pas. Les autres mondes glacés restent comme ils étaient.
 
 ### Provençale : des calanques, jusqu'au galet
 

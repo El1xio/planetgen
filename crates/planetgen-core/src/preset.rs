@@ -766,12 +766,13 @@ impl Preset {
         // Hand-made presets have no code to say what they are: a sky redder than blue is that of
         // a toxic or sooty air.
         let clear = !self.code.is_empty() || self.atmosphere.scattering[2] >= self.atmosphere.scattering[0];
-        // A desert is no temperate world, but a few kinds of them live.
+        // A desert is no temperate world, nor is one of ice, but a few kinds of them live.
         let class = crate::random::body_class(self);
-        (class == crate::random::BodyClass::Temperate || class == crate::random::BodyClass::Arid && self.atmosphere.enabled && self.flora_of_its_own() >= DESERT)
+        let own_ice = class == crate::random::BodyClass::Glacial && self.atmosphere.enabled && self.flora_of_its_own() >= COLD;
+        (class == crate::random::BodyClass::Temperate || class == crate::random::BodyClass::Arid && self.atmosphere.enabled && self.flora_of_its_own() >= DESERT || own_ice)
             && !self.is_city_world()
             && self.liquid.emission <= 0.0
-            && (0.35..3.0).contains(&warmest)
+            && (if own_ice { -0.6 } else { 0.35 }..3.0).contains(&warmest)
             && clear
     }
 
@@ -821,7 +822,7 @@ impl Preset {
 
 /// Code prefixes of the worlds with a flora of their own, in the order of `Preset::biota`
 /// (from 1; the shaders know them by this number: only ever add at the end).
-pub const BIOTAS: [&str; 56] = [
+pub const BIOTAS: [&str; 61] = [
     "RET", "FOR", "LAC", "TIE", "MYC", "SAK", "MOU", "MAI", "CRT", "MEG", "PET", // continental
     "CAS", "CRA", "MRC", "BRM", "VAR", "ALG", "COL", "FLA", "BAR", "REC", "ARC", // oceanic
     "TAT", "MAN", "TEP", "CEN", "FON", "AER", "NEN", "OBS", "ORA", "GEO", "BIO", // tropical
@@ -829,7 +830,8 @@ pub const BIOTAS: [&str; 56] = [
     "MES", "DBR", "MED", "BAD", "SUC", "STR", "AME", "PRI", "COR", // arid lands
     "PRV", // arid too
     "STE", "PRA", "VEL", "SEM", "TRE", // grasslands
-    "GRE", "TUR", "CLC", "MOS", "HAR",
+    "GRE", "TUR", "CLC", "MOS", "HAR", "DOL", "SUP",
+    "PIC", "CRV", "TRA", // cold lands
 ];
 
 /// First `Preset::biota` of the wet tropical worlds, whose shaders are apart (tropicworlds.wgsl).
@@ -846,6 +848,9 @@ pub const ARID: u32 = 37;
 
 /// First `Preset::biota` of the grasslands, with theirs (grassworlds.wgsl).
 pub const GRASS: u32 = 47;
+
+/// First `Preset::biota` of the cold lands, with theirs (coldworlds.wgsl).
+pub const COLD: u32 = 59;
 
 /// Derives a stable 3D offset in noise space from the seed and a salt, so that
 /// each layer gets its own independent random stream.

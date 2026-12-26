@@ -174,6 +174,10 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         54 => [Juniper, Broadleaf, Feather, Needles, Shrub, Boulder, Flowers, Tuft],
         55 => [Tall, Palm, Tallgrass, Mangrove, Shrub, Boulder, Reeds, Mound],
         56 => [Olive, Aspen, Feather, Needles, Shrub, Boulder, Flowers, Cushion],
+        57 => [Broadleaf, Juniper, Feather, Conifer, Shrub, Boulder, Flowers, Treefern],
+        58 => [Treefern, Tall, Feather, Palm, Shrub, Boulder, Reeds, Log],
+        59 | 60 => [Needles, Conifer, Feather, Needles, Shrub, Boulder, Flowers, Cushion],
+        61 => [Conifer, Geyser, Feather, Terrace, Shrub, Boulder, Flowers, Cushion],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
 }

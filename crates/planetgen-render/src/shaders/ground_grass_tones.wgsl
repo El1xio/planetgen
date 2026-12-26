@@ -82,6 +82,19 @@ fn tropic_leaf(b: i32, kind: i32, tint: f32, tone: vec3f) -> vec3f {
             if (kind == 4) { c = mix(vec3f(0.190, 0.210, 0.180), vec3f(0.300, 0.250, 0.320), step(0.62, own)); }
             if (kind == 6) { c = vec3f(0.760, 0.750, 0.710); k = 0.0; }
         }
+        case SINKS: {
+            if (kind == 0) { c = mix(vec3f(0.070, 0.105, 0.028), vec3f(0.125, 0.152, 0.042), own); }
+            if (kind == 1) { c = mix(vec3f(0.062, 0.092, 0.036), vec3f(0.105, 0.128, 0.050), own); }
+            if (kind == 3) { c = mix(vec3f(0.036, 0.062, 0.030), vec3f(0.062, 0.088, 0.036), own); }
+            if (kind == 6) { c = mix(mix(vec3f(0.640, 0.470, 0.045), vec3f(0.560, 0.540, 0.480), step(0.45, own)), vec3f(0.380, 0.130, 0.330), step(0.78, own)); k = 0.05; }
+            if (kind == 7) { c = mix(vec3f(0.060, 0.125, 0.030), vec3f(0.105, 0.165, 0.046), own); }
+        }
+        case HEARTLAND: {
+            if (kind == 0) { c = mix(vec3f(0.056, 0.108, 0.030), vec3f(0.100, 0.150, 0.044), own); }
+            if (kind == 1) { c = mix(vec3f(0.034, 0.066, 0.030), vec3f(0.062, 0.092, 0.038), own); }
+            if (kind == 3) { c = mix(vec3f(0.080, 0.128, 0.052), vec3f(0.130, 0.165, 0.075), own); }
+            if (kind == 6) { c = mix(vec3f(0.095, 0.155, 0.050), vec3f(0.165, 0.200, 0.080), own); }
+        }
         default: {}
     }
     return mix(c, tone * select(1.0, 1.15, kind == 0 || kind == 3), k);
@@ -89,7 +102,7 @@ fn tropic_leaf(b: i32, kind: i32, tint: f32, tone: vec3f) -> vec3f {
 
 // (Of the flowers: their stems and leaves, under the petals.)
 fn tropic_wood(b: i32, kind: i32, q: vec3f) -> vec3f {
-    if (kind == 6 && b != SAHEL && b != SANDROCK && b != COPPER && b != MONSOON) { return vec3f(0.105, 0.150, 0.042); }
+    if (kind == 6 && b != SAHEL && b != SANDROCK && b != COPPER && b != MONSOON && b != HEARTLAND) { return vec3f(0.105, 0.150, 0.042); }
     if (b == SILVERY && (kind == 0 || kind == 1)) {
         let n = noised(q * vec3f(3.2, 5.5, 3.2) + 3.0, 1024).x;
         return mix(vec3f(0.480, 0.480, 0.455), vec3f(0.090, 0.090, 0.090), smoothstep(0.18, 0.34, n));
@@ -134,6 +147,8 @@ fn tropic_stone(b: i32, kind: i32, alb: vec3f, tint: f32, n: f32, q: vec3f, h: f
     if (b == COPPER) { pale = vec3f(0.330, 0.330, 0.285); dark = vec3f(0.170, 0.190, 0.175); moss = vec3f(0.070, 0.380, 0.300); }
     if (b == CHALK) { pale = vec3f(0.690, 0.670, 0.610); dark = vec3f(0.520, 0.500, 0.440); moss = vec3f(0.330, 0.320, 0.230); }
     if (b == MONSOON) { pale = vec3f(0.260, 0.225, 0.195); dark = vec3f(0.150, 0.128, 0.112); moss = vec3f(0.095, 0.125, 0.045); }
+    if (b == SINKS) { pale = vec3f(0.560, 0.535, 0.470); dark = vec3f(0.400, 0.380, 0.325); moss = vec3f(0.230, 0.240, 0.115); }
+    if (b == HEARTLAND) { pale = vec3f(0.420, 0.210, 0.125); dark = vec3f(0.260, 0.105, 0.066); moss = vec3f(0.105, 0.052, 0.040); }
     if (b == SILVERY) { pale = vec3f(0.200, 0.206, 0.212); dark = vec3f(0.105, 0.110, 0.118); moss = vec3f(0.310, 0.320, 0.260); }
     let c = mix(pale, dark, tint) * (1.0 + 1.0 * n);
     return mix(c, moss, smoothstep(0.05, 0.40, n + 0.25 * up) * 0.45);

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::climate;
 use crate::geology::{self, Geology};
-use crate::preset::{ARID, BIOTAS, DESERT, GRASS, Preset, TROPICAL, seed_offset};
+use crate::preset::{ARID, BIOTAS, COLD, DESERT, GRASS, Preset, TROPICAL, seed_offset};
 use crate::random::{BodyClass, body_class};
 use crate::rivers;
 use crate::tectonics::{MAX_PLATES, pack, plates};
@@ -71,7 +71,9 @@ const SHADER_DRY: &str = living_source!("shaders/rounds.wgsl", "shaders/drylands
 /// And for the arid lands.
 const SHADER_ARID: &str = living_source!("shaders/rounds.wgsl", "shaders/drylands.wgsl", "shaders/aridworlds.wgsl");
 /// And for the grasslands.
-const SHADER_GRASS: &str = living_source!("shaders/rounds.wgsl", "shaders/drylands.wgsl", "shaders/grassworlds.wgsl");
+const SHADER_GRASS: &str = living_source!("shaders/rounds.wgsl", "shaders/drylands.wgsl", "shaders/landforms.wgsl", "shaders/grassworlds.wgsl");
+/// And for the cold lands.
+const SHADER_COLD: &str = living_source!("shaders/rounds.wgsl", "shaders/drylands.wgsl", "shaders/landforms.wgsl", "shaders/coldworlds.wgsl");
 
 /// Materials of the living worlds, by `variant`: compiled when the first one comes.
 type Variants = [OnceLock<wgpu::ComputePipeline>; 1 + BIOTAS.len() + 1 - TROPICAL as usize];
@@ -89,6 +91,7 @@ fn living_source(variant: usize) -> std::borrow::Cow<'static, str> {
     // The one world it is for, known to the compiler: it leaves the others out.
     let which = "fn biota() -> i32 { return i32(g.city[5].w + 0.5); }";
     let own = match TROPICAL + variant as u32 - 1 {
+        COLD.. => SHADER_COLD,
         GRASS.. => SHADER_GRASS,
         ARID.. => SHADER_ARID,
         DESERT.. => SHADER_DRY,
@@ -98,7 +101,19 @@ fn living_source(variant: usize) -> std::borrow::Cow<'static, str> {
     let source = own.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1));
     let ash = "vd.y * select(0.8, 0.35, liquid_emission > 0.0)";
     debug_assert!(own.contains(ash));
-    source.replace(ash, "vd.y * 0.8 * ash_left").into()
+    let mut source = source.replace(ash, "vd.y * 0.8 * ash_left");
+    if TROPICAL + variant as u32 > COLD {
+        // Snow leaves the ice bare where they say; ponds and marshes only where they want them.
+        for (usual, own) in [
+            ("snowc *= 1.0 - shed * mix(0.85, 0.35, sheet);", "snowc *= (1.0 - shed * mix(0.85, 0.35, sheet)) * (1.0 - own_ice);"),
+            ("let marsh = (1.0 - smoothstep(0.002, 0.012, e))", "let marsh = own_bog * (1.0 - smoothstep(0.002, 0.012, e))"),
+            ("let bog = smoothstep(1.0, -3.0, tc)", "let bog = own_bog * smoothstep(1.0, -3.0, tc)"),
+        ] {
+            assert!(source.contains(usual), "{usual}");
+            source = source.replace(usual, own);
+        }
+    }
+    source.into()
 }
 
 /// The data fields of a generated planet: 6-layer textures, one layer per cube face,
@@ -1396,7 +1411,7 @@ mod tests {
     #[test]
     fn living_shader_is_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for v in [0, variant(TROPICAL), variant(DESERT - 1), variant(DESERT), variant(ARID - 1), variant(ARID), variant(GRASS - 1), variant(GRASS), variant(BIOTAS.len() as u32)] {
+        for v in [0, variant(TROPICAL), variant(DESERT - 1), variant(DESERT), variant(ARID - 1), variant(ARID), variant(GRASS - 1), variant(GRASS), variant(COLD - 1), variant(COLD), variant(BIOTAS.len() as u32)] {
             let text = living_source(v);
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {

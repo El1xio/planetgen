@@ -240,6 +240,49 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
             if (left < green * 0.95) { return Pick(2, mix(0.95, 1.4, k2)); }
             left -= green * 0.95;
         }
+        case SINKS: {
+            let sunken = smoothstep(0.80, 0.92, s.m) * (1.0 - special);
+            if (left < woods * mix(0.46, 0.78, sunken)) {
+                // Taller, and stranger, down in the holes.
+                if (s.k < 0.16 + 0.34 * sunken) { return either(Pick(0, 13.0), Pick(7, 6.5), sunken > 0.5); }
+                if (s.k < cold) { return Pick(3, 14.0); }
+                return either(Pick(0, 12.0), Pick(1, 9.0), k2 > 0.72);
+            }
+            left -= woods * mix(0.46, 0.78, sunken);
+            if (left < special * 0.10 * s.alive) { return Pick(4, 1.5); }
+            left -= special * 0.10 * s.alive;
+            if (left < 0.010 * alive + woods * 0.12) { return Pick(4, 1.8); }
+            left -= 0.010 * alive + woods * 0.12;
+            let flowers = green * smoothstep(0.18, 0.36, grove + 0.4 * patchy) * 0.35;
+            if (left < flowers) { return Pick(6, 0.6); }
+            left -= flowers;
+            if (left < green * 0.92 * (1.0 - 0.8 * sunken * woods)) { return Pick(2, mix(0.85, 1.25, k2)); }
+            left -= green * 0.92;
+            stones = 0.8 + 1.4 * special;
+        }
+        case HEARTLAND: {
+            if (special > 0.4) {
+                if (left < smoothstep(0.16, 0.03, z) * smoothstep(0.0, 0.3, grove) * 0.05 * s.alive) { return Pick(2, 0.9); }
+                return none;
+            }
+            if (left < woods * 0.66) {
+                // Tall crowns of the old conifers, tree ferns under them, squat cycads.
+                let deep = smoothstep(0.52, 0.72, s.m);
+                if (s.k < mix(0.25, 0.46, deep) || s.k < cold) { return Pick(1, mix(18.0, 30.0, k2)); }
+                if (s.k < mix(0.25, 0.84, deep)) { return Pick(0, mix(5.0, 9.0, k2)); }
+                return either(Pick(3, 2.6), Pick(4, 2.0), k2 > 0.70);
+            }
+            left -= woods * 0.66;
+            if (left < 0.0014 * still) { return either(Pick(7, 1.0), Pick(1, 17.0), s.k > 0.55 && s.alive > 0.5); }
+            left -= 0.0014 * still;
+            if (left < 0.030 * smoothstep(0.10, 0.4, s.m) * alive) { return either(Pick(3, 1.9), Pick(4, 1.3), s.k > 0.6); }
+            left -= 0.030 * smoothstep(0.10, 0.4, s.m) * alive;
+            let horsetail = green * smoothstep(0.50, 0.68, s.m) * smoothstep(-0.05, 0.25, patchy) * 0.4;
+            if (left < horsetail) { return Pick(6, 2.2); }
+            left -= horsetail;
+            if (left < green * 0.88 * (1.0 - 0.7 * woods)) { return Pick(2, mix(0.8, 1.2, k2)); }
+            left -= green * 0.88;
+        }
         default: { return none; }
     }
     if (left < s.rocks * stones) { return Pick(5, mix(0.5, 4.5, s.k * s.k * s.k)); }

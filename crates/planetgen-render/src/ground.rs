@@ -7,7 +7,7 @@
 //! more than single precision is worked out here.
 
 use glam::{DVec3, Mat4, Vec3, Vec4};
-use planetgen_core::{ARID, BIOTAS, DESERT, GRASS, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
+use planetgen_core::{ARID, BIOTAS, COLD, DESERT, GRASS, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
 use wgpu::util::DeviceExt;
 
 use crate::flora::{self, Flora, KINDS};
@@ -34,6 +34,9 @@ const ARID_TONES: &str = include_str!("shaders/ground_arid_tones.wgsl");
 const GRASS_LAND: &str = include_str!("shaders/ground_grass.wgsl");
 const GRASS_SOW: &str = include_str!("shaders/ground_grass_sow.wgsl");
 const GRASS_TONES: &str = include_str!("shaders/ground_grass_tones.wgsl");
+const COLD_LAND: &str = include_str!("shaders/ground_cold.wgsl");
+const COLD_SOW: &str = include_str!("shaders/ground_cold_sow.wgsl");
+const COLD_TONES: &str = include_str!("shaders/ground_cold_tones.wgsl");
 const SEA: &str = include_str!("shaders/ground_sea.wgsl");
 const CAVES: &str = include_str!("shaders/ground_caves.wgsl");
 const CAVES_LIT: &str = include_str!("shaders/ground_caves_lit.wgsl");
@@ -900,6 +903,7 @@ fn tiles_in_view(u: &Uniforms, level: u32, taller: f64) -> Vec<u32> {
 fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     let (shared, own, sow, tones) = match variant as u32 {
         0 => ("", NO_TROPIC, NO_TROPIC_SOW, NO_TROPIC_TONES),
+        v if v + TROPICAL > COLD => (DRYLANDS, COLD_LAND, COLD_SOW, COLD_TONES),
         v if v + TROPICAL > GRASS => (DRYLANDS, GRASS_LAND, GRASS_SOW, GRASS_TONES),
         v if v + TROPICAL > ARID => (DRYLANDS, ARID_LAND, ARID_SOW, ARID_TONES),
         v if v + TROPICAL > DESERT => (DRYLANDS, DRY, DRY_SOW, DRY_TONES),
@@ -935,7 +939,13 @@ fn source(parts: &[&str], variant: usize) -> String {
     // The one world it is for, known to the compiler: it leaves the others out.
     let which = "fn biota() -> i32 { return i32(G.flora.x + 0.5); }";
     debug_assert!(text.contains(which));
-    text.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1))
+    let text = text.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1));
+    if variant as u32 + TROPICAL <= COLD {
+        return text;
+    }
+    // The cold lands keep some of their ice and of their warm ground clear of snow.
+    text.replace("let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y);", "let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y) * select(1.0 - swept(soil.mat.z), 1.0, wet > 0.5);")
+        .replace("let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);", "let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.9) * (1.0 - 0.85 * swept(soil.mat.z) * near) * (1.0 - 0.9 * smoothstep(0.15, 0.5, soil.make.y) * near);")
 }
 
 /// The draw commands of a world's plants, none sown yet: list by list, the mesh of its flora.
@@ -1227,7 +1237,7 @@ mod tests {
     #[test]
     fn shaders_are_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([0, 1, 1 + (DESERT - TROPICAL) as usize, 1 + (ARID - TROPICAL) as usize, BIOTAS.len() + 1 - TROPICAL as usize].into_iter().flat_map(parts)) {
+        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([0, 1, 1 + (DESERT - TROPICAL) as usize, 1 + (ARID - TROPICAL) as usize, 1 + (GRASS - TROPICAL) as usize, BIOTAS.len() + 1 - TROPICAL as usize].into_iter().flat_map(parts)) {
             let text = source(&parts, 0);
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
