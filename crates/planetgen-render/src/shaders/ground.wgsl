@@ -38,8 +38,7 @@ struct Ground {
     fore: vec4f,
     slots: array<Slot, 7>,
     // The world's own flora (Preset::biota), 0: the usual one; where the woods are drawn as a
-    // canopy, metres; cells a side of the plants sown one in four, and one in sixteen. (How far
-    // the plants of every cell go is in cell_a.w, those of one cell in four in cell_b.w.)
+    // canopy, metres.
     flora: vec4f,
     // The small cells close to the eye, for what is knee-high (`up_close`); as cell, cell_a...
     near: vec4<i32>,
@@ -48,6 +47,9 @@ struct Ground {
     near_c: vec4f,
     // The tiles of waves: first axis over their side, and where the anchor lies on them (waves.rs).
     waves: array<vec4f, 3>,
+    // The rings of plants, one cell in four of the ring before: how far each goes (metres), then its
+    // cells a side.
+    rings: array<vec4f, 4>,
 }
 
 @group(1) @binding(0) var<uniform> G: Ground;

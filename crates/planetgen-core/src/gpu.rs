@@ -29,6 +29,12 @@ impl Gpu {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("planetgen"),
                 required_features: crate::pipelines::cache_features(&adapter),
+                // (The plants of the ground view, up to the horizon, take more than the usual 128 MB.)
+                required_limits: wgpu::Limits {
+                    max_buffer_size: adapter.limits().max_buffer_size.clamp(256 << 20, 1 << 30),
+                    max_storage_buffer_binding_size: adapter.limits().max_storage_buffer_binding_size.clamp(128 << 20, 1 << 30),
+                    ..Default::default()
+                },
                 ..Default::default()
             })
             .await

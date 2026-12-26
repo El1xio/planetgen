@@ -6,10 +6,10 @@ struct Args { index_count: u32, count: atomic<u32>, first: u32, base: i32, start
 struct Plant { at: vec4f, look: vec4f, tone: vec4f }
 
 @group(2) @binding(0) var<storage, read_write> plants: array<Plant>;
-@group(2) @binding(1) var<storage, read_write> args: array<Args, 34>;
+@group(2) @binding(1) var<storage, read_write> args: array<Args, 42>;
 // First plant and room of each list: kind x 2 + far, the kinds at arm's length, caves and arches,
-// the kinds from kilometres away.
-@group(2) @binding(2) var<uniform> lists: array<vec4u, 34>;
+// the kinds from kilometres away, then up to the horizon.
+@group(2) @binding(2) var<uniform> lists: array<vec4u, 42>;
 
 fn cell_hash(c: vec2<i32>) -> vec4f {
     var v = vec4u(bitcast<u32>(c.x), bitcast<u32>(c.y), u32(G.cell.w), 77u);
@@ -29,11 +29,14 @@ fn sow(@builtin(global_invocation_id) id: vec3u) {
     sow_cell(vec2<i32>(id.xy), small, 0);
 }
 
-// Far off, the plants of one cell in four (ring 1), then of one in sixteen (ring 2).
+const RINGS: i32 = 8;
+fn ring_reach(k: i32) -> f32 { return G.rings[k / 4][k % 4]; }
+
+// Far off, the plants of one cell in four (ring 1), then of one in sixteen (ring 2), and so on.
 @compute @workgroup_size(8, 8, 1)
 fn sow_far(@builtin(global_invocation_id) id: vec3u) {
     let ring = i32(id.z) + 1;
-    let n = i32(select(G.flora.z, G.flora.w, ring == 2));
+    let n = i32(G.rings[2 + ring / 4][ring % 4]);
     if (i32(id.x) >= n || i32(id.y) >= n) { return; }
     let r = u32(ring);
     let middle = ((G.cell.xy + G.cell.z / 2) >> vec2u(r)) << vec2u(r);
@@ -45,6 +48,9 @@ fn in_full(kind: i32, size: f32, giant: bool) -> f32 {
     if (up_close()) { return close_reach(kind, size); }
     return select(select(170.0, 120.0, kind >= 4), 350.0, giant);
 }
+
+// How much larger the plants that stay grow where a ring thins out.
+fn thinned(k: i32) -> f32 { return select(select(0.0, 0.22, k == 1), 0.28, k == 0); }
 
 // The plant of a cell, counted from the first one of its grid.
 fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
@@ -59,11 +65,21 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     if (flat_d > far) { return; }
     if (!small) {
         // Each ring starts where the one before ends.
-        let r0 = G.cell_a.w;
-        let r1 = G.cell_b.w;
-        if ((ring == 0 && flat_d > r0) || (ring == 1 && (flat_d <= r0 || flat_d > r1)) || (ring == 2 && flat_d <= r1)) { return; }
+        if (flat_d > ring_reach(ring)) { return; }
+        if (ring > 0) { if (flat_d <= ring_reach(ring - 1)) { return; } }
+        // Where the cells thin out, those that stay spread over the room of the others, little by
+        // little: left where they were, they would stand in rows.
+        var spread = 0.0;
+        for (var k = 0; k <= min(ring, RINGS - 2); k++) {
+            if (ring_reach(k) >= far) { break; }
+            spread += f32(1 << u32(k)) * smoothstep(0.72, 0.98, flat_d / ring_reach(k));
+        }
+        if (spread > 0.0) {
+            let w = v + vec3f(0.0, (r.xy - 0.5) * 0.8 * spread);
+            q = vec2f(dot(G.cell_a.xyz, w), dot(G.cell_b.xyz, w)) / dot(G.cell_c.xyz, w);
+        }
         // Well out of the frame, whatever the height of the ground (within 2500 m of that here).
-        let guess = vec3f(q.x - G.eye.x, -G.eye.w, q.y - G.eye.z);
+        let guess = vec3f(q.x - G.eye.x, -G.eye.w - flat_d * flat_d / (2.0 * G.t1.w), q.y - G.eye.z);
         let ahead_ = max(dot(guess, G.fore.xyz) + 2500.0 * abs(G.fore.y), 0.0);
         if (abs(dot(guess, G.right.xyz)) > ahead_ * G.right.w + 950.0) { return; }
     }
@@ -72,6 +88,11 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     // The ocean worlds grow things in the sea too.
     let sea = mono >= CASCADE && big.x < 1.5;
     if (big.x < 1.5 && !sea) { return; }
+    if (ring > 2) {
+        // Below the horizon.
+        let eye_h = max(locate(G.eye.xyz).z, 0.0);
+        if (flat_d > sqrt(2.0 * G.t1.w * eye_h) + sqrt(2.0 * G.t1.w * (max(big.x, 0.0) + 600.0))) { return; }
+    }
     let rough_at = place(q, max(big.x, 0.0)) - G.eye.xyz;
     let ahead = dot(rough_at, G.fore.xyz);
     let side = dot(rough_at, G.right.xyz);
@@ -79,12 +100,12 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     let slack = select(select(select(90.0, 400.0, mono == GIANT), 900.0, towering(mono)), 4.0, small);
     if (ahead < -slack || abs(side) > max(ahead, 0.0) * G.right.w + slack || abs(above) > max(ahead, 0.0) * G.fore.w + slack) { return; }
 
-    let soil = soil_at(q, 2.0);
+    let soil = soil_at(q, select(2.0, 3.5 * f32(1u << u32(ring)), ring > 2));
     let fine = fine_relief(q, big, soil.make, select(1.5, 6.0, ring > 0));
     var h = big.x + fine.h * closeness();
     if (mono > 0) { h = big.x + settle(fine.h, soil.mat.x) * closeness(); }
     if (stepped(mono)) { h += lift_seen(mono, soil.make.z, q) * closeness(); }
-    if (up_close() && !small && !sea) {
+    if ((up_close() || ring > 2) && !small && !sea) {
         // On the ground as it is drawn there, coarser further away (vs_land).
         let away = max(abs(q.x - G.eye.x), abs(q.y - G.eye.z)) / (grid_side() * 0.5);
         let step_ = G.base.w * exp2(max(ceil(log2(max(away / G.base.w, 1e-3))), 0.0));
@@ -147,11 +168,15 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     if (!small) {
         // Where the cells thin out, most plants melt away and those that stay stand for them.
         let c = grid.xy + id;
-        let every = (c.x | c.y) & 3;
-        let out0 = smoothstep(0.72, 0.98, flat_d / G.cell_a.w);
-        let out1 = smoothstep(0.72, 0.98, flat_d / G.cell_b.w);
-        size *= select(1.0 - out0, 1.0 + 0.28 * out0, (every & 1) == 0);
-        size *= select(1.0 - out1, 1.0 + 0.22 * out1, every == 0);
+        for (var k = ring; k < min(ring + 1, RINGS - 1); k++) {
+            if (ring_reach(k) >= far) { break; }
+            let out_ = smoothstep(0.72, 0.98, flat_d / ring_reach(k));
+            size *= select(1.0 - out_, 1.0 + thinned(k) * out_, ((c.x | c.y) & ((2 << u32(k)) - 1)) == 0);
+        }
+        for (var k = 0; k < min(ring, 2); k++) { size *= 1.0 + thinned(k); }
+        // Further on each stands for a clump, never smaller than a pixel or two. (Lone trees do so
+        // less: they would look like towers; giants show well enough as they are.)
+        size = max(size, min(size * pow(max(dist / 14000.0, 1.0), mix(0.35, 1.0, woods)), 0.0015 * dist));
     }
     // A crown the camera would be in draws aside.
     if (giant) { size *= smoothstep(0.35, 0.95, flat_d / 250.0); }
@@ -161,6 +186,7 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     if (size < select(0.15, 0.02, small) || sheer(q)) { return; }
     var list = u32(kind) * 2u + select(0u, 1u, dist > G.wood.w * select(select(select(1.0, 0.6, mono > 0), 0.5, kind >= 4 || low), 2.2, giant));
     if (dist > select(1800.0, 4000.0, giant)) { list = 26u + u32(kind); }
+    if (ring > 2) { list = 34u + u32(kind); }
     if (dist < in_full(kind, size, giant)) {
         // Leaf by leaf, as long as there is room.
         let hand = 16u + u32(kind);

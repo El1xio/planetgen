@@ -84,13 +84,21 @@ const ROOM_NEAR: u32 = 20_000;
 /// At arm's length, leaf by leaf.
 const ROOM_CLOSE: [u32; KINDS] = [2_500, 2_500, 1_500, 2_500, 5_000, 8_000, 5_000, 12_000];
 /// Lists of plants: near and far, then at arm's length, then the caves and the arches, then those
-/// kilometres away.
+/// kilometres away, then those further still, up to the horizon (without shadows of their own).
 const DISTANT: usize = KINDS * 3 + 2;
-const LISTS: usize = DISTANT + KINDS;
+const HORIZON: usize = DISTANT + KINDS;
+const LISTS: usize = HORIZON + KINDS;
 const ROOM_CAVES: u32 = 48;
 const ROOM_FAR: [u32; KINDS] = [260_000, 260_000, 260_000, 100_000, 100_000, 100_000, 100_000, 100_000];
-/// How far plants are sown: each cell's, then one cell in four, then one in sixteen (metres).
-const SOWN: [f64; 3] = [4200.0, 8000.0, 14_000.0];
+const ROOM_DISTANT: [u32; KINDS] = [700_000, 700_000, 700_000, 400_000, 100_000, 100_000, 100_000, 100_000];
+/// (Only trees go that far.)
+const ROOM_HORIZON: [u32; KINDS] = [600_000, 600_000, 600_000, 400_000, 1, 1, 1, 1];
+/// How far plants are sown: each cell's, then one cell in four, one in sixteen, and so on (metres),
+/// the last ones up to FARTHEST.
+const RINGS: usize = 8;
+const SOWN: [f64; RINGS - 1] = [4200.0, 8000.0, 14_000.0, 30_000.0, 62_000.0, 125_000.0, 250_000.0];
+/// (They melt away over the last fifth of it.)
+const FARTHEST: f64 = 260_000.0;
 /// Most cells a side of one of those.
 const MOST_CELLS: i32 = 2400;
 const PERIOD: f64 = 32768.0;
@@ -291,6 +299,7 @@ struct Uniforms {
     near_b: [f32; 4],
     near_c: [f32; 4],
     waves: [[f32; 4]; TILES],
+    rings: [[f32; 4]; RINGS / 2],
 }
 
 /// What a map of the shadows was drawn for.
@@ -615,7 +624,7 @@ impl Ground {
         });
 
         // The plants' cells on the face of the cube under the camera.
-        let far = SOWN[2] * (1.0 - smooth(5000.0, 9000.0, cam.altitude));
+        let far = FARTHEST * (1.0 - smooth(12_000.0, 30_000.0, cam.altitude));
         let (face, right_f, down_f) = cube_face(dir);
         let nf = [DVec3::X, -DVec3::X, DVec3::Y, -DVec3::Y, DVec3::Z, -DVec3::Z][face];
         let w = dir.dot(nf);
@@ -624,12 +633,22 @@ impl Ground {
         // Cells get smaller away from the middle of the face.
         let l2 = 1.0 + fa * fa + fb * fb;
         let cells_for = |reach: f64, stride: f64| ((2.0 * reach / (stride * CELL / l2)).ceil() as i32).clamp(0, MOST_CELLS);
-        let count = cells_for(SOWN[0].min(far), 1.0);
         // (Towards the corners of a face the cells are so small that they do not reach as far.)
         let reach = |n: i32, stride: f64| n as f64 * 0.5 * stride * CELL / l2;
-        let sown = [SOWN[0].min(reach(MOST_CELLS, 1.0)).min(far), SOWN[1].min(reach(MOST_CELLS, 2.0)).min(far)];
-        let far = far.min(reach(MOST_CELLS, 4.0));
-        let wider = [(sown[0], sown[1], 2.0), (sown[1], far, 4.0)].map(|(from, to, stride)| if to > from { cells_for(to, stride) } else { 0 });
+        // Where the cells are smallest the rings are narrower, or there would be too many plants;
+        // from high up, the inner ones are no use.
+        let sown: [f64; RINGS] = std::array::from_fn(|k| {
+            let Some(&s) = SOWN.get(k) else { return far };
+            let s = s * (l2 / if k < 3 { 1.6 } else { 1.0 }).max(1.0).powf(-0.75);
+            (s * (1.0 - smooth(1.2 * s, 2.0 * s, cam.altitude))).min(reach(MOST_CELLS, 2f64.powi(k as i32))).min(far)
+        });
+        let cells_in: [i32; RINGS] = std::array::from_fn(|k| {
+            let from = if k == 0 { 0.0 } else { sown[k - 1] };
+            // (Wide enough for the cells that shrink towards the corner of the face.)
+            let room = if k < 3 { 1.0 } else { 1.15 };
+            if sown[k] > from { cells_for(sown[k] * room, 2f64.powi(k as i32)) } else { 0 }
+        });
+        let count = cells_in[0];
         // Where the woods turn from trees to the colour of their canopy.
         let canopy = 5000.0 * (1.0 - smooth(3500.0, 8000.0, cam.altitude));
         let i0 = (fa / da).floor() as i64 - count as i64 / 2;
@@ -691,12 +710,16 @@ impl Ground {
             right: v4(right, tx),
             fore: v4(fwd, ty),
             slots,
-            flora: [p.biota() as f32, canopy.max(1.0) as f32, wider[0] as f32, wider[1] as f32],
+            flora: [p.biota() as f32, canopy.max(1.0) as f32, 0.0, 0.0],
             near: [i1 as i32, j1 as i32, small, face as i32 * 7919 + p.seed as i32 % 100_000 + 13],
             near_a: small_cells(t1, r, small_far.max(1.0)),
             near_b: small_cells(t2, r, 0.0),
             near_c: small_cells(anchor, 1.0, 0.0),
             waves: self.laid.as_ref().expect("waves").uniforms(t1, t2),
+            rings: std::array::from_fn(|i| std::array::from_fn(|j| {
+                let k = i * 4 + j;
+                if k < RINGS { sown[k].max(1.0) as f32 } else { cells_in[k - RINGS] as f32 }
+            })),
         }
     }
 
@@ -710,7 +733,7 @@ impl Ground {
         // The wide maps of the shadows change little from one frame to the next: each is drawn anew
         // every few frames, and in between used as it was, from where it was.
         self.tick = self.tick.wrapping_add(1);
-        let sown = u.cell[2] > 0;
+        let sown = u.beach[3] > 50.0;
         let mut kept = [false; SHADOWS];
         for k in 2..SHADOWS {
             let now = Drawn { anchor: self.anchor, altitude: cam.altitude, sun: [u.sun[0], u.sun[1], u.sun[2]], map: u.shadow[k], sown };
@@ -735,7 +758,7 @@ impl Ground {
         }
         queue.write_buffer(&pipes.lean, 0, bytemuck::cast_slice(&lean));
         encoder.clear_buffer(&pipes.caves, 0, None);
-        let plants = u.cell[2] > 0 && u.beach[3] > 50.0;
+        let plants = u.beach[3] > 50.0;
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants"), timestamp_writes: None });
             pass.set_bind_group(0, planet_bg, &[]);
@@ -752,11 +775,13 @@ impl Ground {
                 pass.set_pipeline(&programs.sow);
                 let side = |n: i32| (n as u32).div_ceil(8);
                 let g = side(u.cell[2].max(u.near[2]));
-                pass.dispatch_workgroups(g, g, 1 + (u.near[2] > 0) as u32);
-                let g = side((u.flora[2].max(u.flora[3])) as i32);
+                if g > 0 {
+                    pass.dispatch_workgroups(g, g, 1 + (u.near[2] > 0) as u32);
+                }
+                let g = side(u.rings[2..].iter().flatten().skip(1).fold(0.0, |a: f32, &b| a.max(b)) as i32);
                 if g > 0 {
                     pass.set_pipeline(&programs.sow_far);
-                    pass.dispatch_workgroups(g, g, 2);
+                    pass.dispatch_workgroups(g, g, RINGS as u32 - 1);
                 }
             }
             pass.set_pipeline(&programs.sound);
@@ -773,8 +798,8 @@ impl Ground {
             pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
             pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
             // The nearest first: they hide much of the others, which are then never coloured.
-            let rank = |k: usize| if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
-            for (k, &first) in (0..4).flat_map(|r| pipes.firsts.iter().enumerate().filter(move |(k, _)| rank(*k) == r)).filter(|(k, _)| wanted(*k)) {
+            let rank = |k: usize| if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
+            for (k, &first) in (0..5).flat_map(|r| pipes.firsts.iter().enumerate().filter(move |(k, _)| rank(*k) == r)).filter(|(k, _)| wanted(*k)) {
                 pass.set_vertex_buffer(1, pipes.plants.slice(first as u64 * 48..));
                 pass.draw_indexed_indirect(args, k as u64 * 20);
             }
@@ -799,7 +824,7 @@ impl Ground {
                 pass.set_pipeline(&programs.shadows[k]);
                 pass.set_bind_group(0, planet_bg, &[]);
                 pass.set_bind_group(1, &arrays.bg, &[]);
-                sow(&mut pass, if k == 0 { &pipes.args } else { &pipes.lean }, &|list| match k {
+                sow(&mut pass, if k == 0 { &pipes.args } else { &pipes.lean }, &|list| list < HORIZON && match k {
                     0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
                     1 => cam.altitude > 600.0 || list < DISTANT,
                     // (What is at arm's length lies well within the second.)
@@ -961,6 +986,7 @@ fn draws(parts: &[(u32, u32, i32)], between: &[(u32, u32, i32)], distant: &[(u32
         .chain([flora::Form::Cave, flora::Form::Tunnel].map(|form| parts[form as usize * 2]))
         // (Those of a world of its own meshes, by what they stand for.)
         .chain(flora::slots(biota).map(|form| if matches!(form, flora::Form::Lavender | flora::Form::Boulder) { parts[form as usize * 2 + 1] } else { distant[form as usize] }))
+        .chain(flora::slots(biota).map(|form| distant[form as usize]))
         .flat_map(|(first, count, base)| [count, 0, first, base as u32, 0])
         .collect()
 }
@@ -1135,8 +1161,13 @@ impl Pipes {
         let mut firsts = Vec::new();
         let mut lists = Vec::new();
         let mut total = 0u32;
+        // (Fewer of the far ones where the GPU has no buffer that large.)
+        let most = device.limits().max_storage_buffer_binding_size as u64 / 48;
+        let wanted: u64 = [ROOM_FAR, ROOM_DISTANT, ROOM_HORIZON].iter().flatten().map(|&n| n as u64).sum();
+        let spare = most.saturating_sub(400_000);
+        let some = |n: u32| (n as u64 * spare.min(wanted) / wanted).max(1) as u32;
         for k in 0..LISTS {
-            let room = if k >= DISTANT { ROOM_FAR[k - DISTANT] } else if k >= KINDS * 3 { ROOM_CAVES } else if k >= KINDS * 2 { ROOM_CLOSE[k - KINDS * 2] } else if k % 2 == 0 { ROOM_NEAR } else { ROOM_FAR[k / 2] };
+            let room = if k >= HORIZON { some(ROOM_HORIZON[k - HORIZON]) } else if k >= DISTANT { some(ROOM_DISTANT[k - DISTANT]) } else if k >= KINDS * 3 { ROOM_CAVES } else if k >= KINDS * 2 { ROOM_CLOSE[k - KINDS * 2] } else if k % 2 == 0 { ROOM_NEAR } else { some(ROOM_FAR[k / 2]) };
             firsts.push(total);
             lists.push([total, room, 0, 0]);
             total += room;
