@@ -578,7 +578,7 @@ impl Generator {
             uniforms,
             nearest,
             hd: Arc::new(OnceLock::new()),
-            living: Default::default(),
+            living: Arc::new(std::array::from_fn(|_| OnceLock::new())),
             ground: Arc::new(OnceLock::new()),
             climate: Mutex::new(None),
             seas: Mutex::new(None),
@@ -1262,7 +1262,7 @@ impl GroundPipes {
                     cache: None,
                 })
             });
-            GroundPipes { smooth, carve, relief: a.join().expect("relief"), relief_hd: b.join().expect("relief hd"), materials: Default::default() }
+            GroundPipes { smooth, carve, relief: a.join().expect("relief"), relief_hd: b.join().expect("relief hd"), materials: std::array::from_fn(|_| OnceLock::new()) }
         })
     }
 }

@@ -96,9 +96,11 @@ pub enum Form {
     Aloe,
     Baobab,
     Aspen,
+    Arch,
+    Needles,
 }
 
-pub const FORMS: [Form; 76] = {
+pub const FORMS: [Form; 78] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
@@ -108,7 +110,7 @@ pub const FORMS: [Form; 76] = {
         Parasol, Olive, Lavender, Saguaro, Candelabra, Agave, Barrel, Juniper, Hoodoo, Welwitschia, Dome, Pillar,
         PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose,
         PineMid, OliveMid, CypressMid, OakMid, ShrubMid, Cave, Tunnel,
-        Feather, Tallgrass, Flowers, Aloe, Baobab, Aspen,
+        Feather, Tallgrass, Flowers, Aloe, Baobab, Aspen, Arch, Needles,
     ]
 };
 
@@ -167,6 +169,11 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         49 => [Acacia, Aloe, Feather, Mound, Shrub, Boulder, Tuft, Candelabra],
         50 => [Acacia, Baobab, Feather, Snag, Shrub, Boulder, Palm, Mound],
         51 => [Aspen, Conifer, Tallgrass, Aspen, Shrub, Boulder, Flowers, Fern],
+        52 => [Juniper, Conifer, Feather, Arch, Shrub, Boulder, Hoodoo, Broadleaf],
+        53 => [Juniper, Broadleaf, Feather, Conifer, Shrub, Boulder, Agave, Cushion],
+        54 => [Juniper, Broadleaf, Feather, Needles, Shrub, Boulder, Flowers, Tuft],
+        55 => [Tall, Palm, Tallgrass, Mangrove, Shrub, Boulder, Reeds, Mound],
+        56 => [Olive, Aspen, Feather, Needles, Shrub, Boulder, Flowers, Cushion],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
 }
@@ -1585,6 +1592,71 @@ fn aspen(far: bool) -> Mesh {
     m.one_high()
 }
 
+/// An arch: what is left of a wall of rock once the wind has gone through it. Upright sides, an
+/// uneven top, a rounded opening off its middle.
+fn arch(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let (seg, n) = if far { (7, 6) } else { (26, 16) };
+    for j in 0..=seg {
+        let (s, c) = (j as f32 / seg as f32 * std::f32::consts::PI).sin_cos();
+        let s = s.max(0.0);
+        // The edge of the opening, and that of the wall straight out from it.
+        let inner = [-0.44 * c + 0.05, 0.60 * s.powf(0.8) - 0.08];
+        let k = 1.0 / ((c.abs() / 0.92).powf(3.4) + (s / 0.98).powf(3.4)).powf(1.0 / 3.4);
+        let rough = 1.0 + if far { 0.0 } else { 0.24 * (rnd(561, j / 2) - 0.5) + 0.08 * (rnd(565, j) - 0.5) };
+        let outer = [-c * k * rough * if c > 0.0 { 1.12 } else { 0.94 }, (s * k * rough).max(-0.08) - 0.08 * (1.0 - s)];
+        let thick = 0.12 + 0.09 * c.abs();
+        for i in 0..n {
+            let (v, u) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+            // A section with corners rather than a tube.
+            let square = |x: f32| x.signum() * x.abs().powf(0.55);
+            let bite = if far { 0.0 } else { 0.05 * (rnd(562, j * 32 + i) - 0.5) };
+            let w = 0.5 + 0.5 * square(u) + bite;
+            let x = inner[0] + (outer[0] - inner[0]) * w;
+            let y = inner[1] + (outer[1] - inner[1]) * w;
+            let out = norm([(outer[0] - inner[0]) * u, (outer[1] - inner[1]) * u, v * 0.5]);
+            m.v.push(Vertex { pos: [x, y, (thick * square(v)) * (1.0 + bite * 3.0)], normal: out, part: [2.0, (0.70 + 0.30 * out[1]).clamp(0.35, 1.0)] });
+        }
+    }
+    for j in 0..seg {
+        for k in 0..n {
+            let l = (k + 1) % n;
+            let (a, b) = (j * n, (j + 1) * n);
+            m.i.extend([a + k, a + l, b + k, a + l, b + l, b + k]);
+        }
+    }
+    if !far {
+        // What fell from it.
+        for k in 0..8 {
+            let (s, c) = (k as f32 * 2.399_963).sin_cos();
+            let r = 0.04 + 0.06 * rnd(563, k);
+            m.ball([c * 0.7 * rnd(564, k), r * 0.3, 0.05 + s * 0.45], [r * 1.3, r * 0.8, r], 1, 0.14, 2.0, 2100 + k);
+        }
+    }
+    m.one_high()
+}
+
+/// Blades and needles of stone, side by side, sharpened by the rain.
+fn needles(far: bool) -> Mesh {
+    let l = fineness(far);
+    let mut m = Mesh::default();
+    for k in 0..[13, 8, 5, 3][l] {
+        let (s, c) = (k as f32 * 2.399_963).sin_cos();
+        let ring = if k == 0 { 0.0 } else { 0.16 + 0.40 * rnd(571, k) };
+        let h = if k == 0 { 1.0 } else { 0.34 + 0.58 * rnd(572, k) };
+        let r = (0.10 + 0.06 * rnd(573, k)) * h.sqrt();
+        let first = m.v.len();
+        let rings: &[(f32, f32, f32, f32)] = &[(r * 1.5, -0.08, 2.0, 0.45), (r, h * 0.20, 2.0, 0.65), (r * 0.82, h * 0.52, 2.0, 0.85), (r * 0.46, h * 0.80, 2.0, 0.95), (0.002, h, 2.0, 1.0)];
+        let few = [rings[0], rings[2], rings[4]];
+        m.lathe([c * ring, 0.0, s * ring], if l < 2 { rings } else { &few }, [9, 7, 5, 4][l], 0.24, 574 + k);
+        // Flattened one way: blades rather than cones.
+        for v in &mut m.v[first..] {
+            v.pos[2] = s * ring + (v.pos[2] - s * ring) * 0.55;
+        }
+    }
+    m.one_high()
+}
+
 impl Mesh {
     /// A fluted stem along points, as cacti have: `ribs` ribs, closed by a dome.
     fn fluted(&mut self, path: &[V3], r: f32, ribs: u32, far: bool) {
@@ -2258,6 +2330,8 @@ pub fn flora() -> Flora {
                 Form::Aloe => aloe(far),
                 Form::Baobab => leafy(far, baobab),
                 Form::Aspen => leafy(far, aspen),
+                Form::Arch => arch(far),
+                Form::Needles => needles(far),
             };
             if blob { &mut out.distant } else if spare { &mut out.between } else { &mut out.parts }.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);

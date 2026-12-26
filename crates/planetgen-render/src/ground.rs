@@ -1193,7 +1193,7 @@ impl Pipes {
         });
         let both = [&grid[..], &flat[..]].concat();
         Pipes {
-            programs: Default::default(),
+            programs: std::array::from_fn(|_| Default::default()),
             layouts: [lit, bare, compute],
             shadow_views,
             shadow_bg,

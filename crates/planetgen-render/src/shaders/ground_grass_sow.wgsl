@@ -132,6 +132,114 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
             if (left < green * 0.88) { return Pick(2, mix(0.95, 1.4, k2)); }
             left -= green * 0.88;
         }
+        case SANDROCK: {
+            // Arches where the walls wear through, hoodoos in companies at their feet.
+            let near = smoothstep(0.02, 0.08, z) * smoothstep(0.34, 0.24, z);
+            let row = near * smoothstep(0.10, 0.30, wave_at(s.p + 171.0, 512.0).x + 0.3 * grove);
+            if (left < row * 0.0011 * still) { return Pick(3, mix(16.0, 44.0, s.k)); }
+            left -= row * 0.0011 * still;
+            if (left < row * 0.016 * still) { return Pick(6, mix(5.0, 22.0, k2 * k2)); }
+            left -= row * 0.016 * still;
+            if (special > 0.5) {
+                if (left < 0.030 * s.alive) { return either(Pick(0, 4.2), Pick(4, 1.3), s.k > 0.55); }
+                left -= 0.030 * s.alive;
+                stones = 1.2;
+            } else {
+                if (left < woods * 0.40) {
+                    let tall = smoothstep(0.62, 0.82, s.m);
+                    if (s.k < tall * 0.85) { return either(Pick(1, 17.0), Pick(7, 12.0), k2 > 0.72); }
+                    return either(Pick(0, 5.4), Pick(4, 1.7), s.k > 0.78);
+                }
+                left -= woods * 0.40;
+                let sage = alive * 0.26 * smoothstep(-0.30, 0.15, patchy) * smoothstep(0.70, 0.35, s.m) + 0.010 * alive;
+                if (left < sage) { return Pick(4, mix(0.7, 1.4, s.k)); }
+                left -= sage;
+                if (left < green * 0.80) { return Pick(2, mix(0.8, 1.2, k2)); }
+                left -= green * 0.80;
+                stones = 0.5 + 1.8 * near;
+            }
+        }
+        case COPPER: {
+            if (left < woods * 0.50) {
+                let kin = 0.45 + 1.0 * wave_at(s.p + 401.0, 512.0).x + (s.k - 0.5) * 0.4;
+                if (s.k < cold) { return Pick(3, 14.0); }
+                return either(Pick(1, 13.0), Pick(0, 8.0), kin > 0.55);
+            }
+            left -= woods * 0.50;
+            if (left < woods * 0.14 + 0.02 * alive) { return either(Pick(4, 1.6), Pick(6, 1.1), s.k > 0.6); }
+            left -= woods * 0.14 + 0.02 * alive;
+            if (left < special * 0.10 * alive) { return either(Pick(7, 0.5), Pick(6, 0.9), s.k > 0.7); }
+            left -= special * 0.10 * alive;
+            if (left < green * 0.86) { return Pick(2, mix(0.8, 1.2, k2)); }
+            left -= green * 0.86;
+            stones = 0.6 + 1.5 * special;
+        }
+        case CHALK: {
+            // Needles of white stone, shoulder to shoulder.
+            let teeth = smoothstep(1.20, 1.36, s.m) * still;
+            if (left < teeth * 0.52 * smoothstep(-0.45, 0.0, patchy + 0.5 * grove)) { return Pick(3, mix(2.0, 15.0, s.k * s.k)); }
+            left -= teeth * 0.52 * smoothstep(-0.45, 0.0, patchy + 0.5 * grove);
+            if (teeth > 0.5) { return either(none, Pick(4, 0.9), left < 0.04 * alive); }
+            if (left < woods * 0.46) {
+                if (s.k < 0.55 + 0.4 * cold) { return Pick(0, 6.5); }
+                return either(Pick(1, 11.0), Pick(4, 2.0), s.k > 0.90);
+            }
+            left -= woods * 0.46;
+            if (left < 0.012 * alive) { return either(Pick(4, 1.3), Pick(3, 2.4), s.k > 0.80); }
+            left -= 0.012 * alive;
+            let bloom = smoothstep(0.88, 1.05, s.m) * green;
+            if (left < bloom * 0.60) { return Pick(6, mix(0.45, 0.7, k2)); }
+            left -= bloom * 0.60;
+            if (left < green * 0.78) { return Pick(2, mix(0.65, 1.0, k2)); }
+            left -= green * 0.78;
+            stones = 0.9;
+        }
+        case MONSOON: {
+            if (left < edge * 0.75) { return Pick(6, 2.3); }
+            left -= edge * 0.75;
+            if (special > 0.5) {
+                if (left < 0.06 * s.alive) { return either(Pick(4, 1.8), Pick(1, 8.0), s.k > 0.8); }
+                left -= 0.06 * s.alive;
+                stones = 1.0;
+            } else {
+                if (left < woods * 0.50) {
+                    // Teak and palms, a banyan here and there, clumps of bamboo.
+                    if (s.k < 0.60) { return Pick(0, mix(19.0, 28.0, k2)); }
+                    if (s.k < 0.625) { return Pick(3, 17.0); }
+                    if (s.k < 0.78) { return Pick(1, 15.0); }
+                    return either(Pick(6, 7.0), Pick(4, 2.6), s.k > 0.88);
+                }
+                left -= woods * 0.50;
+                if (left < 0.0040 * alive) { return either(Pick(1, 13.0), either(Pick(3, 14.0), Pick(7, 2.4), s.k > 0.75), s.k > 0.5); }
+                left -= 0.0040 * alive;
+                // (Not under a closed canopy, that hides it.)
+                let sun = green * (1.0 - 0.9 * smoothstep(0.55, 0.9, woods));
+                if (left < sun * 0.96) { return Pick(2, mix(1.0, 1.7, k2)); }
+                left -= sun * 0.96;
+                stones = 0.25;
+            }
+        }
+        case SILVERY: {
+            if (special > 0.5) {
+                // Blades of slate standing on edge.
+                if (left < 0.10 * still) { return Pick(3, mix(1.2, 6.5, s.k * s.k)); }
+                left -= 0.10 * still;
+                stones = 1.3;
+            }
+            if (left < woods * 0.52) {
+                let kin = 0.45 + 1.0 * wave_at(s.p + 401.0, 512.0).x + (s.k - 0.5) * 0.4;
+                return either(Pick(0, 9.0), Pick(1, 14.0), max(kin, cold) > 0.55);
+            }
+            left -= woods * 0.52;
+            if (left < woods * 0.12 + 0.008 * alive) { return Pick(4, 1.7); }
+            left -= woods * 0.12 + 0.008 * alive;
+            // Cotton grass round the tarns and in the hollows.
+            let cotton = green * max(smoothstep(0.12, 0.34, patchy + 0.5 * grove) * smoothstep(0.35, 0.55, s.m) * 0.5, edge * 0.8);
+            if (left < cotton) { return Pick(6, 0.75); }
+            left -= cotton;
+            if (left < green * 0.95) { return Pick(2, mix(0.95, 1.4, k2)); }
+            left -= green * 0.95;
+        }
         default: { return none; }
     }
     if (left < s.rocks * stones) { return Pick(5, mix(0.5, 4.5, s.k * s.k * s.k)); }

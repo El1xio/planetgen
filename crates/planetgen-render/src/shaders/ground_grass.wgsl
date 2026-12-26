@@ -1,4 +1,4 @@
-// The grasslands of one landscape each (Preset::biota 47 to 51) seen from close by: their turf,
+// The grasslands of one landscape each (Preset::biota 47 to 56) seen from close by: their turf,
 // their stones, and the valleys, tables and kopjes that stand on them. Appended to
 // ground_drylands.wgsl; the heights come from grassworlds.wgsl (own_step).
 
@@ -7,10 +7,15 @@ const PRAIRIE: i32 = 48;
 const VELD: i32 = 49;
 const SAHEL: i32 = 50;
 const ASPENS: i32 = 51;
+const SANDROCK: i32 = 52;
+const COPPER: i32 = 53;
+const CHALK: i32 = 54;
+const MONSOON: i32 = 55;
+const SILVERY: i32 = 56;
 
 fn evenness(b: i32) -> f32 {
     switch (b) {
-        case PRAIRIE: { return 0.40; }
+        case PRAIRIE, MONSOON: { return 0.40; }
         case ASPENS: { return 0.85; }
         default: { return 0.55; }
     }
@@ -23,6 +28,11 @@ fn lift_of(b: i32, z: f32, p: vec3f) -> f32 {
         case PRAIRIE: { return z * 75.0; }
         case VELD: { return z * 260.0; }
         case SAHEL: { return z * 150.0; }
+        case SANDROCK: { return z * 300.0; }
+        case COPPER: { return z * 170.0; }
+        case CHALK: { return z * 140.0; }
+        case MONSOON: { return z * 330.0; }
+        case SILVERY: { return z * 120.0; }
         default: { return z * 190.0; }
     }
 }
@@ -66,6 +76,10 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
     if (b == PRAIRIE) { stony *= 0.35; }
     if (b == VELD) { bone = mix(vec3f(0.300, 0.225, 0.165), vec3f(0.190, 0.105, 0.070), step(0.5, fract(wave_at(p, 64.0).x * 7.0))); stony = max(stony, special * 0.8); }
     if (b == SAHEL) { bone = vec3f(0.225, 0.100, 0.062); stony *= 1.0 - special; }
+    if (b == SANDROCK) { bone = vec3f(0.480, 0.220, 0.110); }
+    if (b == COPPER) { bone = mix(vec3f(0.330, 0.330, 0.290), vec3f(0.090, 0.380, 0.300), step(0.62, fract(wave_at(p + 5.0, 32.0).x * 9.0))); stony = max(stony, special * 0.8); }
+    if (b == CHALK) { bone = vec3f(0.680, 0.660, 0.600); stony = max(stony, special * 0.6); }
+    if (b == SILVERY) { bone = vec3f(0.150, 0.155, 0.160); stony = max(stony, special * 0.8); }
     stony *= smoothstep(-0.30, 0.15, a);
     if (stony > 0.0 && f2 > 0.0) {
         let k = paving(p + wave_at(p, 16.0).yzw * 0.8, 2.0);
@@ -135,10 +149,59 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
             alb = mix(alb, vec3f(0.115, 0.150, 0.048), wood * smoothstep(0.10, 0.32, -a) * 0.6);
             alb = mix(alb, mix(vec3f(0.185, 0.130, 0.360), vec3f(0.360, 0.320, 0.400), step(0.6, k.y)), special * step(0.45, k.z) * mix(0.25, 0.55, f1));
         }
+        case SANDROCK: {
+            // Slickrock: thin beds laid down by the wind, curved, one cutting the other.
+            let q = p + 22.0 * wave_at(p + 9.0, 64.0).yzw;
+            let lam = 0.5 + 0.5 * sin(dot(q, vec3f(0.9, 0.5, 0.7)) * 1.5);
+            let k = paving(p + wave_at(p, 64.0).yzw * 3.0, 32.0);
+            var slick = mix(vec3f(0.370, 0.140, 0.068), vec3f(0.540, 0.275, 0.135), mix(0.5, lam, 0.30 * f8)) * (0.86 + 0.28 * k.y);
+            slick *= 1.0 - 0.45 * (1.0 - smoothstep(0.01, 0.05, k.x)) * f8;
+            alb = mix(alb, slick, special * 0.75);
+            // Sand drifts, and the dark crust that holds them.
+            alb = mix(alb, vec3f(0.500, 0.255, 0.125), (1.0 - special) * (1.0 - turf) * smoothstep(0.08, 0.38, c) * 0.45);
+            alb = mix(alb, vec3f(0.130, 0.080, 0.058), (1.0 - special) * (1.0 - turf) * smoothstep(0.12, 0.36, -c) * 0.40);
+        }
+        case COPPER: {
+            // Crusts of malachite in rings, blue in their cracks.
+            let k = paving(p + wave_at(p, 8.0).yzw * 1.2, 4.0);
+            let ring = 0.5 + 0.22 * sin(k.x * 14.0);
+            let crust = mix(vec3f(0.105, 0.270, 0.205), vec3f(0.250, 0.410, 0.340), ring * f2 + 0.5 * (1.0 - f2));
+            alb = mix(alb, crust * (0.75 + 0.5 * k.y), special * 0.45);
+            alb = mix(alb, vec3f(0.060, 0.135, 0.230), special * smoothstep(0.10, 0.03, k.x) * f2 * 0.4);
+            alb = mix(alb, vec3f(0.300, 0.145, 0.065), (1.0 - special) * (1.0 - turf) * smoothstep(0.16, 0.42, -c) * 0.40);
+        }
+        case CHALK: {
+            // Pavement: blocks of white stone parted by dark grikes with ferns in them.
+            let bare = (1.0 - turf) * smoothstep(-0.05, 0.25, a);
+            let k = paving(p * vec3f(1.0, 1.0, 1.0) + wave_at(p, 16.0).yzw * 0.8, 8.0);
+            let k2 = paving(p + 5.0, 2.0);
+            let grike = (1.0 - smoothstep(0.03, 0.11, k.x)) * f8;
+            alb = mix(alb, vec3f(0.670, 0.650, 0.590) * (0.86 + 0.24 * k.y), bare * 0.6);
+            alb = mix(alb, mix(vec3f(0.120, 0.112, 0.090), vec3f(0.130, 0.170, 0.070), step(0.5, k.z)), bare * grike * 0.8);
+            alb *= 1.0 - 0.30 * bare * (1.0 - smoothstep(0.03, 0.14, k2.x)) * f2;
+            g += (vec3f(k.y, k.z, fract(k.y * 7.0)) - 0.5) * 0.35 * bare * f8;
+        }
+        case MONSOON: {
+            // Soaked ground: puddles, mud, new blades; streaked rock on the loaves.
+            let damp = smoothstep(0.35, 0.65, m) * (1.0 - special);
+            alb = mix(alb, vec3f(0.095, 0.070, 0.045), damp * smoothstep(0.14, 0.36, -c) * 0.50);
+            alb = mix(alb, vec3f(0.125, 0.205, 0.036), damp * smoothstep(0.02, 0.34, c) * 0.35);
+            let run = noised(p * vec3f(0.0625, 0.015625, 0.0625), i32(NOISE_PERIOD * 0.015625)).x;
+            alb = mix(alb, mix(vec3f(0.250, 0.215, 0.185), vec3f(0.070, 0.062, 0.058), smoothstep(-0.10, 0.25, run)), special * 0.7);
+        }
+        case SILVERY: {
+            // Slate in leaves, on edge.
+            let k = paving(p * vec3f(1.0, 0.3, 1.0) + wave_at(p, 32.0).yzw, 2.0);
+            alb = mix(alb, mix(vec3f(0.080, 0.086, 0.094), vec3f(0.190, 0.196, 0.200), k.y), special * 0.7 * mix(0.5, 1.0, f2));
+            g += (vec3f(k.y, k.z, fract(k.y * 7.0)) - 0.5) * 0.6 * special * f2;
+            // Gusts, lying one behind the other.
+            let gust = noised(p * vec3f(0.03125, 0.0078125, 0.03125) + wave_at(p + 5.0, 256.0).yzw * 0.7, i32(NOISE_PERIOD * 0.0078125)).x;
+            alb *= 1.0 + 0.45 * turf * gust;
+        }
         default: {}
     }
     // Mud by the water.
-    alb = mix(alb, vec3f(0.070, 0.056, 0.038), smoothstep(0.02, 0.35, soil.mat.x) * 0.65);
+    alb = mix(alb, vec3f(0.070, 0.056, 0.038), smoothstep(0.02, 0.35, soil.mat.x) * select(0.65, 0.12, b == CHALK || b == COPPER));
     let to = max(dot(alb, vec3f(0.2126, 0.7152, 0.0722)), 1e-4);
     alb *= mix(1.0, clamp(l / to, 0.6, 1.6), 0.4);
     return Floor(alb, vec2f(dot(g, G.t1.xyz), dot(g, G.t2.xyz)));
@@ -166,6 +229,11 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
         case PRAIRIE: { c = mix(vec3f(0.390, 0.300, 0.180), vec3f(0.480, 0.385, 0.245), t); stain = vec3f(0.230, 0.165, 0.095); }
         case VELD: { c = mix(vec3f(0.150, 0.105, 0.080), vec3f(0.340, 0.230, 0.155), t); stain = vec3f(0.330, 0.250, 0.070); }
         case SAHEL: { c = mix(mix(vec3f(0.440, 0.300, 0.200), vec3f(0.330, 0.140, 0.080), smoothstep(0.35, 0.65, t)), vec3f(0.170, 0.070, 0.045), smoothstep(0.75, 0.90, t)); stain = vec3f(0.095, 0.045, 0.034); }
+        case SANDROCK: { c = mix(mix(vec3f(0.310, 0.098, 0.050), vec3f(0.480, 0.195, 0.088), smoothstep(0.1, 0.55, t)), vec3f(0.590, 0.370, 0.220), smoothstep(0.72, 0.92, t)); stain = vec3f(0.095, 0.042, 0.032); }
+        case COPPER: { c = mix(vec3f(0.150, 0.170, 0.155), vec3f(0.300, 0.300, 0.255), t); stain = vec3f(0.070, 0.360, 0.290); }
+        case CHALK: { c = mix(vec3f(0.560, 0.535, 0.475), vec3f(0.730, 0.715, 0.665), t); stain = vec3f(0.330, 0.310, 0.255); }
+        case MONSOON: { c = mix(vec3f(0.165, 0.140, 0.122), vec3f(0.290, 0.250, 0.215), t); stain = vec3f(0.050, 0.046, 0.042); }
+        case SILVERY: { c = mix(vec3f(0.078, 0.084, 0.092), vec3f(0.200, 0.206, 0.212), t); stain = vec3f(0.230, 0.240, 0.190); }
         default: {}
     }
     c *= (1.0 - 0.30 * joint) * (1.0 + 0.9 * rib) * grit;
@@ -180,7 +248,14 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
 fn tropic_water(b: i32, body: vec3f, p: vec3f, depth: f32, own: vec4f, fp: f32) -> vec4f { return vec4f(body, 0.0); }
 
 fn tropic_pool(b: i32, body: vec3f, p: vec3f, fp: f32) -> vec4f {
-    if (b == SAHEL || b == STEPPE) { return vec4f(body, 0.0); }
+    if (b == SAHEL || b == STEPPE || b == COPPER || b == CHALK) { return vec4f(body, 0.0); }
+    if (b == MONSOON) {
+        // Brown with silt, grass standing in it.
+        let drift = wave_at(p + 19.0, 64.0).x + 0.5 * wave_at(p + 7.0, 16.0).x;
+        let mud = mix(vec3f(0.150, 0.108, 0.060), vec3f(0.095, 0.088, 0.052), smoothstep(-0.2, 0.3, drift));
+        let blades = smoothstep(0.10, 0.34, wave_at(p + 77.0, 32.0).x + 0.4 * wave_at(p + 7.0, 8.0).x);
+        return vec4f(mix(mix(body, mud, 0.85), vec3f(0.110, 0.165, 0.038), blades * 0.6), 0.45 * blades);
+    }
     // Dark water over peat; pads and weed where it is still.
     let peat = mix(vec3f(0.010, 0.016, 0.016), vec3f(0.026, 0.028, 0.014), smoothstep(-0.2, 0.3, wave_at(p + 3.0, 64.0).x));
     let k = paving(p + wave_at(p, 16.0).yzw, 2.0);

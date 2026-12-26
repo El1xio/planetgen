@@ -179,7 +179,7 @@ Les planètes de ces neuf types déjà créées en profitent et gagnent la vue a
 et leurs fleuves ne changent pas (mésas, ravins et falaises ne prennent du volume que dans la vue au sol). La palette
 de la planète teinte toujours son sol et ses plantes. Le ciel de la Méditerranéenne devient bleu.
 
-### Savanes et prairies : cinq mondes d'herbe
+### Savanes et prairies : dix mondes d'herbe
 
 ![Steppe, lac salé, prairie en fleurs, veld, semi-aride et trembles au ras du sol](docs/images/savanes.png)
 
@@ -190,8 +190,15 @@ de la planète teinte toujours son sol et ses plantes. Le ciel de la Méditerran
 | Veld | plateaux fauves en gradins, terre rouge, mares et cuvettes d'argile | acacias parasols, amas de granite et leurs aloès, termitières, falaises en blocs |
 | Semi-aride | pâturages maigres, tables de roche rouille, rivières à sec, anciens rivages et sel | baobabs, acacias, brousse en bandes, argile craquelée |
 | Trembles | forêts où chaque clone a sa couleur : or, citron, vert, orange | troncs blancs, tapis de feuilles, étangs sombres, sapins, prairies en fleurs |
+| Grès | roche rouge et ocre rayée de murailles parallèles, couloirs boisés, lits de sable | arches, tours, cheminées de fées, strates, genévriers, sauge, pins |
+| Turquoise | collines vertes et bleues de cuivre, taches de rouille, bassins turquoise | croûtes de malachite, filons, herbe et arbres bleu-vert, agaves |
+| Calcite | terres blanches, vallées sèches boisées, sources bleues | dallages fendus, champs d'aiguilles, falaises de craie, fleurs |
+| Mousson | plaines vertes inondées, rivières à plusieurs bras, forêts, savane dorée | eau brune, tecks, palmiers, banians, roseaux, dômes de granite |
+| Herbes d'argent | plaines d'argent moirées par le vent, dos d'ardoise | herbe métallique, bois bleu-gris, lames d'ardoise, linaigrettes, lacs noirs |
 
-Les planètes de ces cinq types déjà créées en profitent ; leur code, leurs côtes, leurs altitudes et leurs fleuves ne
+![Grès, Turquoise, Calcite, Mousson et Herbes d'argent](docs/images/savanes-2.png)
+
+Les planètes de ces dix types déjà créées en profitent ; leur code, leurs côtes, leurs altitudes et leurs fleuves ne
 changent pas (gradins, collines et amas de rochers ne prennent du volume que dans la vue au sol). Ce qui était forêt,
 herbe ou terre sèche le reste pour l'essentiel, et la palette de la planète teinte toujours son sol et ses plantes.
 
