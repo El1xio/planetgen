@@ -202,7 +202,7 @@ fn rise(b: i32, d: vec3f, e: f32, s: vec3f) -> f32 {
             let edge = bold * (1.0 - smoothstep(0.006, 0.018, e)) * smoothstep(0.00015, 0.00075, e);
             return max((0.75 * shelf * lime + 0.85 * hills(d, s) * (1.0 - 0.5 * lime)) * smoothstep(0.003, 0.02, e), 0.50 * edge * (0.75 + 0.8 * noise_at(d, 900.0, s, 6.0)));
         }
-        // (Its rock is in the relief itself: generate.wgsl, cliff_rise. Read back for the colours.)
+        // (Its rock is in the relief itself: calanques.wgsl, cliff_rise. Read back for the colours.)
         case PROVENCE: { return max(height_at(d) - g.v[3].x, 0.0) * TALL / 250.0; }
         case GULLIED: {
             let k = eaten(d, s);

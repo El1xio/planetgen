@@ -14,7 +14,7 @@ Rust · wgpu · compute shaders WGSL — une planète tient dans un code de 12 c
 
 ![Douze presets rendus par planetgen](docs/images/planches.png)
 
-[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v050) · [Relief HD](#relief-simulé-hd) · [Au sol](#descendre-jusquau-sol) · [Systèmes stellaires](#systèmes-stellaires) ·
+[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v060) · [Relief HD](#relief-simulé-hd) · [Au sol](#descendre-jusquau-sol) · [Systèmes stellaires](#systèmes-stellaires) ·
 [Écuménopolis](#écuménopolis) · [Météo](#météo-et-océans) · [Compiler](#compiler-et-lancer) · [Fonctionnement](#comment-ça-marche)
 
 </div>
@@ -27,17 +27,22 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 
 ![L'éditeur de planète : menu des types à vignettes et réglages à gauche, fiche physique à droite, système en médaillon](docs/images/app.png)
 
-## Nouveautés de la v0.5.0
+## Nouveautés de la v0.6.0
 
 | | |
 | --- | --- |
-| 🖼️ **Types en images** | « Créer une planète par type… » : tous les types rangés par famille, chacun avec une vignette rendue par le générateur |
-| 🌱 **Une planète par type** | une galerie avec une planète de chaque type, et des cases « Habitable » et « Extrême » pour dire lesquels le sont ; en ligne de commande : `planetgen --par-type habitables --liste` |
-| 📂 **Presets rangés** | « Ouvrir un preset… », à côté de « Enregistrer le preset » : les tiens d'abord, puis les 31 fournis par famille |
-| ⌨️ **Déplacement au clavier** | ZQSD autour de toutes les planètes et au ras du sol, Ctrl + molette pour la vitesse |
-| 🩺 **Rapports de crash** | en cas de crash, un rapport est écrit dans `crashs/` à côté de l'exe ; il reste sur le PC, rien n'est envoyé |
+| 🌿 **60 types refaits** | mondes humides, déserts, terres arides, savanes et mondes froids : [chacun son paysage](#biomes-des-mondes-habitables), de l'orbite au sol. Une lueur jaune les signale dans le menu des types |
+| 🏖️ **Provençale** | un nouveau type, [les calanques](#provençale--des-calanques-jusquau-galet), où l'on descend à 1,80 m du sol |
+| 🌊 **Mer** | [vagues tirées d'un spectre de vent](#les-mers), écume, fonds visibles, reflets |
+| 🌳 **Vue au sol** | ombres nettes puis douces, feuillages, falaises en roche, végétation jusqu'à 14 km |
+| ✨ **Plusieurs soleils** | [systèmes binaires et ternaires, naines brunes](#systèmes-binaires-et-ternaires) |
+| 🌬️ **Météo** | vents changeants, courants marins créés par les vents, [grande boucle océanique](#météo-et-océans), températures réalistes |
+| 🌱 **Une planète par type** | une galerie avec une planète de chaque type, et des cases « Habitable » et « Extrême » |
+| 🚀 **Démarrage** | écran de chargement, et lancements suivants bien plus rapides |
 
-**Tes planètes d'avant** : la génération n'a pas changé depuis la v0.4.0. Codes, presets et systèmes redonnent les mêmes mondes.
+**Tes planètes d'avant** : codes, presets et systèmes redonnent les mêmes mondes, avec les mêmes côtes et le même relief.
+Les types refaits changent de couleurs, de végétation et de sol, et la météo est nouvelle partout. Sur les mondes habitables
+inclinés à plus de 90°, les pluies suivent maintenant le bon sens de rotation : leurs biomes changent de place.
 
 Toutes les versions : [releases](https://github.com/El1xio/planetgen/releases).
 

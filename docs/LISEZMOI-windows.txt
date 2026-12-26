@@ -14,6 +14,9 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
     Glisser pour tourner, molette pour zoomer, double-clic pour suivre un corps.
   - Chaque système a un code (ex. SYS-STG-0000B99A) : coller un code puis "Charger"
     le recrée exactement. "Nouveau système" en tire un autre (type d'étoile au choix).
+  - "Nombre d'étoiles" : systèmes simples, binaires (codes SYS2-...), ternaires (SYS3-...),
+    deux soleils au centre (SYSC-...) ou naine brune (SYSN-...).
+    Les codes SYS-... d'avant redonnent toujours les mêmes systèmes.
   - "+ Planète" ajoute une planète sur une orbite stable libre ; le dé d'un corps en tire
     un autre sur la même orbite ; "+ lune", "Retirer". Chaque changement s'ajoute au code,
     qui recrée donc toujours le système tel qu'il est.
@@ -41,10 +44,9 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - "Failles et canyons creusés" : même principe ; pour un système, bouton "Creuser les failles".
   - Glisser ou ZQSD pour tourner autour, molette pour zoomer, Ctrl + molette pour régler la
     vitesse des touches ZQSD.
-  - Mondes humides continentaux : une flore propre à chacun, de l'orbite au sol (planètes
-    déjà créées comprises ; codes, côtes, relief et fleuves inchangés).
-  - Mondes humides océaniques : même principe, avec en plus une mer propre à chacun (varech,
-    récifs, orgues basaltiques, estrans, bancs de brume...).
+  - Mondes humides, déserts, terres arides, savanes et trois mondes froids : un paysage propre à chacun, de l'orbite
+    au sol (planètes déjà créées comprises ; codes, côtes, relief et fleuves inchangés). Lueur jaune dans le menu des types.
+  - Provençale (codes PRV-...) : des calanques, où la molette descend jusqu'à hauteur d'homme (1,80 m).
   - Mondes habitables : la molette descend jusqu'à 100 m du sol. ZQSD ou glisser pour avancer
     (vitesse : Ctrl + molette), clic droit glissé pour regarder autour, double-clic pour revenir en orbite.
   - "Lecture" fait tourner la planète, la météo et les saisons ; le menu Affichage montre
@@ -65,6 +67,9 @@ planetgen.exe : rendu en PNG sans fenêtre, depuis une invite de commandes.
   planetgen.exe --par-type habitables --grid -o habitables.png --size 320
   planetgen.exe --system SYS-STG-0000B99A          (décrit un système : étoile, zones, corps)
   planetgen-app.exe --system SYS-STG-0000B99A --screenshot planche.png --size 1920x1080
+
+Le premier lancement prépare les shaders (une minute environ, derrière un écran de chargement) et les garde dans le
+dossier cache-shaders\, à côté de l'exe : les suivants sont bien plus rapides. On peut l'effacer sans risque.
 
 En cas de crash : un rapport est écrit dans le dossier crashs\ à côté de l'exe (crash-DATE.txt, et
 un minidump crash-DATE.dmp si le crash vient d'un pilote ou d'une DLL). Il contient l'erreur, la

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::climate;
 use crate::geology::{self, Geology};
-use crate::preset::{ARID, BIOTAS, COLD, DESERT, GRASS, Preset, TROPICAL, seed_offset};
+use crate::preset::{ARID, BIOTAS, COLD, DESERT, GRASS, PROVENCE, Preset, TROPICAL, seed_offset};
 use crate::random::{BodyClass, body_class};
 use crate::rivers;
 use crate::tectonics::{MAX_PLATES, pack, plates};
@@ -37,6 +37,14 @@ const SHADER_HD: &str = concat!(
     "\n",
     include_str!("shaders/no_life.wgsl")
 );
+
+/// `source` for the one world with coasts of its own (calanques.wgsl). The others are never made
+/// with that code around, even unused: it would change how their relief is rounded.
+fn with_calanques(source: &str) -> String {
+    let usual = "fn terrain_height(";
+    assert!(source.contains(usual));
+    source.replace(usual, "fn raw_height(") + "\n" + include_str!("shaders/calanques.wgsl")
+}
 
 macro_rules! living_source {
     ($($last:literal),+) => {
@@ -341,6 +349,8 @@ impl GenUniforms {
 /// Compiled generation pipelines. Create once, call [`Generator::generate`] as often as needed.
 pub struct Generator {
     relief: wgpu::ComputePipeline,
+    /// The same with calanques: compiled when the first such world comes.
+    relief_calanques: OnceLock<wgpu::ComputePipeline>,
     relief_bgl: wgpu::BindGroupLayout,
     linear: wgpu::Sampler,
     /// Stand-in river texture for planets without rivers and the coarse pre-pass.
@@ -372,7 +382,10 @@ struct Hd {
     geology: Geology,
     /// The relief before erosion.
     base: wgpu::ComputePipeline,
+    /// The same with calanques: compiled when the first such world comes.
+    base_calanques: OnceLock<wgpu::ComputePipeline>,
     relief: wgpu::ComputePipeline,
+    relief_calanques: OnceLock<wgpu::ComputePipeline>,
     materials: wgpu::ComputePipeline,
 }
 
@@ -438,11 +451,36 @@ impl Hd {
             Hd {
                 geology: geology.join().expect("erosion pipelines"),
                 base: base.join().expect("base pipeline"),
+                base_calanques: OnceLock::new(),
+                relief_calanques: OnceLock::new(),
                 relief: relief.join().expect("relief pipeline"),
                 materials,
             }
         })
     }
+
+    /// The relief before erosion, for a world of this `Preset::biota`.
+    fn base(&self, device: &wgpu::Device, biota: u32) -> &wgpu::ComputePipeline {
+        if biota != PROVENCE {
+            return &self.base;
+        }
+        self.base_calanques.get_or_init(|| relief_calanques(device, "calanques", "base_hd", &with_calanques(SHADER_HD), &self.base.get_bind_group_layout(0)))
+    }
+
+    /// The relief after it, likewise.
+    fn relief(&self, device: &wgpu::Device, biota: u32) -> &wgpu::ComputePipeline {
+        if biota != PROVENCE {
+            return &self.relief;
+        }
+        self.relief_calanques.get_or_init(|| relief_calanques(device, "calanques", "relief_hd", &with_calanques(SHADER_HD), &self.relief.get_bind_group_layout(0)))
+    }
+}
+
+/// A relief pass of the world with calanques; `kind` tells its shader from others on disk.
+fn relief_calanques(device: &wgpu::Device, kind: &str, entry_point: &str, source: &str, bgl: &wgpu::BindGroupLayout) -> wgpu::ComputePipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("planetgen calanques"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("calanques"), bind_group_layouts: &[Some(bgl)], ..Default::default() });
+    crate::pipelines::compute(device, &format!("{kind}-{entry_point}"), source, &module, Some(&layout), entry_point)
 }
 
 impl Generator {
@@ -584,6 +622,7 @@ impl Generator {
         Generator {
             downsample,
             relief,
+            relief_calanques: OnceLock::new(),
             relief_bgl,
             linear,
             no_rivers,
@@ -647,6 +686,14 @@ impl Generator {
         });
     }
 
+    /// The relief pass of a world of this `Preset::biota`.
+    fn relief(&self, device: &wgpu::Device, biota: u32) -> &wgpu::ComputePipeline {
+        if biota != PROVENCE {
+            return &self.relief;
+        }
+        self.relief_calanques.get_or_init(|| relief_calanques(device, "calanques", "relief_main", &with_calanques(SHADER), &self.relief_bgl))
+    }
+
     fn hd(&self, device: &wgpu::Device) -> &Hd {
         self.hd.get_or_init(|| Hd::new(device))
     }
@@ -667,6 +714,7 @@ impl Generator {
         // Let the old one go before the new one takes its place in memory.
         *cache = None;
         let hd = self.hd(device);
+        let base = hd.base(device, preset.biota());
         // The relief before erosion, on each of the simulation's grids.
         let relief = |view: &wgpu::TextureView, n: u32| {
             let mut u = GenUniforms::new(preset, n, None);
@@ -674,7 +722,7 @@ impl Generator {
             queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
             let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("relief to erode"),
-                layout: &hd.base.get_bind_group_layout(0),
+                layout: &base.get_bind_group_layout(0),
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(rivers.0) },
@@ -686,7 +734,7 @@ impl Generator {
             let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("relief to erode") });
             {
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("relief to erode"), timestamp_writes: None });
-                pass.set_pipeline(&hd.base);
+                pass.set_pipeline(base);
                 pass.set_bind_group(0, &bg, &[]);
                 pass.dispatch_workgroups(n.div_ceil(8), n.div_ceil(8), 6);
             }
@@ -831,9 +879,18 @@ impl Generator {
             });
             let v = variant(preset.biota());
             job.materials = pipes.materials[v].get_or_init(|| living_pipeline(device, "materials_ground", v)).clone();
-            job.relief = if sim.is_some() { &pipes.relief_hd } else { &pipes.relief }.clone();
+            job.relief = if preset.biota() == PROVENCE {
+                // (The layout of the pass it takes the place of, whose bindings are made.)
+                let (entry_point, source) = if sim.is_some() { ("relief_hd", SHADER_HD) } else { ("relief_main", SHADER) };
+                let make = || relief_calanques(device, "ground-calanques", entry_point, &exact(&with_calanques(source)), &job.relief.get_bind_group_layout(0));
+                pipes.calanques[sim.is_some() as usize].get_or_init(make).clone()
+            } else if sim.is_some() {
+                pipes.relief_hd.clone()
+            } else {
+                pipes.relief.clone()
+            };
             // Thirty metres on the Earth, in texels; hardly four where the rock itself is modelled.
-            let rocky = preset.biota() == crate::preset::PROVENCE;
+            let rocky = preset.biota() == PROVENCE;
             let texel = 2.0 * spec.half_tan / spec.size as f32;
             let sigma = if rocky { (6.0e-7 / texel).max(1.3) } else { 4.4e-6 / texel };
             if rocky {
@@ -935,7 +992,7 @@ impl Generator {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("coarse relief") });
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("coarse relief"), timestamp_writes: None });
-            pass.set_pipeline(&self.relief);
+            pass.set_pipeline(self.relief(device, preset.biota()));
             pass.set_bind_group(0, &bg, &[]);
             pass.dispatch_workgroups(n.div_ceil(8), n.div_ceil(8), 6);
         }
@@ -1008,7 +1065,7 @@ impl Generator {
         let (relief, mut materials, relief_bg);
         if let Some(sim) = sim {
             let hd = self.hd(device);
-            (relief, materials) = (hd.relief.clone(), hd.materials.clone());
+            (relief, materials) = (hd.relief(device, uniforms.city[5][3] as u32).clone(), hd.materials.clone());
             relief_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("relief hd"),
                 layout: &relief.get_bind_group_layout(0),
@@ -1028,7 +1085,7 @@ impl Generator {
                 wgpu::BindGroupEntry { binding: 11, resource: view(&sim.slope) },
             ]);
         } else {
-            (relief, materials) = (self.relief.clone(), self.materials.clone());
+            (relief, materials) = (self.relief(device, uniforms.city[5][3] as u32).clone(), self.materials.clone());
             relief_bg = self.relief_bindings(device, &h, rivers);
         }
         if let Some(air) = air {
@@ -1218,6 +1275,8 @@ fn upload_cube(device: &wgpu::Device, queue: &wgpu::Queue, data: &[u16], size: u
 /// fields in full precision (exact.wgsl).
 struct GroundPipes {
     relief: wgpu::ComputePipeline,
+    /// Both reliefs with calanques, without a simulation and with.
+    calanques: [OnceLock<wgpu::ComputePipeline>; 2],
     relief_hd: wgpu::ComputePipeline,
     materials: Variants,
     smooth: wgpu::ComputePipeline,
@@ -1277,7 +1336,7 @@ impl GroundPipes {
                     cache: None,
                 })
             });
-            GroundPipes { smooth, carve, relief: a.join().expect("relief"), relief_hd: b.join().expect("relief hd"), materials: std::array::from_fn(|_| OnceLock::new()) }
+            GroundPipes { smooth, carve, relief: a.join().expect("relief"), calanques: Default::default(), relief_hd: b.join().expect("relief hd"), materials: std::array::from_fn(|_| OnceLock::new()) }
         })
     }
 }
@@ -1413,6 +1472,21 @@ mod tests {
         use wgpu::naga::{front::wgsl, valid};
         for v in [0, variant(TROPICAL), variant(DESERT - 1), variant(DESERT), variant(ARID - 1), variant(ARID), variant(GRASS - 1), variant(GRASS), variant(COLD - 1), variant(COLD), variant(BIOTAS.len() as u32)] {
             let text = living_source(v);
+            let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+            if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
+                panic!("{}", e.emit_to_string(&text));
+            }
+        }
+    }
+
+    /// The code of the calanques stays out of every shader but its own, which are valid.
+    #[test]
+    fn calanques_are_apart() {
+        use wgpu::naga::{front::wgsl, valid};
+        for text in [SHADER, SHADER_HD, SHADER_LIVING, SHADER_TROPIC, SHADER_DRY, SHADER_ARID, SHADER_GRASS, SHADER_COLD] {
+            assert!(!text.contains("fn calanques(") && !text.contains("fn raw_height("));
+        }
+        for text in [with_calanques(SHADER), with_calanques(SHADER_HD), exact(&with_calanques(SHADER)), exact(&with_calanques(SHADER_HD))] {
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
                 panic!("{}", e.emit_to_string(&text));
