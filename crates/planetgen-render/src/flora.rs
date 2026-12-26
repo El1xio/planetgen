@@ -179,6 +179,10 @@ pub struct Flora {
     pub indices: Vec<u32>,
     /// First index, index count and base vertex of form x 2 + far.
     pub parts: Vec<(u32, u32, i32)>,
+    /// The same of each form between near and far: as near, with fewer leaves.
+    pub between: Vec<(u32, u32, i32)>,
+    /// And of each from kilometres away: a crown is one ball.
+    pub distant: Vec<(u32, u32, i32)>,
 }
 
 type V3 = [f32; 3];
@@ -244,9 +248,18 @@ struct Leaves {
     wide: f32,
     out: f32,
     heart: f32,
+    /// Leaves of a crown (part 1, a little more across them) sized by the ball they are on; else
+    /// those of the worlds seen up close (part 6).
+    crown: bool,
 }
 
 std::thread_local! {
+    /// Balls of foliage made so far.
+    static BALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Whether the plants are made for the middle distance: fewer leaves on simpler balls.
+    static SPARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether they are made to be seen from kilometres away.
+    static BLOB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DRESS: std::cell::Cell<Option<Leaves>> = const { std::cell::Cell::new(None) };
 }
 
@@ -256,6 +269,33 @@ fn dressed(l: Leaves, plant: impl FnOnce() -> Mesh) -> Mesh {
     let m = plant();
     DRESS.set(None);
     m
+}
+
+/// A tree or a bush from nearby: sprays of leaves in place of smooth balls. Far away the balls do.
+fn leafy(far: bool, plant: impl Fn(bool) -> Mesh) -> Mesh {
+    BALLS.set(0);
+    let bare = plant(far);
+    if far {
+        return bare;
+    }
+    if BLOB.get() {
+        let mut m = plant(true);
+        if BALLS.get() == 0 || m.i.len() <= 20 * 3 {
+            return m;
+        }
+        let crown = || m.v.iter().filter(|v| v.part[0] == 1.0).map(|v| v.pos);
+        let lo = crown().fold([9.0f32; 3], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])]);
+        let hi = crown().fold([-9.0f32; 3], |a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]);
+        m = Mesh::default();
+        m.ball(scale(add(lo, hi), 0.5), scale(add(hi, scale(lo, -1.0)), 0.5), 0, 0.10, 1.0, 77);
+        return m;
+    }
+    // As many leaves to each tree, however many balls make up its crown.
+    let balls = BALLS.get().max(1);
+    let n = if SPARE.get() { (260 / balls).clamp(5, 50) } else { (2100 / balls).clamp(14, 190) };
+    // (The fewer, the larger.)
+    let k = if SPARE.get() { 0.85 } else { (90.0 / n as f32).sqrt().clamp(0.70, 1.3) };
+    dressed(Leaves { n, long: 0.46 * k, wide: 0.17 * k, out: 0.7, heart: if SPARE.get() { 0.94 } else { 0.86 }, crown: true }, || plant(false))
 }
 
 #[derive(Default)]
@@ -268,13 +308,19 @@ impl Mesh {
     /// A knobbly ball: a mass of leaves (`part` 1) or a boulder (2).
     fn ball(&mut self, at: V3, r: V3, sub: u32, knobs: f32, part: f32, seed: u32) {
         let mut r = r;
+        let first = self.i.len();
+        BALLS.set(BALLS.get() + (part == 1.0) as u32);
         if let Some(l) = DRESS.get().filter(|_| part == 1.0) {
             self.foliage(at, r, l, seed);
             // What is left behind the leaves: the dark heart of the crown.
             r = r.map(|x| x * l.heart);
         }
-        let shade = if part == 1.0 && DRESS.get().is_some() { 0.30 } else { 1.0 };
-        let (vs, fs) = ico(sub);
+        let shade = match DRESS.get().filter(|_| part == 1.0) {
+            Some(l) if l.crown => 0.80,
+            Some(_) => 0.30,
+            None => 1.0,
+        };
+        let (vs, fs) = ico(if SPARE.get() && part == 1.0 { 0 } else { sub });
         let base = self.v.len() as u32;
         for (k, d) in vs.iter().enumerate() {
             let s = 1.0 + knobs * (rnd(seed, k as u32) - 0.5) * 2.0;
@@ -285,6 +331,10 @@ impl Mesh {
             self.v.push(Vertex { pos, normal, part: [part, light] });
         }
         self.i.extend(fs.iter().flatten().map(|k| k + base));
+        if DRESS.get().is_some_and(|l| l.crown) && part == 1.0 {
+            // The ball before its leaves: most of those behind it are then never coloured.
+            self.i[first..].rotate_right(fs.len() * 3);
+        }
     }
 
     /// A cone frustum between two points.
@@ -304,6 +354,27 @@ impl Mesh {
 
     /// A drooping skirt of branches: a tier of a conifer.
     fn skirt(&mut self, y: f32, top: f32, r: f32, n: u32, seed: u32) {
+        if DRESS.get().is_some() {
+            // Boughs side by side, each a flat spray of needles that droops towards its tip.
+            for k in 0..if SPARE.get() { n * 3 / 2 } else { n * 4 } {
+                let a = |j: u32| rnd(seed * 7 + 501 + j, k);
+                let (s, c) = ((k as f32 + a(0)) * 2.399_963).sin_cos();
+                let from = 0.15 + 0.55 * a(1);
+                let long = r * (1.02 + 0.22 * a(2) - from);
+                let at = |t: f32| {
+                    let q = r * from + long * t;
+                    [c * q, y + (top - y) * 0.55 * (1.0 - q / r).max(0.0) + 0.016 * a(3) - 0.020 * t * t, s * q]
+                };
+                let wide = (r * (0.13 + 0.08 * a(4)) + 0.003) * if SPARE.get() { 1.5 } else { 1.0 };
+                let side = [-s, 0.35 * (a(5) - 0.5), c];
+                let base = self.v.len() as u32;
+                let normal = norm([c * 0.75, 0.8, s * 0.75]);
+                for (p, q, l) in [(at(0.0), 0.0, 0.45), (add(at(0.45), scale(side, wide)), 0.35, 0.85), (at(1.0), 0.0, 1.0), (add(at(0.45), scale(side, -wide)), 0.35, 0.85)] {
+                    self.v.push(Vertex { pos: p, normal, part: [1.1 + q, l] });
+                }
+                self.i.extend([0, 1, 2, 0, 2, 3].map(|x| x + base));
+            }
+        }
         let base = self.v.len() as u32;
         self.v.push(Vertex { pos: [0.0, top, 0.0], normal: [0.0, 1.0, 0.0], part: [1.0, 0.75] });
         for k in 0..n {
@@ -1548,14 +1619,15 @@ impl Mesh {
             let dir = norm(add(scale(d, l.out), any));
             let (u, _) = across(dir);
             let side = norm(add(u, scale(cross(dir, u), (a(6) - 0.5) * 3.0)));
-            let (long, wide) = (l.long * (0.7 + 0.6 * a(7)), l.wide * (0.7 + 0.6 * a(8)));
+            let size = if l.crown { (r[0] + r[1] + r[2]) / 3.0 } else { 1.0 };
+            let (long, wide) = (size * l.long * (0.7 + 0.6 * a(7)), size * l.wide * (0.7 + 0.6 * a(8)));
             // Lit as the crown is, a little as itself.
             let normal = norm(add(norm([d[0] / r[0], d[1] / r[1] + 0.25, d[2] / r[2]]), scale(cross(dir, side), 0.45)));
             let light = ((0.55 + 0.45 * d[1]) * (0.35 + 0.65 * ((depth - 0.50) / 0.58))).clamp(0.10, 1.0);
             let base = self.v.len() as u32;
             // (How far across the leaf goes with its kind: 6, more or less 0.4 at its edges.)
             for (q, s) in [(scale(dir, -0.2 * long), 0.0), (add(scale(dir, 0.35 * long), scale(side, wide)), 0.4), (scale(dir, long), 0.0), (add(scale(dir, 0.35 * long), scale(side, -wide)), -0.4)] {
-                self.v.push(Vertex { pos: add(p, q), normal, part: [6.0 + s, light] });
+                self.v.push(Vertex { pos: add(p, q), normal, part: [if l.crown { 1.1 + 0.875 * f32::abs(s) } else { 6.0 + s }, light] });
             }
             self.i.extend([0, 1, 2, 0, 2, 3].map(|x| x + base));
         }
@@ -1563,44 +1635,44 @@ impl Mesh {
 }
 
 fn pine_mid(far: bool) -> Mesh {
-    if far { return dressed(Leaves { n: 60, long: 0.088, wide: 0.0400, out: 0.6, heart: 0.90 }, || parasol(true)); }
-    dressed(Leaves { n: 34, long: 0.064, wide: 0.0200, out: 0.8, heart: 0.82 }, || parasol(false))
+    if far { return dressed(Leaves { n: 60, long: 0.088, wide: 0.0400, out: 0.6, heart: 0.90, crown: false }, || parasol(true)); }
+    dressed(Leaves { n: 34, long: 0.064, wide: 0.0200, out: 0.8, heart: 0.82, crown: false }, || parasol(false))
 }
 
 fn olive_mid(far: bool) -> Mesh {
-    if far { return dressed(Leaves { n: 10, long: 0.150, wide: 0.0520, out: 0.6, heart: 0.86 }, || olive(true)); }
-    dressed(Leaves { n: 26, long: 0.060, wide: 0.0190, out: 0.6, heart: 0.78 }, || olive(false))
+    if far { return dressed(Leaves { n: 10, long: 0.150, wide: 0.0520, out: 0.6, heart: 0.86, crown: false }, || olive(true)); }
+    dressed(Leaves { n: 26, long: 0.060, wide: 0.0190, out: 0.6, heart: 0.78, crown: false }, || olive(false))
 }
 
 fn cypress_mid(far: bool) -> Mesh {
-    if far { return dressed(Leaves { n: 14, long: 0.110, wide: 0.0340, out: 0.5, heart: 0.92 }, || poplar(true)); }
-    dressed(Leaves { n: 34, long: 0.044, wide: 0.0120, out: 0.5, heart: 0.88 }, || poplar(false))
+    if far { return dressed(Leaves { n: 14, long: 0.110, wide: 0.0340, out: 0.5, heart: 0.92, crown: false }, || poplar(true)); }
+    dressed(Leaves { n: 34, long: 0.044, wide: 0.0120, out: 0.5, heart: 0.88, crown: false }, || poplar(false))
 }
 
 fn oak_mid(far: bool) -> Mesh {
-    if far { return dressed(Leaves { n: 9, long: 0.140, wide: 0.0560, out: 0.5, heart: 0.90 }, || broadleaf(true, false)); }
-    dressed(Leaves { n: 32, long: 0.054, wide: 0.0230, out: 0.5, heart: 0.82 }, || broadleaf(false, false))
+    if far { return dressed(Leaves { n: 9, long: 0.140, wide: 0.0560, out: 0.5, heart: 0.90, crown: false }, || broadleaf(true, false)); }
+    dressed(Leaves { n: 32, long: 0.054, wide: 0.0230, out: 0.5, heart: 0.82, crown: false }, || broadleaf(false, false))
 }
 
 fn shrub_mid(far: bool) -> Mesh {
-    if far { return dressed(Leaves { n: 36, long: 0.300, wide: 0.1000, out: 0.6, heart: 0.84 }, || shrub(true)); }
-    dressed(Leaves { n: 74, long: 0.140, wide: 0.0460, out: 0.7, heart: 0.80 }, || shrub(false))
+    if far { return dressed(Leaves { n: 36, long: 0.300, wide: 0.1000, out: 0.6, heart: 0.84, crown: false }, || shrub(true)); }
+    dressed(Leaves { n: 74, long: 0.140, wide: 0.0460, out: 0.7, heart: 0.80, crown: false }, || shrub(false))
 }
 
 /// Aleppo and umbrella pines: tufts of needles.
 fn pine_close(far: bool) -> Mesh {
     if far { return parasol(true); }
-    dressed(Leaves { n: 740, long: 0.0140, wide: 0.0030, out: 1.3, heart: 0.04 }, || parasol(false))
+    dressed(Leaves { n: 740, long: 0.0140, wide: 0.0030, out: 1.3, heart: 0.04, crown: false }, || parasol(false))
 }
 
 fn olive_close(far: bool) -> Mesh {
     if far { return olive(true); }
-    dressed(Leaves { n: 420, long: 0.022, wide: 0.0042, out: 0.7, heart: 0.04 }, || olive(false))
+    dressed(Leaves { n: 420, long: 0.022, wide: 0.0042, out: 0.7, heart: 0.04, crown: false }, || olive(false))
 }
 
 fn cypress_close(far: bool) -> Mesh {
     if far { return poplar(true); }
-    dressed(Leaves { n: 620, long: 0.016, wide: 0.0030, out: 0.5, heart: 0.72 }, || {
+    dressed(Leaves { n: 620, long: 0.016, wide: 0.0030, out: 0.5, heart: 0.72, crown: false }, || {
         let mut m = poplar(false);
         // Their sprays all point up.
         for v in &mut m.v {
@@ -1612,13 +1684,13 @@ fn cypress_close(far: bool) -> Mesh {
 
 fn oak_close(far: bool) -> Mesh {
     if far { return broadleaf(true, false); }
-    dressed(Leaves { n: 640, long: 0.0165, wide: 0.0066, out: 0.6, heart: 0.04 }, || broadleaf(false, false))
+    dressed(Leaves { n: 640, long: 0.0165, wide: 0.0066, out: 0.6, heart: 0.04, crown: false }, || broadleaf(false, false))
 }
 
 /// Mastic, myrtle, rosemary: small leaves on twigs that show.
 fn shrub_close(far: bool) -> Mesh {
     if far { return shrub(true); }
-    let mut m = dressed(Leaves { n: 1500, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.04 }, || shrub(false));
+    let mut m = dressed(Leaves { n: 1500, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.04, crown: false }, || shrub(false));
     for k in 0..12 {
         let (s, c) = (k as f32 * 2.4).sin_cos();
         let out = 0.18 + 0.30 * rnd(461, k);
@@ -1911,38 +1983,40 @@ fn tunnel(far: bool) -> Mesh {
 pub fn flora() -> Flora {
     let mut out = Flora::default();
     for form in FORMS {
-        for far in [false, true] {
+        for (far, spare, blob) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true)] {
+            SPARE.set(spare);
+            BLOB.set(blob);
             let m = match form {
-                Form::Conifer => conifer(far),
-                Form::Broadleaf => broadleaf(far, false),
-                Form::Tall => broadleaf(far, true),
-                Form::Acacia => acacia(far),
-                Form::Shrub => shrub(far),
+                Form::Conifer => leafy(far, conifer),
+                Form::Broadleaf => leafy(far, |far| broadleaf(far, false)),
+                Form::Tall => leafy(far, |far| broadleaf(far, true)),
+                Form::Acacia => leafy(far, acacia),
+                Form::Shrub => leafy(far, shrub),
                 Form::Boulder => boulder(far),
-                Form::Vessel => vessel(far),
+                Form::Vessel => leafy(far, vessel),
                 Form::Mushroom => mushroom(far),
                 Form::Cluster => cluster(far),
                 Form::Coral => coral(far),
                 Form::Cushion => cushion(far),
                 Form::Reeds => reeds(far),
-                Form::Cypress => cypress(far),
-                Form::Giant => giant(far),
+                Form::Cypress => leafy(far, cypress),
+                Form::Giant => leafy(far, giant),
                 Form::Stump => stump(far),
                 Form::Log => log(far),
-                Form::Poplar => poplar(far),
-                Form::Cherry => cherry(far),
+                Form::Poplar => leafy(far, poplar),
+                Form::Cherry => leafy(far, cherry),
                 Form::Fern => fern(far),
                 Form::Snag => snag(far),
                 Form::Crystal => crystal(far),
                 Form::Palm => palm(far),
                 Form::Treefern => treefern(far),
-                Form::Windbent => windbent(far),
+                Form::Windbent => leafy(far, windbent),
                 Form::Column => column(far),
                 Form::Stack => stack(far),
                 Form::Kelp => kelp(far),
                 Form::Barnacle => barnacle(far),
                 Form::Frill => frill(far),
-                Form::Mangrove => mangrove(far),
+                Form::Mangrove => leafy(far, mangrove),
                 Form::Spikes => spikes(far),
                 Form::Pagoda => pagoda(far),
                 Form::Balloon => balloon(far),
@@ -1953,17 +2027,17 @@ pub fn flora() -> Flora {
                 Form::Terrace => terrace(far),
                 Form::Lantern => lantern(far),
                 Form::Tuft => tuft(far),
-                Form::Gum => gum(far),
+                Form::Gum => leafy(far, gum),
                 Form::Spinifex => spinifex(far),
                 Form::Mound => mound(far),
-                Form::Parasol => parasol(far),
-                Form::Olive => olive(far),
+                Form::Parasol => leafy(far, parasol),
+                Form::Olive => leafy(far, olive),
                 Form::Lavender => lavender(far),
                 Form::Saguaro => saguaro(far),
                 Form::Candelabra => candelabra(far),
                 Form::Agave => agave(far),
                 Form::Barrel => barrel(far),
-                Form::Juniper => juniper(far),
+                Form::Juniper => leafy(far, juniper),
                 Form::Hoodoo => hoodoo(far),
                 Form::Welwitschia => welwitschia(far),
                 Form::Dome => dome(far),
@@ -1984,11 +2058,12 @@ pub fn flora() -> Flora {
                 Form::Cave => cave(far),
                 Form::Tunnel => tunnel(far),
             };
-            out.parts.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
+            if blob { &mut out.distant } else if spare { &mut out.between } else { &mut out.parts }.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);
             out.indices.extend(m.i);
         }
     }
+    BLOB.set(false);
     out
 }
 
@@ -2007,7 +2082,7 @@ mod tests {
             // Light enough to be sown by the thousand; the far ones by the hundred thousand.
             let form = super::FORMS[k / 2];
             let most = match (k % 2 == 1, form) {
-                (false, super::Form::Giant) => 9000,
+                (false, super::Form::Giant) => 16_000,
                 // One or none to a hectare.
                 (false, super::Form::Floater) => 4000,
                 // A few dozen of them.
@@ -2015,7 +2090,7 @@ mod tests {
                 // At arm's length: some hundreds of them at most.
                 (false, f) if super::close(planetgen_core::PROVENCE).contains(&f) => 24_000,
                 (false, f) if super::middle(planetgen_core::PROVENCE).contains(&f) => 5_000,
-                (false, _) => 2600,
+                (false, _) => 8000,
                 (true, super::Form::Floater) => 420,
                 (true, _) => 210,
             };

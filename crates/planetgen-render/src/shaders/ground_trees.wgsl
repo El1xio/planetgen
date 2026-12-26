@@ -52,9 +52,13 @@ fn vs_plant(i: PlantIn) -> PlantOut {
 }
 
 @vertex
-fn vs_plant_near(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[0] * vec4f(stand(i)[0], 1.0)); }
+fn vs_shadow_0(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[0] * vec4f(stand(i)[0], 1.0)); }
 @vertex
-fn vs_plant_wide(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[1] * vec4f(stand(i)[0], 1.0)); }
+fn vs_shadow_1(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[1] * vec4f(stand(i)[0], 1.0)); }
+@vertex
+fn vs_shadow_2(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[2] * vec4f(stand(i)[0], 1.0)); }
+@vertex
+fn vs_shadow_3(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[3] * vec4f(stand(i)[0], 1.0)); }
 
 // Steam casts no shadow: its triangles shrink to a point.
 // (Nor do the walls of a cave: they are inside.)
@@ -183,24 +187,41 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         alb = leaf * mix(vec3f(0.72, 0.8, 0.8), vec3f(1.4, 1.22, 0.95), tint);
         // Clusters of leaves.
         let show = smoothstep(0.5, 0.12, fp);
+        // A spray of leaves (flora.rs, foliage): how far across it, 0 along its rib.
+        let card = !up_close() && i.part.x > 1.05;
+        let rim = clamp((i.part.x - 1.1) / 0.35, 0.0, 1.0);
         let coarse = smoothstep(1.3, 0.3, fp);
         if (coarse > 0.0) {
-            let o = noised(i.model * 0.62 + tint * 47.0, 1024);
             var a = vec4f(0.0);
             var b = vec4f(0.0);
-            if (show > 0.0) {
+            if (card) {
+                // Ragged along its edges, twig by twig, and lighter there.
+                // (A spray two metres long is many leaves: cut out one by one as far as they show.
+                // Before all the rest: most of what is drawn here ends up as a gap.)
+                a = noised(i.model * 3.4 + tint * 23.0, 1024) * smoothstep(0.45, 0.15, fp);
+                if (rim * 0.74 + 1.35 * a.x > 0.80) { discard; }
+                if (fp < 0.17) { b = noised(i.model * 7.3 + a.yzw * 1.6 + tint * 11.0, 1024) * smoothstep(0.17, 0.06, fp); }
+                if (rim * 0.74 + 1.35 * a.x + 0.85 * b.x > 0.50) { discard; }
+                alb *= clamp(1.12 + 0.20 * rim + 0.4 * b.x, 0.7, 1.6);
+            }
+            var o = vec4f(0.0);
+            if (!card) { o = noised(i.model * 0.62 + tint * 47.0, 1024); }
+            if (show > 0.0 && !card) {
                 a = noised(i.model * 1.9 + tint * 31.0, 1024) * show;
                 b = noised(i.model * 5.1 + tint * 17.0, 1024) * show;
             }
-            alb *= clamp(1.0 + coarse * 1.1 * o.x + 1.1 * a.x + 1.4 * b.x, 0.12, 2.2);
+            // (Never down to black: light comes through the leaves, and from those around.)
+            alb *= clamp(1.0 + coarse * 0.75 * o.x + 0.65 * a.x + 0.75 * b.x, 0.5, 1.7);
             // Sky through the edges of the crown.
             let edge = 1.0 - abs(dot(n, v));
-            if (airy(mono, kind) && edge + coarse * 0.7 * o.x + 0.75 * a.x + 0.65 * b.x > mix(1.05, 0.8, show)) { discard; }
-            n = normalize(n - coarse * o.yzw * 0.55 - a.yzw * 0.4 - b.yzw * 0.3);
+            if (!card && airy(mono, kind) && edge + (coarse * 0.7 * o.x + 0.75 * a.x + 0.65 * b.x) * smoothstep(0.15, 0.6, edge) > mix(1.05, 0.8, show)) { discard; }
+            n = normalize(n - coarse * o.yzw * 0.45 - a.yzw * 0.28 - b.yzw * 0.2);
         }
-        alb *= 0.25 + 0.75 * i.part.y;
-        through = 0.3;
-        if (mono == GIANT && kind == 2) {
+        alb *= 0.45 + 0.55 * i.part.y;
+        // (No leaf is as green as a colour of the palette, in the light of so much sky.)
+        if (!up_close()) { alb = mix(vec3f(dot(alb, vec3f(0.30, 0.55, 0.15))), alb, 0.80); }
+        through = 0.45;
+        if (mono == GIANT && kind == 2 && !card) {
             // Clumps the size of ordinary trees make up a crown this wide.
             let c = noised(i.model * 0.075 + tint * 47.0, 1024);
             let e = noised(i.model * 0.21 + tint * 13.0, 1024);
@@ -234,13 +255,15 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     let L = light_at(vec3f(0.0, 1.0, 0.0));
     let nl = dot(n, G.sun.xyz);
     let lit = max((nl + through) / (1.0 + through), 0.0) + through * 0.35 * pow(max(dot(-v, G.sun.xyz), 0.0), 3.0);
-    var shade = i.look.w * tree_shade(i.at + n * 0.6 + G.sun.xyz * 0.5);
+    var shade = i.look.w * tree_shade(i.at + G.sun.xyz * 0.3, normalize(i.normal));
     // Weed lying on the water: too thin for the shadow maps.
     if (mono >= CASCADE && i.part.x > 5.5 && i.look.w > 0.0 && locate(i.at).z < 1.5) { shade = i.look.w; }
-    var sky = (0.6 + 0.4 * n.y) * (0.35 + 0.65 * i.part.y);
-    // Under the giants the light comes from every side, green.
-    if (mono == GIANT) { sky *= 1.7; }
-    var ambient = L.sky * sky;
+    // (Under the giants the light comes from every side, green.)
+    var ambient = around(n, L) * (0.45 + 0.55 * i.part.y) * select(1.0, 1.35, mono == GIANT);
+    if (!up_close() && i.part.x > 0.5 && i.part.x < 1.5) {
+        // Leaves with the sun behind them glow, yellower than it came.
+        ambient += L.sun / PI * vec3f(0.95, 1.10, 0.40) * max(-nl, 0.0) * shade * 0.30 * i.part.y;
+    }
     if (up_close()) {
         ambient = around(n, L) * (0.50 + 0.50 * i.part.y) * 1.25;
         if (i.part.x > 5.5 && i.part.x < 6.5) {

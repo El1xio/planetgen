@@ -1657,8 +1657,8 @@ impl Renderer {
         if view.ground.is_some() {
             // The distances of the ground come with the picture, in kilometres (composite.wgsl).
             frame.occl_n[2] = ground::radius(preset) as f32;
-            // The worlds seen up close get a finer picture (fs_composite).
-            frame.occl_n[3] = ground::up_close(preset) as u32 as f32;
+            // Near the ground the picture is finished with more care (fs_composite).
+            frame.occl_n[3] = view.ground.as_ref().map_or(0.0, |g| ground::nearness(preset, g));
         }
         if let Some((_, sp)) = &self.patch_views {
             let (t1, t2) = sp.axes();

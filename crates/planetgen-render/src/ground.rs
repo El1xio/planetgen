@@ -61,25 +61,31 @@ const SMALL_CELL: f64 = 0.45;
 const SMALL_FAR: f64 = 42.0;
 const LAYERS: usize = 7;
 /// Quads a side of each grid (GRID in ground.wgsl), and grids.
-const GRID: u32 = 256;
+const GRID: u32 = 512;
 const GRIDS: u32 = 13;
 /// Quads a side of the tiles the fine grid is drawn by, and the heights they may span, metres.
 const TILE: u32 = 32;
-/// Quads a side of the grids of the worlds seen up close (grid_side in ground_close.wgsl).
-const FINE_GRID: u32 = 512;
 const LOW: f64 = -500.0;
 const HIGH: f64 = 20_000.0;
-const SHADOW: u32 = 2048;
+/// Maps of the shadows, each wider than the one before, and their side in texels.
+const SHADOWS: usize = 4;
+const SHADOW: u32 = 3072;
 /// Size of a plant's cell, metres at the middle of a face.
 const CELL: f64 = 7.0;
 /// Room for each kind of plant, drawn in full and far away.
 const ROOM_NEAR: u32 = 20_000;
 /// At arm's length, leaf by leaf.
-const ROOM_CLOSE: [u32; KINDS] = [1_500, 1_500, 800, 1_500, 5_000, 8_000, 5_000, 12_000];
-/// Lists of plants: near and far, then at arm's length, then the caves and the arches.
-const LISTS: usize = KINDS * 3 + 2;
+const ROOM_CLOSE: [u32; KINDS] = [2_500, 2_500, 1_500, 2_500, 5_000, 8_000, 5_000, 12_000];
+/// Lists of plants: near and far, then at arm's length, then the caves and the arches, then those
+/// kilometres away.
+const DISTANT: usize = KINDS * 3 + 2;
+const LISTS: usize = DISTANT + KINDS;
 const ROOM_CAVES: u32 = 48;
-const ROOM_FAR: [u32; KINDS] = [260_000, 260_000, 260_000, 60_000, 60_000, 60_000, 60_000, 60_000];
+const ROOM_FAR: [u32; KINDS] = [260_000, 260_000, 260_000, 100_000, 100_000, 100_000, 100_000, 100_000];
+/// How far plants are sown: each cell's, then one cell in four, then one in sixteen (metres).
+const SOWN: [f64; 3] = [4200.0, 8000.0, 14_000.0];
+/// Most cells a side of one of those.
+const MOST_CELLS: i32 = 2400;
 const PERIOD: f64 = 32768.0;
 
 /// A camera flying over the ground, carried along by the planet.
@@ -195,6 +201,11 @@ fn far_look(cam: &GroundCam) -> f64 {
     smooth(5f64.ln(), 150f64.ln(), (cam.altitude / 1000.0).max(1e-3).ln())
 }
 
+/// How much of the care the pictures from near the ground get (fs_composite).
+pub(crate) fn nearness(p: &Preset, cam: &GroundCam) -> f32 {
+    if up_close(p) { 1.0 } else { 1.0 - far_look(cam) as f32 }
+}
+
 /// Metres per unit of height: real ones near the ground, those of the look from orbit above.
 fn per_height(p: &Preset, cam: &GroundCam) -> f64 {
     let real = planetgen_core::facts(p).km_per_height as f64 * 1000.0;
@@ -248,7 +259,7 @@ struct SlotU {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniforms {
     view_proj: [[f32; 4]; 4],
-    shadow: [[[f32; 4]; 4]; 2],
+    shadow: [[[f32; 4]; 4]; SHADOWS],
     eye: [f32; 4],
     t1: [f32; 4],
     up: [f32; 4],
@@ -274,6 +285,25 @@ struct Uniforms {
     near_c: [f32; 4],
 }
 
+/// What a map of the shadows was drawn for.
+struct Drawn {
+    anchor: Option<DVec3>,
+    altitude: f64,
+    sun: [f32; 3],
+    map: [[f32; 4]; 4],
+    sown: bool,
+}
+
+impl Drawn {
+    /// Whether it will do for another view: from about the same place, under the same light.
+    fn serves(&self, now: &Drawn) -> bool {
+        let light = self.sun.iter().zip(&now.sun).map(|(a, b)| (a - b).abs()).sum::<f32>();
+        // (Moved by less than a tenth of its half-width; much further when the view turns round.)
+        let moved = (self.map[3][0] - now.map[3][0]).abs().max((self.map[3][1] - now.map[3][1]).abs());
+        self.anchor == now.anchor && self.sown == now.sown && (self.altitude / now.altitude - 1.0).abs() < 0.1 && light < 0.002 && moved < 0.1
+    }
+}
+
 /// A patch in one layer of the arrays.
 #[derive(Clone, Copy)]
 struct Slot {
@@ -296,8 +326,10 @@ enum Reading {
 struct Programs {
     land: wgpu::RenderPipeline,
     tree: wgpu::RenderPipeline,
-    shadows: [wgpu::RenderPipeline; 2],
+    shadows: [wgpu::RenderPipeline; SHADOWS],
     sow: wgpu::ComputePipeline,
+    /// The same from further away, fewer of them.
+    sow_far: wgpu::ComputePipeline,
     sound: wgpu::ComputePipeline,
     /// Sets the caves and the arches, where there are some.
     dig: Option<[wgpu::ComputePipeline; 2]>,
@@ -308,15 +340,21 @@ struct Pipes {
     programs: [std::cell::OnceCell<Programs>; 1 + BIOTAS.len() + 1 - TROPICAL as usize],
     /// Pipeline layouts: lit by the shadows, bare, compute.
     layouts: [wgpu::PipelineLayout; 3],
-    shadow_views: [wgpu::TextureView; 2],
+    shadow_views: [wgpu::TextureView; SHADOWS],
     shadow_bg: wgpu::BindGroup,
     plants_bg: wgpu::BindGroup,
     plants: wgpu::Buffer,
     args: wgpu::Buffer,
+    /// The same plants in fewer triangles, for the wider maps of the shadows.
+    lean: wgpu::Buffer,
     /// The caves around the camera: how many, then where (ground_caves.wgsl).
     caves: wgpu::Buffer,
     /// Index ranges of the meshes, by form x 2 + far.
     parts: Vec<(u32, u32, i32)>,
+    /// The same of the meshes for the middle distance, by form.
+    between: Vec<(u32, u32, i32)>,
+    /// And from kilometres away.
+    distant: Vec<(u32, u32, i32)>,
     firsts: Vec<u32>,
     grid_indices: wgpu::Buffer,
     grid_count: u32,
@@ -341,6 +379,9 @@ pub(crate) struct Ground {
     slots: [Option<Slot>; LAYERS],
     job: Option<(usize, PatchJob)>,
     serial: u64,
+    /// The maps of the shadows as last drawn.
+    maps: [Option<Drawn>; SHADOWS],
+    tick: u32,
     anchor: Option<DVec3>,
     /// Height of the ground to clear under the camera, metres above the sea.
     pub elevation: f64,
@@ -357,13 +398,14 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: None, arrays: None, slots: [None; LAYERS], job: None, serial: 0, anchor: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, heard, tell }
+        Ground { pipes: None, arrays: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, heard, tell }
     }
 
     /// Another planet: its patches go.
     pub fn reset(&mut self) {
         self.slots = [None; LAYERS];
         self.job = None;
+        self.maps = [const { None }; SHADOWS];
         self.anchor = None;
         self.known = false;
         self.elevation = 0.0;
@@ -541,7 +583,7 @@ impl Ground {
         // The star's view of the plants around, moved by whole texels so shadows do not crawl.
         let k = (cam.altitude / 150.0).clamp(if up_close(p) { 0.14 } else { 1.0 }, 5.0);
         let ahead = DVec3::new(fwd.x, 0.0, fwd.z);
-        let shadow = [240.0 * k, 1300.0 + 200.0 * k].map(|half: f64| {
+        let shadow = [110.0 * k, 450.0 * k, 1800.0 + 200.0 * k, 8000.0].map(|half: f64| {
             let a = if sun.y.abs() > 0.95 { DVec3::X } else { DVec3::Y };
             let sx = a.cross(sun).normalize();
             let sy = sun.cross(sx);
@@ -555,7 +597,7 @@ impl Ground {
         });
 
         // The plants' cells on the face of the cube under the camera.
-        let far = 4200.0 * (1.0 - smooth(2500.0, 5000.0, cam.altitude));
+        let far = SOWN[2] * (1.0 - smooth(5000.0, 9000.0, cam.altitude));
         let (face, right_f, down_f) = cube_face(dir);
         let nf = [DVec3::X, -DVec3::X, DVec3::Y, -DVec3::Y, DVec3::Z, -DVec3::Z][face];
         let w = dir.dot(nf);
@@ -563,7 +605,15 @@ impl Ground {
         let da = CELL / r;
         // Cells get smaller away from the middle of the face.
         let l2 = 1.0 + fa * fa + fb * fb;
-        let count = ((2.0 * far / (CELL / l2)).ceil() as i32).clamp(0, 2400);
+        let cells_for = |reach: f64, stride: f64| ((2.0 * reach / (stride * CELL / l2)).ceil() as i32).clamp(0, MOST_CELLS);
+        let count = cells_for(SOWN[0].min(far), 1.0);
+        // (Towards the corners of a face the cells are so small that they do not reach as far.)
+        let reach = |n: i32, stride: f64| n as f64 * 0.5 * stride * CELL / l2;
+        let sown = [SOWN[0].min(reach(MOST_CELLS, 1.0)).min(far), SOWN[1].min(reach(MOST_CELLS, 2.0)).min(far)];
+        let far = far.min(reach(MOST_CELLS, 4.0));
+        let wider = [(sown[0], sown[1], 2.0), (sown[1], far, 4.0)].map(|(from, to, stride)| if to > from { cells_for(to, stride) } else { 0 });
+        // Where the woods turn from trees to the colour of their canopy.
+        let canopy = 5000.0 * (1.0 - smooth(3500.0, 8000.0, cam.altitude));
         let i0 = (fa / da).floor() as i64 - count as i64 / 2;
         let j0 = (fb / da).floor() as i64 - count as i64 / 2;
         let d0 = nf + right_f * (i0 as f64 * da) + down_f * (j0 as f64 * da);
@@ -612,8 +662,8 @@ impl Ground {
             base: [base[0], base[1], base[2], spacing as f32],
             sun: v4(sun, finest),
             cell: [i0 as i32, j0 as i32, count, face as i32 * 7919 + p.seed as i32 % 100_000],
-            cell_a: cells(t1, r, 0.0),
-            cell_b: cells(t2, r, 0.0),
+            cell_a: cells(t1, r, sown[0].max(1.0)),
+            cell_b: cells(t2, r, sown[1].max(1.0)),
             cell_c: cells(anchor, 1.0, l2.powf(-1.5)),
             rock: rgb(pal.rock, p.liquid.level as f64),
             beach: rgb(pal.beach, far.max(1.0)),
@@ -623,7 +673,7 @@ impl Ground {
             right: v4(right, tx),
             fore: v4(fwd, ty),
             slots,
-            flora: [p.biota() as f32, 0.0, 0.0, 0.0],
+            flora: [p.biota() as f32, canopy.max(1.0) as f32, wider[0] as f32, wider[1] as f32],
             near: [i1 as i32, j1 as i32, small, face as i32 * 7919 + p.seed as i32 % 100_000 + 13],
             near_a: small_cells(t1, r, small_far.max(1.0)),
             near_b: small_cells(t2, r, 0.0),
@@ -637,11 +687,33 @@ impl Ground {
         if self.pipes.is_none() || self.arrays.is_none() {
             return;
         }
-        let u = self.uniforms(p, view, cam, aspect as f64);
+        let mut u = self.uniforms(p, view, cam, aspect as f64);
+        // The wide maps of the shadows change little from one frame to the next: each is drawn anew
+        // every few frames, and in between used as it was, from where it was.
+        self.tick = self.tick.wrapping_add(1);
+        let sown = u.cell[2] > 0;
+        let mut kept = [false; SHADOWS];
+        for k in 2..SHADOWS {
+            let now = Drawn { anchor: self.anchor, altitude: cam.altitude, sun: [u.sun[0], u.sun[1], u.sun[2]], map: u.shadow[k], sown };
+            match self.maps[k].as_ref().filter(|old| (self.tick as usize + k) % (k + 1) != 0 && old.serves(&now)) {
+                Some(old) => {
+                    u.shadow[k] = old.map;
+                    kept[k] = true;
+                }
+                None => self.maps[k] = Some(now),
+            }
+        }
         let (pipes, arrays) = (self.pipes.as_ref().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
         let programs = pipes.programs(device, variant(p));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
-        queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&draws(&pipes.parts, p.biota())));
+        let all = draws(&pipes.parts, &pipes.between, &pipes.distant, p.biota());
+        queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&all));
+        // What is at arm's length, as if it were a little further.
+        let mut lean = all;
+        for k in 0..KINDS {
+            lean.copy_within(k * 10..k * 10 + 5, (2 * KINDS + k) * 5);
+        }
+        queue.write_buffer(&pipes.lean, 0, bytemuck::cast_slice(&lean));
         encoder.clear_buffer(&pipes.caves, 0, None);
         let plants = u.cell[2] > 0 && u.beach[3] > 50.0;
         {
@@ -658,8 +730,14 @@ impl Ground {
             }
             if plants {
                 pass.set_pipeline(&programs.sow);
-                let g = (u.cell[2] as u32).div_ceil(8);
+                let side = |n: i32| (n as u32).div_ceil(8);
+                let g = side(u.cell[2].max(u.near[2]));
                 pass.dispatch_workgroups(g, g, 1 + (u.near[2] > 0) as u32);
+                let g = side((u.flora[2].max(u.flora[3])) as i32);
+                if g > 0 {
+                    pass.set_pipeline(&programs.sow_far);
+                    pass.dispatch_workgroups(g, g, 2);
+                }
             }
             pass.set_pipeline(&programs.sound);
             pass.dispatch_workgroups(1, 1, 1);
@@ -668,15 +746,26 @@ impl Ground {
             encoder.copy_buffer_to_buffer(&pipes.probe, 0, &pipes.probe_read, 0, 16);
             self.reading = Reading::Recorded;
         }
-        let sow = |pass: &mut wgpu::RenderPass| {
+        for k in 0..LISTS as u64 {
+            encoder.copy_buffer_to_buffer(&pipes.args, k * 20 + 4, &pipes.lean, k * 20 + 4, 4);
+        }
+        let sow = |pass: &mut wgpu::RenderPass, args: &wgpu::Buffer, wanted: &dyn Fn(usize) -> bool| {
             pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
             pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
-            for (k, &first) in pipes.firsts.iter().enumerate() {
+            // The nearest first: they hide much of the others, which are then never coloured.
+            let rank = |k: usize| if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
+            for (k, &first) in (0..4).flat_map(|r| pipes.firsts.iter().enumerate().filter(move |(k, _)| rank(*k) == r)).filter(|(k, _)| wanted(*k)) {
                 pass.set_vertex_buffer(1, pipes.plants.slice(first as u64 * 48..));
-                pass.draw_indexed_indirect(&pipes.args, k as u64 * 20);
+                pass.draw_indexed_indirect(args, k as u64 * 20);
             }
         };
-        for k in 0..2 {
+        // Near and far plants lie in lists of their own: the finest map is all among the first, the
+        // widest among the others.
+        let far_list = |k: usize| k < 2 * KINDS && k % 2 == 1;
+        for k in 0..SHADOWS {
+            if kept[k] {
+                continue;
+            }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("plant shadows"),
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -690,7 +779,13 @@ impl Ground {
                 pass.set_pipeline(&programs.shadows[k]);
                 pass.set_bind_group(0, planet_bg, &[]);
                 pass.set_bind_group(1, &arrays.bg, &[]);
-                sow(&mut pass);
+                sow(&mut pass, if k == 0 { &pipes.args } else { &pipes.lean }, &|list| match k {
+                    0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
+                    1 => cam.altitude > 600.0 || list < DISTANT,
+                    // (What is at arm's length lies well within the second.)
+                    2 => !(2 * KINDS..3 * KINDS).contains(&list),
+                    _ => far_list(list) || list >= DISTANT,
+                });
             }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -713,24 +808,22 @@ impl Ground {
         pass.set_bind_group(2, &pipes.shadow_bg, &[]);
         if plants {
             pass.set_pipeline(&programs.tree);
-            sow(&mut pass);
+            sow(&mut pass, &pipes.args, &|_| true);
         }
         pass.set_pipeline(&programs.land);
         pass.set_index_buffer(pipes.grid_indices.slice(..), wgpu::IndexFormat::Uint32);
         let grids = GRIDS + (-u.base[3].log2()).max(0.0) as u32;
-        let mesh = if up_close(p) { pipes.grid_count..pipes.grid_count * (1 + (FINE_GRID / GRID).pow(2)) } else { 0..pipes.grid_count };
-        if !up_close(p) {
-            pass.draw_indexed(mesh.clone(), 0, 0..grids);
-        } else {
-            let each = TILE * TILE * 6;
-            for level in 0..grids {
-                for k in tiles_in_view(&u, level) {
-                    let first = mesh.start + k * each;
-                    pass.draw_indexed(first..first + each, 0, level..level + 1);
-                }
+        let each = TILE * TILE * 6;
+        // (The look from orbit stands taller than the real relief.)
+        let taller = (u.up[3] as f64 / (planetgen_core::facts(p).km_per_height as f64 * 1000.0).max(1.0)).max(1.0);
+        for level in 0..grids {
+            for k in tiles_in_view(&u, level, taller) {
+                pass.draw_indexed(k * each..(k + 1) * each, 0, level..level + 1);
             }
+        }
+        if up_close(p) {
             // The sea, a sheet apart (vs_land).
-            pass.draw_indexed(mesh.end..mesh.end + 64 * 64 * 6, 0, 32..32 + grids);
+            pass.draw_indexed(pipes.grid_count..pipes.grid_count + 64 * 64 * 6, 0, 32..32 + grids);
         }
     }
 }
@@ -738,8 +831,9 @@ impl Ground {
 /// The parts of the shaders (land, trees, plants) of a `variant`.
 /// The tiles of a fine grid that may show, nearest first: those behind the camera and those a
 /// finer grid covers are left out. (The same grids as `vs_land`.)
-fn tiles_in_view(u: &Uniforms, level: u32) -> Vec<u32> {
-    let (side, across) = (FINE_GRID, FINE_GRID / TILE);
+fn tiles_in_view(u: &Uniforms, level: u32, taller: f64) -> Vec<u32> {
+    let (side, across) = (GRID, GRID / TILE);
+    let (low, high) = (LOW * taller, HIGH * taller);
     let half = side as f64 * 0.5;
     let r = u.t1[3] as f64;
     let eye = DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64);
@@ -773,7 +867,7 @@ fn tiles_in_view(u: &Uniforms, level: u32) -> Vec<u32> {
             // (Very wide tiles bend round the planet: their corners say little.)
             if x0.abs().max(x1.abs()).max(z0.abs()).max(z1.abs()) < 0.3 * r {
                 let bend = (x1 - x0).powi(2) / (2.0 * r);
-                let corners = [(x0, z0), (x1, z0), (x0, z1), (x1, z1)].map(|(a, b)| [place(a, b, LOW - bend), place(a, b, HIGH + bend)]);
+                let corners = [(x0, z0), (x1, z0), (x0, z1), (x1, z1)].map(|(a, b)| [place(a, b, low - bend), place(a, b, high + bend)]);
                 if sides.iter().any(|n| corners.iter().flatten().all(|c| n.dot(*c) < 0.0)) {
                     continue;
                 }
@@ -827,12 +921,16 @@ fn source(parts: &[&str], variant: usize) -> String {
 }
 
 /// The draw commands of a world's plants, none sown yet: list by list, the mesh of its flora.
-fn draws(parts: &[(u32, u32, i32)], biota: u32) -> Vec<u32> {
+fn draws(parts: &[(u32, u32, i32)], between: &[(u32, u32, i32)], distant: &[(u32, u32, i32)], biota: u32) -> Vec<u32> {
+    // (The world seen up close has meshes of its own for the middle distance.)
+    let near = |form: flora::Form| if biota == planetgen_core::PROVENCE { parts[form as usize * 2] } else { between[form as usize] };
     flora::middle(biota)
         .iter()
-        .flat_map(|&form| [0, 1].map(|far| parts[form as usize * 2 + far]))
+        .flat_map(|&form| [near(form), parts[form as usize * 2 + 1]])
         .chain(flora::close(biota).iter().map(|&form| parts[form as usize * 2]))
         .chain([flora::Form::Cave, flora::Form::Tunnel].map(|form| parts[form as usize * 2]))
+        // (Those of a world of its own meshes, by what they stand for.)
+        .chain(flora::slots(biota).map(|form| if matches!(form, flora::Form::Lavender | flora::Form::Boulder) { parts[form as usize * 2 + 1] } else { distant[form as usize] }))
         .flat_map(|(first, count, base)| [count, 0, first, base as u32, 0])
         .collect()
 }
@@ -956,8 +1054,9 @@ impl Programs {
             Programs {
                 land: render("ground land", lit, &land_m, "vs_land", Some("fs_land"), &[]),
                 tree: render("ground plants", lit, &tree_m, "vs_plant", Some("fs_plant"), &plant_buffers),
-                shadows: ["vs_plant_near", "vs_plant_wide"].map(|vs| render("plant shadows", bare, &tree_m, vs, None, &plant_buffers)),
+                shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, None, &plant_buffers)),
                 sow: compute_p("sow"),
+                sow_far: compute_p("sow_far"),
                 sound: compute_p("sound"),
                 dig: with_caves(variant).then(|| ["survey", "dig"].map(compute_p)),
             }
@@ -1005,7 +1104,7 @@ impl Pipes {
         let mut lists = Vec::new();
         let mut total = 0u32;
         for k in 0..LISTS {
-            let room = if k >= KINDS * 3 { ROOM_CAVES } else if k >= KINDS * 2 { ROOM_CLOSE[k - KINDS * 2] } else if k % 2 == 0 { ROOM_NEAR } else { ROOM_FAR[k / 2] };
+            let room = if k >= DISTANT { ROOM_FAR[k - DISTANT] } else if k >= KINDS * 3 { ROOM_CAVES } else if k >= KINDS * 2 { ROOM_CLOSE[k - KINDS * 2] } else if k % 2 == 0 { ROOM_NEAR } else { ROOM_FAR[k / 2] };
             firsts.push(total);
             lists.push([total, room, 0, 0]);
             total += room;
@@ -1013,7 +1112,8 @@ impl Pipes {
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         use wgpu::BufferUsages as U;
         let plants = buffer("plants", total as u64 * 48, U::STORAGE | U::VERTEX);
-        let args = buffer("plant draws", LISTS as u64 * 20, U::STORAGE | U::INDIRECT | U::COPY_DST);
+        let args = buffer("plant draws", LISTS as u64 * 20, U::STORAGE | U::INDIRECT | U::COPY_DST | U::COPY_SRC);
+        let lean = buffer("plant shadow draws", LISTS as u64 * 20, U::INDIRECT | U::COPY_DST);
         let lists = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&lists), usage: U::UNIFORM });
         let caves = buffer("caves", 16 + 48 * 32 + 4096 * 4, U::STORAGE | U::COPY_DST);
         let probe = buffer("ground probe", 16, U::STORAGE | U::COPY_SRC);
@@ -1032,7 +1132,7 @@ impl Pipes {
         });
         let shadow = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("plant shadows"),
-            size: wgpu::Extent3d { width: SHADOW, height: SHADOW, depth_or_array_layers: 2 },
+            size: wgpu::Extent3d { width: SHADOW, height: SHADOW, depth_or_array_layers: SHADOWS as u32 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -1040,7 +1140,7 @@ impl Pipes {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        let shadow_views = [0, 1].map(|k| {
+        let shadow_views = [0, 1, 2, 3].map(|k| {
             shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: k, array_layer_count: Some(1), ..Default::default() })
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -1062,9 +1162,8 @@ impl Pipes {
                 wgpu::BindGroupEntry { binding: 2, resource: caves.as_entire_binding() },
             ],
         });
-        // The usual grid, then the one of the worlds seen up close, twice as fine.
-        // (That one tile after tile, for `tiles_in_view`.)
-        let [grid, fine, flat] = [(GRID, GRID), (FINE_GRID, TILE), (64, 64)].map(|(side, tile)| {
+        // The grid of the ground, tile after tile (`tiles_in_view`), then the sheet of water.
+        let [grid, flat] = [(GRID, TILE), (64, 64)].map(|(side, tile)| {
             let (n, across) = (side + 1, side / tile);
             (0..across * across).flat_map(|t| (0..tile * tile).flat_map(move |k| {
                 let (i, j) = (t % across * tile + k % tile, t / across * tile + k / tile);
@@ -1072,7 +1171,7 @@ impl Pipes {
                 [v, v + 1, v + n, v + 1, v + n + 1, v + n]
             })).collect::<Vec<u32>>()
         });
-        let both = [&grid[..], &fine[..], &flat[..]].concat();
+        let both = [&grid[..], &flat[..]].concat();
         Pipes {
             programs: Default::default(),
             layouts: [lit, bare, compute],
@@ -1081,8 +1180,11 @@ impl Pipes {
             plants_bg,
             plants,
             args,
+            lean,
             caves,
             parts: f.parts,
+            between: f.between,
+            distant: f.distant,
             firsts,
             grid_count: grid.len() as u32,
             grid_indices: buffer_init(device, "ground grid", bytemuck::cast_slice(&both), U::INDEX),

@@ -18,7 +18,7 @@ struct Slot {
 
 struct Ground {
     view_proj: mat4x4f,      // of eye-relative positions, in the anchor's frame
-    shadow: array<mat4x4f, 2>, // light's view of anchor-relative positions: near, wide
+    shadow: array<mat4x4f, 4>, // light's view of anchor-relative positions, wider and wider
     eye: vec4f,              // from the anchor, metres; altitude above the ground
     t1: vec4f,               // the frame's axes, planet-fixed; planet radius, metres
     up: vec4f,               // metres per unit of height
@@ -37,7 +37,10 @@ struct Ground {
     right: vec4f,            // the view's axes in the frame; tan of the half-angles
     fore: vec4f,
     slots: array<Slot, 7>,
-    flora: vec4f,            // the world's own flora (Preset::biota), 0: the usual one
+    // The world's own flora (Preset::biota), 0: the usual one; where the woods are drawn as a
+    // canopy, metres; cells a side of the plants sown one in four, and one in sixteen. (How far
+    // the plants of every cell go is in cell_a.w, those of one cell in four in cell_b.w.)
+    flora: vec4f,
     // The small cells close to the eye, for what is knee-high (`up_close`); as cell, cell_a...
     near: vec4<i32>,
     near_a: vec4f,
@@ -52,7 +55,7 @@ struct Ground {
 @group(1) @binding(4) var g_height: texture_2d_array<f32>;
 
 const NOISE_PERIOD: f32 = 32768.0;
-const GRID: f32 = 256.0;
+const GRID: f32 = 512.0;
 
 // ---------------------------------------------------------------- noise
 
@@ -405,6 +408,16 @@ fn light_at(up_l: vec3f) -> Light {
     return Light(e * day * red, sky + e * 0.0015 + other);
 }
 
+// The light that comes from all round on a surface: the sky above, less blue than its zenith, and
+// what the sunlit ground sends back from below. In place of a flat tint, which turned every
+// shadow the colour of the air.
+fn all_round(n: vec3f, L: Light, sky: f32) -> vec3f {
+    let grey = dot(L.sky, vec3f(0.30, 0.45, 0.25));
+    let above = mix(L.sky, vec3f(grey), 0.5) * sky;
+    let below = L.sun * vec3f(0.60, 0.54, 0.45) * 0.105 * max(G.sun.y, 0.0) * closeness();
+    return mix(below + above * 0.30, above + below * 0.35, smoothstep(-0.9, 0.9, n.y));
+}
+
 fn cloud_shade(q: vec2f) -> f32 {
     if (u.cloud.y <= 0.0) { return 1.0; }
     let dw = to_world(dir_at(q));
@@ -417,11 +430,11 @@ fn relief_shade(p: vec3f, fp: f32) -> f32 {
     let l = G.sun.xyz;
     if (l.y < -0.05) { return 1.0; }
     var lit = 1.0;
-    var t = max(fp * 4.0, select(25.0, 3.0, up_close()));
-    for (var i = 0; i < select(22, 15, up_close()); i++) {
+    var t = max(fp * 4.0, select(10.0, 3.0, up_close()));
+    for (var i = 0; i < select(26, 15, up_close()); i++) {
         let c = locate(p + l * t);
         let gap = c.z - macro_height(c.xy);
-        lit = min(lit, gap / (t * 0.03) + 0.5);
+        lit = min(lit, gap / (t * select(0.022, 0.03, up_close()) + select(0.8, 0.0, up_close())) + 0.5);
         if (lit <= 0.0 || c.z > 12000.0) { break; }
         t *= select(1.38, 1.58, up_close());
     }

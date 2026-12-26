@@ -4,7 +4,7 @@
 
 fn up_close() -> bool { return biota() == 46; }
 // (Cliffs need a mesh twice as fine: FINE_GRID.)
-fn grid_side() -> f32 { return select(GRID, 2.0 * GRID, up_close()); }
+fn grid_side() -> f32 { return GRID; }
 // (The sea is flat: a few wide squares.)
 fn sheet_side(sheet: u32) -> f32 { return select(grid_side(), 64.0, sheet >= 32u && up_close()); }
 fn relief_steps() -> i32 { return select(13, 16, up_close()); }

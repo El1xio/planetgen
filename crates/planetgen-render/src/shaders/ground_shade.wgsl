@@ -1,23 +1,60 @@
-// Shadows of the plants, from two maps drawn as the star sees them: near the camera, and wide.
+// Shadows of the plants, from maps drawn as the star sees them, each wider than the one before.
 
 @group(2) @binding(0) var shadow_tex: texture_depth_2d_array;
 @group(2) @binding(1) var shadow_samp: sampler_comparison;
 
-fn tree_shade(p: vec3f) -> f32 {
-    for (var k = 0; k < 2; k++) {
-        let h = G.shadow[k] * vec4f(p, 1.0);
-        let a = max(abs(h.x), abs(h.y));
-        if (a < 0.97 && h.z > 0.0 && h.z < 1.0) {
-            let uv = vec2f(h.x, -h.y) * 0.5 + 0.5;
-            let t = 1.0 / f32(textureDimensions(shadow_tex).x);
-            var s = 0.0;
-            for (var j = 0; j < 9; j++) {
-                let o = vec2f(f32(j % 3) - 1.0, f32(j / 3) - 1.0) * t * 1.2;
-                s += textureSampleCompareLevel(shadow_tex, shadow_samp, uv + o, k, h.z);
-            }
-            return mix(s / 9.0, 1.0, select(0.0, smoothstep(0.8, 0.97, a), k == 1));
-        }
+// Light reaching the point `h` of the map k. Sharp where the shadow meets what casts it, softer
+// and softer away from it, as the star is a disc and leaves let light through.
+fn soft_shade(k: i32, h: vec3f, texel: f32, deep: f32) -> f32 {
+    let side = f32(textureDimensions(shadow_tex).x);
+    let uv = vec2f(h.x, -h.y) * 0.5 + 0.5;
+    // What stands in the way, and how far.
+    let look = clamp(0.9 / texel, 1.5, 9.0);
+    // (The wide maps show too little for fine edges.)
+    let looks = select(select(4, 5, k == 1), 7, k == 0);
+    let taps = select(select(6, 9, k == 1), 14, k == 0);
+    var sum = 0.0;
+    var n = 0.0;
+    for (var i = 0; i < looks; i++) {
+        let a = f32(i) * 2.399963;
+        let r = sqrt((f32(i) + 0.5) / f32(looks)) * look;
+        let at = clamp(vec2<i32>(floor(uv * side + vec2f(cos(a), sin(a)) * r)), vec2<i32>(0), vec2<i32>(i32(side) - 1));
+        let z = textureLoad(shadow_tex, at, k, 0);
+        if (z < h.z - r * texel * deep * 0.7) { sum += z; n += 1.0; }
     }
-    return 1.0;
+    if (n < 0.5) { return textureSampleCompareLevel(shadow_tex, shadow_samp, uv, k, h.z); }
+    let gap = max(h.z - sum / n, 0.0) / deep;
+    let wide = clamp(gap * 0.028 / texel, 1.3, 9.0);
+    var lit = 0.0;
+    for (var i = 0; i < taps; i++) {
+        let a = f32(i) * 2.399963;
+        let r = sqrt((f32(i) + 0.5) / f32(taps)) * wide;
+        // (Further from the middle, further from the surface: a slope does not shade itself.)
+        lit += textureSampleCompareLevel(shadow_tex, shadow_samp, uv + vec2f(cos(a), sin(a)) * r / side, k, h.z - r * texel * deep * 0.7);
+    }
+    return lit / f32(taps);
 }
 
+fn shade_in(k: i32, p: vec3f, n: vec3f) -> vec2f {
+    let m = G.shadow[k];
+    let texel = 2.0 / (length(vec3f(m[0].x, m[1].x, m[2].x)) * f32(textureDimensions(shadow_tex).x));
+    let deep = length(vec3f(m[0].z, m[1].z, m[2].z));
+    let h = m * vec4f(p + n * min(texel * 1.5, 2.5), 1.0);
+    let a = max(abs(h.x), abs(h.y));
+    if (a >= 0.98 || h.z <= 0.0 || h.z >= 1.0) { return vec2f(1.0, 1.0); }
+    return vec2f(soft_shade(k, h.xyz, texel, deep), smoothstep(0.86, 0.98, a));
+}
+
+fn tree_shade(p: vec3f, n: vec3f) -> f32 {
+    // The finest map that has the point; one melts into the next.
+    var lit = 1.0;
+    var left = 1.0;
+    var sum = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let s = shade_in(k, p, n);
+        sum += left * (1.0 - s.y) * s.x;
+        left *= s.y;
+        if (left < 0.01) { break; }
+    }
+    return sum + left * lit;
+}

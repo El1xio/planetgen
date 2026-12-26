@@ -675,16 +675,19 @@ fn hollows(px: vec2i, d0: f32) -> f32 {
     var d = d0;
     if (across > 0.0) { d = min(d, across); }
     if (along > 0.0) { d = min(d, along); }
-    let turn = fract(52.9829189 * fract(dot(vec2f(px), vec2f(0.06711056, 0.00583715)))) * 6.2832;
+    // (The same places round every pixel: turned at random they drew a weave over the ground.)
     // Two reaches: half a metre to a few, and tens of metres.
     var shut = 0.0;
     for (var i = 0; i < 16; i++) {
-        let a = turn + f32(i) * 2.399963;
+        let a = f32(i) * 2.399963;
         let far = select(1.6, 14.0, (i & 1) == 0) * (0.25 + 0.75 * f32(i) / 15.0);
         let r = min(far * 0.001 / (d * u.screen.z), 90.0);
         // (Closer than that it is the mesh one would see, not the ground.)
         if (r < 4.0) { continue; }
         let o = vec2f(cos(a), sin(a)) * r;
+        // (Past the edge of the picture there is nothing to compare.)
+        let e = vec2i(round(abs(o)));
+        if (any(px < e) || any(px + e >= vec2i(textureDimensions(hdr_tex)))) { continue; }
         let p = hdr_at(px + vec2i(round(o))).a;
         let q = hdr_at(px - vec2i(round(o))).a;
         if (p <= 0.0 || q <= 0.0) { continue; }
@@ -725,11 +728,12 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     let frag = in.pos;
     let px = vec2i(frag.xy);
     var hdr = textureLoad(hdr_tex, px, 0);
-    let fine = u.occl_n.w > 0.5 && u.occl_n.z > 0.0;
+    let fine = u.occl_n.w > 0.01 && u.occl_n.z > 0.0;
     if (fine) {
         let d = hdr.a;
-        hdr = smooth_edges(px, hdr);
-        hdr = vec4f(hdr.rgb * hollows(px, d) + spill(px) * 0.16, hdr.a);
+        // (Little by little on the way down.)
+        hdr = mix(hdr, smooth_edges(px, hdr), u.occl_n.w);
+        hdr = vec4f(hdr.rgb * mix(1.0, hollows(px, d), u.occl_n.w) + spill(px) * 0.16 * u.occl_n.w, hdr.a);
     }
     let uv = frag.xy / u.screen.xy;
     let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
@@ -969,7 +973,7 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     // Exposure is set like a photo from orbit: sunlit clouds just below white. ACES at
     // full exposure crushed the clouds and lifted the mid-tones, which washed out the ground.
     var mapped = aces(col * u.sun_color.w * 0.5);
-    if (fine) { mapped = grade(mapped); }
+    if (fine) { mapped = mix(mapped, grade(mapped), u.occl_n.w); }
     if (veil > 0.0) {
         // The glare fades over hundreds of pixels: a half-step of noise hides its bands.
         let n = fract(52.9829189 * fract(dot(frag.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
