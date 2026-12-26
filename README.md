@@ -201,8 +201,13 @@ stellaires ne placent pas de Provençale d'eux-mêmes.
 
 ![Neuf mers vues de 900 m : chacune garde sa couleur](docs/images/mers.png)
 
-Tous les mondes à eau partagent la même mer (`ground_sea.wgsl`) : trains de houle et clapot, risées, fonds vus à travers une
+Tous les mondes à eau partagent la même mer (`ground_sea.wgsl`) : houle et clapot, risées, fonds vus à travers une
 eau de la couleur du monde, reflets des falaises et du ciel, écume. Depuis l'orbite, le soleil s'y étale en nappe.
+
+Les vagues viennent d'un spectre de mer du vent (JONSWAP, directions de Hasselmann) : des milliers d'ondes, chacune à sa
+vitesse selon la gravité du monde, sommées à chaque image par une transformée de Fourier sur le GPU (`waves.rs`, `waves.wgsl`)
+en trois carreaux de 613, 97 et 17 m. L'écume naît sur les crêtes les plus serrées, d'autant plus que le vent est fort, et traîne
+derrière elles. Seul l'aspect de l'eau en dépend : ni les côtes, ni le relief, ni les codes.
 
 ## Descendre jusqu'au sol
 

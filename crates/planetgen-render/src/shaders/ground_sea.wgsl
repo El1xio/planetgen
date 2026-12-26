@@ -6,17 +6,20 @@
 // way is up there (a lone stone has its own frame).
 var<private> fine_at: vec3f;
 var<private> rock_up: vec3f;
+// The same point on the tangent plane, and the white caps there (swell).
+var<private> sea_at: vec2f;
+var<private> white_caps: f32;
 const FINE_PERIOD: f32 = 64.0;
 fn lay_fine(p: vec3f) {
     fine_at = G.base.xyz - floor(G.base.xyz / FINE_PERIOD) * FINE_PERIOD + to_fixed(p);
     rock_up = G.up.xyz;
+    sea_at = p.xz;
 }
 fn lay_stone(model: vec3f) { fine_at = model; rock_up = vec3f(0.0, 1.0, 0.0); }
 fn fine_wave(off: f32, lam: f32) -> vec4f { return noised((fine_at + off) / lam, i32(FINE_PERIOD / lam)); }
 fn period(size: f32) -> f32 { return select(NOISE_PERIOD, FINE_PERIOD, size <= 0.5); }
 
-// The swell: long-crested waves spread round the wind, sharp at the top, and the ripples they
-// carry. xy: slope along x and z of the frame; z: the slope left out, too small for a pixel.
+// The waves, and the ripples they carry. xy: slope along x and z of the frame; z: the slope left out, too small for a pixel.
 fn swell(p: vec3f, fp: f32, calm: f32) -> vec3f {
     let t = u.cam.w;
     var g = vec2f(0.0);
@@ -25,39 +28,31 @@ fn swell(p: vec3f, fp: f32, calm: f32) -> vec3f {
     // (Further away only the wide ones, and fainter: the eye runs them together.)
     let gusts = smoothstep(-0.45, 0.45, 0.7 * wave_at(p + G.t1.xyz * t * 1.5, 2048.0).x + 0.7 * wave_at(p + G.t1.xyz * t * 1.5, 512.0).x * smoothstep(12.0, 3.0, fp) + 0.6 * wave_at(p + G.t2.xyz * t, 128.0).x * smoothstep(6.0, 1.5, fp));
     let gust = mix(0.70 + 0.44 * gusts, 0.55 + 0.75 * gusts, smoothstep(8.0, 1.0, fp));
-    // A few trains of long waves, each strong here and lost there.
-    let wide = FINE_PERIOD * 4.0;
-    let q = p - floor(p / wide) * wide;
-    var lam = 41.0;
-    for (var i = 0; i < 4; i++) {
-        let side = f32(i) * 2.399963;
-        let a = 0.7 + 0.55 * sin(side * 1.7 + 1.0);
-        let dir = vec2f(cos(a), sin(a));
-        let k3 = round((G.t1.xyz * dir.x + G.t2.xyz * dir.y) * wide / lam) / wide;
-        let k = 6.28318 / lam;
-        let own = wave_at(p + 77.0 * f32(i + 1), 256.0).x;
-        let f = 6.28318 * fract(dot(k3, q)) - sqrt(9.81 * k) * t + side + 2.4 * wave_at(p + 31.0 * f32(i + 1), 128.0).x;
-        let steep = 0.050 * calm * gust * smoothstep(-0.35, 0.30, own);
-        let show = smoothstep(3.0, 9.0, lam / fp);
-        g += dir * steep * show * cos(f) * exp(sin(f) - 0.6);
-        lost += (1.0 - show * show) * steep * steep * 0.6;
-        lam *= 0.71;
+    // The waves of the wind, from their spectrum (waves.rs). What a pixel covers, along the view
+    // and across: the tiles are read at that size, and tell how steep what they leave out is.
+    let rel = vec3f(sea_at.x, 0.0, sea_at.y) - G.eye.xyz;
+    let across = length(rel) * u.screen.z;
+    let ahead = rel.xz / max(length(rel.xz), 1e-3);
+    let gx = ahead * across / clamp(abs(rel.y) / length(rel), 0.01, 1.0);
+    let gy = vec2f(-ahead.y, ahead.x) * across;
+    white_caps = 0.0;
+    for (var i = 0; i < 3; i++) {
+        let w = G.waves[i];
+        let tile = mat2x2f(w.x, -w.y, w.y, w.x);
+        let s = textureSampleGrad(g_waves, tiled, tile * sea_at + w.zw, i, tile * gx, tile * gy);
+        // Stronger here, lost there: the long waves come in groups.
+        var k = gust * calm;
+        if (i == 0) { k *= 0.75 + 0.5 * smoothstep(-0.35, 0.35, wave_at(p + 77.0, 1024.0).x); }
+        let e1 = normalize(w.xy);
+        g += (e1 * s.x + vec2f(-e1.y, e1.x) * s.y) * k;
+        lost += max(s.z - dot(s.xy, s.xy), 0.0) * k * k;
+        // (Only the long waves break; the chop on their back tears the foam, lee side first.)
+        if (i == 0) { white_caps = s.w * min(k, 1.2); }
+        if (i == 1) { white_caps *= clamp(0.75 - 5.0 * dot(g, e1), 0.0, 1.3); }
     }
-    // Then the chop, crossed and never twice the same.
-    var chop = 16.0;
-    for (var i = 0; i < 4; i++) {
-        let show = smoothstep(2.5, 7.0, chop / fp);
-        let s = 0.085 * gust * calm;
-        if (show > 0.0) {
-            let way = G.t1.xyz * (0.8 - 0.5 * f32(i & 1)) + G.t2.xyz * 0.6 * (1.0 - 2.0 * f32(i & 1));
-            let w = noised((p + fract(way * t * sqrt(chop) * 0.9 / NOISE_PERIOD) * NOISE_PERIOD) / chop + f32(i) * 5.3, i32(NOISE_PERIOD / chop)).yzw;
-            g += vec2f(dot(w, G.t1.xyz), dot(w, G.t2.xyz)) * s * show;
-        }
-        lost += (1.0 - show * show) * s * s * 0.5;
-        chop *= 0.5;
-    }
-    var size = 1.0;
-    for (var i = 0; i < 4; i++) {
+    // Then ripples, too small for them.
+    var size = 0.25;
+    for (var i = 0; i < 2; i++) {
         let show = smoothstep(2.0, 5.0, size / fp);
         let s = 0.105 * gust * mix(0.55, 1.0, calm);
         if (show > 0.0) {
@@ -70,10 +65,11 @@ fn swell(p: vec3f, fp: f32, calm: f32) -> vec3f {
     return vec3f(g, lost);
 }
 
-// How rough the water is there: storms, and swamps where nothing moves.
+// How rough the water is there: storms (whose waves are longer too: waves.rs), and swamps where
+// nothing moves.
 fn sea_state(b: i32) -> f32 {
     switch (b) {
-        case STORMS_: { return 1.55; }
+        case STORMS_: { return 1.25; }
         case MARSH, SILT, MANGROVE_, LILIES_, MISTS: { return 0.45; }
         default: { return 1.0; }
     }
@@ -114,9 +110,19 @@ fn through_water(p: vec3f, body: vec3f, depth: f32, v: vec3f, bend: vec2f, fp: f
     return a * left * 0.75 + own * (1.0 - left * left);
 }
 
+// The white caps, lace rather than paint: full where the crest breaks, threads behind it.
+fn torn(p: vec3f, fp: f32) -> f32 {
+    if (white_caps < 0.01) { return 0.0; }
+    let t = u.cam.w;
+    let a = 1.0 - min(abs(wave_at(p + t * 0.10, 4.0).x) * 2.6, 1.0);
+    let b = 1.0 - min(abs(wave_at(p + 3.0 - t * 0.06, 1.0).x) * 2.6, 1.0);
+    let c = 1.0 - min(abs(fine_wave(t * 0.05, 0.25).x) * 2.6, 1.0);
+    let web = mix(0.55, 0.45 * a + 0.35 * mix(0.55, b, smoothstep(0.5, 0.2, fp)) + 0.20 * mix(0.55, c, smoothstep(0.12, 0.05, fp)), smoothstep(2.0, 0.7, fp));
+    return smoothstep(1.0 - web, 1.45 - web, white_caps + 0.22) * smoothstep(0.01, 0.15, white_caps);
+}
+
 // Foam: the wave dying on the shore, breakers over the shallows, a white crest offshore.
-// `rough`: sea_state.
-fn sea_foam(p: vec3f, depth: f32, fp: f32, rough: f32) -> f32 {
+fn sea_foam(p: vec3f, depth: f32, fp: f32) -> f32 {
     let t = u.cam.w;
     let beat = t * 0.55 + wave_at(p, 64.0).x * 6.0;
     let n16 = wave_at(p + 5.0, 16.0).x;
@@ -127,9 +133,8 @@ fn sea_foam(p: vec3f, depth: f32, fp: f32, rough: f32) -> f32 {
     // Lines of surf, each following the bottom, broken along their length.
     let line = fract(depth * 0.55 + t * 0.07 + 0.5 * wave_at(p, 32.0).x);
     f += smoothstep(0.80, 0.97, line) * smoothstep(1.0, 0.985, line) * smoothstep(4.5, 1.5, depth) * smoothstep(-0.10, 0.20, wave_at(p + 9.0, 64.0).x + 0.4 * n16) * web * 0.8;
-    // White horses, small and torn.
-    let crest = wave_at(p + G.t1.xyz * t * 2.2, 32.0).x * 0.45 + wave_at(p + G.t1.xyz * t * 2.6, 8.0).x * 0.55 + 0.45 * n1 * n1 + 0.25 * n4;
-    f += smoothstep(0.40, 0.52, crest * rough) * smoothstep(12.0, 40.0, depth) * smoothstep(3.0, 0.8, fp) * smoothstep(1.05, 1.45, rough) * 0.65;
+    // White horses, where a crest breaks (swell), torn.
+    f += torn(p, fp) * smoothstep(5.0, 25.0, depth) * 0.72;
     return clamp(f, 0.0, 0.9) * smoothstep(14.0, 3.0, fp);
 }
 

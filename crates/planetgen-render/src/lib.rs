@@ -21,6 +21,7 @@ const SIM_LAG_WGSL: &str = include_str!("shaders/sim_lag.wgsl");
 
 mod flora;
 mod ground;
+mod waves;
 mod sim;
 pub use sim::{FIELDS as ATMOSPHERE_FIELDS, GROUND_TEMPERATURE, set_spinup as set_atmosphere_spinup};
 /// The baked weather field: two channels (cover, cloud-top altitude).

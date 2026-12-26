@@ -11,6 +11,7 @@ use planetgen_core::{ARID, BIOTAS, DESERT, Generator, NOISE_WGSL, PatchJob, Patc
 use wgpu::util::DeviceExt;
 
 use crate::flora::{self, Flora, KINDS};
+use crate::waves::{Laid, TILES, Waves, Weather};
 use crate::{COMMON_WGSL, Camera, DEPTH_FORMAT, HDR_FORMAT, View, buffer_init, spin_angle, tilt_fwd, tilt_inv, yrot};
 
 const GROUND: &str = include_str!("shaders/ground.wgsl");
@@ -283,6 +284,7 @@ struct Uniforms {
     near_a: [f32; 4],
     near_b: [f32; 4],
     near_c: [f32; 4],
+    waves: [[f32; 4]; TILES],
 }
 
 /// What a map of the shadows was drawn for.
@@ -364,6 +366,7 @@ struct Pipes {
     probe_read: wgpu::Buffer,
     uniforms: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
+    waves: Waves,
 }
 
 struct Arrays {
@@ -383,6 +386,8 @@ pub(crate) struct Ground {
     maps: [Option<Drawn>; SHADOWS],
     tick: u32,
     anchor: Option<DVec3>,
+    /// Where the waves lie around it.
+    laid: Option<Laid>,
     /// Height of the ground to clear under the camera, metres above the sea.
     pub elevation: f64,
     known: bool,
@@ -398,7 +403,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: None, arrays: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, heard, tell }
+        Ground { pipes: None, arrays: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, heard, tell }
     }
 
     /// Another planet: its patches go.
@@ -407,6 +412,7 @@ impl Ground {
         self.job = None;
         self.maps = [const { None }; SHADOWS];
         self.anchor = None;
+        self.laid = None;
         self.known = false;
         self.elevation = 0.0;
     }
@@ -560,8 +566,14 @@ impl Ground {
             Some(a) if a.distance(dir) * r < stay => a,
             _ => dir,
         };
-        self.anchor = Some(anchor);
         let (e, n) = compass(anchor);
+        // (Far away, waves of their own.)
+        self.laid = Some(match self.laid {
+            Some(l) if self.anchor == Some(anchor) => l,
+            Some(l) if self.anchor.is_some_and(|a| a.distance(dir) < 0.05) => l.moved(anchor, dir, r),
+            _ => Laid::new(anchor, e),
+        });
+        self.anchor = Some(anchor);
         // x east, z south: right-handed with y up.
         let (t1, t2) = (e, -n);
         let local = |v: DVec3| DVec3::new(v.dot(t1), v.dot(anchor), v.dot(t2));
@@ -678,6 +690,7 @@ impl Ground {
             near_a: small_cells(t1, r, small_far.max(1.0)),
             near_b: small_cells(t2, r, 0.0),
             near_c: small_cells(anchor, 1.0, 0.0),
+            waves: self.laid.as_ref().expect("waves").uniforms(t1, t2),
         }
     }
 
@@ -703,6 +716,7 @@ impl Ground {
                 None => self.maps[k] = Some(now),
             }
         }
+        self.pipes.as_mut().expect("pipelines").waves.update(queue, encoder, Weather::of(p), view.time);
         let (pipes, arrays) = (self.pipes.as_ref().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
         let programs = pipes.programs(device, variant(p));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
@@ -980,6 +994,8 @@ impl Arrays {
         let views = tex.each_ref().map(|t| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }));
         let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: pipes.uniforms.as_entire_binding() }];
         entries.extend(views.iter().enumerate().map(|(k, v)| wgpu::BindGroupEntry { binding: k as u32 + 1, resource: wgpu::BindingResource::TextureView(v) }));
+        entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&pipes.waves.view) });
+        entries.push(wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&pipes.waves.sampler) });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
         Arrays { size, tex, bg }
     }
@@ -1078,7 +1094,7 @@ impl Pipes {
         let array = |filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ground"),
-            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false))],
+            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("plant shadows"),
@@ -1194,6 +1210,7 @@ impl Pipes {
             probe_read,
             uniforms,
             layout,
+            waves: Waves::new(device),
         }
     }
 }

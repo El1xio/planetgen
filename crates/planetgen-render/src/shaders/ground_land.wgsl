@@ -170,6 +170,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         var foam = smoothstep(0.42, 0.02, edge) * clamp(0.35 + 0.8 * web + far_web, 0.0, 1.0);
         let ring = depth - 1.1 - 0.5 * sin(beat * 0.7);
         foam += smoothstep(0.35, 0.0, abs(ring)) * clamp(web + far_web * 0.5, 0.0, 1.0) * 0.45 * smoothstep(-0.05, 0.25, wave_at(lp + 9.0, 32.0).x);
+        foam += torn(lp, fp) * smoothstep(5.0, 25.0, depth) * 0.72;
         col = mix(col, vec3f(0.80, 0.83, 0.84) * (L.sun * shade * max(G.sun.y, 0.0) / PI + L.sky), clamp(foam, 0.0, 0.92) * select(1.0, 0.15, inside) * near * smoothstep(30.0, 8.0, fp));
         return vec4f(col, max(dist * 1e-3, 1e-6));
     }
@@ -213,7 +214,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         col = mix(col, seen_, f);
         col += L.sun * shade * mix(sea_glint(n, v, G.sun.xyz, to_fixed(up_l), fp / G.t1.w), sun_path(n, v, s.z), near) * (1.0 - 0.9 * matte);
         let t = u.cam.w;
-        let foam = sea_foam(lp, depth, fp, state) * wet * (1.0 - matte);
+        let foam = sea_foam(lp, depth, fp) * wet * (1.0 - matte);
         col = mix(col, vec3f(0.80, 0.83, 0.84) * (L.sun * shade * max(G.sun.y, 0.0) / PI + L.sky), foam * near);
         // Pack ice.
         let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y);

@@ -46,6 +46,8 @@ struct Ground {
     near_a: vec4f,
     near_b: vec4f,
     near_c: vec4f,
+    // The tiles of waves: first axis over their side, and where the anchor lies on them (waves.rs).
+    waves: array<vec4f, 3>,
 }
 
 @group(1) @binding(0) var<uniform> G: Ground;
@@ -53,6 +55,8 @@ struct Ground {
 @group(1) @binding(2) var g_albedo: texture_2d_array<f32>;
 @group(1) @binding(3) var g_mat: texture_2d_array<f32>;
 @group(1) @binding(4) var g_height: texture_2d_array<f32>;
+@group(1) @binding(5) var g_waves: texture_2d_array<f32>;
+@group(1) @binding(6) var tiled: sampler;
 
 const NOISE_PERIOD: f32 = 32768.0;
 const GRID: f32 = 512.0;
