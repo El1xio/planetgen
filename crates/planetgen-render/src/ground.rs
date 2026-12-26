@@ -945,7 +945,9 @@ fn source(parts: &[&str], variant: usize) -> String {
     }
     // The cold lands keep some of their ice and of their warm ground clear of snow.
     text.replace("let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y);", "let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y) * select(1.0 - swept(soil.mat.z), 1.0, wet > 0.5);")
-        .replace("let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);", "let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.9) * (1.0 - 0.85 * swept(soil.mat.z) * near) * (1.0 - 0.9 * smoothstep(0.15, 0.5, soil.make.y) * near);")
+        .replace("let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);", "let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.9) * (1.0 - 0.85 * swept(soil.mat.z) * near) * (1.0 - 0.9 * snow_free(soil.make.y) * near);")
+        .replace("fp < soil.texel * 2.0)", "fp < soil.texel * pool_reach())")
+        .replace("vec3f(0.82, 0.85, 0.9) * mix(1.0, 0.8 + 0.14 * mott, near), snow)", "snow_tone(lp, mott, near), snow)")
 }
 
 /// The draw commands of a world's plants, none sown yet: list by list, the mesh of its flora.

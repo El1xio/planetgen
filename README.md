@@ -209,7 +209,7 @@ Les planètes de ces douze types déjà créées en profitent ; leur code, leurs
 changent pas (gradins, collines et amas de rochers ne prennent du volume que dans la vue au sol). Ce qui était forêt,
 herbe ou terre sèche le reste pour l'essentiel, et la palette de la planète teinte toujours son sol et ses plantes.
 
-### Mondes froids : Pics de glace, Crevasses, Travertin
+### Mondes froids : huit mondes de neige, de forêts et de lacs
 
 ![Dolines, Supercontinent, Pics de glace, Crevasses et Travertin au ras du sol](docs/images/froids.png)
 
@@ -218,8 +218,15 @@ herbe ou terre sèche le reste pour l'essentiel, et la palette de la planète te
 | Pics de glace | cornes de glace bleue et de roche noire, champs de lames de glace, mousse et fleurs près de l'équateur |
 | Crevasses | crevasses bleues par centaines, rivières et lacs de fonte, îlots de mousse |
 | Travertin | terrasses et bassins turquoise ou verts, fumerolles, mélèzes, toundra |
+| Boréale | épicéas à perte de vue, bouleaux, longs lacs sombres, tourbières rousses en lanières, lichens pâles, brûlis roses d'épilobes |
+| Neigeuse | congères, sapins ensevelis, lacs de glace bleue, crêtes noires ; toundra rouge et sapins près de l'équateur |
+| Hautes terres | herbe paille, gorges aux strates colorées, collines peintes, lacs salés bleus ou rouges, tourbières en coussins, séneçons géants, bois à l'écorce rouge |
+| Forêt des dunes | dunes fixées par les pins, étangs et bruyère dans les creux, sable nu, arbres morts, îlots de forêt |
+| Fjords | vallées glaciaires aux parois à pic, lacs turquoise, bouleaux et sapins, prairies de lupins, plateaux de lande et de vieille neige |
 
-Ces trois types gagnent la vue au sol, qui leur manquait. Les planètes déjà créées en profitent ; leur code, leurs côtes,
+![Boréale, Neigeuse, Hautes terres, Forêt des dunes et Fjords au ras du sol](docs/images/froids-2.png)
+
+Pics de glace, Crevasses, Travertin et Neigeuse gagnent la vue au sol, qui leur manquait. Les planètes déjà créées de ces huit types en profitent ; leur code, leurs côtes,
 leurs altitudes et leurs fleuves ne changent pas. Les autres mondes glacés restent comme ils étaient.
 
 ### Provençale : des calanques, jusqu'au galet

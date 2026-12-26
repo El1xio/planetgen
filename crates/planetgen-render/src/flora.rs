@@ -98,9 +98,15 @@ pub enum Form {
     Aspen,
     Arch,
     Needles,
+    Spire,
+    Ghost,
+    Senecio,
+    /// Cushion and Lavender, light from kilometres away too.
+    Moss,
+    Heather,
 }
 
-pub const FORMS: [Form; 78] = {
+pub const FORMS: [Form; 83] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
@@ -110,7 +116,7 @@ pub const FORMS: [Form; 78] = {
         Parasol, Olive, Lavender, Saguaro, Candelabra, Agave, Barrel, Juniper, Hoodoo, Welwitschia, Dome, Pillar,
         PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose,
         PineMid, OliveMid, CypressMid, OakMid, ShrubMid, Cave, Tunnel,
-        Feather, Tallgrass, Flowers, Aloe, Baobab, Aspen, Arch, Needles,
+        Feather, Tallgrass, Flowers, Aloe, Baobab, Aspen, Arch, Needles, Spire, Ghost, Senecio, Moss, Heather,
     ]
 };
 
@@ -178,6 +184,11 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         58 => [Treefern, Tall, Feather, Palm, Shrub, Boulder, Reeds, Log],
         59 | 60 => [Needles, Conifer, Feather, Needles, Shrub, Boulder, Flowers, Cushion],
         61 => [Conifer, Geyser, Feather, Terrace, Shrub, Boulder, Flowers, Cushion],
+        62 => [Spire, Aspen, Feather, Snag, Shrub, Boulder, Flowers, Moss],
+        63 => [Ghost, Spire, Feather, Snag, Shrub, Boulder, Flowers, Moss],
+        64 => [Senecio, Olive, Feather, Aloe, Shrub, Boulder, Flowers, Moss],
+        65 => [Parasol, Conifer, Feather, Snag, Shrub, Boulder, Heather, Log],
+        66 => [Conifer, Aspen, Feather, Snag, Shrub, Boulder, Heather, Fern],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
 }
@@ -1661,6 +1672,106 @@ fn needles(far: bool) -> Mesh {
     m.one_high()
 }
 
+/// A spruce of the far north: a narrow spire, its boughs short and hanging.
+fn spire(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    if far {
+        for k in 0..3 {
+            let t = k as f32 / 3.0;
+            m.skirt(0.10 + 0.72 * t, (0.60 + 0.72 * t).min(1.0), 0.115 * (1.0 - 0.72 * t), 6, 580 + k);
+        }
+        return m;
+    }
+    m.limb([0.0, -0.08, 0.0], [0.0, 0.94, 0.0], 0.015, 0.003, 5);
+    for k in 0..12 {
+        let t = k as f32 / 12.0;
+        let y = 0.09 + 0.84 * t;
+        let r = 0.115 * (1.0 - t).powf(0.60) * (0.78 + 0.44 * rnd(581, k)) + 0.010;
+        m.skirt(y, (y + 0.15 * (1.1 - 0.5 * t)).min(1.0), r, 10, 583 + k);
+    }
+    m
+}
+
+/// A fir buried on its feet: snow heaped on every bough, the head bent under it.
+fn ghost(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let tiers = if BLOB.get() { 2 } else if far { 4 } else { 9 };
+    for k in 0..tiers {
+        let t = (k as f32 + 0.5) / tiers as f32;
+        let (s, c) = (k as f32 * 2.399_963).sin_cos();
+        let r = 0.17 * (1.0 - t).powf(0.55) * (0.82 + 0.36 * rnd(591, k)) + 0.016;
+        // (Leaning, the higher the more.)
+        let x = 0.10 * t * t + 0.022 * c * (1.0 - t);
+        let z = 0.022 * s * (1.0 - t);
+        let y = 0.94 * t;
+        let thick = if BLOB.get() { 0.30 } else if far { 0.17 } else { 0.062 };
+        m.ball([x, y + 0.02, z], [r, thick * (1.1 - 0.4 * t), r], if far { 0 } else { 1 }, 0.17, 2.0, 592 + k);
+        if !far && k + 1 < tiers {
+            let first = m.v.len();
+            m.skirt(y - 0.045, y + 0.09, r * 1.30, 10, 604 + k);
+            for v in &mut m.v[first..] {
+                v.pos[0] += x;
+                v.pos[2] += z;
+            }
+        }
+    }
+    m.one_high()
+}
+
+/// A giant groundsel of the high mountains: a stout trunk that forks, coated in its dead leaves,
+/// a rosette on every arm.
+fn senecio(far: bool) -> Mesh {
+    let l = fineness(far);
+    let mut m = Mesh::default();
+    if l >= 2 {
+        // Far away: a stem, a tuft on every arm.
+        m.limb([0.0, -0.06, 0.0], [0.0, 0.62, 0.0], 0.055, 0.050, 3);
+        for k in 0..if l == 2 { 4 } else { 2 } {
+            let (s, c) = (k as f32 * 2.399_963).sin_cos();
+            let (out, y) = if k == 0 { (0.03, 0.84) } else { (0.20, 0.60 + 0.08 * k as f32) };
+            let first = m.v.len();
+            m.skirt(y, y + 0.16, if l == 2 { 0.17 } else { 0.24 }, 6, 611 + k);
+            for v in &mut m.v[first..] {
+                v.pos[0] += c * out;
+                v.pos[2] += s * out;
+            }
+            if l == 2 {
+                m.limb([0.0, 0.36, 0.0], [c * out, y + 0.02, s * out], 0.036, 0.050, 3);
+            }
+        }
+        return m;
+    }
+    let n = [9, 6][l];
+    m.lathe([0.0; 3], &[(0.062, -0.06, 0.0, 0.5), (0.050, 0.22, 0.0, 0.7), (0.046, 0.46, 0.0, 0.7)], n, 0.12, 611);
+    for k in 0..5 {
+        let (s, c) = (k as f32 * 2.399_963).sin_cos();
+        let out = if k == 0 { 0.03 } else { 0.17 + 0.09 * rnd(612, k) };
+        let high = if k == 0 { 0.84 } else { 0.62 + 0.18 * rnd(613, k) };
+        let fork = 0.34 + 0.10 * rnd(614, k);
+        let elbow = [c * out * 0.85, fork + 0.10, s * out * 0.85];
+        let head = [c * out, high, s * out];
+        m.bough([c * 0.02, fork, s * 0.02], elbow, 0.040, 0.038, n, 0.0, 0.65);
+        // Thicker upwards: the leaves of years past.
+        m.bough(elbow, head, 0.040, 0.060, n, 0.0, 0.75);
+        for j in 0..[26, 14][l] {
+            let t = (j as f32 + 0.5) / [26.0, 14.0][l];
+            let (s, c) = (j as f32 * 2.399_963 + k as f32).sin_cos();
+            let long = 0.150 * (1.0 - 0.45 * t);
+            let up = 0.02 + 0.135 * t;
+            let wide = [0.020, 0.028][l];
+            let base = m.v.len() as u32;
+            for (q, y, w) in [(0.02, 0.0, wide * 0.6), (long * 0.65, up * 0.75, wide), (long, up, 0.003)] {
+                for side in [-1.0f32, 1.0] {
+                    let at = [c * q - s * w * side, y, s * q + c * w * side];
+                    m.v.push(Vertex { pos: add(head, at), normal: norm([c * 0.35, 1.0, s * 0.35]), part: [6.0, 0.45 + 0.55 * q / long] });
+                }
+            }
+            m.i.extend([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4].map(|x| x + base));
+        }
+    }
+    m.one_high()
+}
+
 impl Mesh {
     /// A fluted stem along points, as cacti have: `ribs` ribs, closed by a dome.
     fn fluted(&mut self, path: &[V3], r: f32, ribs: u32, far: bool) {
@@ -2336,6 +2447,11 @@ pub fn flora() -> Flora {
                 Form::Aspen => leafy(far, aspen),
                 Form::Arch => arch(far),
                 Form::Needles => needles(far),
+                Form::Spire => leafy(far, spire),
+                Form::Ghost => leafy(far, ghost),
+                Form::Senecio => senecio(far),
+                Form::Moss => cushion(far || BLOB.get()),
+                Form::Heather => lavender(far || BLOB.get()),
             };
             if blob { &mut out.distant } else if spare { &mut out.between } else { &mut out.parts }.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);
