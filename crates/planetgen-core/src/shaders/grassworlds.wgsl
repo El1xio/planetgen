@@ -1,0 +1,503 @@
+// The grasslands of one landscape each (Preset::biota 47 to 51): steppe, prairie, veld, semi-arid
+// lands, aspen woods. Appended to drylands.wgsl.
+//
+// Unlike the deserts they have winters and a real rain: who lives where follows the water balance
+// and the warmth of the climate (Place::m, tc), as it did before they had a landscape of their own.
+
+const STEPPE: i32 = 47;
+const PRAIRIE: i32 = 48;
+const VELD: i32 = 49;
+const SAHEL: i32 = 50;
+const ASPENS: i32 = 51;
+
+// About the metres in a unit of height, and in a radian on the ground.
+const TALL: f32 = 21000.0;
+const WIDE: f32 = 7.3e6;
+
+// ---------------------------------------------------------------- what stands on the ground
+
+fn contour(d: vec3f, f: f32, s: vec3f) -> f32 {
+    let q = d * f + s;
+    return fbm_f(q + warp3(q * 0.7) * 0.35, octaves_for(f, max_freq(), 2.1, 16.0), 2.1, 0.5);
+}
+
+// A scarp where the field n passes `at`: scree first, then the wall. As steep as texels can hold.
+fn scarp(n: f32, at: f32, f: f32) -> f32 {
+    let w = max(5.5e-5 * f, 3.2 * f * 2.0 / g.v[0].w);
+    return 0.42 * smoothstep(at - 6.0 * w, at, n) + 0.58 * smoothstep(at, at + w, n);
+}
+
+// Long swells of the land, one behind the other, and smaller ones on them. 0..1.
+fn swells(d: vec3f, s: vec3f) -> f32 {
+    let v = seen(1.0 / 900.0);
+    if (v <= 0.0) { return 0.0; }
+    let n = noise_at(d, 620.0, s.zxy, 4.0);
+    let m = noise_at(d, 3100.0, s.yzx, 3.0);
+    return (0.72 * smoothstep(-0.42, 0.50, n) + 0.28 * smoothstep(-0.45, 0.45, m)) * v;
+}
+
+// Small valleys cut into a plain, forking on their way: 1 along their floor.
+fn vales(d: vec3f, s: vec3f, first: f32) -> f32 {
+    var cut = 0.0;
+    var near = 1.0;
+    var deep = 1.0;
+    var f = first;
+    for (var i = 0; i < 3; i++) {
+        let v = seen(0.5 / f);
+        if (v <= 0.0) { break; }
+        let q = d * f + s.xzy + f32(i) * 5.9;
+        let n = abs(snoise(q + warp3(q * 0.6) * 0.35) + 0.25 * snoise(q * 2.7));
+        // (The finer, the shallower: their sides hold their grass.)
+        let one = smoothstep(0.46, 0.0, n) * near * v;
+        cut += one * (1.0 - cut) * deep;
+        deep *= 0.36;
+        near = smoothstep(0.75, 0.12, n);
+        f *= 2.9;
+    }
+    return cut;
+}
+
+// Basins with no way out, branching along their old shores. x: the water left in the middle,
+// y: the white floor, z: the ground its salt reaches.
+fn basins(d: vec3f, s: vec3f, first: f32, th0: f32, spread: f32) -> vec3f {
+    let th = th0 + spread * smoothstep(0.24, -0.10, noise_at(d, 4.1, s.yxz, 5.0));
+    var o = vec3f(0.0);
+    var f = first;
+    for (var i = 0; i < 4; i++) {
+        let v = seen(0.4 / f);
+        if (v <= 0.0) { break; }
+        let q = d * f + s.zxy + f32(i) * 5.7;
+        let n = fbm_f(q + warp3(q * 0.8) * 0.40 + warp3(q * 4.0) * 0.05, octaves_for(f, max_freq(), 2.1, 9.0), 2.1, 0.5);
+        o = max(o, vec3f(smoothstep(th + 0.035, th + 0.115, n), smoothstep(th, th + 0.02, n), smoothstep(th - 0.12, th, n)) * v);
+        f *= 3.6;
+    }
+    return o;
+}
+
+// Kopjes: heaps of rounded granite on the plain, in families. 0..1 of their height.
+fn kopjes(d: vec3f, s: vec3f) -> f32 {
+    var h = 0.0;
+    var f = 900.0;
+    var high = 1.0;
+    let family = smoothstep(-0.16, 0.12, noise_at(d, 70.0, s.yxz, 5.0));
+    for (var i = 0; i < 4; i++) {
+        let v = seen(0.16 / f);
+        if (v <= 0.0) { break; }
+        let q = d * f + s.xzy + f32(i) * 4.3;
+        let c = discs(q + warp3(q * 2.1) * 0.07, 0.04 + 0.66 * family, 0.09, 0.30);
+        if (c.x < 1.7) {
+            // Domes that split into blocks.
+            let x = c.x + 0.24 * noise_at(d, f * 9.0, s, 6.0);
+            h = max(h, high * (0.5 + 0.5 * c.y) * smoothstep(1.15, 0.45, x) * v);
+        }
+        f *= 2.7;
+        high *= 0.74;
+    }
+    return h;
+}
+
+// Round ponds the ice left by the thousand. x: the distance over the radius, y: a number.
+fn potholes(d: vec3f, s: vec3f) -> vec2f {
+    let where_ = smoothstep(-0.12, 0.18, noise_at(d, 9.0, s.zyx, 6.0));
+    return round_pools(d, s, 260.0, 0.05 + 0.30 * where_);
+}
+
+// Height above the ground the fields give, 0..1 (the ground view knows the metres).
+fn rise(b: i32, d: vec3f, e: f32, s: vec3f) -> f32 {
+    let shore = smoothstep(0.0008, 0.006, e);
+    switch (b) {
+        case STEPPE: {
+            // Table-flat between the valleys, granite heads worn round in some countries.
+            let old = smoothstep(0.10, 0.24, noise_at(d, 14.0, s.zxy, 6.0));
+            return max((0.34 + 0.40 * swells(d, s)) * (1.0 - 0.85 * vales(d, s, 1300.0)), old * lone_rocks(d, s, 0.16) * 0.95) * shore;
+        }
+        case PRAIRIE: {
+            // Bluffs of loess here and there.
+            let n = contour(d, 380.0, s.xzy);
+            let bluff = smoothstep(0.05, 0.20, noise_at(d, 11.0, s.xyz, 6.0));
+            return (0.55 * swells(d, s) + 0.45 * bluff * smoothstep(0.02, 0.10, n) * (1.0 - 0.6 * vales(d, s, 2600.0))) * shore;
+        }
+        case VELD: {
+            let n = contour(d, 7.0, s.yzx);
+            let m = contour(d, 520.0, s.zxy) + 0.30 * smoothstep(-0.3, 0.3, n);
+            let steps = scarp(n, 0.06, 7.0) * 0.36 + scarp(m, 0.20, 520.0) * 0.40;
+            return max(steps + 0.12 * swells(d, s), 0.10 * swells(d, s) + 0.62 * kopjes(d, s)) * shore;
+        }
+        case SAHEL: {
+            // Tables of ironstone over worn plains; clay cut up at their foot.
+            let m = contour(d, 300.0, s.zxy) + 0.25 * noise_at(d, 6.0, s.xzy, 5.0);
+            let head = scarp(m, 0.12, 300.0);
+            let foot = smoothstep(-0.10, 0.04, m) * (1.0 - smoothstep(0.10, 0.12, m));
+            return max(head * 0.72, 0.16 * swells(d, s) + 0.14 * foot * (1.0 - vales(d, s, 5200.0))) * shore;
+        }
+        case ASPENS: {
+            let n = noise_at(d, 1250.0, s.zxy, 5.0) + 0.16 * abs(noise_at(d, 3900.0, s.xzy, 3.0));
+            let up = smoothstep(-0.30, 0.55, n) * seen(1.0 / 1500.0);
+            return max(up, 0.55 * lone_rocks(d, s, 0.10)) * shore;
+        }
+        default: { return 0.0; }
+    }
+}
+
+// ---------------------------------------------------------------- the ground
+
+fn draw(k: f32, salt: f32) -> f32 { return fract(sin(k * 12.9898 + salt * 7.77) * 43758.547); }
+
+fn ramp(x: f32, a: vec3f, b: vec3f, c: vec3f, e: vec3f) -> vec3f {
+    let t = clamp(x, 0.0, 1.0) * 3.0;
+    return mix(mix(mix(a, b, smoothstep(0.1, 0.9, t)), c, smoothstep(1.1, 1.9, t)), e, smoothstep(2.1, 2.9, t));
+}
+
+// The two plains of each kind in the catalogue: what a planet's own palette departs from, by its
+// seed or by hand, tints its ground and its plants.
+fn usual_plains(b: i32) -> mat2x3f {
+    switch (b) {
+        case STEPPE: { return mat2x3f(vec3f(0.3916, 0.3515, 0.1620), vec3f(0.1946, 0.1946, 0.0685)); }
+        case PRAIRIE: { return mat2x3f(vec3f(0.5776, 0.4342, 0.0976), vec3f(0.2542, 0.3231, 0.0423)); }
+        case VELD: { return mat2x3f(vec3f(0.4793, 0.3515, 0.0802), vec3f(0.1441, 0.2542, 0.0343)); }
+        case SAHEL: { return mat2x3f(vec3f(0.5776, 0.3916, 0.1878), vec3f(0.2542, 0.2542, 0.0802)); }
+        case ASPENS: { return mat2x3f(vec3f(0.7454, 0.5271, 0.0802), vec3f(0.5776, 0.4342, 0.0513)); }
+        default: { return mat2x3f(g.v[9].rgb, g.v[10].rgb); }
+    }
+}
+
+fn own_tint(now: vec3f, usual: vec3f) -> vec3f {
+    // Lightly for what the seed draws, in full for colours chosen on purpose.
+    let l = clamp(log((now + 0.01) / (usual + 0.01)), vec3f(-1.6), vec3f(1.6));
+    let far = max(max(abs(l.x), abs(l.y)), abs(l.z));
+    let r = exp(l * mix(0.30, 0.95, smoothstep(0.7, 1.6, far)));
+    // More in the hue than in the light.
+    return r / pow(max(luma(r), 0.05), 0.5);
+}
+
+// The colours one clone of aspens turns to in autumn, `k` its number.
+fn clone_tone(k: f32) -> vec3f {
+    var c = mix(vec3f(0.430, 0.265, 0.030), vec3f(0.460, 0.345, 0.075), smoothstep(0.05, 0.40, k));
+    c = mix(c, vec3f(0.170, 0.205, 0.045), smoothstep(0.44, 0.48, k));
+    c = mix(c, vec3f(0.420, 0.170, 0.026), smoothstep(0.66, 0.70, k));
+    return mix(c, vec3f(0.330, 0.070, 0.026), smoothstep(0.90, 0.93, k));
+}
+
+fn tropic_ground(b: i32, p: Place, usual: Mono, stream: f32) -> Mono {
+    var o = usual;
+    let s = g.v[5].xyz;
+    let d = p.d;
+    let n_big = p.n.x;
+    let n_mid = p.n.y;
+    let n_fine = p.n.z;
+    let texel = 2.0 / g.v[0].w;
+    let fray = noise_at(d, 2600.0, s.yxz + 1.7, 7.0) * seen(1.0 / 2600.0);
+    let stand = noise_at(d, 95.0, s.zyx, 8.0) + 0.22 * fray;
+    let stand2 = noise_at(d, 310.0, s.xzy + 3.0, 8.0) + 0.3 * fray;
+    let grain = 1.0 + 0.16 * n_fine + 0.10 * stand2;
+    // (Slopes here are those of the look from orbit, some ten times the real ones.)
+    let rocky = smoothstep(0.14, 0.42, p.slope + 0.06 * n_mid);
+    let flat_g = 1.0 - smoothstep(0.10, 0.26, p.slope);
+
+    // What stands on the ground, and the light on its flanks.
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (abs(d.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
+    let t1 = normalize(cross(up, d));
+    let t2 = cross(d, t1);
+    let gap = texel * 1.2;
+    // (In a loop whose length the driver cannot know: one copy of the code to compile, not three.)
+    var z3 = vec3f(0.0);
+    let last = 3 + i32(min(g.v[0].w, 0.0));
+    for (var i = 0; i < last; i++) {
+        z3[i] = rise(b, normalize(d + (t1 * f32(i & 1) + t2 * f32(i >> 1u)) * gap), p.e, s);
+    }
+    let z = z3.x;
+    own_step = z;
+    let lean = vec2f(z3.y - z, z3.z - z) * (150.0 * 9.0 / (gap * WIDE));
+    let steep = length(lean);
+    own_lean = (t1 * lean.x + t2 * lean.y) * min(1.0, 0.55 / max(steep, 1e-3));
+    let wall = smoothstep(2.6, 6.5, steep) * seen(1.0 / 5000.0);
+
+    let level = smoothstep(1.7, 0.9, steep);
+
+    // The water plants find, from bare ground (0) to closed woods (1), and the cold.
+    let water = clamp(p.m, 0.0, 1.5) + 0.13 * stand + 0.10 * n_mid + 0.08 * stand2 + 0.05 * n_fine;
+    let cool = smoothstep(13.0, 4.0, p.tc + 3.0 * n_mid);
+    let cold = smoothstep(2.0, -5.0, p.tc + 4.0 * n_mid);
+    let warm = smoothstep(17.0, 25.0, p.tc + 2.0 * n_mid);
+    let clear = (1.0 - wall) * (1.0 - 0.85 * rocky);
+    let rag = 0.16 * stand2 + 0.10 * n_fine + 0.12 * fray;
+    // Wind lying on the grass, in long streaks.
+    let q_wind = vec3f(d.x, d.y * 3.2, d.z) * 1500.0 + s.yzx;
+    let streak = snoise(q_wind + warp3(q_wind * 0.22) * 0.8) * seen(1.0 / 1500.0);
+
+    // Patches a stone's throw wide: thicker here, eaten short there.
+    let patch_ = noise_at(d, 9000.0, s.zyx + 2.0, 7.0) * seen(1.0 / 9000.0) + 0.55 * noise_at(d, 52000.0, s.xzy + 5.0, 5.0) * seen(1.0 / 52000.0);
+    let worn = smoothstep(0.02, 0.34, patch_ + 0.3 * fray);
+
+    o.open = 0.0;
+    o.falls = 0.0;
+    o.trees = 0.0;
+    o.forest = 0.0;
+    o.pond = 0.0;
+    o.bare = rocky * 0.15;
+    own_wall = max(rocky * 0.5, wall * 0.9);
+    switch (b) {
+        case STEPPE: {
+            // Silver feather grass over chestnut earth, sagebrush where it is drier, green meadows
+            // with their round groves where it is wetter, salt lakes ringed with red.
+            let vale = vales(d, s, 1300.0) * flat_g;
+            let wet = water + 0.22 * vale;
+            let grove_land = smoothstep(0.62, 0.86, wet);
+            let meadow = smoothstep(0.42, 0.62, wet + 0.5 * rag);
+            let feather = smoothstep(0.15, 0.32, wet + 0.6 * rag) * (1.0 - meadow);
+            let hue = 0.5 + 0.8 * noise_at(d, 6.0, s.xzy, 8.0) + 0.25 * stand;
+            var soil = ramp(hue, vec3f(0.330, 0.255, 0.165), vec3f(0.400, 0.300, 0.175), vec3f(0.295, 0.205, 0.120), vec3f(0.360, 0.300, 0.215));
+            soil = mix(soil, vec3f(0.105, 0.078, 0.054), meadow * 0.85);
+            soil = mix(soil, vec3f(0.225, 0.205, 0.180), max(wall, rocky * 0.8));
+            // Old shores.
+            let lake = basins(d, s, 85.0, 0.27, 0.26) * flat_g * level * smoothstep(0.75, 0.45, wet) * smoothstep(0.0012, 0.004, p.e);
+            soil = mix(soil, vec3f(0.330, 0.085, 0.050), lake.z * smoothstep(-0.20, 0.12, stand2) * 0.75);
+            soil = mix(soil, vec3f(0.680, 0.650, 0.600), lake.y * 0.92);
+            o.soil = soil * grain;
+            o.pond = lake.x;
+            let rosy = smoothstep(-0.05, 0.12, noise_at(d, 31.0, s.zyx, 4.0));
+            own_pool = vec4f(1.0, mix(vec3f(0.050, 0.110, 0.120), vec3f(0.200, 0.092, 0.092), rosy));
+            let silver = mix(vec3f(0.360, 0.310, 0.200), vec3f(0.460, 0.420, 0.310), smoothstep(-0.35, 0.40, streak + stand2));
+            let gold = mix(vec3f(0.310, 0.232, 0.112), vec3f(0.385, 0.295, 0.150), smoothstep(-0.2, 0.3, stand2 + 0.4 * n_fine));
+            let sage = mix(vec3f(0.215, 0.205, 0.135), vec3f(0.270, 0.245, 0.170), smoothstep(-0.2, 0.3, stand2));
+            let lawn = mix(vec3f(0.135, 0.160, 0.050), vec3f(0.215, 0.205, 0.075), smoothstep(-0.25, 0.30, stand2 - 0.4 * vale));
+            var herb = mix(sage, mix(gold, silver, smoothstep(-0.12, 0.10, stand + 0.4 * n_mid + 0.5 * patch_)), feather);
+            herb = mix(herb, lawn, meadow);
+            // Tulips and poppies by whole hillsides, in the best years.
+            let bloom = smoothstep(0.16, 0.25, noise_at(d, 105.0, s.xyz + 9.0, 8.0) + 0.45 * fray + 0.35 * patch_) * smoothstep(0.30, 0.42, wet) * (1.0 - grove_land) * (1.0 - cold);
+            herb = mix(herb, mix(vec3f(0.380, 0.095, 0.036), vec3f(0.420, 0.370, 0.250), smoothstep(-0.05, 0.10, noise_at(d, 150.0, s.yxz, 4.0))), bloom * 0.30);
+            o.herb = herb * grain;
+            o.sward = max(smoothstep(0.02, 0.30, wet + 0.5 * rag) * 0.92, 0.36) * clear * (1.0 - lake.y) * (1.0 - 0.75 * lake.z);
+            // Round groves on the plain, woods where it rains more, poplars down the valleys.
+            let islands = smoothstep(0.10, 0.20, noise_at(d, 1900.0, s.xyz, 4.0) + 0.5 * stand2) * seen(1.0 / 1900.0);
+            // (Never closed: the plain runs between them, however much it rains.)
+            let full = smoothstep(0.80, 1.05, wet);
+            let clumps_ = smoothstep(0.24 - 0.10 * full, 0.32 - 0.10 * full, noise_at(d, 3300.0, s.zyx, 5.0) + 0.35 * stand2 + 0.25 * fray);
+            let woods = grove_land * mix(0.14 + 0.24 * full, max(islands * 0.8, clumps_), seen(1.0 / 1900.0));
+            let gallery = max(smoothstep(0.45, 0.80, vale) * smoothstep(0.34, 0.60, wet), stream * 0.8) * smoothstep(-0.15, 0.10, stand2 + 0.1);
+            o.trees = max(woods * 0.94, gallery * 0.62) * p.tree_t * clear * (1.0 - lake.z);
+            o.wood = mix(mix(vec3f(0.080, 0.110, 0.036), vec3f(0.115, 0.140, 0.044), smoothstep(-0.2, 0.2, stand2)), vec3f(0.040, 0.060, 0.034), cool) * grain;
+            own_damp = mix(mix(0.12 + 0.34 * feather, 0.72, meadow), 1.25, bloom * 0.95) * (1.0 - lake.z);
+        }
+        case PRAIRIE: {
+            // Grass as high as a horse, green, gold and rust; ponds by the thousand, flowers by
+            // the county, black scars of fires that turn the greenest of all.
+            let ponds = potholes(d, s);
+            let x = ponds.x + 0.10 * stand2 + 0.06 * n_fine;
+            let ok = flat_g * level * smoothstep(0.20, 0.40, water) * smoothstep(0.0015, 0.005, p.e);
+            let edge = smoothstep(1.75, 1.05, x) * ok;
+            let wet = water + 0.28 * edge;
+            let tall = smoothstep(0.30, 0.52, wet + 0.5 * rag);
+            let fire = burns(d, s) * vec2f(smoothstep(0.25, 0.45, wet), 1.0);
+            let black = fire.x * smoothstep(0.22, 0.12, fire.y);
+            let green_up = fire.x * smoothstep(0.50, 0.35, fire.y) * (1.0 - black);
+            let hue = 0.5 + 0.9 * noise_at(d, 5.5, s.xzy, 8.0) + 0.3 * stand;
+            var soil = ramp(hue, vec3f(0.245, 0.180, 0.110), vec3f(0.330, 0.245, 0.140), vec3f(0.200, 0.140, 0.085), vec3f(0.370, 0.285, 0.170));
+            soil = mix(soil, vec3f(0.085, 0.064, 0.044), max(tall * 0.7, edge));
+            soil = mix(soil, vec3f(0.420, 0.335, 0.215), wall);
+            soil = mix(soil, vec3f(0.215, 0.195, 0.170), rocky * 0.8);
+            soil = mix(soil, vec3f(0.030, 0.027, 0.025), black * 0.85);
+            o.soil = soil * grain;
+            o.pond = (1.0 - smoothstep(0.66, 1.04, x)) * ok;
+            own_pool = vec4f(1.0, mix(vec3f(0.016, 0.032, 0.042), vec3f(0.034, 0.045, 0.028), smoothstep(0.45, 0.85, x)));
+            // Bluestem turns red, Indian grass gold, switchgrass stays green.
+            let turn = 0.45 + 1.0 * noise_at(d, 44.0, s.zxy, 9.0) + 0.45 * stand2 + 0.10 * streak;
+            let grass = ramp(turn + 0.5 * patch_, vec3f(0.140, 0.165, 0.050), vec3f(0.265, 0.245, 0.090), vec3f(0.370, 0.265, 0.110), vec3f(0.300, 0.155, 0.080));
+            let short = mix(vec3f(0.330, 0.270, 0.130), vec3f(0.250, 0.235, 0.110), smoothstep(-0.2, 0.3, stand2));
+            var herb = mix(short, grass, tall);
+            herb = mix(herb, vec3f(0.120, 0.180, 0.040), max(green_up * 0.75, edge * 0.55));
+            let bloom = smoothstep(0.05, 0.15, noise_at(d, 88.0, s.xyz + 9.0, 8.0) + 0.45 * fray + 0.35 * patch_) * tall * (1.0 - edge) * (1.0 - cold) * (1.0 - fire.x);
+            let which = noise_at(d, 60.0, s.yxz + 4.0, 6.0) + 0.3 * stand2;
+            let petals = mix(mix(vec3f(0.310, 0.145, 0.310), vec3f(0.450, 0.330, 0.070), smoothstep(-0.06, -0.01, which)), vec3f(0.420, 0.390, 0.300), smoothstep(0.14, 0.19, which));
+            herb = mix(herb, petals, bloom * 0.30);
+            o.herb = herb * grain * (1.0 + 0.10 * streak);
+            o.sward = max(smoothstep(0.02, 0.26, wet + 0.4 * rag) * 0.96, 0.48) * clear * (1.0 - black * 0.9);
+            // Old oaks apart from one another at the wet end, cottonwoods along the water.
+            let park = smoothstep(0.60, 0.84, wet) * smoothstep(-0.12, 0.16, stand2 + 0.6 * n_mid + 0.10);
+            let dots = mix(0.35, smoothstep(0.02, 0.24, noise_at(d, 4600.0, s.zyx, 4.0) + 0.3 * stand2), seen(1.0 / 4600.0));
+            let closed = smoothstep(0.92, 1.12, wet + rag);
+            let gallery = max(stream, edge * smoothstep(0.05, 0.22, stand2 + 0.4 * n_fine) * 0.7);
+            o.trees = max(max(park * dots * 0.62, closed * 0.93), gallery * 0.60) * p.tree_t * clear * (1.0 - fire.x * 0.8) * (1.0 - o.pond);
+            o.wood = mix(vec3f(0.070, 0.104, 0.030), vec3f(0.120, 0.150, 0.042), smoothstep(-0.2, 0.2, stand2)) * grain;
+            own_damp = mix(mix(0.22, 0.74, tall), 1.25, bloom) * (1.0 - black);
+        }
+        case VELD: {
+            // Tawny plateaus stepped by dolerite, thorn bush in the warm lowlands, kopjes, round
+            // pans, and red earth wherever the grass wears thin.
+            let k = kopjes(d, s);
+            let heap = smoothstep(0.12, 0.30, k) * step(z * 0.98, 0.10 + 0.62 * k + 0.03);
+            let hot = smoothstep(0.05, 0.015, p.e + 0.02 * n_big) * warm;
+            let bush = smoothstep(0.34, 0.58, water + 0.14 * hot + 0.5 * rag);
+            let turf = smoothstep(0.10, 0.34, water + 0.6 * rag);
+            let hue = 0.45 + 0.9 * noise_at(d, 5.0, s.xzy, 8.0) + 0.3 * stand;
+            var soil = ramp(hue, vec3f(0.310, 0.165, 0.095), vec3f(0.370, 0.225, 0.130), vec3f(0.265, 0.125, 0.072), vec3f(0.400, 0.285, 0.180));
+            let stone = mix(vec3f(0.265, 0.205, 0.155), vec3f(0.165, 0.125, 0.100), smoothstep(-0.15, 0.25, stand2 + 0.5 * n_fine));
+            soil = mix(soil, stone, max(max(wall, rocky * 0.8), heap * 0.75));
+            let pan = basins(d, s, 240.0, 0.31, 0.22) * flat_g * level * (1.0 - heap) * smoothstep(0.0015, 0.005, p.e);
+            soil = mix(soil, vec3f(0.500, 0.425, 0.325), pan.y * 0.85);
+            o.pond = pan.x * smoothstep(0.18, 0.40, water);
+            own_pool = vec4f(1.0, vec3f(0.150, 0.125, 0.080));
+            o.soil = soil * grain;
+            let tawny = mix(vec3f(0.385, 0.285, 0.145), vec3f(0.315, 0.200, 0.112), smoothstep(-0.15, 0.25, stand2 + 0.3 * n_mid + 0.5 * patch_));
+            let fresh = mix(vec3f(0.185, 0.190, 0.058), vec3f(0.270, 0.235, 0.085), smoothstep(-0.2, 0.3, stand2));
+            var herb = mix(tawny, fresh, smoothstep(0.36, 0.66, water + 0.5 * rag + 0.15 * stream));
+            let fire = burns(d, s) * vec2f(turf, 1.0);
+            let black = fire.x * smoothstep(0.24, 0.14, fire.y);
+            herb = mix(herb, vec3f(0.160, 0.200, 0.050), fire.x * smoothstep(0.48, 0.34, fire.y) * (1.0 - black) * 0.7);
+            // Rings where nothing grows, one beside the other over whole plains.
+            let ringed = smoothstep(0.02, 0.14, noise_at(d, 26.0, s.zyx, 6.0)) * smoothstep(0.46, 0.32, water) * flat_g;
+            let rv = seen(0.17 / 90000.0);
+            var bald = 0.0;
+            if (rv > 0.0 && ringed > 0.0) {
+                let c = discs(d * 90000.0 + s, 0.85, 0.12, 0.24);
+                bald = (1.0 - smoothstep(0.85, 1.0, c.x)) * ringed * rv;
+            }
+            o.herb = herb * grain * (1.0 + 0.08 * streak);
+            o.soil = mix(o.soil, vec3f(0.045, 0.036, 0.032), black * 0.75);
+            o.sward = max(turf * 0.90, 0.36) * clear * (1.0 - 0.85 * heap) * (1.0 - pan.y) * (1.0 - bald) * (1.0 - 0.9 * black);
+            let dots = mix(0.34, smoothstep(-0.02, 0.22, noise_at(d, 5200.0, s.zyx, 4.0) + 0.4 * stand2), seen(1.0 / 5200.0));
+            let closed = smoothstep(0.86, 1.08, water + rag);
+            // Aloes and figs among the boulders.
+            o.trees = max(max(bush * dots * 0.62, closed * 0.90), max(stream * 0.62, heap * 0.30)) * p.tree_t * (1.0 - wall) * (1.0 - 0.6 * rocky) * (1.0 - pan.z * 0.8) * (1.0 - fire.x * 0.6);
+            o.wood = mix(vec3f(0.105, 0.120, 0.045), vec3f(0.070, 0.095, 0.034), closed) * grain;
+            own_wall = max(own_wall, heap * 0.55);
+            own_damp = mix(mix(0.18 + 0.30 * turf, 0.75, bush), 1.30, heap) * (1.0 - black) * (1.0 - bald);
+        }
+        case SAHEL: {
+            // Thin pastures. Where the rain is short, the bush gathers in stripes that catch what
+            // runs off the bare crust between; round the shrunken seas lie their old floors.
+            let bed_ = dry_rivers(d, s);
+            let dry_bed = max(bed_.x, stream * 0.7);
+            let near_bed = max(bed_.y, stream);
+            let wet = water + 0.30 * near_bed;
+            let head = smoothstep(0.30, 0.62, z) * (1.0 - wall);
+            let hue = 0.45 + 0.9 * noise_at(d, 5.0, s.xzy, 8.0) + 0.3 * stand;
+            var soil = ramp(hue, vec3f(0.440, 0.310, 0.185), vec3f(0.490, 0.300, 0.150), vec3f(0.400, 0.205, 0.100), vec3f(0.530, 0.400, 0.255));
+            // Ironstone: dark, varnished, broken into gravel round the tables.
+            let iron = mix(vec3f(0.215, 0.090, 0.055), vec3f(0.300, 0.140, 0.080), smoothstep(-0.2, 0.3, stand2));
+            soil = mix(soil, iron, max(max(head * 0.8, wall), rocky * 0.7));
+            soil = mix(soil, vec3f(0.560, 0.440, 0.290), dry_bed * 0.85);
+            // Floors of the old sea: pale marl, the shores it left one above the other, salt last.
+            let floor_ = smoothstep(0.050, 0.018, p.e + 0.018 * n_big + 0.008 * stand) * flat_g * smoothstep(0.62, 0.40, water);
+            let lines = p.e * TALL / 34.0 + 0.6 * stand2;
+            let line = smoothstep(0.30, 0.02, abs(fract(lines) - 0.5)) * smoothstep(0.9, 0.3, texel * WIDE * 0.1 * sqrt(max(2.0 * p.slope, 0.0)) / 34.0 * 2.0);
+            soil = mix(soil, mix(vec3f(0.480, 0.420, 0.320), vec3f(0.585, 0.530, 0.425), line), floor_ * 0.80);
+            let salt = basins(d, s, 55.0, 0.24, 0.28) * flat_g * level * smoothstep(0.30, 0.18, z) * smoothstep(0.55, 0.30, water) * smoothstep(0.0, 0.0008, p.e);
+            let crust = max(salt.y, floor_ * smoothstep(0.006, 0.0015, p.e + 0.003 * stand2));
+            soil = mix(soil, vec3f(0.700, 0.670, 0.610), crust * 0.88);
+            o.pond = salt.x * smoothstep(0.10, 0.25, water);
+            own_pool = vec4f(1.0, vec3f(0.120, 0.260, 0.235));
+            // The stripes.
+            let band_land = smoothstep(0.02, 0.16, noise_at(d, 17.0, s.zyx, 7.0) + 0.06 * stand) * smoothstep(0.00, 0.08, water) * smoothstep(0.56, 0.40, water) * flat_g * (1.0 - head) * (1.0 - floor_);
+            let q = vec3f(d.x, d.y * 2.6, d.z) * 13000.0 + s.zxy;
+            let sv = seen(1.0 / 13000.0);
+            let wave = snoise(q + warp3(q * 0.17) * 1.6);
+            let stripe = mix(0.42, smoothstep(-0.02, 0.16, wave), sv);
+            soil = mix(soil, vec3f(0.520, 0.385, 0.240), band_land * (1.0 - stripe) * 0.55);
+            o.soil = soil * grain;
+            let pasture = smoothstep(0.16, 0.44, wet + 0.6 * rag);
+            let straw = mix(vec3f(0.440, 0.335, 0.165), vec3f(0.360, 0.285, 0.125), smoothstep(-0.2, 0.3, stand2));
+            let fresh = mix(vec3f(0.205, 0.205, 0.075), vec3f(0.270, 0.240, 0.100), smoothstep(-0.2, 0.3, stand2));
+            o.herb = mix(straw, fresh * 0.85, max(smoothstep(0.42, 0.72, wet + 0.4 * rag), band_land * 0.9)) * grain;
+            let open_ = clear * (1.0 - dry_bed) * (1.0 - crust) * (1.0 - 0.75 * floor_) * (1.0 - 0.65 * head);
+            o.sward = mix(max(pasture * 0.80, 0.12 + 0.16 * smoothstep(-0.1, 0.3, stand2)), stripe * 0.85, band_land) * open_;
+            let dots = mix(0.32, smoothstep(0.02, 0.24, noise_at(d, 5600.0, s.zyx, 4.0) + 0.4 * stand2), seen(1.0 / 5600.0));
+            let bush = smoothstep(0.42, 0.70, wet + rag) * dots;
+            let closed = smoothstep(0.90, 1.12, water + rag);
+            o.trees = max(max(bush * 0.52, closed * 0.86), max(near_bed * smoothstep(-0.1, 0.15, stand2 + 0.1) * 0.55, stripe * band_land * 0.58)) * p.tree_t * open_;
+            o.wood = mix(vec3f(0.120, 0.125, 0.052), vec3f(0.075, 0.098, 0.036), closed) * grain;
+            own_damp = mix(0.10 + 0.55 * pasture, 0.62 * stripe, band_land);
+            own_damp = max(own_damp, near_bed * 0.85) * open_;
+            // Cracked mud and salt.
+            own_damp = mix(own_damp, 1.30, max(crust, floor_ * smoothstep(0.05, 0.25, stand2) * 0.95));
+        }
+        case ASPENS: {
+            // Woods of a single tree many times over: every clone turns at its own hour, gold
+            // beside green beside orange. Meadows between, dark firs on the cold heights.
+            let ponds = potholes(d, s + 3.3);
+            let x = ponds.x + 0.12 * stand2 + 0.06 * n_fine;
+            let ok = flat_g * level * smoothstep(0.34, 0.55, water) * smoothstep(0.0015, 0.005, p.e) * smoothstep(0.3, 0.45, ponds.y);
+            let edge = smoothstep(1.7, 1.05, x) * ok;
+            let lush = smoothstep(0.16, 0.40, water + 0.5 * rag);
+            let wood = smoothstep(0.30, 0.42, water + 0.9 * rag + 0.16 * noise_at(d, 700.0, s.yxz, 7.0));
+            // Clones, from the largest known down to those of a hillside.
+            var tone = clone_tone(clamp(0.44 + 0.95 * noise_at(d, 36.0, s.zxy, 10.0), 0.0, 1.0));
+            var f = 700.0;
+            for (var i = 0; i < 3; i++) {
+                let v = seen(0.5 / f);
+                if (v <= 0.0) { break; }
+                let q = d * f + s.yzx + f32(i) * 3.9;
+                let c = cells_id(q + warp3(q * 1.1) * 0.28 + warp3(q * 4.3) * 0.07);
+                tone = mix(tone, clone_tone(clamp(c.y * 0.94 + 0.10 * n_mid, 0.0, 1.0)), v * step(c.z, 0.62) * 0.85);
+                f *= 3.4;
+            }
+            tone = mix(tone, vec3f(0.115, 0.150, 0.045), warm * 0.42);
+            let firs = max(cool * smoothstep(-0.12, 0.16, stand2 + 0.4 * n_mid + 0.35 * (cool - 0.5)), smoothstep(0.24, 0.34, stand + 0.5 * stand2) * 0.8);
+            let hue = 0.5 + 0.9 * noise_at(d, 6.0, s.xzy, 8.0) + 0.3 * stand;
+            var soil = ramp(hue, vec3f(0.330, 0.255, 0.155), vec3f(0.265, 0.190, 0.115), vec3f(0.390, 0.310, 0.195), vec3f(0.225, 0.165, 0.105));
+            soil = mix(soil, mix(vec3f(0.290, 0.265, 0.235), vec3f(0.180, 0.165, 0.150), smoothstep(-0.2, 0.3, stand2)), max(wall, rocky * 0.8));
+            soil = mix(soil, vec3f(0.080, 0.062, 0.044), edge);
+            o.soil = soil * grain;
+            o.pond = (1.0 - smoothstep(0.64, 1.02, x)) * ok;
+            own_pool = vec4f(1.0, mix(vec3f(0.014, 0.030, 0.036), vec3f(0.030, 0.038, 0.022), smoothstep(0.4, 0.8, x)));
+            var herb = mix(vec3f(0.380, 0.300, 0.125), mix(vec3f(0.200, 0.205, 0.068), vec3f(0.320, 0.270, 0.100), smoothstep(-0.2, 0.3, stand2)), lush);
+            let bloom = smoothstep(0.10, 0.20, noise_at(d, 120.0, s.xyz + 9.0, 8.0) + 0.10 * fray) * lush * (1.0 - cold);
+            herb = mix(herb, vec3f(0.225, 0.180, 0.330), bloom * 0.36);
+            herb = mix(herb, vec3f(0.135, 0.160, 0.050), edge * 0.6);
+            // Fallen leaves round the trees.
+            herb = mix(herb, tone * 0.85, smoothstep(0.05, 0.6, wood) * 0.55);
+            o.herb = herb * grain;
+            o.sward = max(smoothstep(0.02, 0.26, water + 0.4 * rag) * 0.92, 0.48) * clear;
+            o.trees = max(wood * 0.95, max(stream * 0.7, edge * 0.35 * smoothstep(0.0, 0.2, stand2))) * p.tree_t * clear * (1.0 - o.pond);
+            // (Crowns of gold keep their light, more so than leaves that are green.)
+            o.wood = mix(tone, vec3f(0.034, 0.056, 0.034), firs * 0.92) * grain;
+            // Who stands there: firs, or the clone; flowers in the meadows.
+            own_damp = mix(mix(0.30 + 0.30 * lush, 0.84, firs * smoothstep(0.1, 0.5, wood)), 1.25, bloom * (1.0 - wood));
+        }
+        default: {}
+    }
+    let plains = usual_plains(b);
+    o.herb *= clamp(1.0 - 0.75 * patch_ - 0.15 * fray, 0.45, 1.45);
+    o.herb = mix(o.herb, o.herb * vec3f(0.80, 0.94, 0.74), smoothstep(-0.02, 0.26, -patch_) * smoothstep(0.08, 0.30, water));
+    o.sward *= 1.0 - 0.35 * worn;
+    o.soil *= 1.0 - 0.55 * patch_;
+    o.soil *= own_tint(g.v[9].rgb, plains[0]);
+    let leaf = own_tint(g.v[10].rgb, plains[1]);
+    o.herb *= leaf;
+    o.wood *= leaf;
+    // Beyond the last trees: moss, dwarf shrubs, grass burnt by the frost, grey gravel.
+    let moss = mix(mix(vec3f(0.155, 0.140, 0.082), vec3f(0.235, 0.180, 0.105), smoothstep(-0.2, 0.3, stand2)), vec3f(0.215, 0.090, 0.050), smoothstep(0.08, 0.26, stand + 0.3 * n_mid) * 0.6);
+    o.herb = mix(o.herb, moss * grain, cold * 0.85);
+    o.soil = mix(o.soil, vec3f(0.245, 0.225, 0.200) * grain, cold * 0.6 * (1.0 - o.pond));
+    o.sward *= mix(1.0, p.plant_t, 0.9);
+    // The palest ground keeps some body in full sun.
+    o.soil = sat(o.soil, 1.02) * (0.74 / (1.0 + max(luma(o.soil) - 0.16, 0.0) * 1.6));
+    o.herb = sat(o.herb, 0.86) * (0.80 / (1.0 + max(luma(o.herb) - 0.15, 0.0) * 1.6));
+    o.grass = o.sward;
+    o.forest = o.trees;
+    return o;
+}
+
+// ---------------------------------------------------------------- their seas
+
+fn tropic_sea(b: i32, d: vec3f, depth: f32, tc: f32, col0: vec3f) -> vec3f {
+    let s = g.v[5].xyz;
+    let bar = noise_at(d, 260.0, s, 9.0);
+    // The sea keeps its colour: silt of the rivers along the shores, sand under the shallows.
+    let plume = smoothstep(-0.20, 0.40, swirl(d, 24.0, s) + 0.25 * bar) * exp(-depth / 0.010);
+    var mud = vec3f(0.215, 0.175, 0.095);
+    var col = col0;
+    if (b == ASPENS) { mud = vec3f(0.085, 0.120, 0.080); }
+    if (b == VELD) { mud = vec3f(0.250, 0.150, 0.080); }
+    if (b == SAHEL) {
+        // What is left of it, warm and salt: milky over white banks.
+        mud = vec3f(0.330, 0.390, 0.300);
+        col = mix(col, vec3f(0.050, 0.230, 0.240), exp(-depth / 0.014) * 0.55);
+        col = mix(col, vec3f(0.330, 0.480, 0.410), exp(-depth / 0.0022) * smoothstep(-0.25, 0.25, bar) * 0.7);
+    }
+    col = mix(col, mud, plume * select(0.42, 0.55, b == SAHEL));
+    gr_make = vec4f(plume, 0.0, 0.0, 0.0);
+    gr_life = vec2f(1.0, tc);
+    return max(col, vec3f(0.0));
+}

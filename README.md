@@ -179,6 +179,22 @@ Les planètes de ces neuf types déjà créées en profitent et gagnent la vue a
 et leurs fleuves ne changent pas (mésas, ravins et falaises ne prennent du volume que dans la vue au sol). La palette
 de la planète teinte toujours son sol et ses plantes. Le ciel de la Méditerranéenne devient bleu.
 
+### Savanes et prairies : cinq mondes d'herbe
+
+![Steppe, lac salé, prairie en fleurs, veld, semi-aride et trembles au ras du sol](docs/images/savanes.png)
+
+| Monde | Vu d'orbite | Au sol |
+| --- | --- | --- |
+| Steppe | plaines argentées et dorées, vallées vertes qui se ramifient, bosquets, lacs salés cerclés de rouge | herbes plumeuses, armoise, tulipes, chênes et peupliers, lacs bleus ou roses |
+| Prairie | mosaïque verte, or et rousse, mares rondes, champs de fleurs, cicatrices de feux | herbes plus hautes qu'un homme, fleurs par milliers, vieux chênes, roseaux |
+| Veld | plateaux fauves en gradins, terre rouge, mares et cuvettes d'argile | acacias parasols, amas de granite et leurs aloès, termitières, falaises en blocs |
+| Semi-aride | pâturages maigres, tables de roche rouille, rivières à sec, anciens rivages et sel | baobabs, acacias, brousse en bandes, argile craquelée |
+| Trembles | forêts où chaque clone a sa couleur : or, citron, vert, orange | troncs blancs, tapis de feuilles, étangs sombres, sapins, prairies en fleurs |
+
+Les planètes de ces cinq types déjà créées en profitent ; leur code, leurs côtes, leurs altitudes et leurs fleuves ne
+changent pas (gradins, collines et amas de rochers ne prennent du volume que dans la vue au sol). Ce qui était forêt,
+herbe ou terre sèche le reste pour l'essentiel, et la palette de la planète teinte toujours son sol et ses plantes.
+
 ### Provençale : des calanques, jusqu'au galet
 
 ![Provençale : calanque vue d'avion, crique, plage et pinède à hauteur d'homme](docs/images/provencale.png)

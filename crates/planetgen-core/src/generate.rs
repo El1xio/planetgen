@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::climate;
 use crate::geology::{self, Geology};
-use crate::preset::{ARID, BIOTAS, DESERT, Preset, TROPICAL, seed_offset};
+use crate::preset::{ARID, BIOTAS, DESERT, GRASS, Preset, TROPICAL, seed_offset};
 use crate::random::{BodyClass, body_class};
 use crate::rivers;
 use crate::tectonics::{MAX_PLATES, pack, plates};
@@ -70,12 +70,14 @@ const SHADER_TROPIC: &str = living_source!("shaders/rounds.wgsl", "shaders/tropi
 const SHADER_DRY: &str = living_source!("shaders/rounds.wgsl", "shaders/drylands.wgsl", "shaders/dryworlds.wgsl");
 /// And for the arid lands.
 const SHADER_ARID: &str = living_source!("shaders/rounds.wgsl", "shaders/drylands.wgsl", "shaders/aridworlds.wgsl");
+/// And for the grasslands.
+const SHADER_GRASS: &str = living_source!("shaders/rounds.wgsl", "shaders/drylands.wgsl", "shaders/grassworlds.wgsl");
 
 /// Materials of the living worlds, by `variant`: compiled when the first one comes.
 type Variants = [OnceLock<wgpu::ComputePipeline>; 1 + BIOTAS.len() + 1 - TROPICAL as usize];
 
 /// Which of them a world of this `Preset::biota` has: 0 for all but the wet tropical ones, the
-/// deserts and the arid lands.
+/// deserts, the arid lands and the grasslands.
 fn variant(biota: u32) -> usize {
     if biota < TROPICAL { 0 } else { 1 + (biota - TROPICAL) as usize }
 }
@@ -87,6 +89,7 @@ fn living_source(variant: usize) -> std::borrow::Cow<'static, str> {
     // The one world it is for, known to the compiler: it leaves the others out.
     let which = "fn biota() -> i32 { return i32(g.city[5].w + 0.5); }";
     let own = match TROPICAL + variant as u32 - 1 {
+        GRASS.. => SHADER_GRASS,
         ARID.. => SHADER_ARID,
         DESERT.. => SHADER_DRY,
         _ => SHADER_TROPIC,
@@ -1393,7 +1396,7 @@ mod tests {
     #[test]
     fn living_shader_is_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for v in [0, variant(TROPICAL), variant(DESERT - 1), variant(DESERT), variant(ARID - 1), variant(ARID), variant(BIOTAS.len() as u32)] {
+        for v in [0, variant(TROPICAL), variant(DESERT - 1), variant(DESERT), variant(ARID - 1), variant(ARID), variant(GRASS - 1), variant(GRASS), variant(BIOTAS.len() as u32)] {
             let text = living_source(v);
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {

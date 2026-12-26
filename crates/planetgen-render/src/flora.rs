@@ -90,9 +90,15 @@ pub enum Form {
     /// Pieces of the limestone coasts, set apart from the flora (`dig`).
     Cave,
     Tunnel,
+    Feather,
+    Tallgrass,
+    Flowers,
+    Aloe,
+    Baobab,
+    Aspen,
 }
 
-pub const FORMS: [Form; 70] = {
+pub const FORMS: [Form; 76] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
@@ -102,6 +108,7 @@ pub const FORMS: [Form; 70] = {
         Parasol, Olive, Lavender, Saguaro, Candelabra, Agave, Barrel, Juniper, Hoodoo, Welwitschia, Dome, Pillar,
         PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose,
         PineMid, OliveMid, CypressMid, OakMid, ShrubMid, Cave, Tunnel,
+        Feather, Tallgrass, Flowers, Aloe, Baobab, Aspen,
     ]
 };
 
@@ -155,6 +162,11 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         43 => [Crystal, Acacia, Candelabra, Agave, Shrub, Boulder, Tuft, Crystal],
         44 => [Pillar, Dome, Geyser, Terrace, Cushion, Boulder, Fern, Column],
         45 => [Coral, Barnacle, Frill, Acacia, Shrub, Boulder, Tuft, Cushion],
+        47 => [Broadleaf, Poplar, Feather, Conifer, Shrub, Boulder, Flowers, Cushion],
+        48 => [Broadleaf, Cherry, Tallgrass, Reeds, Shrub, Boulder, Flowers, Tuft],
+        49 => [Acacia, Aloe, Feather, Mound, Shrub, Boulder, Tuft, Candelabra],
+        50 => [Acacia, Baobab, Feather, Snag, Shrub, Boulder, Palm, Mound],
+        51 => [Aspen, Conifer, Tallgrass, Aspen, Shrub, Boulder, Flowers, Fern],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
 }
@@ -1390,6 +1402,189 @@ fn lavender(far: bool) -> Mesh {
     m.one_high()
 }
 
+/// How finely the plants of the plains are drawn: 0 by the blade, 1 in the middle distance, 2 far,
+/// 3 from kilometres away.
+fn fineness(far: bool) -> usize {
+    if BLOB.get() { 3 } else if far { 2 } else { SPARE.get() as usize }
+}
+
+impl Mesh {
+    /// A blade whose foot and tip are different things: `foot` its part up to `at_`, `head` beyond.
+    #[allow(clippy::too_many_arguments)]
+    fn stalk(&mut self, at: V3, dir: f32, reach: f32, top: f32, width: f32, foot: f32, head: f32, at_: f32, plume: f32) {
+        let (s, c) = dir.sin_cos();
+        let point = |t: f32| add(at, [c * reach * t * t, top * t * (1.25 - 0.25 * t), s * reach * t * t]);
+        for (t0, t1, w0, w1, part) in [(0.0, at_, width, width * 0.7, foot), (at_, 1.0, plume, plume * 0.12, head)] {
+            let base = self.v.len() as u32;
+            for (t, w) in [(t0, w0), (t1, w1)] {
+                let p = point(t);
+                for side in [-1.0f32, 1.0] {
+                    self.v.push(Vertex { pos: add(p, [-s * w * side, 0.0, c * w * side]), normal: norm([-c * 0.35, 1.0, -s * 0.35]), part: [part, 0.40 + 0.60 * t] });
+                }
+            }
+            self.i.extend([0, 1, 2, 1, 3, 2].map(|x| x + base));
+        }
+    }
+}
+
+/// A sheet of grass `spread` heights wide: clumps by the golden angle, stalks in each.
+#[allow(clippy::too_many_arguments)]
+fn sheet(far: bool, clumps: [u32; 4], stalks: [u32; 4], spread: f32, lean: f32, width: [f32; 4], plume: f32, at_: f32, seed: u32) -> Mesh {
+    let l = fineness(far);
+    let mut m = Mesh::default();
+    for j in 0..clumps[l] {
+        let a = j as f32 * 2.399_963 + 0.8 * rnd(seed, j);
+        let ring = spread * ((j as f32 + 0.6 * rnd(seed + 1, j)) / clumps[l] as f32).sqrt();
+        let tall = if j == 0 { 1.0 } else { 0.62 + 0.36 * rnd(seed + 2, j) };
+        let at = [a.cos() * ring, -0.05, a.sin() * ring];
+        for k in 0..stalks[l] {
+            let q = j * 64 + k;
+            let dir = k as f32 * 2.399_963 + rnd(seed + 3, q);
+            let up = tall * (0.72 + 0.28 * rnd(seed + 4, q));
+            m.stalk(at, dir, up * lean * (0.35 + 0.9 * rnd(seed + 5, q)), up, width[l], 6.0, 6.0, at_, width[l] * plume);
+        }
+    }
+    m.one_high()
+}
+
+/// Feather grass: thin leaves, long plumes bending over.
+fn feather(far: bool) -> Mesh {
+    sheet(far, [46, 26, 11, 6], [18, 8, 4, 3], 5.2, 0.85, [0.026, 0.052, 0.15, 0.26], 1.7, 0.45, 501)
+}
+
+/// Grass as high as a man: upright stems, seed heads on top.
+fn tallgrass(far: bool) -> Mesh {
+    sheet(far, [40, 24, 10, 6], [22, 9, 4, 3], 3.6, 0.40, [0.022, 0.044, 0.12, 0.20], 1.7, 0.62, 511)
+}
+
+/// Flowers of a meadow: leafy stems, open heads turned up.
+fn flowers(far: bool) -> Mesh {
+    let l = fineness(far);
+    let mut m = Mesh::default();
+    let n = [160, 80, 24, 14][l];
+    let big = [0.085, 0.12, 0.24, 0.34][l];
+    for j in 0..n {
+        let a = j as f32 * 2.399_963;
+        let ring = 4.4 * ((j as f32 + 0.8 * rnd(521, j)) / n as f32).sqrt();
+        let tall = if j == 0 { 1.0 } else { 0.60 + 0.38 * rnd(522, j) };
+        let at = [a.cos() * ring, -0.04, a.sin() * ring];
+        let r = big * (0.7 + 0.6 * rnd(523, j));
+        if l < 2 {
+            for k in 0..if l == 0 { 5 } else { 2 } {
+                m.stalk(at, a * 3.0 + k as f32 * 2.4, 0.16 + 0.2 * rnd(524, j * 8 + k), tall * (0.45 + 0.4 * rnd(525, j * 8 + k)), 0.030, 0.0, 0.0, 0.5, 0.030);
+            }
+        }
+        // Petals: a shallow cup, its heart a little lower.
+        let sides = if l < 2 { 7 } else { 4 };
+        let tilt = [0.5 * (rnd(526, j) - 0.5), 0.5 * (rnd(527, j) - 0.5)];
+        let base = m.v.len() as u32;
+        let normal = norm([-tilt[0], 1.0, -tilt[1]]);
+        let y = tall - big;
+        m.v.push(Vertex { pos: add(at, [0.0, y, 0.0]), normal, part: [6.0, 0.55] });
+        for k in 0..sides {
+            let (s, c) = (k as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
+            let q = r * if l == 0 && k % 2 == 1 { 0.72 } else { 1.0 };
+            m.v.push(Vertex { pos: add(at, [c * q, y + r * 0.22 + (c * tilt[0] + s * tilt[1]) * q, s * q]), normal, part: [6.0, 1.0] });
+        }
+        for k in 0..sides {
+            m.i.extend([base, base + 1 + (k + 1) % sides, base + 1 + k]);
+        }
+        if l == 0 {
+            m.lathe(add(at, [0.0, y, 0.0]), &[(r * 0.30, r * 0.05, 2.0, 0.8), (r * 0.18, r * 0.30, 2.0, 1.0), (0.001, r * 0.34, 2.0, 1.0)], 5, 0.0, j);
+        }
+    }
+    m.one_high()
+}
+
+/// A tree aloe: one stem in its skirt of dead leaves, a rosette of thick ones, candles of flowers.
+fn aloe(far: bool) -> Mesh {
+    let l = fineness(far);
+    let mut m = Mesh::default();
+    m.lathe([0.0; 3], &[(0.075, -0.05, 2.0, 0.5), (0.060, 0.18, 2.0, 0.6), (0.090, 0.46, 2.0, 0.6), (0.055, 0.62, 2.0, 0.5)], [9, 6, 4, 3][l], 0.10, 531);
+    for k in 0..[34, 18, 9, 6][l] {
+        let t = rnd(532, k);
+        let a = k as f32 * 2.399_963;
+        // Out, then up: thick at the foot.
+        let (s, c) = a.sin_cos();
+        let base = m.v.len() as u32;
+        let wide = [0.030, 0.036, 0.055, 0.075][l];
+        let out = 0.34 - 0.16 * t;
+        for (q, y, w) in [(0.03, 0.56 + 0.05 * t, wide), (out * 0.75, 0.55 + 0.17 * t, wide * 0.75), (out, 0.62 + 0.24 * t, 0.003)] {
+            for side in [-1.0f32, 1.0] {
+                m.v.push(Vertex { pos: [c * q - s * w * side, y, s * q + c * w * side], normal: norm([-c * 0.5, 1.0, -s * 0.5]), part: [0.0, 0.45 + 0.55 * q / out] });
+            }
+        }
+        m.i.extend([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4].map(|x| x + base));
+    }
+    for k in 0..[6, 5, 3, 2][l] {
+        let (s, c) = (k as f32 * 2.399_963 + 0.5).sin_cos();
+        let q = if k == 0 { 0.0 } else { 0.10 + 0.05 * rnd(533, k) };
+        let y = if k == 0 { 1.0 } else { 0.86 + 0.10 * rnd(534, k) };
+        let r = [0.024, 0.026, 0.034, 0.045][l];
+        m.lathe([c * q, 0.0, s * q], &[(r * 0.3, 0.60, 5.0, 0.6), (r, y - 0.18, 5.0, 0.9), (r * 0.7, y - 0.05, 5.0, 1.0), (0.001, y, 5.0, 1.0)], [7, 5, 3, 3][l], 0.05, 535 + k);
+    }
+    m.one_high()
+}
+
+/// A baobab: a trunk like a tower, short boughs like roots in the air, few leaves.
+fn baobab(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let n = if far { 6 } else { 14 };
+    let rings = [(0.150, -0.06, 0.0, 0.5), (0.128, 0.10, 0.0, 0.7), (0.132, 0.30, 0.0, 0.8), (0.112, 0.48, 0.0, 0.8), (0.070, 0.60, 0.0, 0.7), (0.010, 0.64, 0.0, 0.6)];
+    if far {
+        m.lathe([0.0; 3], &[rings[0], rings[2], rings[5]], n, 0.08, 541);
+    } else {
+        m.lathe([0.0; 3], &rings, n, 0.12, 541);
+    }
+    for k in 0..if far { 4 } else { 9 } {
+        let (s, c) = (k as f32 * 2.399_963).sin_cos();
+        let y = 0.44 + 0.14 * rnd(542, k);
+        let out = 0.24 + 0.15 * rnd(543, k);
+        let elbow = [c * out * 0.62, y + 0.15, s * out * 0.62];
+        let end = [c * out, 0.78 + 0.14 * rnd(544, k), s * out];
+        m.bough([c * 0.06, y, s * 0.06], elbow, 0.042, 0.024, if far { 3 } else { 6 }, 0.0, 0.75);
+        if far {
+            m.ball(end, [0.15, 0.085, 0.15], 0, 0.2, 1.0, 2000 + k);
+            continue;
+        }
+        m.bough(elbow, end, 0.024, 0.008, 4, 0.0, 0.75);
+        for j in 0..2 {
+            let b = k as f32 * 2.399_963 + (j as f32 - 0.5) * 1.3;
+            let tip = add(end, [b.cos() * 0.09, 0.02 + 0.05 * rnd(545, k * 2 + j), b.sin() * 0.09]);
+            m.bough(elbow, tip, 0.012, 0.004, 3, 0.0, 0.7);
+            let r = 0.075 + 0.03 * rnd(546, k * 2 + j);
+            m.ball(tip, [r, r * 0.6, r], 1, 0.22, 1.0, 2010 + k * 2 + j);
+        }
+    }
+    m.one_high()
+}
+
+/// Aspens: trunks of one root, straight and white, each under a small light crown.
+fn aspen(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    for (j, (x, z, h)) in [(0.0f32, 0.0f32, 1.0f32), (0.24, 0.10, 0.86), (-0.09, 0.27, 0.92), (-0.22, -0.13, 0.78), (0.11, -0.25, 0.90)].into_iter().enumerate() {
+        let j = j as u32;
+        if far {
+            m.limb([x, -0.06, z], [x, h * 0.6, z], 0.010, 0.006, 3);
+            m.ball([x, h * 0.70, z], [0.105 * h, 0.27 * h, 0.105 * h], 0, 0.15, 1.0, 2050 + j);
+            continue;
+        }
+        let bend = 0.02 * (rnd(551, j) - 0.5);
+        m.bough([x, -0.06, z], [x + bend, h * 0.5, z], 0.0115 * h, 0.0085 * h, 6, 0.0, 0.95);
+        m.bough([x + bend, h * 0.5, z], [x, h * 0.95, z], 0.0085 * h, 0.002, 5, 0.0, 0.8);
+        for k in 0..6 {
+            let t = (k as f32 + 0.5) / 6.0;
+            let (s, c) = (k as f32 * 2.399_963 + j as f32).sin_cos();
+            let wide = 0.095 * h * (t * 2.75 + 0.35).sin().max(0.25);
+            let y = h * (0.44 + 0.51 * t);
+            let at = [x + c * wide * 0.6, y, z + s * wide * 0.6];
+            m.bough([x, y - 0.05 * h, z], at, 0.004, 0.0015, 3, 0.0, 0.7);
+            m.ball(at, [wide, 0.062 * h, wide], 1, 0.18, 1.0, 2060 + j * 8 + k);
+        }
+    }
+    m.one_high()
+}
+
 impl Mesh {
     /// A fluted stem along points, as cacti have: `ribs` ribs, closed by a dome.
     fn fluted(&mut self, path: &[V3], r: f32, ribs: u32, far: bool) {
@@ -2057,6 +2252,12 @@ pub fn flora() -> Flora {
                 Form::ShrubMid => shrub_mid(far),
                 Form::Cave => cave(far),
                 Form::Tunnel => tunnel(far),
+                Form::Feather => feather(far),
+                Form::Tallgrass => tallgrass(far),
+                Form::Flowers => flowers(far),
+                Form::Aloe => aloe(far),
+                Form::Baobab => leafy(far, baobab),
+                Form::Aspen => leafy(far, aspen),
             };
             if blob { &mut out.distant } else if spare { &mut out.between } else { &mut out.parts }.push((out.indices.len() as u32, m.i.len() as u32, out.vertices.len() as i32));
             out.vertices.extend(m.v);
