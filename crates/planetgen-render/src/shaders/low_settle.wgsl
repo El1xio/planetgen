@@ -69,7 +69,9 @@ fn fs_settle(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         m1 += v; m2 += v * v;
         lo = min(lo, v); up_ = max(up_, v);
     } }
-    if (d > 1e8) { d = 15000.0; }
+    // (The sky is soft: what trembles there is only the grain of the clouds.)
+    let sky = d > 1e8;
+    if (sky) { d = 15000.0; }
     let ndc = vec2f(pos.x / size.x * 2.0 - 1.0, 1.0 - pos.y / size.y * 2.0);
     let dir = normalize(S.right.xyz * ndc.x + S.up.xyz * ndc.y + S.fore.xyz);
     let q = S.before * vec4f(dir * d, 1.0);
@@ -77,12 +79,12 @@ fn fs_settle(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     if (q.w <= 0.0 || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(c, 1.0); }
     let mean = m1 / 9.0;
     let dev = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0))) * 1.25;
-    let a = max(lo, mean - dev);
-    let b = min(up_, mean + dev);
+    let a = select(max(lo, mean - dev), mean - dev * 2.6 - 0.015, sky);
+    let b = select(min(up_, mean + dev), mean + dev * 2.6 + 0.015, sky);
     let was = back(clamp(into(sharp(uv, size)), a, b));
     // (Fresher where it moves by a good part of a pixel.)
     let moved = length((uv - pos.xy / size) * size);
-    let k = max(S.right.w, 0.06 + 0.06 * smoothstep(0.0, 8.0, moved));
+    let k = max(S.right.w * select(1.0, 0.6, sky), select(0.06 + 0.06 * smoothstep(0.0, 8.0, moved), 0.05, sky));
     return vec4f(max(mix(was, c, k), vec3f(0.0)), 1.0);
 }
 

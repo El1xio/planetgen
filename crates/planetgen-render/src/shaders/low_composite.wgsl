@@ -253,7 +253,7 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     let rd = tilt_inv(rd_w);
     let l = tilt_inv(l_w);
     let up = normalize(ro);
-    let grain = fract(52.9829189 * fract(dot(in.pos.xy + 5.588238 * low_u.jitter.z, vec2f(0.06711056, 0.00583715))));
+    let grain = fract(52.9829189 * fract(dot(in.pos.xy, vec2f(0.06711056, 0.00583715))) + low_u.jitter.z * 0.61803399);
     let on_ground = d > 0.0;
     let t_hit = select(1e9, d * 1000.0, on_ground);
     let mus = dot(up, l);

@@ -6,7 +6,7 @@
 // The points looked at are turned another way at each pixel and each frame: few of them do, once
 // the frames are put together (finish.rs).
 var<private> turned: f32 = 0.0;
-fn turn_shade(px: vec2f) { turned = 6.2831853 * fract(52.9829189 * fract(dot(px + 5.588238 * G.flora.w, vec2f(0.06711056, 0.00583715)))); }
+fn turn_shade(px: vec2f) { turned = 6.2831853 * fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715))) + G.flora.w * 0.61803399); }
 
 // Light reaching the point `h` of the map k. Sharp where the shadow meets what casts it, softer
 // and softer away from it, as the star is a disc and leaves let light through.
