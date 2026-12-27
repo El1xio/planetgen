@@ -65,50 +65,6 @@ const GRID: f32 = 512.0;
 
 // ---------------------------------------------------------------- noise
 
-fn hash_u(c: vec3<i32>, n: i32) -> vec3f {
-    // (`n` is always a power of two: c modulo n, without the divisions.)
-    let w = vec3<u32>(c & vec3<i32>(n - 1));
-    var v = w * vec3u(1664525u, 1013904223u, 1597334677u) + vec3u(1013904223u, 1664525u, 3812015801u);
-    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
-    v ^= v >> vec3u(16u);
-    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
-    return vec3f(v >> vec3u(8u)) * (2.0 / 16777216.0) - 1.0;
-}
-
-// Gradient noise on a lattice of n cells, and its gradient (yzw). About -0.7..0.7.
-fn noised(p: vec3f, n: i32) -> vec4f {
-    let fl = floor(p);
-    let i = vec3<i32>(fl);
-    let f = p - fl;
-    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let dw = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    let ga = hash_u(i, n);
-    let gb = hash_u(i + vec3<i32>(1, 0, 0), n);
-    let gc = hash_u(i + vec3<i32>(0, 1, 0), n);
-    let gd = hash_u(i + vec3<i32>(1, 1, 0), n);
-    let ge = hash_u(i + vec3<i32>(0, 0, 1), n);
-    let gf = hash_u(i + vec3<i32>(1, 0, 1), n);
-    let gg = hash_u(i + vec3<i32>(0, 1, 1), n);
-    let gh = hash_u(i + vec3<i32>(1, 1, 1), n);
-    let va = dot(ga, f);
-    let vb = dot(gb, f - vec3f(1.0, 0.0, 0.0));
-    let vc = dot(gc, f - vec3f(0.0, 1.0, 0.0));
-    let vd = dot(gd, f - vec3f(1.0, 1.0, 0.0));
-    let ve = dot(ge, f - vec3f(0.0, 0.0, 1.0));
-    let vf = dot(gf, f - vec3f(1.0, 0.0, 1.0));
-    let vg = dot(gg, f - vec3f(0.0, 1.0, 1.0));
-    let vh = dot(gh, f - vec3f(1.0, 1.0, 1.0));
-    let k1 = vb - va; let k2 = vc - va; let k3 = ve - va;
-    let k4 = va - vb - vc + vd; let k5 = va - vc - ve + vg; let k6 = va - vb - ve + vf;
-    let k7 = -va + vb + vc - vd + ve - vf - vg + vh;
-    let v = va + w.x * k1 + w.y * k2 + w.z * k3 + w.x * w.y * k4 + w.y * w.z * k5 + w.z * w.x * k6 + w.x * w.y * w.z * k7;
-    let d = ga + w.x * (gb - ga) + w.y * (gc - ga) + w.z * (ge - ga)
-        + w.x * w.y * (ga - gb - gc + gd) + w.y * w.z * (ga - gc - ge + gg) + w.z * w.x * (ga - gb - ge + gf)
-        + w.x * w.y * w.z * (-ga + gb + gc - gd + ge - gf - gg + gh)
-        + dw * (vec3f(k1, k2, k3) + w.yzx * vec3f(k4, k5, k6) + w.zxy * vec3f(k6, k4, k5) + w.yzx * w.zxy * k7);
-    return vec4f(v, d);
-}
-
 // Noise of a wavelength (metres, a power of two) at a lattice point.
 fn wave_at(p: vec3f, lam: f32) -> vec4f { return noised(p / lam, i32(NOISE_PERIOD / lam)); }
 
@@ -153,6 +109,16 @@ fn slot_at(k: i32, q: vec2f) -> Where {
     return Where(uv, select(0.0, s.a.w * smoothstep(0.98, 0.84, m), c > 0.0), i32(s.b.w), s.c.w, c, k);
 }
 
+// Raw height of a texel: the generated one, and near the ground what its mountains gain
+// (ground_raise.wgsl).
+fn ground_at(t: vec2<i32>, layer: i32) -> f32 {
+    let h = textureLoad(g_height, t, layer, 0).rg;
+    return h.x + h.y * closeness();
+}
+
+// How much of it there is where `macro_relief` last looked, units of height.
+var<private> raised: f32;
+
 // Height above the sea (raw units, negative under it) in a patch, and its slope along the uv
 // axes per texel: a cubic B-spline, smooth at any zoom.
 fn patch_height(uv: vec2f, layer: i32) -> vec3f {
@@ -175,13 +141,18 @@ fn patch_height(uv: vec2f, layer: i32) -> vec3f {
     let dx = vec4f(d0.x, d1.x, d2.x, d3.x);
     let dy = vec4f(d0.y, d1.y, d2.y, d3.y);
     var out = vec3f(0.0);
+    raised = 0.0;
     let hi = vec2<i32>(i32(n) - 1);
     let o = vec2<i32>(i) - 1;
     for (var j = 0; j < 4; j++) {
         var r: vec4f;
+        var more: vec4f;
         for (var k = 0; k < 4; k++) {
-            r[k] = textureLoad(g_height, clamp(o + vec2<i32>(k, j), vec2<i32>(0), hi), layer, 0).r - G.rock.w;
+            let h = textureLoad(g_height, clamp(o + vec2<i32>(k, j), vec2<i32>(0), hi), layer, 0).rg;
+            r[k] = h.x + h.y * closeness() - G.rock.w;
+            more[k] = h.y;
         }
+        raised += dot(more, wx) * wy[j];
         let v = dot(r, wx);
         out += vec3f(v * wy[j], dot(r, dx) * wy[j], v * dy[j]);
     }
@@ -196,6 +167,7 @@ fn macro_relief(q: vec2f) -> vec3f { return macro_relief_at(q, 0.0); }
 fn macro_relief_at(q: vec2f, gap: f32) -> vec3f {
     var out = vec3f(0.0);
     var left = 1.0;
+    var more = 0.0;
     let used = i32(G.trop.w);
     for (var k = 0; k < used; k++) {
         var s = slot_at(k, q);
@@ -208,6 +180,7 @@ fn macro_relief_at(q: vec2f, gap: f32) -> vec3f {
         let jx = (vec2f(S.a.y, S.b.y) - s.uv * S.c.y) / s.c;
         let jz = (vec2f(S.a.z, S.b.z) - s.uv * S.c.z) / s.c;
         out += left * s.w * vec3f(h.x, dot(g, jx), dot(g, jz));
+        more += left * s.w * raised;
         left *= 1.0 - s.w;
         if (left < 0.002) { break; }
     }
@@ -219,7 +192,17 @@ fn macro_relief_at(q: vec2f, gap: f32) -> vec3f {
         let hz = textureSampleLevel(surface_tex, lin, dir_at(q + vec2f(0.0, e)), 0.0).w + datum();
         out += left * vec3f(h - 0.0002 * step(h, 0.0), (hx - h) / e, (hz - h) / e);
     }
+    raised = more;
     return out * G.up.w;
+}
+
+// An altitude (units of height) without what high ground gains here (ground_raise.wgsl): the snow
+// line stays where the climate puts it.
+fn unraised(e: f32) -> f32 {
+    let unit = G.near_b.w;
+    var a = e;
+    for (var i = 0; i < 4; i++) { a = mix(a, e - closeness() * 2600.0 / unit * smoothstep(500.0, 4500.0, a * unit), 0.7); }
+    return a;
 }
 
 // Height only, cheap (shadows).
@@ -232,10 +215,10 @@ fn macro_height(q: vec2f) -> f32 {
             let t = (s.uv * 0.5 + 0.5) * f32(n) - 0.5;
             let i = vec2<i32>(floor(t));
             let f = fract(t);
-            let h00 = textureLoad(g_height, clamp(i, vec2<i32>(0), vec2<i32>(n - 1)), s.layer, 0).r;
-            let h10 = textureLoad(g_height, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), vec2<i32>(n - 1)), s.layer, 0).r;
-            let h01 = textureLoad(g_height, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer, 0).r;
-            let h11 = textureLoad(g_height, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer, 0).r;
+            let h00 = ground_at(clamp(i, vec2<i32>(0), vec2<i32>(n - 1)), s.layer);
+            let h10 = ground_at(clamp(i + vec2<i32>(1, 0), vec2<i32>(0), vec2<i32>(n - 1)), s.layer);
+            let h01 = ground_at(clamp(i + vec2<i32>(0, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer);
+            let h11 = ground_at(clamp(i + vec2<i32>(1, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer);
             let m = max(mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y) - G.rock.w, 0.0) * G.up.w;
             // Table mountains and great dunes cast their shadows too.
             if (towering(biota())) { return m + lift_at(q, 8.0); }
@@ -318,7 +301,10 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
     var make = make0;
     if (TROPIC) { make.z = 0.0; }
     let steep = length(big.yz);
-    var rough = 0.3 + 0.9 * make.w + 0.8 * smoothstep(0.08, 0.6, steep);
+    // (Not by the slope where the mountains were raised, nor the rock for the widest of these
+    // waves: both change from point to point there, and would tear them into trenches and blocks.)
+    let up = smoothstep(20.0, 250.0, abs(raised) * G.near_b.w) * closeness();
+    var rough = 0.3 + 0.9 * make.w + 0.8 * mix(smoothstep(0.08, 0.6, steep), 0.2, up);
     var h = 0.0;
     var g = vec3f(0.0);
     var lam = 4096.0;
@@ -335,21 +321,22 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
         if (fade <= 0.0) { break; }
         let n = wave_at(p + vec3f(f32(i) * 37.0), lam);
         // Slopes already steep stay clean: the detail gathers on the ridges and the flats.
-        let k = fade * rough * 0.075 / (1.0 + 3.0 * dot(g, g));
+        let k = fade * mix(rough, 0.5, up * smoothstep(24.0, 200.0, lam)) * 0.075 / (1.0 + 3.0 * dot(g, g));
         h += k * lam * n.x;
         g += k * n.yzw;
         lam *= 0.5;
     }
     if (TROPIC) {
         // Lands full of pools lie flat, or the water would stand above its banks.
-        let k = mix(evenness(biota()), 1.0, smoothstep(0.03, 0.2, steep));
+        let k = mix(evenness(biota()), 1.0, mix(smoothstep(0.03, 0.2, steep), 0.5, up));
         h *= k;
         g *= k;
     }
     if (DRY) {
         let own = dry_fine(p, make0.z, fp);
-        h = h * own.keep + own.h;
-        g = g * own.keep + own.g;
+        let keep = mix(own.keep, 0.5, up);
+        h = h * keep + own.h;
+        g = g * keep + own.g;
     }
     if (up_close()) {
         let b = rock_blocks(p, make0, steep, fp);
@@ -359,8 +346,11 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
     let sand = smoothstep(0.15, 0.6, make.z);
     if (sand > 0.0) {
         let d = dunes(p, fp);
-        h = mix(h, h * 0.25 + d.x, sand);
-        g = mix(g, g * 0.25 + d.yzw, sand);
+        // (On raised ground the wide waves stay whole: smoothed here and not beside, they would
+        // stand in steps.)
+        let keep = mix(0.25, 1.0, up);
+        h = mix(h, h * keep + d.x, sand);
+        g = mix(g, g * keep + d.yzw, sand);
     }
     // The shores stay where the fields put them.
     let land = smoothstep(0.0, select(250.0, 14.0, up_close()), big.x);
@@ -441,7 +431,7 @@ fn relief_shade(p: vec3f, fp: f32) -> f32 {
         let c = locate(p + l * t);
         let gap = c.z - macro_height(c.xy);
         lit = min(lit, gap / (t * select(0.022, 0.03, up_close()) + select(0.8, 0.0, up_close())) + 0.5);
-        if (lit <= 0.0 || c.z > 12000.0) { break; }
+        if (lit <= 0.0 || c.z > 14000.0 + datum() * G.up.w) { break; }
         t *= select(1.38, 1.58, up_close());
     }
     return clamp(lit, 0.0, 1.0);

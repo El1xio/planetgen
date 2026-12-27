@@ -78,9 +78,9 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
             let w = v + vec3f(0.0, (r.xy - 0.5) * 0.8 * spread);
             q = vec2f(dot(G.cell_a.xyz, w), dot(G.cell_b.xyz, w)) / dot(G.cell_c.xyz, w);
         }
-        // Well out of the frame, whatever the height of the ground (within 2500 m of that here).
+        // Well out of the frame, whatever the height of the ground (within 4000 m of that here).
         let guess = vec3f(q.x - G.eye.x, -G.eye.w - flat_d * flat_d / (2.0 * G.t1.w), q.y - G.eye.z);
-        let ahead_ = max(dot(guess, G.fore.xyz) + 2500.0 * abs(G.fore.y), 0.0);
+        let ahead_ = max(dot(guess, G.fore.xyz) + 4000.0 * abs(G.fore.y), 0.0);
         if (abs(dot(guess, G.right.xyz)) > ahead_ * G.right.w + 950.0) { return; }
     }
     let big = macro_relief(q);
@@ -194,7 +194,7 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     }
     let n = atomicAdd(&args[list].count, 1u);
     if (n >= lists[list].y) { atomicSub(&args[list].count, 1u); return; }
-    let cover = seasonal_cover(dir_at(q), h / G.up.w - datum()).x;
+    let cover = seasonal_cover(dir_at(q), select(unraised(h / G.up.w - datum()), h / G.up.w - datum(), up_close())).x;
     let lit = cloud_shade(q) * relief_shade(place(q, max(select(big.x, h, towering(mono)), 0.0) + size * 0.6 + 4.0), 4.0);
     plants[lists[list].x + n] = Plant(vec4f(p, size), vec4f(r.x * select(6.2832, 0.8, drawn_out(mono, kind)) + f32(kind) * 10.0, k, max(cover, soil.mat.y), lit), vec4f(soil.albedo, woods));
 }

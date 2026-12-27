@@ -17,6 +17,8 @@ use crate::waves::{Laid, TILES, Waves, Weather};
 use crate::{COMMON_WGSL, Camera, DEPTH_FORMAT, HDR_FORMAT, View, buffer_init, spin_angle, tilt_fwd, tilt_inv, yrot};
 
 const GROUND: &str = include_str!("shaders/ground.wgsl");
+const LATTICE_NOISE: &str = include_str!("shaders/ground_noise.wgsl");
+const RAISE: &str = include_str!("shaders/ground_raise.wgsl");
 const MONO: &str = include_str!("shaders/ground_mono.wgsl");
 const SOW: &str = include_str!("shaders/ground_sow.wgsl");
 const TONES: &str = include_str!("shaders/ground_tones.wgsl");
@@ -56,6 +58,8 @@ const TREES: &str = include_str!("shaders/ground_trees.wgsl");
 
 /// Below this distance (planet radii) a living world is drawn by the ground view.
 pub const GROUND_BELOW: f32 = 1.06;
+/// The world of table mountains (TEPUIS in the shaders).
+const TEPUIS: u32 = 25;
 /// Lowest flight above the ground, metres.
 pub const LOWEST: f64 = 100.0;
 /// The same on the worlds detailed down to the pebble (`up_close`): about eye height.
@@ -76,7 +80,7 @@ const GRIDS: u32 = 13;
 /// Quads a side of the tiles the fine grid is drawn by, and the heights they may span, metres.
 const TILE: u32 = 32;
 const LOW: f64 = -500.0;
-const HIGH: f64 = 20_000.0;
+const HIGH: f64 = 26_000.0;
 /// Maps of the shadows, each wider than the one before, and their side in texels.
 const SHADOWS: usize = 4;
 const SHADOW: u32 = 3072;
@@ -105,6 +109,8 @@ const FARTHEST: f64 = 260_000.0;
 /// Most cells a side of one of those.
 const MOST_CELLS: i32 = 2400;
 const PERIOD: f64 = 32768.0;
+/// The same for the mountains (FAR_PERIOD in ground_raise.wgsl).
+const FAR_PERIOD: f64 = 524_288.0;
 
 /// A camera flying over the ground, carried along by the planet.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -384,6 +390,9 @@ struct Pipes {
     grid_count: u32,
     flora_vertices: wgpu::Buffer,
     flora_indices: wgpu::Buffer,
+    /// Raises the mountains of a patch (ground_raise.wgsl).
+    raise: wgpu::ComputePipeline,
+    raise_sampler: wgpu::Sampler,
     probe: wgpu::Buffer,
     probe_read: wgpu::Buffer,
     uniforms: wgpu::Buffer,
@@ -501,9 +510,10 @@ impl Ground {
     }
 
     /// Keeps the patches in step with the camera: works on one at a time, `rows` rows a call
-    /// (u32::MAX: all of them at once, fully shown). True while there is work left.
+    /// (u32::MAX: all of them at once, fully shown). `whole`: the altitudes of the planet. True while
+    /// there is work left.
     #[allow(clippy::too_many_arguments)]
-    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset, cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
+    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset, whole: &wgpu::TextureView, cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
         self.listen(device, dt);
         if self.seen == Some(*cam) {
             self.quiet = self.quiet.saturating_add(1);
@@ -550,7 +560,7 @@ impl Ground {
             if let Some(t) = generator.advance_patch(device, queue, job, rows) {
                 self.job = None;
                 if let Some(k) = self.slots.iter().position(|s| s.is_none()) {
-                    self.arrays.as_ref().expect("arrays").fill(device, queue, k as u32, &t);
+                    self.arrays.as_ref().expect("arrays").fill(device, queue, self.pipes.get().expect("pipes"), p, whole, k as u32, &t);
                     self.serial += 1;
                     self.slots[k] = Some(Slot { level, spec: t.spec, fade: if now { 1.0 } else { 0.0 }, serial: self.serial });
                 }
@@ -763,7 +773,7 @@ impl Ground {
             flora: [p.biota() as f32, canopy.max(1.0) as f32, 0.0, 0.0],
             near: [i1 as i32, j1 as i32, small, face as i32 * 7919 + p.seed as i32 % 100_000 + 13],
             near_a: small_cells(t1, r, small_far.max(1.0)),
-            near_b: small_cells(t2, r, 0.0),
+            near_b: small_cells(t2, r, planetgen_core::facts(p).km_per_height as f64 * 1000.0),
             near_c: small_cells(anchor, 1.0, 0.0),
             waves: self.laid.as_ref().expect("waves").uniforms(t1, t2),
             rings: std::array::from_fn(|i| std::array::from_fn(|j| {
@@ -1045,7 +1055,7 @@ fn variant(p: &Preset) -> usize {
 
 /// A shader of the ground view: what they all share, then its own parts.
 fn source(parts: &[&str], variant: usize) -> String {
-    let text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{SEA}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"));
+    let text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{LATTICE_NOISE}\n{GROUND}\n{SEA}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"));
     if variant == 0 {
         return text;
     }
@@ -1129,8 +1139,9 @@ impl Arrays {
                 mip_level_count: if height { 1 } else { size.ilog2() + 1 },
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: if height { wgpu::TextureFormat::R32Float } else { wgpu::TextureFormat::Rgba16Float },
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                // (The generated height, and what the mountains gain near the ground.)
+                format: if height { wgpu::TextureFormat::Rg32Float } else { wgpu::TextureFormat::Rgba16Float },
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | if height { wgpu::TextureUsages::STORAGE_BINDING } else { wgpu::TextureUsages::COPY_DST },
                 view_formats: &[],
             })
         });
@@ -1144,9 +1155,9 @@ impl Arrays {
         Arrays { size, tex, bg }
     }
 
-    fn fill(&self, device: &wgpu::Device, queue: &wgpu::Queue, layer: u32, t: &PatchTextures) {
+    fn fill(&self, device: &wgpu::Device, queue: &wgpu::Queue, pipes: &Pipes, p: &Preset, whole: &wgpu::TextureView, layer: u32, t: &PatchTextures) {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ground patch") });
-        for (from, to) in [&t.surface, &t.albedo, &t.material, &t.height].into_iter().zip(&self.tex) {
+        for (from, to) in [&t.surface, &t.albedo, &t.material].into_iter().zip(&self.tex) {
             for mip in 0..to.mip_level_count() {
                 let s = (self.size >> mip).max(1);
                 enc.copy_texture_to_texture(
@@ -1155,6 +1166,42 @@ impl Arrays {
                     wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 1 },
                 );
             }
+        }
+        // The heights, with what the mountains gain.
+        let r = radius(p);
+        let c = center(&t.spec);
+        let (x, y) = t.spec.axes();
+        // (Each world has its own.)
+        let own = DVec3::new(0.754877666, 0.569840291, 0.438291) * (p.seed % 100_003) as f64 * 5120.0;
+        let base = (c * r + own).to_array().map(|v| v.rem_euclid(FAR_PERIOD) as f32);
+        let v4 = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
+        // (The world walked on at eye height has its rock modelled already; table mountains are flat.)
+        let strength = if up_close(p) { 0.0 } else if p.biota() == TEPUIS { 0.35 } else { 1.0 };
+        let raise = [
+            v4(c.as_vec3().to_array(), r as f32),
+            v4(x, t.spec.half_tan),
+            v4(y, planetgen_core::facts(p).km_per_height * 1000.0),
+            v4(base, p.liquid.level),
+            [datum(p) as f32, layer as f32, strength, 0.0],
+        ];
+        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("raised patch"), contents: bytemuck::cast_slice(&raise), usage: wgpu::BufferUsages::UNIFORM });
+        let array = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let (raw, material, out) = (array(&t.height), array(&t.material), array(&self.tex[3]));
+        let resources = [
+            uniforms.as_entire_binding(),
+            wgpu::BindingResource::TextureView(&raw),
+            wgpu::BindingResource::TextureView(&material),
+            wgpu::BindingResource::TextureView(whole),
+            wgpu::BindingResource::Sampler(&pipes.raise_sampler),
+            wgpu::BindingResource::TextureView(&out),
+        ];
+        let entries: Vec<_> = resources.into_iter().enumerate().map(|(k, resource)| wgpu::BindGroupEntry { binding: k as u32, resource }).collect();
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("raised patch"), layout: &pipes.raise.get_bind_group_layout(0), entries: &entries });
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("raised patch"), ..Default::default() });
+            pass.set_pipeline(&pipes.raise);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(self.size.div_ceil(8), self.size.div_ceil(8), 1);
         }
         queue.submit([enc.finish()]);
     }
@@ -1340,6 +1387,16 @@ impl Pipes {
         let casts = Casts::new(device, &plants, &args, total, &cast_layout);
         let lists = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&lists), usage: U::UNIFORM });
         let caves = buffer("caves", 16 + 48 * 32 + 4096 * 4, U::STORAGE | U::COPY_DST);
+        let raise_text = format!("{LATTICE_NOISE}\n{RAISE}");
+        let raise_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("raised patch"), source: wgpu::ShaderSource::Wgsl(raise_text.as_str().into()) });
+        let raise = planetgen_core::pipelines::compute(device, "ground-raise", &raise_text, &raise_module, None, "raise");
+        let raise_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("raised patch"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let probe = buffer("ground probe", 16, U::STORAGE | U::COPY_SRC);
         let probe_read = buffer("ground probe read", 16, U::MAP_READ | U::COPY_DST);
         let uniforms = buffer("ground uniforms", std::mem::size_of::<Uniforms>() as u64, U::UNIFORM | U::COPY_DST);
@@ -1416,6 +1473,8 @@ impl Pipes {
             grid_indices: buffer_init(device, "ground grid", bytemuck::cast_slice(&both), U::INDEX),
             flora_vertices: buffer_init(device, "flora vertices", bytemuck::cast_slice(&f.vertices), U::VERTEX),
             flora_indices: buffer_init(device, "flora indices", bytemuck::cast_slice(&f.indices), U::INDEX),
+            raise,
+            raise_sampler,
             probe,
             probe_read,
             uniforms,
@@ -1440,6 +1499,16 @@ mod tests {
                 panic!("{name}: {}", e.emit_to_string(&text));
             }
         }
+    }
+
+    #[test]
+    fn the_mountains_shader_is_valid() {
+        use wgpu::naga::{front::wgsl, valid};
+        let text = format!("{LATTICE_NOISE}\n{RAISE}");
+        let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+        valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+        // The lattice of the mountains, the same on both sides.
+        assert!(RAISE.contains(&format!("FAR_PERIOD: f32 = {FAR_PERIOD:.1};")));
     }
 
     #[test]

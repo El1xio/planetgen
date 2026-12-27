@@ -326,7 +326,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         n = sk.n;
     }
     // Snow: what the fields hold, and the season's.
-    let cover = seasonal_cover(dir_at(q), max(h, 0.0) / G.up.w - datum());
+    let cover = seasonal_cover(dir_at(q), select(unraised(max(h, 0.0) / G.up.w - datum()), max(h, 0.0) / G.up.w - datum(), up_close()));
     let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);
     // Fresh and wind-packed snow.
     alb = mix(alb, vec3f(0.82, 0.85, 0.9) * mix(1.0, 0.8 + 0.14 * mott, near), snow);
