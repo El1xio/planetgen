@@ -33,6 +33,7 @@ impl Gpu {
                 required_limits: wgpu::Limits {
                     max_buffer_size: adapter.limits().max_buffer_size.clamp(256 << 20, 1 << 30),
                     max_storage_buffer_binding_size: adapter.limits().max_storage_buffer_binding_size.clamp(128 << 20, 1 << 30),
+                    max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.clamp(16, 32),
                     ..Default::default()
                 },
                 ..Default::default()

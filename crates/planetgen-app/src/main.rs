@@ -234,6 +234,8 @@ fn main() -> eframe::Result<()> {
         setup.device_descriptor = std::sync::Arc::new(move |adapter| {
             let mut d = usual(adapter);
             d.required_features |= planetgen_core::pipelines::cache_features(adapter);
+            // (The ground view reads a few textures more than the usual sixteen.)
+            d.required_limits.max_sampled_textures_per_shader_stage = adapter.limits().max_sampled_textures_per_shader_stage.clamp(16, 32);
             d
         });
     }
@@ -1812,7 +1814,12 @@ impl App {
                 size,
                 scene: self.scene_serial,
             };
-            if self.last_render.as_ref() != Some(&key) {
+            // (A still view of the ground takes a few frames to be at its finest.)
+            let settling = low && self.renderer.settling();
+            if settling {
+                ctx.request_repaint();
+            }
+            if settling || self.last_render.as_ref() != Some(&key) {
                 use planetgen_render::Part;
                 let mut view = self.view;
                 view.camera.distance = view.camera.distance.min(MAX_RENDERED);
@@ -1986,7 +1993,7 @@ impl App {
             }
             // The living worlds let one down to their ground, made ready as one comes near.
             let lands = planetgen_render::can_land(&self.preset);
-            let ready = lands && self.view.camera.distance < PREPARE_BELOW && self.renderer.prepare_ground(&rs.device, &self.generator, &self.preset);
+            let ready = lands && self.view.camera.distance < PREPARE_BELOW && self.renderer.prepare_ground(&rs.device, &rs.queue, &self.generator, &self.preset);
             let closest = if ready { GROUND_BELOW * 0.99 } else if lands { GROUND_BELOW } else { 1.15 };
             if lands && !ready && self.view.camera.distance < GROUND_BELOW * 1.02 {
                 if !self.bare {

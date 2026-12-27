@@ -12,11 +12,15 @@ use glam::{DVec3, Mat4, Vec3, Vec4};
 use planetgen_core::{ARID, BIOTAS, COLD, DESERT, GRASS, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
 use wgpu::util::DeviceExt;
 
+use crate::finish::Sees;
 use crate::flora::{self, Flora, KINDS};
+use crate::looks::Looks;
 use crate::waves::{Laid, TILES, Waves, Weather};
 use crate::{COMMON_WGSL, Camera, DEPTH_FORMAT, HDR_FORMAT, View, buffer_init, spin_angle, tilt_fwd, tilt_inv, yrot};
 
 const GROUND: &str = include_str!("shaders/ground.wgsl");
+const CLOUDS: &str = include_str!("shaders/low_clouds.wgsl");
+const MATTERS: &str = include_str!("shaders/ground_matters.wgsl");
 const MONO: &str = include_str!("shaders/ground_mono.wgsl");
 const SOW: &str = include_str!("shaders/ground_sow.wgsl");
 const TONES: &str = include_str!("shaders/ground_tones.wgsl");
@@ -221,7 +225,8 @@ fn far_look(cam: &GroundCam) -> f64 {
 
 /// How much of the care the pictures from near the ground get (fs_composite).
 pub(crate) fn nearness(p: &Preset, cam: &GroundCam) -> f32 {
-    if up_close(p) { 1.0 } else { 1.0 - far_look(cam) as f32 }
+    let _ = p;
+    1.0 - far_look(cam) as f32
 }
 
 /// Metres per unit of height: real ones near the ground, those of the look from orbit above.
@@ -389,6 +394,7 @@ struct Pipes {
     uniforms: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     waves: Mutex<Waves>,
+    looks: Looks,
 }
 
 /// Sorts out the plants a map of the shadows can show, one map after the other.
@@ -515,7 +521,7 @@ impl Ground {
         if self.arrays.as_ref().is_none_or(|a| a.size != size) {
             self.reset();
             self.arrays = None;
-            self.arrays = Some(Arrays::new(device, size, self.pipes.get_or_init(|| Pipes::new(device))));
+            self.arrays = Some(Arrays::new(device, size, self.pipes.get_or_init(|| Pipes::new(device, queue))));
         }
         let r = radius(p);
         let now = rows == u32::MAX;
@@ -608,13 +614,13 @@ impl Ground {
 
     /// Gets ready, on threads of their own, what the ground of `p` needs before it can be drawn:
     /// half a second, and many the first time on a machine. True once nothing is under way.
-    pub fn prepare(&mut self, device: &wgpu::Device, generator: &Generator, p: &Preset) -> bool {
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset) -> bool {
         let v = variant(p);
         if self.asked != Some(v) {
             self.asked = Some(v);
-            let (pipes, own) = (self.pipes.clone(), device.clone());
+            let (pipes, own, queue) = (self.pipes.clone(), device.clone(), queue.clone());
             self.under_way.push(std::thread::spawn(move || {
-                pipes.get_or_init(|| Pipes::new(&own)).programs(&own, v);
+                pipes.get_or_init(|| Pipes::new(&own, &queue)).programs(&own, v);
             }));
             self.under_way.push(std::thread::spawn(generator.ground_preparation(device, p)));
         }
@@ -623,7 +629,26 @@ impl Ground {
         self.under_way.is_empty()
     }
 
-    fn uniforms(&mut self, p: &Preset, view: &View, cam: &GroundCam, aspect: f64) -> Uniforms {
+    /// The textures its picture is finished with.
+    pub fn looks(&self) -> Option<&Looks> {
+        self.pipes.get().map(|p| &p.looks)
+    }
+
+    /// How high the clouds begin, metres above the sea: well above the ground one flies over.
+    pub fn cloud_base(&self) -> f32 {
+        (1500.0 + 0.85 * (self.elevation - 300.0).max(0.0)) as f32
+    }
+
+    /// What its camera sees, planet-fixed.
+    pub fn sees(&self, p: &Preset, cam: &GroundCam, aspect: f64) -> Sees {
+        let dir = DVec3::from(cam.dir).normalize();
+        let (right, up, fore) = cam.axes();
+        let ty = (cam.fov() * 0.5).tan();
+        Sees { eye: dir * (radius(p) + self.elevation + cam.altitude), right: right * ty * aspect, up: up * ty, fore }
+    }
+
+    /// `jitter`: how far the picture is shifted, in clip space.
+    fn uniforms(&mut self, p: &Preset, view: &View, cam: &GroundCam, aspect: f64, jitter: [f64; 2]) -> Uniforms {
         let r = radius(p);
         let dir = DVec3::from(cam.dir).normalize();
         let stay = (cam.altitude * 0.5).max(2500.0);
@@ -652,7 +677,7 @@ impl Ground {
         let near = (cam.altitude * 0.04).clamp(if up_close(p) { 0.06 } else { 0.5 }, 5000.0);
         // Infinite, reversed depth: precise from the nearest branch to the horizon.
         let row = |v: DVec3, k: f64| (v * k).as_vec3().extend(0.0);
-        let vp = Mat4::from_cols(row(right, 1.0 / tx), row(up, 1.0 / ty), Vec4::new(0.0, 0.0, 0.0, near as f32), row(fwd, 1.0)).transpose();
+        let vp = Mat4::from_cols(row(right, 1.0 / tx) + row(fwd, jitter[0]), row(up, 1.0 / ty) + row(fwd, jitter[1]), Vec4::new(0.0, 0.0, 0.0, near as f32), row(fwd, 1.0)).transpose();
         let spin = spin_angle(p, view);
         let sun_w = Vec3::from(p.star.direction).normalize_or(Vec3::Z);
         let sun = local(yrot(tilt_inv(p, sun_w), -spin).as_dvec3()).normalize();
@@ -760,7 +785,7 @@ impl Ground {
             right: v4(right, tx),
             fore: v4(fwd, ty),
             slots,
-            flora: [p.biota() as f32, canopy.max(1.0) as f32, 0.0, 0.0],
+            flora: [p.biota() as f32, canopy.max(1.0) as f32, self.cloud_base(), 0.0],
             near: [i1 as i32, j1 as i32, small, face as i32 * 7919 + p.seed as i32 % 100_000 + 13],
             near_a: small_cells(t1, r, small_far.max(1.0)),
             near_b: small_cells(t2, r, 0.0),
@@ -775,11 +800,11 @@ impl Ground {
 
     /// Draws the ground into the HDR target; the distance (km) goes in its alpha.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, view: &View, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, aspect: f32) {
+    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, view: &View, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, aspect: f32, jitter: [f64; 2]) {
         if self.pipes.get().is_none() || self.arrays.is_none() {
             return;
         }
-        let mut u = self.uniforms(p, view, cam, aspect as f64);
+        let mut u = self.uniforms(p, view, cam, aspect as f64, jitter);
         // The wide maps of the shadows change little from one frame to the next: each is drawn anew
         // every few frames, and in between used as it was, from where it was.
         self.tick = self.tick.wrapping_add(1);
@@ -1026,7 +1051,7 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     let near = if with_caves(variant) { [CAVES, CLOSE, CAVES_LIT, CAVES, CLOSE, DIG] } else { [FAR, "", "", FAR, "", ""] };
     let [a, b, c, d, e, f] = near;
     [
-        vec![shared, own, a, b, c, SHADE, LAND],
+        vec![shared, own, a, b, c, SHADE, MATTERS, LAND],
         vec![shared, own, a, b, c, SHADE, TONES, OCEAN_TONES, tones, TREES],
         vec![shared, own, d, e, f, SOW, OCEAN_SOW, sow, PLANTS],
     ]
@@ -1045,7 +1070,7 @@ fn variant(p: &Preset) -> usize {
 
 /// A shader of the ground view: what they all share, then its own parts.
 fn source(parts: &[&str], variant: usize) -> String {
-    let text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{SEA}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"));
+    let text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{GROUND}\n{CLOUDS}\n{SEA}\n{MONO}\n{OCEAN}\n{}", parts.join("\n"));
     if variant == 0 {
         return text;
     }
@@ -1140,6 +1165,9 @@ impl Arrays {
         let waves = pipes.waves.lock().unwrap_or_else(|e| e.into_inner());
         entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&waves.view) });
         entries.push(wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&waves.sampler) });
+        entries.push(wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&pipes.looks.tiles) });
+        entries.push(wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&pipes.looks.puffs) });
+        entries.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&pipes.looks.sampler) });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
         Arrays { size, tex, bg }
     }
@@ -1227,25 +1255,25 @@ impl Programs {
         let plants_m = module("ground plants", &texts[2]);
         planetgen_core::pipelines::with_cache(device, &format!("ground-{variant}"), &texts.concat(), |cache| {
             let mesh = wgpu::VertexBufferLayout {
-                array_stride: 32,
+                array_stride: 40,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 6 => Float32x2],
             };
             let each = wgpu::VertexBufferLayout { array_stride: 48, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4] };
             let hdr = [Some(HDR_FORMAT.into())];
-            let render = |label, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, vs, fs: Option<&str>, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+            let render = |label, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, vs, fs: &str, shown: bool, buffers: &[Option<wgpu::VertexBufferLayout>]| {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(label),
                     layout: Some(layout),
                     vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: Default::default(), buffers },
-                    fragment: fs.map(|f| wgpu::FragmentState { module: m, entry_point: Some(f), compilation_options: Default::default(), targets: &hdr }),
+                    fragment: Some(wgpu::FragmentState { module: m, entry_point: Some(fs), compilation_options: Default::default(), targets: if shown { &hdr } else { &[] } }),
                     primitive: Default::default(),
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: DEPTH_FORMAT,
                         depth_write_enabled: Some(true),
-                        depth_compare: Some(if fs.is_some() { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Less }),
+                        depth_compare: Some(if shown { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Less }),
                         stencil: Default::default(),
-                        bias: if fs.is_some() { Default::default() } else { wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 } },
+                        bias: if shown { Default::default() } else { wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 } },
                     }),
                     multisample: Default::default(),
                     multiview_mask: None,
@@ -1266,9 +1294,9 @@ impl Programs {
                 })
             };
             Programs {
-                land: render("ground land", lit, &land_m, "vs_land", Some("fs_land"), &[]),
-                tree: render("ground plants", lit, &tree_m, "vs_plant", Some("fs_plant"), &plant_buffers),
-                shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, None, &cast_buffers)),
+                land: render("ground land", lit, &land_m, "vs_land", "fs_land", true, &[]),
+                tree: render("ground plants", lit, &tree_m, "vs_plant", "fs_plant", true, &plant_buffers),
+                shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, "fs_shadow", false, &cast_buffers)),
                 sow: compute_p("sow"),
                 sow_far: compute_p("sow_far"),
                 sound: compute_p("sound"),
@@ -1283,7 +1311,7 @@ impl Pipes {
         self.programs[variant].get_or_init(|| Programs::new(device, &self.layouts, variant))
     }
 
-    fn new(device: &wgpu::Device) -> Self {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let layout0 = crate::planet_layout(device, true);
         let all = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
@@ -1292,7 +1320,7 @@ impl Pipes {
         let array = |filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ground"),
-            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))],
+            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("plant shadows"),
@@ -1421,6 +1449,7 @@ impl Pipes {
             uniforms,
             layout,
             waves: Mutex::new(Waves::new(device)),
+            looks: Looks::new(device, queue),
         }
     }
 }

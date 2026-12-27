@@ -20,7 +20,9 @@ const SIM_GRID_WGSL: &str = include_str!("shaders/sim_grid.wgsl");
 const SIM_LAG_WGSL: &str = include_str!("shaders/sim_lag.wgsl");
 
 mod flora;
+mod finish;
 mod ground;
+mod looks;
 mod waves;
 mod sim;
 pub use sim::{FIELDS as ATMOSPHERE_FIELDS, GROUND_TEMPERATURE, set_spinup as set_atmosphere_spinup};
@@ -719,6 +721,8 @@ struct Targets {
 /// Everything a [`Renderer`] compiles: the slow part, which several can share.
 #[derive(Clone)]
 pub struct Programs {
+    /// Format of the pictures.
+    output: wgpu::TextureFormat,
     planet_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
     layout0: wgpu::BindGroupLayout,
@@ -784,6 +788,10 @@ pub struct Renderer {
     atmos: sim::Atmosphere,
     /// The low flights over the living worlds.
     ground: ground::Ground,
+    /// Their picture.
+    finish: finish::Finish,
+    /// Whether their ground still changes by itself.
+    ground_busy: bool,
 }
 
 impl Programs {
@@ -960,6 +968,7 @@ impl Programs {
             let done = "render pipeline";
             let [bake_cube, bake_patch, bake_chain, bake_fresh] = bakes.map(|b| b.join().expect(done));
             Programs {
+                output: output_format,
                 planet_pipeline: planet_pipeline.join().expect(done),
                 composite_pipeline: composite_pipeline.join().expect(done),
                 calibrate: calibrate.join().expect(done),
@@ -1074,6 +1083,8 @@ impl Renderer {
             weather_res: 1024,
             atmos,
             ground: ground::Ground::new(),
+            finish: Default::default(),
+            ground_busy: false,
             dummy_cube,
             dummy_cube_array,
             dummy_2d,
@@ -1150,7 +1161,8 @@ impl Renderer {
     /// texels a call; u32::MAX: all at once. True while there is work left.
     #[allow(clippy::too_many_arguments)]
     pub fn update_ground(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, preset: &Preset, cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
-        self.ground.update(device, queue, generator, preset, cam, size, rows, dt)
+        self.ground_busy = self.ground.update(device, queue, generator, preset, cam, size, rows, dt);
+        self.ground_busy
     }
 
     /// Waits for the height of the ground under the last frame's camera (still pictures).
@@ -1160,12 +1172,22 @@ impl Renderer {
 
     /// Gets the low flight over `preset` ready in the background, as one comes near: landing
     /// before that waits for it. True once it is.
-    pub fn prepare_ground(&mut self, device: &wgpu::Device, generator: &Generator, preset: &Preset) -> bool {
-        self.ground.prepare(device, generator, preset)
+    pub fn prepare_ground(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, preset: &Preset) -> bool {
+        // (Its shaders read a few textures more than the least a GPU may offer.)
+        if device.limits().max_sampled_textures_per_shader_stage < GROUND_TEXTURES {
+            return false;
+        }
+        self.ground.prepare(device, queue, generator, preset)
+    }
+
+    /// Whether a still low view grows finer yet with each frame drawn.
+    pub fn settling(&self) -> bool {
+        self.finish.settling()
     }
 
     /// Frees the ground's patches, once back in orbit.
     pub fn release_ground(&mut self) {
+        self.finish.reset();
         self.ground.release();
     }
 
@@ -1740,7 +1762,18 @@ impl Renderer {
 
         if let Some(cam) = &view.ground {
             let low_bg = self.low_bg.as_ref().expect("planet bind group");
-            self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, width as f32 / height.max(1) as f32);
+            let aspect = width as f32 / height.max(1) as f32;
+            // (High up, the picture is that of the view from orbit.)
+            let near = frame.occl_n[3];
+            if let Some(looks) = self.ground.looks().filter(|_| near > 0.001).cloned() {
+                let j = self.finish.jitter();
+                self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, aspect, [2.0 * j[0] as f64 / width as f64, -2.0 * j[1] as f64 / height as f64]);
+                let sees = self.ground.sees(preset, cam, aspect as f64);
+                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), near, bytemuck::bytes_of(&frame), self.ground_busy);
+                return;
+            }
+            self.finish.reset();
+            self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, aspect, [0.0; 2]);
         } else {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("planet layer"),
@@ -1783,6 +1816,9 @@ impl Renderer {
         }
     }
 }
+
+/// Textures the shaders of the ground view read.
+pub const GROUND_TEXTURES: u32 = 18;
 
 /// The orbit view's detail patch among them: the ground view has patches of its own, and
 /// leaves these out to stay within the 16 textures every GPU allows.

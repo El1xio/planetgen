@@ -52,7 +52,9 @@ fn sky_towards(r: vec3f, l: Light) -> vec3f {
 
 @fragment
 fn fs_land(in: LandOut) -> @location(0) vec4f {
-    let face = cross(dpdy(in.rel), dpdx(in.rel));
+    let over_x = dpdx(in.rel);
+    let over_y = dpdy(in.rel);
+    let face = cross(over_y, over_x);
     // Where the finer grid already draws the ground.
     let level = in.level & 31u;
     if (level > 0u) {
@@ -126,6 +128,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let at_h = select(h, locate(p).z, up_close());
     if (up_close() && wet < 0.5) { lp = G.base.xyz + to_fixed(p); }
     if (up_close() && wet > 0.5) {
+        sky_from = dir_at(q) * G.t1.w;
         let hole = cave_at(p, 0.0, 1.3);
         let inside = hole.y > 0.0 && big.x > -0.05;
         let depth = max(max(-big.x, 0.0), select(3.2 * hole.w, mix(3.2 + 5.0 * (1.0 - hole.x), 0.25, hole.z), inside));
@@ -186,6 +189,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let gl = s.xy;
         let n = normalize(up_l - vec3f(gl.x, 0.0, gl.y));
         let nv = clamp(dot(n, v), 0.0, 1.0);
+        sky_from = dir_at(q) * G.t1.w;
         // (Shadows are looked for over the broad relief: a flat pond may lie under it.)
         var over = p + up_l;
         if (mono > 0 && wet < 0.5) { over = place(q, base_h + 4.0); }
@@ -237,7 +241,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let mesh_n = normalize(face) * select(-1.0, 1.0, face.y >= 0.0);
     if (!up_close() && near > 0.0) {
         let real = min(length(mesh_n.xz) / max(mesh_n.y, 0.05), 6.0);
-        stands_ = smoothstep(0.35, 0.9, real - slope) * near;
+        // (Frayed, and well over it: a lone triangle that happens to lean is no cliff.)
+        stands_ = smoothstep(0.75, 1.5, real - slope + 0.8 * wave_at(lp, 4.0).x * smoothstep(1.5, 4.0, 4.0 / fp) + 0.6 * wave_at(lp, 16.0).x) * near;
         slope = mix(slope, real, stands_);
     }
 
@@ -275,7 +280,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let bare = mix(G.beach.rgb, G.rock.rgb, 0.45) * 0.8;
     let gaps = smoothstep(0.05, 0.4, mott * 0.9 + 0.32 - grass * 0.6) * (1.0 - woods);
     // (Sand lies smooth.)
-    let rag = near * usual_floor() * select(1.0, 1.0 - 0.92 * sandy(soil.make.z), DRY);
+    let rag = near * usual_floor() * select(0.45, 1.0, up_close()) * select(1.0, 1.0 - 0.92 * sandy(soil.make.z), DRY);
     alb = mix(alb, mix(alb, bare, 0.55), gaps * rag);
     alb *= 1.0 + rag * 0.35 * mott;
     var own_g = vec2f(0.0);
@@ -299,7 +304,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     if (!up_close()) {
         // The grain of the ground takes the light too: clods and tufts, and more so bare rock.
         let grain = w16.yzw * 0.05 + w4.yzw * 0.09 + w1.yzw * 0.12;
-        let k = near * (1.0 - 0.7 * woods) * select(1.0, 1.0 - 0.75 * sandy(soil.make.z), DRY) * (1.0 - cliff);
+        let k = 0.45 * near * (1.0 - 0.7 * woods) * select(1.0, 1.0 - 0.75 * sandy(soil.make.z), DRY) * (1.0 - cliff);
         n = normalize(n - vec3f(dot(grain, G.t1.xyz), 0.0, dot(grain, G.t2.xyz)) * k);
         if (cliff > 0.0) {
             // Rock: spurs, blocks and cracks, and beds that stand out one over the other.
@@ -330,6 +335,23 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);
     // Fresh and wind-packed snow.
     alb = mix(alb, vec3f(0.82, 0.85, 0.9) * mix(1.0, 0.8 + 0.14 * mott, near), snow);
+    // What it is made of.
+    var open = 1.0;
+    var blades = 0.0;
+    if (!up_close() && near > 0.0) {
+        let on = near * (1.0 - far_wood * canopy);
+        if (on > 0.02) {
+            var sand = 0.0;
+            if (DRY) { sand = sandy(soil.make.z); } else if (!TROPIC && mono == 0) { sand = smoothstep(0.15, 0.6, soil.make.z); }
+            let at = select(lp, G.base.xyz + to_fixed(p), walls);
+            let m = dressed(alb, at, n, vec4f(woods, grass, sand, soil.make.w), slope, cliff, clamp(snow, 0.0, 1.0), to_fixed(over_x), to_fixed(over_y), fp);
+            alb = mix(alb, m.alb, on);
+            let g3 = m.g - to_fixed(n) * dot(m.g, to_fixed(n));
+            n = normalize(n - vec3f(dot(g3, G.t1.xyz), dot(g3, G.up.xyz), dot(g3, G.t2.xyz)) * on * 0.85);
+            open = mix(1.0, m.open, on);
+            blades = m.turf * on;
+        }
+    }
 
     let ndl = max(dot(n, G.sun.xyz), 0.0);
     // From the relief of the fields, the one the shadows are looked for in: a hollow of the fine
@@ -340,8 +362,10 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         shade = cs * mix(1.0, relief_shade(place(q, base_h + select(4.0, 0.7 + fp * 2.0, up_close())), fp), near);
         if (near > 0.5) { shade *= tree_shade(p, up_l); }
     }
-    let ao = mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
-    col = alb / PI * L.sun * ndl * shade;
+    let ao = open * mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
+    col = alb / PI * L.sun * ndl * shade * mix(1.0, open, 0.5);
+    // Grass with the sun behind it glows.
+    col += alb / PI * L.sun * vec3f(1.05, 1.10, 0.55) * shade * blades * (0.10 + 0.55 * pow(max(dot(-v, G.sun.xyz), 0.0), 4.0)) * max(G.sun.y + 0.1, 0.0);
     // (From high up, the flat light of the view from orbit.)
     let round = around(n, L) * hemmed(q, base_h, near);
     col += alb * select(mix(L.sky, round, near), round, up_close()) * ao;

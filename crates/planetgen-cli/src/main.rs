@@ -712,8 +712,17 @@ fn render_to_image(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &V
         mapped_at_creation: false,
     });
 
+    // (A view of the ground grows finer with each frame, up to a point.)
+    for _ in 0..48 {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.render(device, &gpu.queue, &mut encoder, &target_view, size, size, preset, view);
+        gpu.queue.submit([encoder.finish()]);
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        if size <= 64 || !renderer.settling() {
+            break;
+        }
+    }
     let mut encoder = device.create_command_encoder(&Default::default());
-    renderer.render(device, &gpu.queue, &mut encoder, &target_view, size, size, preset, view);
     encoder.copy_texture_to_buffer(
         target.as_image_copy(),
         wgpu::TexelCopyBufferInfo {

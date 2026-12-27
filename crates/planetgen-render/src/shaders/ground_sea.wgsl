@@ -148,6 +148,8 @@ fn sun_path(n: vec3f, v: vec3f, left_out: f32) -> f32 {
 }
 
 // The sky as the sea shows it: pale at the horizon, deeper above, of the colour of that air.
+// (Where from, planet-fixed, metres.)
+var<private> sky_from: vec3f;
 fn sea_sky(r: vec3f, l: Light) -> vec3f {
     let z = clamp(r.y, 0.0, 1.0);
     let e = l.sun + l.sky;
@@ -158,7 +160,14 @@ fn sea_sky(r: vec3f, l: Light) -> vec3f {
         low = mix(vec3f(0.78), sky_tint(), 0.42);
         high = sky_tint() * mix(vec3f(0.42), sky_tint(), 0.5) + 0.05;
     }
-    return e * (mix(low, high, pow(z, 0.42)) * 0.150 + vec3f(1.0, 0.9, 0.75) * 0.10 * sun) * u.atm2.y;
+    var c = mix(low, high, pow(z, 0.42)) * 0.150;
+    if (u.cloud.y > 0.0 && closeness() > 0.6 && dot(sky_from, sky_from) > 1.0) {
+        // The clouds lie in it too.
+        let at = sky_from + to_fixed(r) * (cloud_low() + 500.0) / max(z, 0.10);
+        let d = cloud_body(at, 0.25, low_cover(normalize(at)));
+        c = mix(c, vec3f(0.235, 0.232, 0.225), d * 0.75 * smoothstep(0.03, 0.15, z));
+    }
+    return e * (c + vec3f(1.0, 0.9, 0.75) * 0.10 * sun) * u.atm2.y;
 }
 
 // What calm water shows: the cliffs across the creek, where the ray meets them, or the sky.

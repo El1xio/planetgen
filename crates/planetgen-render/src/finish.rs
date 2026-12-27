@@ -1,0 +1,256 @@
+//! The picture of the ground view, out of what it drew: air, sky and clouds (low_composite.wgsl),
+//! then one picture out of the last few (low_settle.wgsl), each looking through another point of
+//! its pixels: smooth edges, steady leaves and clouds, for the price of one.
+
+use std::sync::OnceLock;
+
+use glam::{DMat4, DVec3, DVec4};
+use planetgen_core::NOISE_WGSL;
+use planetgen_core::pipelines::with_cache;
+
+use crate::looks::Looks;
+use crate::{COMMON_WGSL, COMPOSITE_WGSL};
+
+const CLOUDS: &str = include_str!("shaders/low_clouds.wgsl");
+const LOW: &str = include_str!("shaders/low_composite.wgsl");
+const SETTLE: &str = include_str!("shaders/low_settle.wgsl");
+const PICTURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Frames that make up a still picture.
+const STILL: u32 = 32;
+
+/// Where the camera is and looks: planet-fixed, metres.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Sees {
+    pub eye: DVec3,
+    /// The view's axes, the first two times the tangents of its half-angles.
+    pub right: DVec3,
+    pub up: DVec3,
+    pub fore: DVec3,
+}
+
+impl Sees {
+    /// Clip space of positions relative to `from` (depth left out).
+    fn clip(&self, from: DVec3) -> DMat4 {
+        let row = |v: DVec3| {
+            let v = v / v.length_squared();
+            DVec4::new(v.x, v.y, v.z, v.dot(from - self.eye))
+        };
+        DMat4::from_cols(row(self.right), row(self.up), DVec4::ZERO, row(self.fore)).transpose()
+    }
+}
+
+struct Pipes {
+    composite: wgpu::RenderPipeline,
+    settle: wgpu::RenderPipeline,
+    show: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    settle_layout: wgpu::BindGroupLayout,
+    low: wgpu::Buffer,
+    settle_u: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+}
+
+struct Targets {
+    size: [u32; 2],
+    now: wgpu::TextureView,
+    past: [wgpu::TextureView; 2],
+}
+
+#[derive(Default)]
+pub struct Finish {
+    pipes: OnceLock<Pipes>,
+    targets: Option<Targets>,
+    /// The frame before: what it saw, and all else it was drawn from.
+    before: Option<(Sees, Vec<u8>)>,
+    /// Frames drawn, and those since anything last changed.
+    tick: u32,
+    still: u32,
+}
+
+/// Evenly spread points, -0.5 to 0.5.
+fn halton(mut k: u32, base: u32) -> f32 {
+    let (mut f, mut r) = (1.0, 0.0);
+    while k > 0 {
+        f /= base as f32;
+        r += f * (k % base) as f32;
+        k /= base;
+    }
+    r - 0.5
+}
+
+impl Finish {
+    /// The point of the pixels the next frame looks through.
+    pub fn jitter(&self) -> [f32; 2] {
+        let k = self.tick % STILL + 1;
+        [halton(k, 2), halton(k, 3)]
+    }
+
+    /// Whether a still view has not yet all its frames.
+    pub fn settling(&self) -> bool {
+        self.before.is_some() && self.still < STILL
+    }
+
+    pub fn reset(&mut self) {
+        self.before = None;
+        self.still = 0;
+    }
+
+    fn compile(device: &wgpu::Device, layout0: &wgpu::BindGroupLayout, output: wgpu::TextureFormat) -> Pipes {
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
+        let tex = |filterable, view_dimension| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension, multisampled: false };
+        let uniform = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+        let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        use wgpu::TextureViewDimension::{D2, D3};
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("low picture"),
+            entries: &[entry(0, tex(false, D2)), entry(1, tex(true, D3)), entry(2, sampler), entry(3, uniform)],
+        });
+        let settle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("settle"),
+            entries: &[entry(0, uniform), entry(1, tex(false, D2)), entry(2, tex(true, D2)), entry(3, tex(false, D2)), entry(4, sampler), entry(5, tex(false, D2))],
+        });
+        let text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{COMPOSITE_WGSL}\n{CLOUDS}\n{LOW}");
+        let module = |label, text: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) });
+        let make = |name: &str, text: &str, module: &wgpu::ShaderModule, layouts: &[Option<&wgpu::BindGroupLayout>], vs: &str, fs: &str, format: wgpu::TextureFormat| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(name), bind_group_layouts: layouts, ..Default::default() });
+            with_cache(device, name, text, |cache| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(name),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState { module, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
+                    fragment: Some(wgpu::FragmentState { module, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(format.into())] }),
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache,
+                })
+            })
+        };
+        let (low_m, settle_m) = (module("low picture", &text), module("settle", SETTLE));
+        let on = format!("low-show-{output:?}").to_lowercase();
+        let buffer = |label, size| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        Pipes {
+            composite: make("low-composite", &text, &low_m, &[Some(layout0), Some(&layout)], "vs_fullscreen", "fs_low", PICTURE),
+            settle: make("low-settle", SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_settle", PICTURE),
+            show: make(&on, SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_show", output),
+            low: buffer("low picture", 32),
+            settle_u: buffer("settle", 128),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor { label: Some("settle"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
+            layout,
+            settle_layout,
+        }
+    }
+
+    /// Compiles what it needs, ahead of time.
+    pub fn prepare(&self, device: &wgpu::Device, layout0: &wgpu::BindGroupLayout, output: wgpu::TextureFormat) {
+        self.pipes.get_or_init(|| Self::compile(device, layout0, output));
+    }
+
+    fn targets(&mut self, device: &wgpu::Device, size: [u32; 2]) {
+        if self.targets.as_ref().is_some_and(|t| t.size == size) {
+            return;
+        }
+        let tex = |label| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: PICTURE,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        self.targets = Some(Targets { size, now: tex("low picture"), past: [tex("low picture before"), tex("low picture settled")] });
+        self.reset();
+    }
+
+    /// Draws the picture into `target`. `frame`: everything it is drawn from besides the camera
+    /// (`busy`: and more that changes by itself).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat, size: [u32; 2], layout0: &wgpu::BindGroupLayout, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, looks: &Looks, sees: Sees, clouds: f32, near: f32, frame: &[u8], busy: bool) {
+        self.prepare(device, layout0, output);
+        self.targets(device, size);
+        let jitter = self.jitter();
+        let pipes = self.pipes.get().expect("compiled");
+        let t = self.targets.as_ref().expect("targets");
+        let same = !busy && self.before.as_ref().is_some_and(|(s, f)| *s == sees && f == frame);
+        self.still = if same { (self.still + 1).min(STILL * 4) } else { 0 };
+        let under = {
+            let t = ((near - 0.55) / 0.40).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        queue.write_buffer(&pipes.low, 0, bytemuck::cast_slice(&[jitter[0], jitter[1], (self.tick % 64) as f32, under, clouds, 0.0, 0.0, 0.0]));
+        // (All the frames of a still count the same.)
+        let share = if same { 1.0 / (self.still + 1) as f32 } else { 0.08 };
+        let v = |v: DVec3, w: f32| [v.x as f32, v.y as f32, v.z as f32, w];
+        let before = self.before.as_ref().map(|b| b.0);
+        let m = before.unwrap_or(sees).clip(sees.eye).as_mat4().to_cols_array();
+        let mut u = [0.0f32; 32];
+        u[..4].copy_from_slice(&v(sees.right, share));
+        u[4..8].copy_from_slice(&v(sees.up, same as u32 as f32));
+        u[8..12].copy_from_slice(&v(sees.fore, before.is_none() as u32 as f32));
+        u[12..16].copy_from_slice(&[jitter[0], jitter[1], size[0] as f32, size[1] as f32]);
+        u[16..].copy_from_slice(&m);
+        queue.write_buffer(&pipes.settle_u, 0, bytemuck::cast_slice(&u));
+
+        let view = wgpu::BindingResource::TextureView;
+        let bind = |layout, r: &[wgpu::BindingResource]| {
+            let entries: Vec<_> = r.iter().enumerate().map(|(k, r)| wgpu::BindGroupEntry { binding: k as u32, resource: r.clone() }).collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("low picture"), layout, entries: &entries })
+        };
+        let (was, into) = (&t.past[self.tick as usize % 2], &t.past[(self.tick as usize + 1) % 2]);
+        let smooth = wgpu::BindingResource::Sampler(&pipes.sampler);
+        let low_bg = bind(&pipes.layout, &[view(hdr), view(&looks.puffs), wgpu::BindingResource::Sampler(&looks.sampler), pipes.low.as_entire_binding()]);
+        let settle_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth.clone(), view(&t.now)]);
+        let show_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth, view(into)]);
+        let mut pass = |label, to: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline, groups: &[&wgpu::BindGroup]| {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(label),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            for (k, g) in groups.iter().enumerate() {
+                pass.set_bind_group(k as u32, *g, &[]);
+            }
+            pass.draw(0..3, 0..1);
+        };
+        pass("low picture", &t.now, &pipes.composite, &[planet_bg, &low_bg]);
+        pass("settle", into, &pipes.settle, &[&settle_bg]);
+        pass("show", target, &pipes.show, &[&show_bg]);
+        self.before = Some((sees, frame.to_vec()));
+        self.tick = self.tick.wrapping_add(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shaders_are_valid() {
+        use wgpu::naga::{front::wgsl, valid};
+        for text in [SETTLE.to_string(), format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{COMPOSITE_WGSL}\n{CLOUDS}\n{LOW}")] {
+            let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+            if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
+                panic!("{}", e.emit_to_string(&text));
+            }
+        }
+    }
+
+    /// A point of the ground is found again where the frame before had it.
+    #[test]
+    fn the_ground_is_followed() {
+        let at = |x: f64| Sees { eye: DVec3::new(x, 6.4e6, 0.0), right: DVec3::X * 0.5, up: DVec3::Y * 0.4, fore: -DVec3::Z };
+        let (was, now) = (at(0.0), at(3.0));
+        let p = was.clip(now.eye) * DVec4::new(-3.0, 0.0, -10.0, 1.0);
+        assert!((p.x / p.w).abs() < 1e-9 && p.w > 0.0);
+        let p = was.clip(now.eye) * DVec4::new(2.0, 4.0, -10.0, 1.0);
+        assert!((p.x / p.w - 1.0).abs() < 1e-6 && (p.y / p.w - 1.0).abs() < 1e-6);
+    }
+}

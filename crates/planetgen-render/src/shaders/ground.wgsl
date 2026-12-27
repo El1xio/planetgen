@@ -38,7 +38,7 @@ struct Ground {
     fore: vec4f,
     slots: array<Slot, 7>,
     // The world's own flora (Preset::biota), 0: the usual one; where the woods are drawn as a
-    // canopy, metres.
+    // canopy, metres; how high the clouds begin.
     flora: vec4f,
     // The small cells close to the eye, for what is knee-high (`up_close`); as cell, cell_a...
     near: vec4<i32>,
@@ -59,6 +59,9 @@ struct Ground {
 @group(1) @binding(4) var g_height: texture_2d_array<f32>;
 @group(1) @binding(5) var g_waves: texture_2d_array<f32>;
 @group(1) @binding(6) var tiled: sampler;
+@group(1) @binding(7) var looks: texture_2d_array<f32>;
+@group(1) @binding(8) var fluff: texture_3d<f32>;
+@group(1) @binding(9) var soft: sampler;
 
 const NOISE_PERIOD: f32 = 32768.0;
 const GRID: f32 = 512.0;
@@ -424,11 +427,19 @@ fn all_round(n: vec3f, L: Light, sky: f32) -> vec3f {
     return mix(below + above * 0.30, above + below * 0.35, smoothstep(-0.9, 0.9, n.y));
 }
 
+fn cloud_low() -> f32 { return G.flora.z; }
 fn cloud_shade(q: vec2f) -> f32 {
     if (u.cloud.y <= 0.0) { return 1.0; }
-    let dw = to_world(dir_at(q));
-    let p = dw * (1.0 + u.cloud.w) + normalize(u.sun.xyz) * u.cloud.w * 1.5;
-    return 1.0 - 0.7 * u.cloud.y * cloud_density(to_planet(normalize(p)), 0.0);
+    let d = dir_at(q);
+    // Those one sees from below (low_clouds.wgsl), or from high up those of the view from orbit.
+    let under = smoothstep(0.55, 0.95, closeness());
+    var lit = 1.0;
+    if (under > 0.0) { lit = cloud_shadow(d * G.t1.w, d, to_fixed(G.sun.xyz)); }
+    if (under < 1.0) {
+        let p = to_world(d) * (1.0 + u.cloud.w) + normalize(u.sun.xyz) * u.cloud.w * 1.5;
+        lit = mix(1.0 - 0.7 * u.cloud.y * cloud_density(to_planet(normalize(p)), 0.0), lit, under);
+    }
+    return lit;
 }
 
 // Shadow of the relief: up the ray to the star, over the heights around.
