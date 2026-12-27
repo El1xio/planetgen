@@ -121,7 +121,9 @@ fn dressed(alb: vec3f, p: vec3f, n: vec3f, cover: vec4f, slope: f32, cliff: f32,
         let m = matter2(SNOW, p, w, 32.0, 0.55, 8.0, dx, dy, fp);
         // It fills the hollows first.
         let on = smoothstep(0.0, 0.35, snow - 0.5 + (0.5 - high) * 0.5 * (1.0 - snow) + 0.30 * m.high) * step(0.02, snow);
-        o.alb = mix(o.alb, vec3f(0.80, 0.84, 0.90) * mix(1.0, m.tone, 0.45), max(on, snow * snow));
+        // (Where it covers all, `alb` is its colour already: that of the world, snow_tone.)
+        let white = mix(vec3f(0.80, 0.84, 0.90), alb, smoothstep(0.45, 0.92, snow));
+        o.alb = mix(o.alb, white * mix(1.0, m.tone, 0.45), max(on, snow * snow));
         o.g = mix(o.g, m.g, max(on, snow * snow));
         o.open = mix(o.open, 1.0, on);
     }
