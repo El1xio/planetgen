@@ -110,22 +110,28 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
 
 // Steep rock. As ocean_cliff.
 fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp: f32) -> vec3f {
-    let n = wave_at(p + 63.0, 32.0).x;
     let f8 = shows(8.0 / fp);
     let far = shows(64.0 / fp);
-    // Beds laid one on the other, hard ones standing out.
-    let fold = 6.0 * wave_at(p, 1024.0).x + 1.5 * n;
-    let bed = 0.82 + 0.20 * sin(h * 0.11 + fold) * far + 0.15 * sin(h * 0.62 + 2.0 * fold) * f8;
+    // What runs down the wall is drawn out along it, what is laid across it follows its height.
+    let down = p - G.up.xyz * h * 0.88;
+    let run = 0.7 * wave_at(down + 9.0, 256.0).x + 0.5 * wave_at(down + 63.0, 64.0).x * far + 0.35 * wave_at(down + 5.0, 16.0).x * shows(16.0 / fp);
+    let broad = 0.8 * wave_at(p + 31.0, 1024.0).x + 0.4 * wave_at(p + 7.0, 256.0).x;
+    // Beds laid one on the other, thick and thin, hard ones standing out.
+    let y = h + 16.0 * wave_at(p, 1024.0).x + 5.0 * wave_at(p + 3.0, 256.0).x + 0.8 * wave_at(p + 11.0, 32.0).x;
+    let t0 = y / 74.0 + 0.35 * sin(y * 0.021);
+    let t1 = y / 15.0 + 0.30 * sin(y * 0.11);
+    let r0 = mix(fract(sin(floor(t0) * 12.9898) * 43758.547), fract(sin((floor(t0) + 1.0) * 12.9898) * 43758.547), smoothstep(0.80, 1.0, fract(t0)));
+    let r1 = mix(fract(sin(floor(t1) * 78.233) * 43758.547), fract(sin((floor(t1) + 1.0) * 78.233) * 43758.547), smoothstep(0.70, 1.0, fract(t1)));
+    let bed = 0.80 + 0.26 * r0 + 0.20 * (r1 - 0.5) * shows(15.0 / fp);
     if (b == OUTBACK) {
-        // Standing beds, worn into ribs down the sides.
-        let rib = noised(p * vec3f(0.0625, 0.015625, 0.0625), i32(NOISE_PERIOD * 0.015625)).x * shows(16.0 / fp);
-        var c = mix(vec3f(0.345, 0.112, 0.045), vec3f(0.235, 0.075, 0.038), smoothstep(-0.2, 0.3, n)) * (0.92 + 0.7 * rib) * (0.7 + 0.35 * bed);
-        c = mix(c, vec3f(0.060, 0.036, 0.034), smoothstep(0.16, 0.38, rib + 0.3 * n) * 0.65);
+        // Worn into ribs down the sides.
+        var c = mix(vec3f(0.345, 0.112, 0.045), vec3f(0.235, 0.075, 0.038), smoothstep(-0.3, 0.4, broad + 0.5 * (r0 - 0.5))) * bed * (1.0 + 0.45 * run);
+        c = mix(c, vec3f(0.085, 0.045, 0.036), smoothstep(0.12, 0.60, run) * 0.50);
         return mix(alb, c, max(cliff, smoothstep(0.55, 0.9, slope)) * 0.9);
     }
-    var c = mix(mix(G.rock.rgb, G.beach.rgb, 0.30), G.rock.rgb * 0.62, smoothstep(-0.25, 0.3, n)) * bed * 1.05;
-    // Desert varnish.
-    c = mix(c, vec3f(0.060, 0.044, 0.036), smoothstep(0.05, 0.38, wave_at(p + 9.0, 64.0).x + 0.5 * n) * 0.6);
+    var c = mix(mix(G.rock.rgb, G.beach.rgb, 0.30), G.rock.rgb * 0.70, smoothstep(-0.35, 0.45, broad + 0.6 * (r0 - 0.5))) * bed * (1.0 + 0.30 * run) * 1.05;
+    // Desert varnish, in curtains.
+    c = mix(c, vec3f(0.095, 0.062, 0.045), smoothstep(0.12, 0.65, run) * 0.45);
     return mix(alb, c, cliff * 0.92);
 }
 
