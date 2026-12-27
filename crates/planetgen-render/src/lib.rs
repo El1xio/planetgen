@@ -9,6 +9,7 @@ use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchText
 pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_close};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
+const RANGES_WGSL: &str = include_str!("shaders/ranges.wgsl");
 const COMPOSITE_WGSL: &str = include_str!("shaders/composite.wgsl");
 const COMMON_WGSL: &str = include_str!("shaders/common.wgsl");
 const CALIBRATE_WGSL: &str = include_str!("shaders/calibrate.wgsl");
@@ -800,7 +801,7 @@ impl Programs {
         use planetgen_core::pipelines::{self, with_cache};
         let on = if output_format == wgpu::TextureFormat::Rgba8UnormSrgb { String::new() } else { format!("-{output_format:?}").to_lowercase() };
         let source = |body: &str| format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{body}");
-        let planet_text = source(PLANET_WGSL);
+        let planet_text = source(&format!("{RANGES_WGSL}\n{PLANET_WGSL}"));
         let planet_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planet layer"),
             source: wgpu::ShaderSource::Wgsl(planet_text.as_str().into()),
@@ -1161,7 +1162,8 @@ impl Renderer {
     /// texels a call; u32::MAX: all at once. True while there is work left.
     #[allow(clippy::too_many_arguments)]
     pub fn update_ground(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, preset: &Preset, cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
-        self.ground_busy = self.ground.update(device, queue, generator, preset, cam, size, rows, dt);
+        let Some([whole, ..]) = self.planet_views.as_ref() else { return false };
+        self.ground_busy = self.ground.update(device, queue, generator, preset, whole, cam, size, rows, dt);
         self.ground_busy
     }
 

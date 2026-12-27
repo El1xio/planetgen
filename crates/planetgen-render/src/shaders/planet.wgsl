@@ -321,6 +321,14 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
         n = normalize(vec3f(n.x, n.y / (1.0 - u.atm2.w), n.z));
     }
     n = to_world(n);
+    // The great ranges, too small from here for the normals of the fields.
+    let ranges = ranges_at(d, to_planet(l), footprint);
+    if (liquid < 0.5) {
+        n = normalize(n - to_world(ranges.slope));
+        let grey = dot(albedo, vec3f(0.30, 0.55, 0.15));
+        albedo = mix(albedo, grey * vec3f(1.34, 1.24, 1.14), 0.42 * ranges.bare * (1.0 - smoothstep(0.35, 0.6, grey)));
+        albedo *= ranges.tone;
+    }
 
     // Geometric terminator keeps bumps from lighting the night side.
     let day = smoothstep(-0.08, 0.12, dot(dw, l));
@@ -339,7 +347,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     if (rh.x > 0.0) {
         shadow *= 1.0 - ring_density(rh.y);
     }
-    shadow *= th.lit;
+    shadow *= th.lit * mix(ranges.lit, 1.0, liquid);
     let ndl = max(dot(n, l), 0.0);
 
     var col = albedo / PI * e * ndl * day * shadow;
