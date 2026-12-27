@@ -334,9 +334,9 @@ fn leafy(far: bool, tile: u32, plant: impl Fn(bool) -> Mesh) -> Mesh {
             m = Mesh::default();
             for k in 0..2 {
                 let (s, c) = (k as f32 * 1.571 + 0.3).sin_cos();
-                m.card([0.0, 0.50, 0.0], [c * wide, 0.0, s * wide], [0.0, 0.53, 0.0], [0.0, 0.2, 0.0], [wide, 0.8, wide], 0.74, k == 1);
+                m.card([0.0, 0.50, 0.0], [c * wide, 0.0, s * wide], [0.0, 0.53, 0.0], [0.0, 0.2, 0.0], [wide, 0.8, wide], 0.50, k == 1);
             }
-            m.card([0.0, 0.34, 0.0], [wide * 0.85, 0.02, 0.0], [0.0, 0.05, wide * 0.85], [0.0, 0.0, 0.0], [wide, 0.5, wide], 0.55, false);
+            m.card([0.0, 0.34, 0.0], [wide * 0.85, 0.02, 0.0], [0.0, 0.05, wide * 0.85], [0.0, 0.0, 0.0], [wide, 0.5, wide], 0.42, false);
             return m;
         }
         let crown = || m.v.iter().filter(|v| v.part[0] == 1.0).map(|v| v.pos);
@@ -425,9 +425,9 @@ impl Mesh {
             for k in 0..boughs {
                 let a = |j: u32| rnd(seed * 7 + 501 + j, k);
                 let (s, c) = ((k as f32 + 0.35 * a(0)) / boughs as f32 * std::f32::consts::TAU + seed as f32 * 2.4).sin_cos();
-                let long = r * (1.00 + 0.38 * a(2));
+                let long = r * (0.86 + 0.62 * a(2));
                 let from = y + (top - y) * 0.42 * a(3);
-                let wide = long * std::f32::consts::PI / boughs as f32 * if boughs < 8 { 1.35 } else { 1.7 };
+                let wide = long * std::f32::consts::PI / boughs as f32 * if boughs < 8 { 1.30 } else { 1.30 };
                 let wide = wide.min(long * 0.75);
                 let drop = long * (0.30 + 0.25 * a(4)) + (from - y) * 0.6;
                 let steps = if boughs < 6 { 1 } else { 2 };
@@ -451,7 +451,7 @@ impl Mesh {
                 return;
             }
             // What is left behind them: the dark heart of the tree.
-            r * 0.42
+            r * 0.34
         } else {
             r
         };

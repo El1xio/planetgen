@@ -300,6 +300,8 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             alb *= mix(vec3f(1.0), vec3f(1.20, 1.02, 0.72), clamp(1.6 * (stand_.a - 0.5), -0.12, 0.7) * seen_far);
             // From the inside of a crown to its rim there is more light than on a ball.
             alb *= select(0.94, 0.68, up_close());
+            // (Needles are dark enough by themselves: young ones at the tips, lit along the boughs.)
+            if (tile == 11) { alb *= mix(vec3f(1.55, 1.60, 1.50), vec3f(2.60, 2.70, 2.05), i.part.y * i.part.y); }
         }
         if (mono == GIANT && kind == 2 && !card && !on_card) {
             // Clumps the size of ordinary trees make up a crown this wide.
