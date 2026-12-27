@@ -401,10 +401,12 @@ fn light_at(up_l: vec3f) -> Light {
     let near = closeness();
     // A low sun reddens through the thickness of the air.
     let red = exp(-(sky_tint() * 0.06 + vec3f(0.010, 0.034, 0.0) * step(sky_tint().r, sky_tint().b)) / max(mu + 0.12, 0.05) * near);
-    let sky = e * mix(vec3f(0.5), sky_tint(), 0.6) * smoothstep(-0.12, 0.35, mu) * 0.17 * near * u.atm2.y;
+    let sky = e * mix(vec3f(0.5), sky_tint(), 0.6) * smoothstep(-0.20, 0.35, mu) * 0.17 * near * u.atm2.y;
+    // By night, what the stars and the high air give: blue, and enough to find one's way.
+    let night = e * vec3f(0.0024, 0.0034, 0.0056) * near * u.atm2.y * smoothstep(0.05, -0.20, mu);
     // A second sun lights the ground too (without shadows of its own).
     let other = second_sun(to_world(dir_at(vec2f(0.0)))) * 0.6;
-    return Light(e * day * red, sky + e * 0.0015 + other);
+    return Light(e * day * red, sky + night + e * 0.0015 + other);
 }
 
 // The light that comes from all round on a surface: the sky above, less blue than its zenith, and

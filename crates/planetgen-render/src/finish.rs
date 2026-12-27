@@ -65,6 +65,8 @@ pub struct Finish {
     /// Frames drawn, and those since anything last changed.
     tick: u32,
     still: u32,
+    /// How many frames the last picture is worth.
+    worth: u32,
 }
 
 /// Evenly spread points, -0.5 to 0.5.
@@ -93,6 +95,7 @@ impl Finish {
     pub fn reset(&mut self) {
         self.before = None;
         self.still = 0;
+        self.worth = 0;
     }
 
     fn compile(device: &wgpu::Device, layout0: &wgpu::BindGroupLayout, output: wgpu::TextureFormat) -> Pipes {
@@ -185,8 +188,9 @@ impl Finish {
             t * t * (3.0 - 2.0 * t)
         };
         queue.write_buffer(&pipes.low, 0, bytemuck::cast_slice(&[jitter[0], jitter[1], (self.tick % 64) as f32, under, clouds, 0.0, 0.0, 0.0]));
-        // (All the frames of a still count the same.)
-        let share = if same { 1.0 / (self.still + 1) as f32 } else { 0.08 };
+        // (All the frames of a still count the same, what was seen on the way there for a few.)
+        self.worth = (self.worth + 1).min(if same { STILL * 2 } else { 12 });
+        let share = 1.0 / self.worth as f32;
         let v = |v: DVec3, w: f32| [v.x as f32, v.y as f32, v.z as f32, w];
         let before = self.before.as_ref().map(|b| b.0);
         let m = before.unwrap_or(sees).clip(sees.eye).as_mat4().to_cols_array();

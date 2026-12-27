@@ -126,7 +126,7 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
     if (h0 < cloud_low()) { a = low_.y; } else if (low_.x > 0.0) { b = min(b, low_.x); }
     b = min(b, min(t_hit, a + 60000.0));
     if (a >= b || a > 160000.0) { return out; }
-    let steps = i32(mix(26.0, 54.0, smoothstep(0.3, 1.0, u.bio2.w)));
+    let steps = i32(mix(28.0, 60.0, smoothstep(0.5, 1.0, u.bio2.w)));
     let air = air_of();
     let up0 = normalize(ro);
     let mu = dot(rd, up0);
@@ -144,17 +144,15 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
     let sky_ = e * day * mix(vec3f(0.55), sky_hue(), 0.55) * 0.115;
     let ground = e * day * max(mus, 0.0) * vec3f(0.040, 0.038, 0.030);
     let sigma = 0.030 * clamp(u.haze.w, 0.4, 2.0);
-    // Steps grow with the distance.
-    let k = pow(max(b - a, 1.0) / 30.0 + 1.0, 1.0 / f32(steps));
+    // Steps grow with the distance, the more the longer the way.
     var last = 0.0;
-    var len = max((b - a) / f32(steps), 30.0);
-    let even_ = b - a < 14000.0;
+    let clear_ = mix(1600.0, 6500.0, smoothstep(cloud_low() - 900.0, cloud_low() - 100.0, h0) * (1.0 - smoothstep(cloud_low() + 0.5 * CLOUD_DEEP, cloud_low() + 1.1 * CLOUD_DEEP, h0)));
+    let bend = 1.0 + 0.9 * smoothstep(6000.0, 30000.0, b - a);
     var weight = 0.0;
     var w_far = 0.0;
-    var grow = 30.0;
     for (var i = 0; i < steps; i++) {
         let f = (f32(i) + 1.0) / f32(steps);
-        let to = select((b - a) * f * f, (b - a) * f, even_);
+        let to = (b - a) * pow(f, bend);
         let dt = to - last;
         let t = a + last + dt * jitter;
         last = to;
@@ -163,7 +161,11 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
         let P = spin(p, -u.ring_color.w) * R;
         let cover = mix(ca, cb, clamp((t - a) / max(b - a, 1.0), 0.0, 1.0));
         var d = 0.0;
-        if (dt < 700.0) { d = cloud_full(P, h, cover); } else { d = cloud_body(P, h, cover) * 0.7; }
+        let plain = smoothstep(350.0, 1100.0, dt);
+        if (plain < 1.0) { d = cloud_full(P, h, cover); }
+        if (plain > 0.0) { d = mix(d, cloud_body(P, h, cover) * 0.7, plain); }
+        // (One flies between them, not blindly through.)
+        d *= smoothstep(150.0, clear_, t);
         if (d <= 0.002) { continue; }
         // Towards the sun, further and further.
         var od = 0.0;
@@ -256,7 +258,7 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     let t_hit = select(1e9, d * 1000.0, on_ground);
     let mus = dot(up, l);
 
-    var col = select(stars(yrot_cs(rd_w, u.lean.z, -u.lean.w)), hdr.rgb * mix(1.0, shut, near), on_ground);
+    var col = select(stars(yrot_cs(rd_w, u.lean.z, -u.lean.w)) * 2.5, hdr.rgb * mix(1.0, shut, near), on_ground);
     if (!on_ground) {
         for (var k = 2; k >= 0; k--) {
             let s = sky_star(k);
@@ -312,6 +314,9 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
                 seen_ = mix(seen_, seen_ * c.left + shown, k);
             }
         }
+        // The air is never quite dark by night.
+        let dark = smoothstep(0.02, -0.18, mus) * (1.0 - exp(-min(t_hit, 60000.0) / 22000.0));
+        seen_ += e * vec3f(0.0004, 0.0007, 0.0014) * dark * (1.0 - 0.45 * smoothstep(0.0, 0.7, dot(rd, up)));
         col = mix(high, seen_, near);
     } else {
         col = high;
@@ -343,7 +348,10 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     col += spill(px) * 0.10 * near;
 
     // Exposed for the light there is: longer as the day goes down.
-    let open = mix(1.0, 1.0 + 1.4 * smoothstep(0.35, 0.0, mus) + 4.0 * smoothstep(0.02, -0.12, mus), near);
+    let open = mix(1.0, 1.0 + 1.4 * smoothstep(0.35, 0.0, mus) + select(3.4, 0.0, u.bio.w > 0.0) * smoothstep(0.02, -0.12, mus), near);
+    // In the dark one hardly sees colours, but for what shines.
+    let dim = near * smoothstep(0.0, -0.22, mus) * smoothstep(0.10, 0.012, luma3(col) * u.sun_color.w * open);
+    col = mix(col, luma3(col) * vec3f(0.62, 0.92, 1.55), 0.72 * dim);
     let was = aces(col * u.sun_color.w * 0.5);
     var shown = mix(was, agx(col * u.sun_color.w * 0.86 * open), near);
     if (u.view2.x > 0.5 && on_ground && u.detail.z > 0.5) {

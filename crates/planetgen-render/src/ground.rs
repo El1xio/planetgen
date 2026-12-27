@@ -646,7 +646,7 @@ impl Ground {
 
     /// How high the clouds begin, metres above the sea: well above the ground one flies over.
     pub fn cloud_base(&self) -> f32 {
-        (1500.0 + 0.85 * (self.elevation - 300.0).max(0.0)) as f32
+        (1650.0 + 0.85 * (self.elevation - 300.0).max(0.0)) as f32
     }
 
     /// What its camera sees, planet-fixed.

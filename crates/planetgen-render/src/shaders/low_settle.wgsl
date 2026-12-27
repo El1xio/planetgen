@@ -82,7 +82,7 @@ fn fs_settle(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let was = back(clamp(into(sharp(uv, size)), a, b));
     // (Fresher where it moves by a good part of a pixel.)
     let moved = length((uv - pos.xy / size) * size);
-    let k = max(S.right.w, 0.05 + 0.05 * smoothstep(0.0, 8.0, moved));
+    let k = max(S.right.w, 0.06 + 0.06 * smoothstep(0.0, 8.0, moved));
     return vec4f(max(mix(was, c, k), vec3f(0.0)), 1.0);
 }
 
