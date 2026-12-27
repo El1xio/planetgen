@@ -29,6 +29,8 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - "Enregistrer" écrit le système en JSON dans le dossier systemes\ à côté de l'exe.
 
   - "Lumière relative" montre tous les mondes sous la lumière de la Terre.
+  - "Mode capture" (ou F2) masque toute l'interface, les noms et les orbites, pour des captures d'écran propres.
+    La souris et le clavier marchent toujours. F2 ou Échap pour revenir.
 
 Réglages d'une planète (onglets "Système" et "Planète seule") :
   - Dans un système, le monde reste à sa place : étoile, planètes et lunes dans le ciel,

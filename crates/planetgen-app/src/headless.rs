@@ -228,7 +228,11 @@ fn key_events(a: &Args, frame: u32, at: egui::Pos2) -> Vec<egui::Event> {
     let press = |pressed| {
         let key = move |k: char| egui::Key::from_name(&k.to_ascii_uppercase().to_string());
         let event = move |key| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
-        keys.chars().filter_map(key).map(event).collect()
+        // A key by its name (F2, Escape), or else a letter each.
+        match egui::Key::from_name(keys) {
+            Some(k) => vec![event(k)],
+            None => keys.chars().filter_map(key).map(event).collect(),
+        }
     };
     match frame {
         2 => vec![egui::Event::PointerMoved(at)],

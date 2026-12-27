@@ -76,7 +76,7 @@ struct Args {
     recentre: bool,
     drop: bool,
     /// `--touches ZD` or `--touches ZD:N`: those keys held for 30 frames, after N notches of
-    /// Ctrl + wheel over the middle of the window.
+    /// Ctrl + wheel over the middle of the window. Or one key by its name: F2, Escape.
     keys: Option<(String, f32)>,
     /// `--clics X,Y:X,Y`: clicks one after the other (menus stay open for the screenshot).
     clicks: Vec<[f32; 2]>,
@@ -88,6 +88,8 @@ struct Args {
     relative_light: bool,
     /// `--par-type`: the gallery of one planet per type, open.
     gallery: bool,
+    /// `--sans-interface`: the capture mode, nothing over the picture.
+    bare: bool,
     /// `--chargement P`: the loading screen, that far (0 to 1), with --screenshot.
     loading: Option<f32>,
     /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
@@ -122,6 +124,11 @@ fn args() -> Args {
             }
             "--par-type" => {
                 a.gallery = true;
+                i += 1;
+                continue;
+            }
+            "--sans-interface" => {
+                a.bare = true;
                 i += 1;
                 continue;
             }
@@ -377,6 +384,10 @@ struct App {
     dust: glam::DVec3,
     /// The report of a previous session that ended badly, until the user closes the notice.
     crash_notice: Option<PathBuf>,
+    /// The capture mode: the picture alone, without panels, names or lines, and until when
+    /// the word on how to leave it shows.
+    bare: bool,
+    bare_hint: f64,
     /// The system, view and body last noted for the crash reports.
     noted: (String, Mode, Option<u32>),
 }
@@ -534,6 +545,8 @@ impl App {
             ground_busy: false,
             dust: glam::DVec3::ZERO,
             crash_notice: None,
+            bare: a.bare,
+            bare_hint: 0.0,
             noted: (String::new(), Mode::System, None),
             generator,
             renderer: Renderer::with(&rs.device, &programs),
@@ -1570,13 +1583,65 @@ impl App {
         }
     }
 
+    /// Into the capture mode or out of it.
+    fn set_bare(&mut self, ctx: &egui::Context, on: bool) {
+        self.bare = on;
+        self.bare_hint = ctx.input(|i| i.time) + 2.5;
+        ctx.request_repaint();
+    }
+
+    /// The keys of the capture mode (F2, and Escape to leave), and for a moment how to leave it.
+    fn bare_mode(&mut self, ctx: &egui::Context) {
+        let toggle = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2));
+        // Escape first lets go of what is being dragged.
+        let leave = self.bare && ctx.input_mut(|i| !i.pointer.any_down() && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if toggle || leave {
+            self.set_bare(ctx, !self.bare);
+        }
+        self.system.bare = self.bare;
+        let left = self.bare_hint - ctx.input(|i| i.time);
+        if self.bare && left > 0.0 {
+            let at = ctx.content_rect().center_bottom() - egui::vec2(0.0, 24.0);
+            let fade = (left / 0.5).min(1.0) as f32;
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("bare_hint")));
+            let text = "Mode capture : F2 ou Échap pour retrouver l'interface";
+            for (shift, color) in [(1.0, egui::Color32::BLACK), (0.0, egui::Color32::WHITE)] {
+                painter.text(at + egui::vec2(shift, shift), egui::Align2::CENTER_BOTTOM, text, egui::FontId::proportional(15.0), color.gamma_multiply(fade));
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    /// The settings on the left, the data sheet and the view panel on the right.
+    fn side_panels(&mut self, ctx: &egui::Context, root: &mut egui::Ui) {
+        egui::Panel::left("controls").resizable(true).default_size(320.0).show(root, |ui| {
+            let acting = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_))));
+            let before = (self.editing.is_some() && !self.edited && acting).then(|| self.body_preset());
+            let shown = before.as_ref().map(|_| self.preset.to_json());
+            self.controls(ui);
+            if let Some(before) = before.filter(|_| shown.is_some_and(|s| s != self.preset.to_json())) {
+                self.opened = before.exact_code();
+                self.edited = true;
+            }
+        });
+        egui::Panel::right("infos").resizable(true).default_size(300.0).show(root, |ui| {
+            // The view panel at the bottom, the planet's data sheet above it.
+            egui::Panel::bottom("vue").resizable(false).show(ui, |ui| self.view_controls(ui));
+            egui::ScrollArea::vertical().show(ui, |ui| info::panel(ui, &self.preset, self.stats.as_ref()));
+        });
+    }
+
     fn frame_ui(&mut self, root: &mut egui::Ui, rs: &egui_wgpu::RenderState) {
         let rs = rs.clone();
         let ctx = root.ctx().clone();
         self.note_state(false);
-        self.crash_notice(&ctx);
-        self.mode_bar(root);
-        if let Some(code) = self.gallery.window(&ctx, &self.icons, fresh_seed(root)) {
+        self.bare_mode(&ctx);
+        if !self.bare {
+            self.crash_notice(&ctx);
+            self.mode_bar(root);
+        }
+        let picked = if self.bare { None } else { self.gallery.window(&ctx, &self.icons, fresh_seed(root)) };
+        if let Some(code) = picked {
             match Preset::from_code(&code) {
                 Ok(p) => {
                     // A planet of its own: it does not take the place of a body of the system.
@@ -1612,21 +1677,12 @@ impl App {
                 ctx.request_repaint();
             }
         }
-        egui::Panel::left("controls").resizable(true).default_size(320.0).show(root, |ui| {
-            let acting = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_))));
-            let before = (self.editing.is_some() && !self.edited && acting).then(|| self.body_preset());
-            let shown = before.as_ref().map(|_| self.preset.to_json());
-            self.controls(ui);
-            if let Some(before) = before.filter(|_| shown.is_some_and(|s| s != self.preset.to_json())) {
-                self.opened = before.exact_code();
-                self.edited = true;
-            }
-        });
-        egui::Panel::right("infos").resizable(true).default_size(300.0).show(root, |ui| {
-            // The view panel at the bottom, the planet's data sheet above it.
-            egui::Panel::bottom("vue").resizable(false).show(ui, |ui| self.view_controls(ui));
-            egui::ScrollArea::vertical().show(ui, |ui| info::panel(ui, &self.preset, self.stats.as_ref()));
-        });
+        if !self.bare {
+            self.side_panels(&ctx, root);
+        } else if self.preset.gas.enabled || self.preset.stellar.enabled {
+            // As the view panel does: no climate layers on these.
+            self.view.layer = Layer::Normal;
+        }
 
         // While something is dragged, regenerate at a preview resolution: a full one costs
         // ~80 ms and a gigabyte of textures at 2048, which made sliders lag and jump.
@@ -1668,7 +1724,9 @@ impl App {
         if self.view.ground.is_none() {
             self.update_patch(&ctx, &rs, dragging);
         }
-        self.map_window(&ctx, &rs);
+        if !self.bare {
+            self.map_window(&ctx, &rs);
+        }
 
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(root, |ui| {
             let avail = ui.available_size();
@@ -1808,22 +1866,23 @@ impl App {
                     body: self.body_view.as_ref().filter(|_| layered).map(|v| v.id),
                 };
                 sky.paint(ui.painter(), response.rect, &self.view.camera, &self.system.thumbs, layers, ppp);
-                if self.orbit_motion {
+                let lines = self.orbit_motion && !self.bare;
+                if lines {
                     sky.paint_orbits(ui.painter(), response.rect, &self.view.camera, &self.system.sys, self.system.days);
                 }
-                if let Some(m) = self.motion.as_ref().filter(|_| self.orbit_motion) {
+                if let Some(m) = self.motion.as_ref().filter(|_| lines) {
                     let rate = if self.playing { sky.dust_step(m, self.sim_speed as f64, self.view.camera.distance as f64, 0.0).0 } else { 0.0 };
                     sky.paint_motion(ui.painter(), response.rect, &self.view.camera, m, self.dust, rate);
                 }
-                let medallion = self.sky_inset.then(|| {
+                let medallion = (self.sky_inset && !self.bare).then(|| {
                     let size = inset_size(response.rect) + egui::vec2(12.0, 40.0);
                     egui::Rect::from_min_size(response.rect.left_bottom() + egui::vec2(10.0, -10.0 - size.y), size)
                 });
-                let hovered = sky.paint_names(ui.painter(), response.rect, &self.view.camera, self.sky_names, response.hover_pos(), medallion);
+                let hovered = sky.paint_names(ui.painter(), response.rect, &self.view.camera, self.sky_names && !self.bare, response.hover_pos(), medallion);
                 if let Some(b) = hovered.and_then(|id| self.system.sys.body(id)) {
                     let km = self.sky_distance_km(b.id);
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                    if Some(b.id) != self.editing {
+                    if Some(b.id) != self.editing && !self.bare {
                         response.clone().on_hover_ui_at_pointer(|ui| {
                             ui.label(format!("{} · {}", b.name, system_view::km_text(km)));
                             ui.small("double-clic : centrer · triple-clic : y aller");
@@ -1832,10 +1891,10 @@ impl App {
                 }
                 pointed = hovered;
             }
-            if self.sky.is_some() && self.sky_inset {
+            if self.sky.is_some() && self.sky_inset && !self.bare {
                 self.inset(&ctx, response.rect);
             }
-            if let Some(g) = self.view.ground {
+            if let Some(g) = self.view.ground.filter(|_| !self.bare) {
                 let tall = g.altitude + self.renderer.ground_elevation();
                 let km = |m: f64| if m < 10_000.0 { format!("{:.0} m", m) } else { format!("{:.0} km", m / 1000.0) };
                 let text = format!("{} au-dessus du sol ({} d'altitude)\nZQSD : avancer à {} (Ctrl + molette : vitesse)\nglisser : se déplacer · clic droit : regarder autour · clic molette : recentrer", km(g.altitude), km(tall), speed_text(g.altitude * self.travel_speed));
@@ -1864,7 +1923,7 @@ impl App {
                 let step = self.travel_speed * ctx.input(|i| i.stable_dt).min(0.1) as f64;
                 [right * step, ahead * step]
             });
-            if self.view.ground.is_none() && now < self.travel_shown {
+            if self.view.ground.is_none() && now < self.travel_shown && !self.bare {
                 let text = format!("Vitesse ZQSD : × {:.2}", self.travel_speed);
                 let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
                 let font = egui::FontId::proportional(13.0);
@@ -1930,8 +1989,10 @@ impl App {
             let ready = lands && self.view.camera.distance < PREPARE_BELOW && self.renderer.prepare_ground(&rs.device, &self.generator, &self.preset);
             let closest = if ready { GROUND_BELOW * 0.99 } else if lands { GROUND_BELOW } else { 1.15 };
             if lands && !ready && self.view.camera.distance < GROUND_BELOW * 1.02 {
-                let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
-                ui.painter().text(at, egui::Align2::CENTER_BOTTOM, "Préparation du sol…", egui::FontId::proportional(13.0), egui::Color32::from_white_alpha(220));
+                if !self.bare {
+                    let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
+                    ui.painter().text(at, egui::Align2::CENTER_BOTTOM, "Préparation du sol…", egui::FontId::proportional(13.0), egui::Color32::from_white_alpha(220));
+                }
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
             let cam = &mut self.view.camera;
@@ -2083,6 +2144,9 @@ impl App {
                 ui.separator();
                 ui.toggle_value(&mut self.gallery.open, "Une planète par type")
                     .on_hover_text("Une planète de chaque type, à ouvrir d'un clic, et la liste des types habitables, que tu choisis");
+                if ui.button("Mode capture").on_hover_text("Masque toute l'interface, les noms et les orbites, pour des captures d'écran propres (F2). F2 ou Échap pour revenir").clicked() {
+                    self.set_bare(&ui.ctx().clone(), true);
+                }
                 if !flat && !solo {
                     ui.separator();
                     if ui.button("Vue d'ensemble").on_hover_text("Recule jusqu'à voir tout le système, autour de son étoile").clicked() {
@@ -2129,18 +2193,20 @@ impl App {
             root.ctx().request_repaint();
         }
         let mut action = None;
-        egui::Panel::left("sys_controls").resizable(true).default_size(340.0).size_range(260.0..=560.0).show(root, |ui| {
-            let f = fresh_seed(ui);
-            self.system.controls(ui, f);
-        });
-        egui::Panel::right("sys_info").resizable(true).default_size(320.0).size_range(240.0..=560.0).show(root, |ui| {
-            let f = fresh_seed(ui);
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                if let Some(a) = self.system.info(ui, f) {
-                    action = Some(a);
-                }
+        if !self.bare {
+            egui::Panel::left("sys_controls").resizable(true).default_size(340.0).size_range(260.0..=560.0).show(root, |ui| {
+                let f = fresh_seed(ui);
+                self.system.controls(ui, f);
             });
-        });
+            egui::Panel::right("sys_info").resizable(true).default_size(320.0).size_range(240.0..=560.0).show(root, |ui| {
+                let f = fresh_seed(ui);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if let Some(a) = self.system.info(ui, f) {
+                        action = Some(a);
+                    }
+                });
+            });
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(8, 11, 19))).show(root, |ui| {
             if let Some(a) = self.system.central(ui) {
                 action = Some(a);

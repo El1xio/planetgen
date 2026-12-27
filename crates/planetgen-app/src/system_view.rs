@@ -529,6 +529,8 @@ pub struct SystemUi {
     tab: usize,
     tab_from: usize,
     tab_p: f32,
+    /// The capture mode: the plates without tabs, buttons, outlines or tooltips.
+    pub bare: bool,
     /// The swap held where it is (for screenshots).
     tab_hold: bool,
     /// A world being dragged along the distance axis.
@@ -660,6 +662,7 @@ impl SystemUi {
             tab: 0,
             tab_from: 0,
             tab_p: 1.0,
+            bare: false,
             tab_hold: false,
             drag: None,
             dist_axis: (0.0, 1.0),
@@ -1328,7 +1331,7 @@ impl SystemUi {
     }
 
     fn tooltip(&self, resp: &egui::Response, id: u32) {
-        let Some(b) = self.sys.body(id) else { return };
+        let Some(b) = self.sys.body(id).filter(|_| !self.bare) else { return };
         let sys = &self.sys;
         resp.clone().on_hover_ui_at_pointer(|ui| {
             ui.label(egui::RichText::new(&b.name).strong());
@@ -1358,12 +1361,12 @@ impl SystemUi {
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let rect = resp.rect;
         // The page: the band in front takes all of it but a strip of folder tabs at the bottom.
-        let content = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - TAB_H));
+        let content = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - if self.bare { 0.0 } else { TAB_H }));
         let tabs = self.tab_rects(&painter, rect, content);
 
         // Tabs: a click, or 1 2 3 when nothing is being typed.
         let mut hovered_tab = None;
-        for (k, r) in tabs.iter().enumerate() {
+        for (k, r) in tabs.iter().enumerate().take(if self.bare { 0 } else { 3 }) {
             let tr = ui.interact(r.expand2(vec2(0.0, 2.0)), ui.scope_id().with(("folder-tab", k)), Sense::click());
             if tr.hovered() {
                 hovered_tab = Some(k);
@@ -1509,11 +1512,13 @@ impl SystemUi {
             }
             hits.retain(|(c, _, _)| content.contains(*c));
         }
-        self.paint_tabs(&painter, rect, content, &tabs, hovered_tab, front_clip);
+        if !self.bare {
+            self.paint_tabs(&painter, rect, content, &tabs, hovered_tab, front_clip);
+        }
 
         // Highlights on top of everything.
         let top_painter = painter.with_clip_rect(content.intersect(painter.clip_rect()));
-        if let Some(sel) = self.selected {
+        if let Some(sel) = self.selected.filter(|_| !self.bare) {
             for (c, r, id) in &hits {
                 if *id == sel {
                     top_painter.circle_stroke(*c, r + 3.0, Stroke::new(1.2, alpha(GOLD, 0.8)));
@@ -1523,7 +1528,7 @@ impl SystemUi {
         let hovered = if self.drag.is_some() || hovered_tab.is_some() { None } else { Self::hit(&hits, pointer) };
         if let Some(id) = hovered {
             for (c, r, hid) in &hits {
-                if *hid == id {
+                if *hid == id && !self.bare {
                     top_painter.circle_stroke(*c, r + 2.0, Stroke::new(1.0, alpha(INK, 0.5)));
                 }
             }
@@ -2143,7 +2148,7 @@ impl SystemUi {
 
     fn full(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let mut action = None;
-        ui.horizontal(|ui| {
+        let tools = |ui: &mut egui::Ui| {
             if ui.button(if self.playing { "Pause" } else { "Lecture" }).clicked() {
                 self.playing = !self.playing;
             }
@@ -2159,7 +2164,10 @@ impl SystemUi {
                 self.zoom = 1.0;
             }
             ui.small("glisser : tourner · molette : zoom · double-clic : suivre un corps · triple-clic : y aller en 3D");
-        });
+        };
+        if !self.bare {
+            ui.horizontal(tools);
+        }
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         if self.playing {
             let dt = ui.input(|i| i.stable_dt).min(0.1) as f64;
@@ -2413,7 +2421,7 @@ impl SystemUi {
                 }
             }
         }
-        if let Some(sel) = self.selected {
+        if let Some(sel) = self.selected.filter(|_| !self.bare) {
             for (c, r, id) in &hits {
                 if *id == sel {
                     clip.circle_stroke(*c, r + 3.0, Stroke::new(1.2, alpha(GOLD, 0.9)));
@@ -2421,7 +2429,7 @@ impl SystemUi {
             }
         }
         // Scale bar.
-        if compact {
+        if compact || self.bare {
         } else if !log {
             let au_px = scale as f32;
             let mut len = 1.0f64;
