@@ -96,35 +96,62 @@ fn pebbles(uv: vec2f, n: i32, salt: u32, share: f32) -> vec3f {
     return vec3f(sqrt(dome) * (0.55 + 0.45 * c.id.w) + facet * dome, smoothstep(0.02, 0.10, r), c.id.w);
 }
 
+// Stones one by one, each a rounded block turned its own way, worn at the corners, lying over its
+// neighbours. x: height, y: cover, z: a number of its own.
+fn rubble(uv: vec2f, n: i32, salt: u32, share: f32) -> vec3f {
+    let w = uv + vec2f(pn(uv, n * 2, salt + 5u), pn(uv, n * 2, salt + 6u)) * 0.10 / f32(n);
+    let p = w * f32(n);
+    let i = vec2<i32>(floor(p));
+    var best = vec3f(0.0);
+    for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+        let o = i + vec2<i32>(x, y);
+        let h = h2(o, n, salt);
+        if (h.w > share) { continue; }
+        let k = h2(o, n, salt + 31u);
+        let to = p - (vec2f(o) + 0.5 + (h.xy - 0.5) * 0.9);
+        let a = h.z * TAU;
+        let q = vec2f(cos(a) * to.x + sin(a) * to.y, cos(a) * to.y - sin(a) * to.x);
+        let size = 0.34 + 0.42 * k.x;
+        let r = abs(q) / (size * vec2f(1.0, 0.55 + 0.40 * k.y));
+        // Between a square and a disc, one corner cut.
+        let m = 2.4 + 1.8 * k.z;
+        var d = pow(pow(r.x, m) + pow(r.y, m), 1.0 / m);
+        d = max(d, (q.x * 0.8 + q.y * 0.6) / size * (1.05 + 0.5 * k.w));
+        if (d >= 1.0) { continue; }
+        let top = pow(1.0 - pow(d, 3.0), 0.5) * (0.55 + 0.45 * k.x) + 0.22 * dot(q, vec2f(k.z - 0.5, k.w - 0.5));
+        if (top + 0.5 > best.x) { best = vec3f(max(top, 0.02), smoothstep(1.0, 0.78, d), k.y); }
+    } }
+    return best;
+}
+
 fn matter(layer: u32, uv: vec2f) -> vec2f {
     switch layer {
         case 0u: {
-            // Turf: tussocks, and the blades lying over them.
-            let t = cells(uv + 0.012 * vec2f(pn(uv, 24, 1u), pn(uv, 24, 2u)), 26, 3u, 0.9);
-            let hump = 1.0 - smoothstep(0.0, 0.75, t.f1);
-            let a = strokes(uv, 104, 11u, 1.9, 0.17, 0.65);
-            let b = strokes(uv + 0.31, 72, 23u, 2.0, 0.13, 0.55);
-            let c = strokes(uv + 0.17, 150, 37u, 1.8, 0.20, 0.4);
-            var s = vec2f(0.0, 0.16);
-            if (c.x > 0.05) { s = vec2f(c.x * 0.6, c.y * 0.72); }
+            // Turf: soft tussocks grown into one another, fine blades combed over them.
+            let t = cells(uv + 0.02 * vec2f(pn(uv, 16, 1u), pn(uv, 16, 2u)), 13, 3u, 1.0);
+            let hump = 1.0 - smoothstep(0.0, 0.95, t.f1);
+            let a = strokes(uv, 88, 11u, 2.7, 0.15, 0.80);
+            let b = strokes(uv + 0.31, 64, 23u, 2.8, 0.11, 0.70);
+            let c = strokes(uv + 0.17, 120, 37u, 2.4, 0.17, 0.60);
+            var s = vec2f(0.0, 0.30);
+            if (c.x > 0.05) { s = vec2f(c.x * 0.6, 0.12 + c.y * 0.72); }
             if (a.x > s.x) { s = a; }
             if (b.x * 1.05 > s.x) { s = b; }
             let big = fbm2(uv, 5, 4, 50u);
-            let h = 0.34 * hump + 0.42 * s.x + 0.22 * big;
-            return vec2f(h, s.y * (0.60 + 0.55 * hump) * (1.0 + 0.35 * big) * (0.85 + 0.3 * t.id.y));
+            let h = 0.30 * hump + 0.40 * s.x + 0.22 * big;
+            return vec2f(h, (0.10 + 0.86 * s.y) * (0.78 + 0.30 * hump) * (1.0 + 0.30 * big));
         }
         case 1u: {
-            // Soil: clods, grit, a few stones, cracks where it dried.
-            let big = fbm2(uv, 6, 6, 60u);
-            let grit = fbm2(uv, 90, 3, 70u);
-            let p1 = pebbles(uv, 42, 80u, 0.22);
-            let p2 = pebbles(uv + 0.4, 110, 85u, 0.40);
-            let c = cells(uv + 0.02 * vec2f(pn(uv, 12, 90u), pn(uv, 12, 91u)), 17, 92u, 0.9);
-            let crack = smoothstep(0.07, 0.0, c.f2 - c.f1) * smoothstep(-0.05, 0.25, pn(uv, 4, 95u));
-            var h = 0.45 + 0.55 * big + 0.18 * grit - 0.30 * crack;
-            var tone = 0.50 + 0.42 * big + 0.42 * grit - 0.22 * crack;
-            h = mix(h, h + 0.20 + 0.18 * p2.x, p2.y); tone = mix(tone, 0.45 + 0.30 * p2.z, p2.y * 0.8);
-            h = mix(h, h + 0.30 + 0.30 * p1.x, p1.y); tone = mix(tone, 0.46 + 0.36 * p1.z, p1.y);
+            // Soil: crumbs of every size grown into one another, a stone here and there.
+            let big = fbm2(uv, 5, 6, 60u);
+            let crumbs = ridged(uv + 0.01 * vec2f(pn(uv, 30, 71u), pn(uv, 30, 72u)), 26, 4, 70u);
+            let grit = fbm2(uv, 70, 3, 75u);
+            let p1 = rubble(uv, 15, 80u, 0.10);
+            let p2 = rubble(uv + 0.4, 46, 85u, 0.16);
+            var h = 0.42 + 0.50 * big + 0.16 * (crumbs - 0.45) + 0.09 * grit;
+            var tone = 0.46 + 0.26 * big + 0.16 * (crumbs - 0.45) + 0.16 * grit;
+            h = mix(h, h + 0.05 + 0.13 * p2.x, p2.y); tone = mix(tone, 0.46 + 0.16 * p2.z, p2.y * 0.8);
+            h = mix(h, h + 0.08 + 0.26 * p1.x, p1.y); tone = mix(tone, 0.46 + 0.20 * p1.z, p1.y * 0.9);
             return vec2f(h * 0.62, tone);
         }
         case 2u: {
@@ -134,7 +161,7 @@ fn matter(layer: u32, uv: vec2f) -> vec2f {
             let r2 = ridged(vec2f(w.x * 1.0, w.y * 3.0), 5, 5, 170u);
             let grain = fbm2(uv, 24, 6, 150u);
             var h = 0.62 * r + 0.42 * r2 + 0.20 * grain;
-            var tone = 0.36 + 0.34 * (r - 0.4) + 0.24 * (r2 - 0.4) + 0.42 * grain;
+            var tone = 0.40 + 0.26 * (r - 0.4) + 0.18 * (r2 - 0.4) + 0.26 * grain;
             var cr = 0.0;
             var a = 0.20; var n = 7;
             for (var k = 0; k < 3; k++) {
@@ -142,7 +169,7 @@ fn matter(layer: u32, uv: vec2f) -> vec2f {
                 let c = cells(vec2f(q.x, q.y * 2.0) + f32(k) * 0.13, n, 120u + u32(k) * 7u, 1.0);
                 h += a * (c.id.z - 0.5 + 0.8 * dot(c.to, c.id.xy - 0.5));
                 tone += a * (c.id.w - 0.5) * 0.7;
-                cr = max(cr, smoothstep(0.06, 0.0, c.f2 - c.f1) * smoothstep(-0.15, 0.25, pn(uv, n, 180u + u32(k))) * (1.0 - 0.2 * f32(k)));
+                cr = max(cr, smoothstep(0.05, 0.0, c.f2 - c.f1) * smoothstep(0.05, 0.45, pn(uv, n, 180u + u32(k))) * (1.0 - 0.2 * f32(k)));
                 a *= 0.6; n = n * 2 + 3;
             }
             return vec2f((h - 0.22 * cr) * 0.72, tone + 0.10 - 0.24 * cr);
@@ -155,13 +182,13 @@ fn matter(layer: u32, uv: vec2f) -> vec2f {
             let s = saw * saw * (3.0 - 2.0 * saw);
             let amp = 0.45 + 0.55 * smoothstep(-0.3, 0.3, fbm2(uv, 4, 3, 220u));
             let ph2 = fract((uv.y * 1.0 + uv.x * 1.0 + w * 1.8) * 9.0);
-            let grain = fbm2(uv, 200, 2, 230u);
-            return vec2f(0.30 * s * amp + 0.10 * sin(ph2 * TAU) + 0.05 * grain + 0.25 * fbm2(uv, 4, 4, 240u) + 0.3, 0.50 + 0.12 * (s - 0.5) * amp + 0.20 * grain + 0.10 * fbm2(uv, 5, 4, 245u));
+            let grain = fbm2(uv, 160, 2, 230u);
+            return vec2f(0.30 * s * amp + 0.10 * sin(ph2 * TAU) + 0.02 * grain + 0.25 * fbm2(uv, 4, 4, 240u) + 0.3, 0.50 + 0.10 * (s - 0.5) * amp + 0.10 * grain + 0.10 * fbm2(uv, 5, 4, 245u));
         }
         case 4u: {
             // Under the trees: dead leaves over one another, twigs, moss between.
             var h = 0.25 + 0.3 * fbm2(uv, 8, 5, 300u);
-            var tone = 0.24 + 0.25 * fbm2(uv, 30, 3, 310u);
+            var tone = 0.30 + 0.20 * fbm2(uv, 30, 3, 310u);
             for (var k = 0; k < 4; k++) {
                 let n = 44 + k * 9;
                 let p = uv * f32(n);
@@ -179,7 +206,7 @@ fn matter(layer: u32, uv: vec2f) -> vec2f {
                     let edge = abs(s) - (1.0 - t * t) * (1.0 - 0.25 * t);
                     if (abs(t) > 1.0 || edge > 0.0) { continue; }
                     h += 0.10;
-                    tone = mix(0.32, 0.86, r.x) * (0.80 + 0.28 * smoothstep(0.0, 0.25, abs(s)) + 0.16 * sign(s) * (r.y - 0.5));
+                    tone = mix(0.36, 0.66, r.x * r.x) * (0.80 + 0.28 * smoothstep(0.0, 0.25, abs(s)) + 0.16 * sign(s) * (r.y - 0.5));
                 } }
             }
             let tw = strokes(uv, 14, 360u, 1.9, 0.035, 0.0);
@@ -187,18 +214,21 @@ fn matter(layer: u32, uv: vec2f) -> vec2f {
             return vec2f(h * 0.75, tone);
         }
         case 5u: {
-            // Scree: stones of every size.
-            var h = 0.16 + 0.20 * fbm2(uv, 12, 5, 400u);
-            var tone = 0.24 + 0.2 * fbm2(uv, 40, 3, 405u);
-            var n = 130;
+            // Scree: broken stones lying on one another, small ones in the gaps, earth below.
+            var h = 0.14 + 0.18 * fbm2(uv, 12, 5, 400u);
+            var tone = 0.30 + 0.16 * fbm2(uv, 40, 3, 405u);
+            var n = 96;
             for (var k = 0; k < 4; k++) {
-                let p = pebbles(uv + f32(k) * 0.23, n, 410u + u32(k) * 9u, 0.80 - 0.13 * f32(k));
-                let size = 9.0 / f32(n);
-                let up = 0.16 + f32(k) * 0.10 + p.x * (0.10 + size * 1.7);
-                if (p.y > 0.0) { h = mix(h, max(h, up), p.y); tone = mix(tone * 0.7, (0.36 + 0.36 * p.z) * (0.75 + 0.35 * p.x), p.y); }
-                n = n / 2 - 1;
+                let p = rubble(uv + f32(k) * 0.23, n, 410u + u32(k) * 9u, 0.46 - 0.07 * f32(k));
+                let up = 0.12 + 0.05 * f32(k) + p.x * (0.10 + 3.4 / f32(n));
+                if (p.y > 0.0) {
+                    let over = smoothstep(-0.05, 0.06, up - h) * p.y;
+                    h = mix(h, up, over);
+                    tone = mix(tone, (0.42 + 0.20 * p.z) * (0.80 + 0.26 * p.x), over);
+                }
+                n = n / 2 + 1;
             }
-            return vec2f(h, tone * (1.0 + 0.35 * fbm2(uv, 70, 3, 440u)));
+            return vec2f(h, tone * (1.0 + 0.22 * fbm2(uv, 60, 3, 440u)));
         }
         case 6u: {
             // Snow, carved by the wind.
@@ -209,12 +239,16 @@ fn matter(layer: u32, uv: vec2f) -> vec2f {
             return vec2f(0.35 * s + 0.25 * f + 0.45 * d + 0.3, 0.50 + 0.10 * (s - 0.45) + 0.08 * f + 0.05 * pn(uv, 256, 540u));
         }
         default: {
-            // Bark: plates drawn out up the trunk, deep furrows between.
-            let w = vec2f(uv.x + 0.02 * pn(uv, 6, 600u), uv.y);
-            let c = cells(vec2f(w.x, w.y * 0.25) * 1.0, 16, 610u, 0.9);
-            let f = fbm2(vec2f(uv.x * 4.0, uv.y), 12, 4, 620u);
-            let plate = smoothstep(0.02, 0.35, c.f2 - c.f1);
-            return vec2f(0.75 * plate + 0.25 * f, 0.22 + 0.36 * plate + 0.35 * f + 0.12 * (c.id.x - 0.5));
+            // Bark: long plates up the trunk, parted by furrows that split and join, fibres along them.
+            let w = vec2f(uv.x + 0.012 * pn(uv, 4, 600u) + 0.0035 * pn(uv, 22, 601u), uv.y + 0.13 * pn(uv, 8, 602u) + 0.05 * pn(uv, 19, 603u));
+            let a = abs(pn(vec2f(w.x * 5.0, w.y), 5, 610u));
+            let b = abs(pn(vec2f(w.x * 4.0, w.y + 0.37), 11, 611u));
+            let f1_ = smoothstep(0.02, 0.26, a);
+            let f2_ = smoothstep(0.0, 0.22, b);
+            let plate = f1_ * (0.72 + 0.28 * f2_);
+            let fibre = fbm2(vec2f(w.x * 5.0, w.y), 18, 5, 620u);
+            let big = fbm2(uv, 4, 4, 625u);
+            return vec2f(0.12 + 0.62 * plate + 0.16 * fibre, 0.20 + 0.26 * plate + 0.22 * fibre + 0.14 * big);
         }
     }
 }
@@ -295,36 +329,43 @@ fn comb(acc: Leaf, p: vec2f, a: vec2f, b: vec2f, long: f32, many: f32, tone: f32
     let l = long * (0.55 + 0.45 * sin(3.14159 * clamp(t * 0.9 + 0.12, 0.0, 1.0)));
     if (abs(s) > l) { return acc; }
     let k = along * many + select(0.0, 0.5, s > 0.0) + seed;
-    let r = h1(i32(floor(k)) + 500, u32(seed * 97.0) + select(0u, 1u, s > 0.0));
+    let r = h1(i32(floor(k)) + 900, u32(seed * 97.0) + select(0u, 1u, s > 0.0));
     if (abs(s) > l * (0.65 + 0.35 * r.x)) { return acc; }
     let f = abs(fract(k) - 0.5) * 2.0;
-    let stem = abs(s) < 0.0035;
-    if (f > 0.66 * (1.0 - 0.6 * abs(s) / l) && !stem) { return acc; }
+    let stem = abs(s) < 0.0016;
+    if (f > 0.80 * (1.0 - 0.6 * abs(s) / l) && !stem) { return acc; }
     return Leaf(select(tone * (0.75 + 0.45 * abs(s) / l + 0.25 * (r.y - 0.5)), 0.20, stem), vec2f(sign(s) * 0.4, 0.25), 1.0);
 }
 
-// A bough of spruce: v along it from the trunk.
+// A bough of spruce: v along it from the trunk. Twigs on the twigs, each its own way, thick with
+// short needles; the lowest first, in the shade of the others.
 fn bough(p: vec2f) -> Leaf {
     var acc = Leaf(0.0, vec2f(0.0), 0.0);
-    for (var k = 21; k >= 0; k--) {
-        let h = h1(k, 900u);
-        let t = (f32(k) + 0.5) / 22.0;
-        let side = select(-1.0, 1.0, (k & 1) == 0);
-        let from_ = vec2f(0.5, 0.02 + 0.84 * t);
-        let len = 0.50 * pow(1.0 - t, 0.72) * (0.85 + 0.3 * h.x) + 0.05;
-        let a = 0.80 + 0.25 * (h.y - 0.5);
-        let to = from_ + vec2f(side * sin(a), cos(a)) * len;
-        // Twigs on the twigs.
-        for (var j = 0; j < 3; j++) {
-            let g = h1(k * 5 + j, 910u);
-            let q = mix(from_, to, 0.25 + 0.25 * f32(j));
-            let sd = select(-1.0, 1.0, (j & 1) == 0);
-            let b = a + sd * 0.65;
-            acc = comb(acc, p, q, q + vec2f(side * sin(b), cos(b)) * len * (0.42 - 0.09 * f32(j)), 0.020, 150.0, 0.46 + 0.2 * g.x, g.y);
+    for (var pass_ = 0; pass_ < 2; pass_++) {
+        for (var k = 25; k >= 0; k--) {
+            let h = h1(k, 900u + u32(pass_) * 40u);
+            let t = (f32(k) + 0.2 + 0.6 * h.w) / 26.0;
+            let side = select(-1.0, 1.0, ((k + pass_) & 1) == 0);
+            let from_ = vec2f(0.5 + 0.012 * sin(t * 9.0), 0.02 + 0.88 * t);
+            let len = (0.47 * pow(1.0 - t, 0.80) * (0.62 + 0.55 * h.x) + 0.035) * select(1.0, 0.72, pass_ == 1);
+            let a = 0.78 + 0.55 * (h.y - 0.5);
+            let to = from_ + vec2f(side * sin(a), cos(a)) * len;
+            // Nothing near this twig: on to the next.
+            let mid = (from_ + to) * 0.5;
+            if (length(p - mid) > len * 0.95 + 0.05) { continue; }
+            let deep = select(0.72, 1.0, pass_ == 1);
+            for (var j = 0; j < 6; j++) {
+                let g = h1(k * 7 + j, 910u + u32(pass_) * 40u);
+                let q = mix(from_, to, 0.16 + 0.13 * f32(j) + 0.05 * g.z);
+                let sd = select(-1.0, 1.0, (j & 1) == 0);
+                let b = a + sd * (0.55 + 0.35 * g.w);
+                let l = len * (0.40 - 0.045 * f32(j)) * (0.7 + 0.5 * g.x);
+                acc = comb(acc, p, q, q + vec2f(side * sin(b), cos(b)) * l, 0.0135, 330.0, (0.50 + 0.18 * g.x) * deep, g.y);
+            }
+            acc = comb(acc, p, from_, to, 0.0155, 330.0, (0.58 + 0.18 * h.z) * deep, h.w);
         }
-        acc = comb(acc, p, from_, to, 0.024, 150.0, 0.56 + 0.22 * h.z, h.w);
     }
-    return comb(acc, p, vec2f(0.5, 0.0), vec2f(0.5, 0.98), 0.028, 150.0, 0.72, 0.3);
+    return comb(acc, p, vec2f(0.5, 0.0), vec2f(0.5, 0.985), 0.017, 330.0, 0.66, 0.3);
 }
 
 // Tufts of long needles at the ends of short twigs: pines.
@@ -357,7 +398,7 @@ fn clump(p: vec2f, n: i32, tall: f32, wide: f32, heads: i32, salt: u32) -> Leaf 
         let depth = f32(k) / f32(n);
         let top = tall * (0.45 + 0.55 * h.y) * (1.0 - 0.35 * depth);
         let x0 = 0.5 + (h.x - 0.5) * 0.36;
-        let lean = (h.x - 0.5) * 0.55 + (h.z - 0.5) * 0.35;
+        let lean = ((h.x - 0.5) * 0.55 + (h.z - 0.5) * 0.35) * 0.72;
         if (p.y <= top) {
             let t = p.y / top;
             let x = x0 + (lean * t * t + (g.x - 0.5) * 0.06 * t) * 0.9;
@@ -409,6 +450,75 @@ fn crown(p: vec2f) -> Leaf {
     return acc;
 }
 
+// Soft grass: many fine blades bending over, none in ear.
+fn sward(p: vec2f) -> Leaf {
+    var acc = Leaf(0.0, vec2f(0.0), 0.0);
+    for (var k = 0; k < 150; k++) {
+        let h = h1(k, 870u);
+        let g = h1(k, 871u);
+        let depth = f32(k) / 150.0;
+        let top = 0.94 * (0.38 + 0.62 * h.y) * (1.0 - 0.45 * depth);
+        if (p.y > top) { continue; }
+        let x0 = 0.5 + (h.x - 0.5) * 0.62;
+        let lean = ((h.x - 0.5) * 0.34 + (h.z - 0.5) * 0.52) * 0.62;
+        let t = p.y / top;
+        let x = x0 + lean * pow(t, 1.8);
+        let w = 0.0072 * (0.7 + 0.6 * g.y) * (1.0 - t * t * t) + 0.0010;
+        let s = (p.x - x) / w;
+        if (abs(s) < 1.0) { acc = Leaf((0.24 + 0.46 * t + 0.10 * depth) * (0.84 + 0.32 * g.z) * (1.0 + 0.10 * sign(s)), vec2f(sign(s) * 0.35, 0.3), 1.0); }
+    }
+    return acc;
+}
+
+// A frond: leaflets both sides of a rib, long at the foot, each toothed.
+fn frond(p: vec2f) -> Leaf {
+    var acc = Leaf(0.0, vec2f(0.0), 0.0);
+    let bend = 0.5 + 0.05 * sin(p.y * 2.6);
+    if (abs(p.x - bend) < 0.0065 * (1.05 - p.y)) { acc = Leaf(0.42, vec2f(0.0), 1.0); }
+    for (var k = 0; k < 52; k++) {
+        let t = (f32(k >> 1u) + 0.5) / 26.0;
+        let side = select(-1.0, 1.0, (k & 1) == 0);
+        let y = 0.05 + 0.90 * t;
+        let long = 0.43 * pow(1.0 - t, 0.62) * smoothstep(-0.10, 0.22, t) + 0.015;
+        let g = h1(k, 880u);
+        let a = 0.42 + 0.35 * t + 0.10 * (g.x - 0.5);
+        let d = vec2f(side * cos(a), sin(a));
+        let to = p - vec2f(0.5 + 0.05 * sin(y * 2.6), y);
+        let u_ = dot(to, d) / long;
+        if (u_ < 0.0 || u_ > 1.0) { continue; }
+        let s = dot(to, vec2f(-d.y, d.x));
+        let teeth = 0.72 + 0.28 * abs(fract(u_ * long * 46.0) - 0.5) * 2.0;
+        let w = 0.0225 * (1.0 - 0.75 * t) * pow(1.0 - u_, 0.55) * teeth;
+        if (abs(s) > w) { continue; }
+        acc = Leaf((0.44 + 0.22 * u_ + 0.10 * (g.y - 0.5)) * (1.0 + 0.16 * sign(s)) - 0.12 * smoothstep(0.25, 0.0, abs(s) / w), vec2f(sign(s) * 0.4, 0.2), 1.0);
+    }
+    return acc;
+}
+
+// Low leafy plants: round leaves on short stems, as clover and violets have.
+fn herbs(p: vec2f) -> Leaf {
+    var acc = Leaf(0.0, vec2f(0.0), 0.0);
+    for (var k = 0; k < 64; k++) {
+        let h = h1(k, 890u);
+        let g = h1(k, 891u);
+        let depth = f32(k) / 64.0;
+        let at = vec2f(0.5 + (h.x - 0.5) * 0.70, (0.80 - 0.62 * depth) * (0.45 + 0.55 * h.y) * (1.0 - 1.5 * (h.x - 0.5) * (h.x - 0.5)) + 0.08);
+        let foot = vec2f(0.5 + (h.x - 0.5) * 0.30, 0.0);
+        let stem = twig(acc, p, foot, at, 0.0045);
+        if (stem.cover > acc.cover || stem.tone != acc.tone) { acc = Leaf(0.34, vec2f(0.0), 1.0); }
+        let size = 0.052 + 0.042 * g.x;
+        for (var j = 0; j < 3; j++) {
+            let a = 1.57 + (f32(j) - 1.0) * 1.75 + (g.y - 0.5) * 1.1;
+            let q = (p - at - vec2f(cos(a), sin(a) * 0.72) * size * 0.72) / vec2f(size, size * 0.70);
+            let r = dot(q, q);
+            if (r > 1.0) { continue; }
+            let along = abs(dot(q, vec2f(-sin(a), cos(a))));
+            acc = Leaf((0.40 + 0.30 * depth) * (0.84 + 0.32 * g.z) * (1.0 + 0.14 * (1.0 - r)) + 0.09 * smoothstep(0.14, 0.02, along), clamp(q * 0.55, vec2f(-0.8), vec2f(0.8)), 1.0);
+        }
+    }
+    return acc;
+}
+
 fn foliage(layer: u32, p: vec2f) -> Leaf {
     switch layer {
         case 9u: { return spray(p, 90, 9, 0.052, 0.0145, 700u); }
@@ -417,6 +527,9 @@ fn foliage(layer: u32, p: vec2f) -> Leaf {
         case 12u: { return clump(p, 90, 0.96, 0.0085, 1, 800u); }
         case 13u: { return crown(p); }
         case 14u: { return tufts(p); }
+        case 16u: { return sward(p); }
+        case 17u: { return frond(p); }
+        case 18u: { return herbs(p); }
         default: { return clump(p, 70, 0.90, 0.0075, 2, 850u); }
     }
 }

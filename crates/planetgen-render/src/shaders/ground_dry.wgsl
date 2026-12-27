@@ -33,9 +33,9 @@ fn on_rock(z: f32) -> f32 { return select(0.0, smoothstep(0.262, 0.32, z), biota
 fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp: f32) -> Floor {
     var alb = alb0;
     var g = vec3f(0.0);
-    let f32m = smoothstep(1.5, 4.0, 32.0 / fp);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
+    let f32m = shows(32.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
     let a = wave_at(p + 19.0, 128.0).x + 0.5 * wave_at(p + 7.0, 32.0).x * f32m + 0.3 * wave_at(p + 3.0, 8.0).x * f8;
     let c = wave_at(p + 211.0, 64.0).x * f32m + 0.6 * wave_at(p + 101.0, 16.0).x * f8 + 0.35 * wave_at(p + 51.0, 4.0).x * f2;
     let l = dot(alb, vec3f(0.2126, 0.7152, 0.0722));
@@ -49,8 +49,8 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
         // Ripples across the wind, coarse dark grains in their troughs.
         let r = ripples(p, 4.0);
         let r2 = ripples(p + 9.0, 1.0);
-        let r1 = smoothstep(1.5, 4.0, 4.0 / fp);
-        let rs = smoothstep(1.2, 3.0, 1.0 / fp);
+        let r1 = shows(4.0 / fp);
+        let rs = shows(1.0 / fp);
         g += (r.yzw * 0.24 * r1 + r2.yzw * 0.20 * rs) * sand;
         alb *= 1.0 + sand * (0.30 * r.x * r1 + 0.22 * r2.x * rs + 0.05 * a);
         alb = mix(alb, alb * vec3f(0.80, 0.70, 0.62), sand * smoothstep(0.12, 0.42, c) * 0.35);
@@ -111,14 +111,14 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
 // Steep rock. As ocean_cliff.
 fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp: f32) -> vec3f {
     let n = wave_at(p + 63.0, 32.0).x;
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let far = smoothstep(1.5, 4.0, 64.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let far = shows(64.0 / fp);
     // Beds laid one on the other, hard ones standing out.
     let fold = 6.0 * wave_at(p, 1024.0).x + 1.5 * n;
     let bed = 0.82 + 0.20 * sin(h * 0.11 + fold) * far + 0.15 * sin(h * 0.62 + 2.0 * fold) * f8;
     if (b == OUTBACK) {
         // Standing beds, worn into ribs down the sides.
-        let rib = noised(p * vec3f(0.0625, 0.015625, 0.0625), i32(NOISE_PERIOD * 0.015625)).x * smoothstep(1.5, 4.0, 16.0 / fp);
+        let rib = noised(p * vec3f(0.0625, 0.015625, 0.0625), i32(NOISE_PERIOD * 0.015625)).x * shows(16.0 / fp);
         var c = mix(vec3f(0.345, 0.112, 0.045), vec3f(0.235, 0.075, 0.038), smoothstep(-0.2, 0.3, n)) * (0.92 + 0.7 * rib) * (0.7 + 0.35 * bed);
         c = mix(c, vec3f(0.060, 0.036, 0.034), smoothstep(0.16, 0.38, rib + 0.3 * n) * 0.65);
         return mix(alb, c, max(cliff, smoothstep(0.55, 0.9, slope)) * 0.9);
@@ -130,7 +130,7 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
 }
 
 fn tropic_water(b: i32, body: vec3f, p: vec3f, depth: f32, own: vec4f, fp: f32) -> vec4f {
-    let a = wave_at(p + 19.0, 64.0).x + 0.6 * wave_at(p + 7.0, 16.0).x * smoothstep(1.5, 4.0, 16.0 / fp);
+    let a = wave_at(p + 19.0, 64.0).x + 0.6 * wave_at(p + 7.0, 16.0).x * shows(16.0 / fp);
     let reed = smoothstep(0.25, 0.7, own.x + 0.5 * a);
     return vec4f(mix(body, vec3f(0.050, 0.062, 0.024), reed * 0.6), 0.3 * reed);
 }

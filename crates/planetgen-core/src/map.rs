@@ -305,6 +305,76 @@ impl MapMaker {
         Ok(MapImage { width, height, rgba })
     }
 
+    /// A fine place to set foot on: dry land, neither ice nor summit nor swamp, where it is mild,
+    /// with a shore or mountains in sight. `nth`: another one each time;
+    /// `sun`: where it stands, for a place where it is day. Latitude, longitude and the
+    /// way to look (clockwise from north), radians; None on a world without land.
+    pub fn landing(&self, device: &wgpu::Device, queue: &wgpu::Queue, planet: &PlanetTextures, preset: &Preset, nth: u32, sun: Option<[f32; 3]>) -> anyhow::Result<Option<[f64; 3]>> {
+        use std::f64::consts::{PI, TAU};
+        let (w, h) = (1024u32, 512u32);
+        let u = Self::uniforms(preset, planet, [w, h, 0, 0], [w, h], Projection::Equirectangular, MapMode::Satellite, false);
+        let raw = self.run(device, queue, planet, u, true, w, h)?;
+        let px: &[f32] = bytemuck::cast_slice(&raw);
+        let level = preset.liquid.level + if preset.liquid.level < -0.4 { 0.5 } else { 0.0 };
+        let unit = crate::physics::facts(preset).km_per_height;
+        // Wet, icy, kilometres above the sea.
+        let at = |x: i32, y: i32| {
+            let i = ((y.clamp(0, h as i32 - 1) as u32 * w + x.rem_euclid(w as i32) as u32) * 4) as usize;
+            (px[i], px[i + 1], (px[i + 2] - level) * unit)
+        };
+        let mut best: Option<(f64, i32, i32)> = None;
+        for y in 40..h as i32 - 40 {
+            let lat = (0.5 - (y as f64 + 0.5) / h as f64) * PI;
+            for x in 0..w as i32 {
+                let (wet, ice, e) = at(x, y);
+                if wet > 0.2 || ice > 0.5 || e < 0.015 {
+                    continue;
+                }
+                let (mut sea, mut frost, mut top) = (0.0f64, 0.0f64, 0.0f32);
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (2, 1), (-2, 1), (1, -2), (-1, 2), (4, 0), (-4, 0), (0, 4), (0, -4)] {
+                    let (a, b, c) = at(x + dx, y + dy);
+                    sea += a as f64;
+                    frost += b as f64;
+                    top = top.max(c - e);
+                }
+                // (Drawn from the place, so that `nth` finds others and the same code the same one.)
+                let mut v = (x as u32).wrapping_mul(0x9E37_79B9) ^ (y as u32).wrapping_mul(0x85EB_CA6B) ^ nth.wrapping_mul(0xC2B2_AE35) ^ preset.seed;
+                v ^= v >> 15;
+                v = v.wrapping_mul(0x2C1B_3C6D);
+                v ^= v >> 13;
+                let luck = (v >> 8) as f64 / 16_777_216.0;
+                let day = sun.map_or(0.0, |s| {
+                    let lon = ((x as f64 + 0.5) / w as f64 - 0.5) * TAU;
+                    let up = lat.cos() * lon.sin() * s[0] as f64 + lat.sin() * s[1] as f64 + lat.cos() * lon.cos() * s[2] as f64;
+                    // (Not under a sun right overhead either: it flattens everything.)
+                    6.0 * (up.min(0.50) - 0.50) - 1.2 * (up - 0.80).max(0.0)
+                });
+                let mild = day + 1.0 - ((lat.abs() - 0.50) / 0.55).powi(2);
+                let score = luck * 1.4 + mild + (sea.min(3.0) / 3.0) * 0.6 - (sea - 5.0).max(0.0) * 0.3 - frost * 0.15 + (top as f64 / 1.5).min(1.0) * 0.7 - (e as f64 / 3.0).min(2.0);
+                if best.is_none_or(|b| score > b.0) {
+                    best = Some((score, x, y));
+                }
+            }
+        }
+        Ok(best.map(|(_, x, y)| {
+            // Towards the water if there is some, else towards the heights.
+            let (mut e, mut n) = (0.0f64, 0.0f64);
+            for dy in -5i32..=5 {
+                for dx in -5i32..=5 {
+                    let l = ((dx * dx + dy * dy) as f64).sqrt();
+                    if l == 0.0 || l > 5.0 {
+                        continue;
+                    }
+                    let (a, _, c) = at(x + dx, y + dy);
+                    let k = (a as f64 + ((c - at(x, y).2) as f64).max(0.0) * 0.5) / l;
+                    e += dx as f64 * k;
+                    n -= dy as f64 * k;
+                }
+            }
+            [(0.5 - (y as f64 + 0.5) / h as f64) * PI, ((x as f64 + 0.5) / w as f64 - 0.5) * TAU, e.atan2(n)]
+        }))
+    }
+
     /// Measures liquid, ice and the height range on the generated fields.
     pub fn stats(&self, device: &wgpu::Device, queue: &wgpu::Queue, planet: &PlanetTextures, preset: &Preset) -> anyhow::Result<MapStats> {
         let (w, h) = (1024u32, 512u32);

@@ -6,7 +6,7 @@
 @group(1) @binding(2) var soft: sampler;
 struct Low {
     jitter: vec4f,   // of this frame, pixels; its number; how much of the clouds are those from below
-    place: vec4f,    // how high the clouds begin, metres above the sphere
+    place: vec4f,    // how high the clouds begin, metres above the sphere; 1: standing on the ground
 }
 @group(1) @binding(3) var<uniform> low_u: Low;
 
@@ -232,6 +232,37 @@ fn agx(c0: vec3f) -> vec3f {
     return pow(clamp(back * x, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
 }
 
+// How dark it is where one stands, as eyes used to it would tell: 1 in the open, more under the
+// trees and down the gorges. Out of the ground of the whole picture, read here and there; the sky
+// counts as bright.
+fn used_to_it(mus: f32) -> f32 {
+    let size = vec2f(textureDimensions(hdr_tex));
+    var sum = 0.0;
+    var weight = 0.0;
+    // (Of an evening the open is darker too.)
+    let open_ = log2(max(u.sun.w * 0.10 * luma3(u.sun_color.rgb) * max(smoothstep(-0.10, 0.45, mus), 0.15), 1e-4));
+    for (var y = 0; y < 14; y++) { for (var x = 0; x < 14; x++) {
+        let at = (vec2f(f32(x), f32(y)) + 0.5) / 14.0;
+        let c = textureLoad(hdr_tex, vec2i(at * size), 0);
+        let w = exp(-3.0 * dot(at - 0.5, at - 0.5));
+        let l = select(open_ + 0.5, log2(max(luma3(c.rgb), 1e-5)), c.a > 0.0 && c.a < 3.0);
+        sum += w * clamp(l, open_ - 5.0, open_ + 1.0);
+        weight += w;
+    } }
+    return exp2(clamp((open_ - 2.1 - sum / weight) * 0.90, 0.0, 2.7));
+}
+
+@vertex
+fn vs_low(@builtin(vertex_index) i: u32) -> ScreenOut {
+    var o = vs_fullscreen(i);
+    // (By day: the night has its own way of being seen.)
+    let mus = dot(normalize(tilt_inv(u.cam.xyz)), tilt_inv(normalize(u.sun.xyz)));
+    // (Carried with whether the first star is before the camera.)
+    let more = log2(used_to_it(mus)) * smoothstep(-0.10, 0.04, mus) * low_u.place.y;
+    o.at0.z = select(-more, 1.0 + more, o.at0.z > 0.5);
+    return o;
+}
+
 @fragment
 fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     let px = vec2i(in.pos.xy);
@@ -241,7 +272,8 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     let R = u.occl_n.z;
     var hdr = textureLoad(hdr_tex, px, 0);
     let d = hdr.a;
-    let shut = hollows(px, d);
+    // (What stands within a few steps is no rim of a hollow: it would wear a dark halo.)
+    let shut = mix(1.0, hollows(px, d), smoothstep(0.008, 0.070, d));
     let uv = (in.pos.xy - low_u.jitter.xy) / u.screen.xy;
     let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let far = u.inv_view_proj * vec4f(ndc, 1.0, 1.0);
@@ -348,7 +380,7 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     col += spill(px) * 0.10 * near;
 
     // Exposed for the light there is: longer as the day goes down.
-    let open = mix(1.0, 1.0 + 1.4 * smoothstep(0.35, 0.0, mus) + select(3.4, 0.0, u.bio.w > 0.0) * smoothstep(0.02, -0.12, mus), near);
+    let open = mix(1.0, 1.0 + 1.4 * smoothstep(0.35, 0.0, mus) + select(3.4, 0.0, u.bio.w > 0.0) * smoothstep(0.02, -0.12, mus), near) * exp2(select(-in.at0.z, in.at0.z - 1.0, in.at0.z > 0.5));
     // In the dark one hardly sees colours, but for what shines.
     let dim = near * smoothstep(0.0, -0.22, mus) * smoothstep(0.10, 0.012, luma3(col) * u.sun_color.w * open);
     col = mix(col, luma3(col) * vec3f(0.62, 0.92, 1.55), 0.72 * dim);

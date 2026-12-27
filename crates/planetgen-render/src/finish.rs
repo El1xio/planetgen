@@ -69,6 +69,14 @@ pub struct Finish {
     worth: u32,
 }
 
+/// The shader of the low picture: that of the view from orbit is part of it, its first stage too.
+fn low_text() -> String {
+    let entry = "@vertex\nfn vs_fullscreen(@builtin(vertex_index) i: u32)";
+    let above = COMPOSITE_WGSL.replace("\r\n", "\n");
+    debug_assert!(above.contains(entry));
+    format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{}\n{CLOUDS}\n{LOW}", above.replace(entry, "fn vs_fullscreen(i: u32)"))
+}
+
 /// Evenly spread points, -0.5 to 0.5.
 fn halton(mut k: u32, base: u32) -> f32 {
     let (mut f, mut r) = (1.0, 0.0);
@@ -106,13 +114,13 @@ impl Finish {
         use wgpu::TextureViewDimension::{D2, D3};
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("low picture"),
-            entries: &[entry(0, tex(false, D2)), entry(1, tex(true, D3)), entry(2, sampler), entry(3, uniform)],
+            entries: &[wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(0, tex(false, D2)) }, entry(1, tex(true, D3)), entry(2, sampler), wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(3, uniform) }],
         });
         let settle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("settle"),
             entries: &[entry(0, uniform), entry(1, tex(false, D2)), entry(2, tex(true, D2)), entry(3, tex(false, D2)), entry(4, sampler), entry(5, tex(false, D2))],
         });
-        let text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{COMPOSITE_WGSL}\n{CLOUDS}\n{LOW}");
+        let text = low_text();
         let module = |label, text: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) });
         let make = |name: &str, text: &str, module: &wgpu::ShaderModule, layouts: &[Option<&wgpu::BindGroupLayout>], vs: &str, fs: &str, format: wgpu::TextureFormat| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(name), bind_group_layouts: layouts, ..Default::default() });
@@ -134,7 +142,7 @@ impl Finish {
         let on = format!("low-show-{output:?}").to_lowercase();
         let buffer = |label, size| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         Pipes {
-            composite: make("low-composite", &text, &low_m, &[Some(layout0), Some(&layout)], "vs_fullscreen", "fs_low", PICTURE),
+            composite: make("low-composite", &text, &low_m, &[Some(layout0), Some(&layout)], "vs_low", "fs_low", PICTURE),
             settle: make("low-settle", SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_settle", PICTURE),
             show: make(&on, SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_show", output),
             low: buffer("low picture", 32),
@@ -175,7 +183,7 @@ impl Finish {
     /// Draws the picture into `target`. `frame`: everything it is drawn from besides the camera
     /// (`busy`: and more that changes by itself).
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat, size: [u32; 2], layout0: &wgpu::BindGroupLayout, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, looks: &Looks, sees: Sees, clouds: f32, near: f32, frame: &[u8], busy: bool) {
+    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat, size: [u32; 2], layout0: &wgpu::BindGroupLayout, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, looks: &Looks, sees: Sees, clouds: f32, foot: f32, near: f32, frame: &[u8], busy: bool) {
         self.prepare(device, layout0, output);
         self.targets(device, size);
         let jitter = self.jitter();
@@ -187,7 +195,7 @@ impl Finish {
             let t = ((near - 0.55) / 0.40).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        queue.write_buffer(&pipes.low, 0, bytemuck::cast_slice(&[jitter[0], jitter[1], (self.tick % 64) as f32, under, clouds, 0.0, 0.0, 0.0]));
+        queue.write_buffer(&pipes.low, 0, bytemuck::cast_slice(&[jitter[0], jitter[1], (self.tick % 64) as f32, under, clouds, foot, 0.0, 0.0]));
         // (All the frames of a still count the same, what was seen on the way there for a few.)
         self.worth = (self.worth + 1).min(if same { STILL * 2 } else { 12 });
         let share = 1.0 / self.worth as f32;
@@ -239,7 +247,7 @@ mod tests {
     #[test]
     fn shaders_are_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for text in [SETTLE.to_string(), format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{COMPOSITE_WGSL}\n{CLOUDS}\n{LOW}")] {
+        for text in [SETTLE.to_string(), low_text()] {
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
                 panic!("{}", e.emit_to_string(&text));

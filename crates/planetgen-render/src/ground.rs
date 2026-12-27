@@ -59,15 +59,17 @@ const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
 const CASTS: &str = include_str!("shaders/ground_casts.wgsl");
 const TREES: &str = include_str!("shaders/ground_trees.wgsl");
+const CITY_PLAN: [&str; 4] = [include_str!("shaders/ground_city.wgsl"), include_str!("shaders/ground_city_land.wgsl"), include_str!("shaders/ground_city_tones.wgsl"), include_str!("shaders/ground_city_sow.wgsl")];
+const NO_CITY: [&str; 4] = [include_str!("shaders/ground_no_city.wgsl"), include_str!("shaders/ground_no_city_land.wgsl"), include_str!("shaders/ground_no_city_tones.wgsl"), include_str!("shaders/ground_no_city_sow.wgsl")];
+/// How much of the height of its relief a city keeps: it levels the ground it stands on.
+const LEVELLED: f64 = 0.22;
 
 /// Below this distance (planet radii) a living world is drawn by the ground view.
 pub const GROUND_BELOW: f32 = 1.06;
 /// The world of table mountains (TEPUIS in the shaders).
 const TEPUIS: u32 = 25;
-/// Lowest flight above the ground, metres.
-pub const LOWEST: f64 = 100.0;
-/// The same on the worlds detailed down to the pebble (`up_close`): about eye height.
-const EYE_HEIGHT: f64 = 1.8;
+/// Lowest flight above the ground, metres: standing on it, at about eye height.
+pub const LOWEST: f64 = 1.8;
 /// Half-size of the finest patch (metres), and how much wider each next one is.
 const FINEST: f64 = 6000.0;
 const WIDER: f64 = 4.0;
@@ -77,6 +79,9 @@ const CLOSER: f64 = FINEST / WIDER;
 /// Side of their small cells (metres), and how far those go.
 const SMALL_CELL: f64 = 0.45;
 const SMALL_FAR: f64 = 42.0;
+/// The same on the other worlds, whose grass stands closer and goes further.
+const GRASS_CELL: f64 = 0.36;
+const GRASS_FAR: f64 = 64.0;
 const LAYERS: usize = 7;
 /// Quads a side of each grid (GRID in ground.wgsl), and grids.
 const GRID: u32 = 512;
@@ -98,7 +103,10 @@ const ROOM_CLOSE: [u32; KINDS] = [2_500, 2_500, 1_500, 2_500, 5_000, 8_000, 5_00
 /// kilometres away, then those further still, up to the horizon (without shadows of their own).
 const DISTANT: usize = KINDS * 3 + 2;
 const HORIZON: usize = DISTANT + KINDS;
-const LISTS: usize = HORIZON + KINDS;
+/// Then what grows round the feet (flora::SMALL).
+const UNDERFOOT: usize = HORIZON + KINDS;
+const LISTS: usize = UNDERFOOT + flora::SMALL.len();
+const ROOM_UNDERFOOT: [u32; flora::SMALL.len()] = [70_000, 14_000, 14_000, 20_000, 24_000];
 const ROOM_CAVES: u32 = 48;
 const ROOM_FAR: [u32; KINDS] = [260_000, 260_000, 260_000, 100_000, 100_000, 100_000, 100_000, 100_000];
 const ROOM_DISTANT: [u32; KINDS] = [700_000, 700_000, 700_000, 400_000, 100_000, 100_000, 100_000, 100_000];
@@ -235,9 +243,14 @@ pub(crate) fn nearness(p: &Preset, cam: &GroundCam) -> f32 {
     1.0 - far_look(cam) as f32
 }
 
+/// How much one is among things rather than over them: 1 standing there, 0 from a hundred metres up.
+pub(crate) fn foot(cam: &GroundCam) -> f32 {
+    1.0 - smooth(15.0, 110.0, cam.altitude) as f32
+}
+
 /// Metres per unit of height: real ones near the ground, those of the look from orbit above.
 fn per_height(p: &Preset, cam: &GroundCam) -> f64 {
-    let real = planetgen_core::facts(p).km_per_height as f64 * 1000.0;
+    let real = planetgen_core::facts(p).km_per_height as f64 * 1000.0 * if p.is_city_world() { LEVELLED } else { 1.0 };
     real + (p.terrain.displacement as f64 * radius(p) - real) * far_look(cam)
 }
 
@@ -254,8 +267,14 @@ pub fn up_close(p: &Preset) -> bool {
 }
 
 /// How low the camera may come over it, metres.
-pub fn lowest(p: &Preset) -> f64 {
-    if up_close(p) { EYE_HEIGHT } else { LOWEST }
+pub fn lowest(_: &Preset) -> f64 {
+    LOWEST
+}
+
+/// How close one is to standing on a world, 0 from a hundred metres up: how much finer the ground
+/// is cut, and the plants sown.
+fn on_foot(cam: &GroundCam) -> bool {
+    cam.altitude < 90.0
 }
 
 /// Half-size of a patch (metres), and how many levels of them there are.
@@ -266,9 +285,14 @@ fn levels(p: &Preset) -> usize {
     LEVELS + up_close(p) as usize
 }
 
+/// `Preset::biota`, or the number of the city worlds.
+fn kin(p: &Preset) -> u32 {
+    if p.is_city_world() { flora::CITY } else { p.biota() }
+}
+
 /// Whether the ground view can show this world.
 pub fn can_land(p: &Preset) -> bool {
-    p.is_living()
+    p.has_living_ground() || p.is_city_world()
 }
 
 fn smooth(a: f64, b: f64, x: f64) -> f64 {
@@ -314,6 +338,7 @@ struct Uniforms {
     near_c: [f32; 4],
     waves: [[f32; 4]; TILES],
     rings: [[f32; 4]; RINGS / 2],
+    lots: [[f32; 4]; 3],
 }
 
 /// What a map of the shadows was drawn for.
@@ -368,7 +393,7 @@ struct Programs {
 
 struct Pipes {
     /// By `variant`, compiled when needed.
-    programs: [OnceLock<Programs>; 1 + BIOTAS.len() + 1 - TROPICAL as usize],
+    programs: [OnceLock<Programs>; 2 + BIOTAS.len() + 1 - TROPICAL as usize],
     /// Pipeline layouts: lit by the shadows, bare, compute.
     layouts: [wgpu::PipelineLayout; 3],
     shadow_views: [wgpu::TextureView; SHADOWS],
@@ -390,6 +415,11 @@ struct Pipes {
     distant: Vec<(u32, u32, i32)>,
     /// How far from its foot a plant reaches, by form.
     reach: Vec<f32>,
+    /// And how far it is in the way of who walks by, by form.
+    girth: Vec<f32>,
+    /// The lists of plants: first, room, then the girth of what they hold.
+    lists: wgpu::Buffer,
+    rooms: Vec<[u32; 4]>,
     firsts: Vec<u32>,
     grid_indices: wgpu::Buffer,
     grid_count: u32,
@@ -466,6 +496,13 @@ pub(crate) struct Ground {
     seen: Option<GroundCam>,
     quiet: u32,
     reading: Reading,
+    /// The anchor and the point under the camera when that was asked, and the radius of the planet.
+    asked_at: Option<(DVec3, DVec3)>,
+    asked_radius: f64,
+    /// The nearest place to stand on, as the GPU found it with the last height.
+    standing: Option<DVec3>,
+    /// Whether one looks for such a place: it takes the GPU some milliseconds a frame.
+    pub landing: bool,
     heard: std::sync::mpsc::Receiver<bool>,
     tell: std::sync::mpsc::Sender<bool>,
 }
@@ -473,7 +510,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, heard, tell }
+        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, heard, tell }
     }
 
     /// Another planet: its patches go.
@@ -485,6 +522,7 @@ impl Ground {
         self.laid = None;
         self.known = false;
         self.elevation = 0.0;
+        self.standing = None;
     }
 
     /// Lets the textures go too (back in orbit).
@@ -597,8 +635,13 @@ impl Ground {
             if let Ok(ok) = self.heard.try_recv() {
                 self.reading = Reading::Idle;
                 if ok {
-                    let v = pipes.probe_read.slice(..).get_mapped_range().map(|d| bytemuck::cast_slice::<u8, f32>(&d[..])[0]).unwrap_or(0.0);
+                    let all = pipes.probe_read.slice(..).get_mapped_range().map(|d| <[f32; 4]>::try_from(bytemuck::cast_slice::<u8, f32>(&d[..])).unwrap_or_default()).unwrap_or_default();
                     pipes.probe_read.unmap();
+                    let v = all[0];
+                    if let (Some((anchor, dir)), true) = (self.asked_at.filter(|_| self.landing), all.iter().all(|x| x.is_finite())) {
+                        let (e, n) = compass(anchor);
+                        self.standing = Some((dir + (e * all[2] as f64 - n * all[3] as f64) / self.asked_radius).normalize());
+                    }
                     let v = if v.is_finite() { v as f64 } else { 0.0 };
                     self.heard_height = v;
                     if !self.known {
@@ -608,6 +651,20 @@ impl Ground {
                 }
             }
         }
+    }
+
+    /// Starts or stops looking for a place to stand on.
+    pub fn look_for_standing(&mut self, on: bool) {
+        if self.landing != on {
+            self.landing = on;
+            self.standing = None;
+        }
+    }
+
+    /// A place close by to stand on: dry, nearly level, not in a thicket (once patches are there).
+    pub fn standing(&self) -> Option<[f64; 3]> {
+        let fine = self.slots.iter().flatten().any(|s| s.level == 0 && s.fade >= 1.0);
+        self.standing.filter(|_| fine).map(|d| d.to_array())
     }
 
     /// Whether the height under the camera is settled (for still pictures).
@@ -684,7 +741,7 @@ impl Ground {
         let (right, up, fwd) = (local(right), local(up), local(fwd));
         let ty = (cam.fov() * 0.5).tan();
         let tx = ty * aspect;
-        let near = (cam.altitude * 0.04).clamp(if up_close(p) { 0.06 } else { 0.5 }, 5000.0);
+        let near = (cam.altitude * 0.04).clamp(0.06, 5000.0);
         // Infinite, reversed depth: precise from the nearest branch to the horizon.
         let row = |v: DVec3, k: f64| (v * k).as_vec3().extend(0.0);
         let vp = Mat4::from_cols(row(right, 1.0 / tx) + row(fwd, jitter[0]), row(up, 1.0 / ty) + row(fwd, jitter[1]), Vec4::new(0.0, 0.0, 0.0, near as f32), row(fwd, 1.0)).transpose();
@@ -693,7 +750,7 @@ impl Ground {
         let sun = local(yrot(tilt_inv(p, sun_w), -spin).as_dvec3()).normalize();
 
         // The star's view of the plants around, moved by whole texels so shadows do not crawl.
-        let k = (cam.altitude / 150.0).clamp(if up_close(p) { 0.14 } else { 1.0 }, 5.0);
+        let k = if up_close(p) { (cam.altitude / 150.0).clamp(0.14, 5.0) } else { (cam.altitude / 150.0).max((cam.altitude / 100.0).min(1.0)).clamp(0.14, 5.0) };
         let ahead = DVec3::new(fwd.x, 0.0, fwd.z);
         let shadow = [110.0 * k, 450.0 * k, 1800.0 + 200.0 * k, 8000.0].map(|half: f64| {
             let a = if sun.y.abs() > 0.95 { DVec3::X } else { DVec3::Y };
@@ -745,11 +802,12 @@ impl Ground {
         let far_look = far_look(cam);
         let per_height = per_height(p, cam);
         let base = (anchor * r).to_array().map(|v| v.rem_euclid(PERIOD) as f32);
-        let spacing = 2f64.powf((cam.altitude / 180.0).log2().floor().max(if up_close(p) { -4.0 } else { 0.0 }));
+        let spacing = 2f64.powf((cam.altitude / 180.0).log2().floor().max(if up_close(p) || on_foot(cam) { -4.0 } else { 0.0 }));
         // The small cells, the same way.
-        let small_far = if up_close(p) { SMALL_FAR * (1.0 - smooth(25.0, 60.0, cam.altitude)) } else { 0.0 };
-        let db = SMALL_CELL / r;
-        let small = ((2.0 * small_far / (SMALL_CELL / l2)).ceil() as i32).clamp(0, 1200);
+        let (small_cell, small_far) = if up_close(p) { (SMALL_CELL, SMALL_FAR) } else { (GRASS_CELL, GRASS_FAR) };
+        let small_far = small_far * (1.0 - smooth(25.0, 60.0, cam.altitude));
+        let db = small_cell / r;
+        let small = ((2.0 * small_far / (small_cell / l2)).ceil() as i32).clamp(0, 1200);
         let (i1, j1) = ((fa / db).floor() as i64 - small as i64 / 2, (fb / db).floor() as i64 - small as i64 / 2);
         let d1 = nf + right_f * (i1 as f64 * db) + down_f * (j1 as f64 * db);
         let small_cells = |t: DVec3, k: f64, w: f64| [(d1.dot(t) * k) as f32, (right_f.dot(t) * db * k) as f32, (down_f.dot(t) * db * k) as f32, w as f32];
@@ -774,6 +832,7 @@ impl Ground {
         let v4 = |v: DVec3, w: f64| [v.x as f32, v.y as f32, v.z as f32, w as f32];
         let pal = &p.palette;
         let known = pal.biomes > 0.3;
+        let city = p.is_city_world();
         Uniforms {
             view_proj: vp.to_cols_array_2d(),
             shadow,
@@ -787,24 +846,32 @@ impl Ground {
             cell_a: cells(t1, r, sown[0].max(1.0)),
             cell_b: cells(t2, r, sown[1].max(1.0)),
             cell_c: cells(anchor, 1.0, l2.powf(-1.5)),
-            rock: rgb(pal.rock, p.liquid.level as f64),
-            beach: rgb(pal.beach, far.max(1.0)),
+            rock: rgb(if city { p.city.color } else { pal.rock }, p.liquid.level as f64),
+            beach: rgb(if city { p.city.color2 } else { pal.beach }, far.max(1.0)),
             wood: rgb(pal.lowland_wet, if up_close(p) { 430.0 } else { 700.0 }),
-            trop: rgb(if known { pal.tropical } else { pal.lowland_wet }, order.len() as f64),
+            trop: rgb(if city { p.city.accent } else if known { pal.tropical } else { pal.lowland_wet }, order.len() as f64),
             dry: rgb(pal.lowland_dry, 1.0 - far_look),
             right: v4(right, tx),
             fore: v4(fwd, ty),
             slots,
-            flora: [p.biota() as f32, canopy.max(1.0) as f32, self.cloud_base(), (self.tick % 64) as f32],
+            flora: [kin(p) as f32, canopy.max(1.0) as f32, self.cloud_base(), (self.tick % 64) as f32],
             near: [i1 as i32, j1 as i32, small, face as i32 * 7919 + p.seed as i32 % 100_000 + 13],
             near_a: small_cells(t1, r, small_far.max(1.0)),
             near_b: small_cells(t2, r, planetgen_core::facts(p).km_per_height as f64 * 1000.0),
-            near_c: small_cells(anchor, 1.0, 0.0),
+            near_c: small_cells(anchor, 1.0, self.landing as u32 as f64),
             waves: self.laid.as_ref().expect("waves").uniforms(t1, t2),
             rings: std::array::from_fn(|i| std::array::from_fn(|j| {
                 let k = i * 4 + j;
                 if k < RINGS { sown[k].max(1.0) as f32 } else { cells_in[k - RINGS] as f32 }
             })),
+            lots: {
+                // From a point of the tangent plane to its cell.
+                let line = |t: DVec3, k: f64| DVec3::new(d0.dot(t) * k, right_f.dot(t) * da * k, down_f.dot(t) * da * k);
+                let m = glam::DMat3::from_cols(line(t1, r), line(t2, r), line(anchor, 1.0)).transpose().inverse();
+                let row = |i: usize, w: f32| { let v = m.row(i); [v.x as f32, v.y as f32, v.z as f32, w] };
+                let c = &p.city;
+                [row(1, c.greenery), row(2, if c.oceans >= 0.999 { 1.0 } else if c.coverage < 0.999 { -1.0 } else { 0.0 }), row(0, c.density)]
+            },
         }
     }
 
@@ -834,8 +901,11 @@ impl Ground {
         let (pipes, arrays) = (self.pipes.get().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
         let programs = pipes.programs(device, variant(p));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
-        let all = draws(&pipes.parts, &pipes.between, &pipes.distant, p.biota());
+        let all = draws(&pipes.parts, &pipes.between, &pipes.distant, kin(p));
         queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&all));
+        let kinds = forms(kin(p));
+        let lists: Vec<[u32; 4]> = pipes.rooms.iter().zip(&kinds).map(|(l, &form)| [l[0], l[1], pipes.girth[form as usize].to_bits(), 0]).collect();
+        queue.write_buffer(&pipes.lists, 0, bytemuck::cast_slice(&lists));
         // What is at arm's length, as if it were a little further.
         let mut lean = all;
         for k in 0..KINDS {
@@ -875,19 +945,21 @@ impl Ground {
         if self.reading == Reading::Idle {
             encoder.copy_buffer_to_buffer(&pipes.probe, 0, &pipes.probe_read, 0, 16);
             self.reading = Reading::Recorded;
+            self.asked_at = self.anchor.filter(|_| u.near_c[3] > 0.5).map(|a| (a, DVec3::from(cam.dir).normalize()));
+            self.asked_radius = radius(p);
         }
         // Near and far plants lie in lists of their own: the finest map is all among the first, the
         // widest among the others.
         let far_list = |k: usize| k < 2 * KINDS && k % 2 == 1;
         // (What the plants of a list are, whichever its mesh.)
-        let forms = forms(p.biota());
-        let shows = |k: usize, list: usize| list < HORIZON && match k {
+        let forms = forms(kin(p));
+        let shows = |k: usize, list: usize| if list >= UNDERFOOT { k == 0 && u.near[2] > 0 } else { list < HORIZON && match k {
             0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
             1 => cam.altitude > 600.0 || list < DISTANT,
             // (What is at arm's length lies well within the second.)
             2 => !(2 * KINDS..3 * KINDS).contains(&list),
             _ => far_list(list) || list >= DISTANT,
-        };
+        } };
         let mut each = vec![0u8; SHADOWS * LISTS * CAST_STRIDE];
         for k in 0..SHADOWS {
             let line = |r: usize| [0, 1, 2, 3].map(|c| u.shadow[k][c][r]);
@@ -901,7 +973,7 @@ impl Ground {
         }
         queue.write_buffer(&pipes.casts.each, 0, &each);
         // The nearest first: they hide much of the others, which are then never coloured.
-        let rank = |k: usize| if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
+        let rank = |k: usize| if k >= UNDERFOOT { 0 } else if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
         let ranked = |r| (0..LISTS).filter(move |&k| rank(k) == r);
         if plants {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: None });
@@ -1053,6 +1125,7 @@ fn tiles_in_view(u: &Uniforms, level: u32, taller: f64) -> Vec<u32> {
 fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     let (shared, own, sow, tones) = match variant as u32 {
         0 => ("", NO_TROPIC, NO_TROPIC_SOW, NO_TROPIC_TONES),
+        v if v + TROPICAL > flora::CITY => ("", NO_TROPIC, NO_TROPIC_SOW, NO_TROPIC_TONES),
         v if v + TROPICAL > COLD => (DRYLANDS, COLD_LAND, COLD_SOW, COLD_TONES),
         v if v + TROPICAL > GRASS => (DRYLANDS, GRASS_LAND, GRASS_SOW, GRASS_TONES),
         v if v + TROPICAL > ARID => (DRYLANDS, ARID_LAND, ARID_SOW, ARID_TONES),
@@ -1062,10 +1135,11 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     // (Caves and arches only where one comes down to eye height.)
     let near = if with_caves(variant) { [CAVES, CLOSE, CAVES_LIT, CAVES, CLOSE, DIG] } else { [FAR, "", "", FAR, "", ""] };
     let [a, b, c, d, e, f] = near;
+    let [plan, streets, houses, lots] = if variant as u32 + TROPICAL > flora::CITY { CITY_PLAN } else { NO_CITY };
     [
-        vec![shared, own, a, b, c, SHADE, MATTERS, LAND],
-        vec![shared, own, a, b, c, SHADE, TONES, OCEAN_TONES, tones, TREES],
-        vec![shared, own, d, e, f, SOW, OCEAN_SOW, sow, PLANTS],
+        vec![shared, own, a, b, c, SHADE, MATTERS, plan, streets, LAND],
+        vec![shared, own, a, b, c, SHADE, TONES, OCEAN_TONES, tones, plan, houses, TREES],
+        vec![shared, own, d, e, f, SOW, OCEAN_SOW, sow, plan, lots, PLANTS],
     ]
 }
 
@@ -1077,7 +1151,7 @@ fn with_caves(variant: usize) -> bool {
 /// Which programs a world has: 0 for all but the wet tropical ones, the deserts, the arid
 /// lands and the grasslands, each of which has its own.
 fn variant(p: &Preset) -> usize {
-    (p.biota() + 1).saturating_sub(TROPICAL) as usize
+    (kin(p) + 1).saturating_sub(TROPICAL) as usize
 }
 
 /// A shader of the ground view: what they all share, then its own parts.
@@ -1090,7 +1164,7 @@ fn source(parts: &[&str], variant: usize) -> String {
     let which = "fn biota() -> i32 { return i32(G.flora.x + 0.5); }";
     debug_assert!(text.contains(which));
     let text = text.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1));
-    if variant as u32 + TROPICAL <= COLD {
+    if variant as u32 + TROPICAL <= COLD || variant as u32 + TROPICAL > flora::CITY {
         return text;
     }
     // The cold lands keep some of their ice and of their warm ground clear of snow.
@@ -1112,6 +1186,7 @@ fn draws(parts: &[(u32, u32, i32)], between: &[(u32, u32, i32)], distant: &[(u32
         // (Those of a world of its own meshes, by what they stand for.)
         .chain(flora::slots(biota).map(|form| if matches!(form, flora::Form::Lavender | flora::Form::Boulder) { parts[form as usize * 2 + 1] } else { distant[form as usize] }))
         .chain(flora::slots(biota).map(|form| distant[form as usize]))
+        .chain(flora::SMALL.map(|form| parts[form as usize * 2]))
         .flat_map(|(first, count, base)| [count, 0, first, base as u32, 0])
         .collect()
 }
@@ -1126,6 +1201,7 @@ fn forms(biota: u32) -> Vec<flora::Form> {
         .chain([flora::Form::Cave, flora::Form::Tunnel])
         .chain(flora::slots(biota))
         .chain(flora::slots(biota))
+        .chain(flora::SMALL)
         .collect()
 }
 
@@ -1206,7 +1282,7 @@ impl Arrays {
         let base = (c * r + own).to_array().map(|v| v.rem_euclid(FAR_PERIOD) as f32);
         let v4 = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
         // (The world walked on at eye height has its rock modelled already; table mountains are flat.)
-        let strength = if up_close(p) { 0.0 } else if p.biota() == TEPUIS { 0.35 } else { 1.0 };
+        let strength = if up_close(p) || p.is_city_world() { 0.0 } else if p.biota() == TEPUIS { 0.35 } else { 1.0 };
         let raise = [
             v4(c.as_vec3().to_array(), r as f32),
             v4(x, t.spec.half_tan),
@@ -1402,12 +1478,12 @@ impl Pipes {
         // (Fewer of the far ones where the GPU has no buffer that large.)
         let most = device.limits().max_storage_buffer_binding_size as u64 / 48;
         let wanted: u64 = [ROOM_FAR, ROOM_DISTANT, ROOM_HORIZON].iter().flatten().map(|&n| n as u64).sum();
-        let spare = most.saturating_sub(400_000);
+        let spare = most.saturating_sub(600_000);
         let some = |n: u32| (n as u64 * spare.min(wanted) / wanted).max(1) as u32;
         for k in 0..LISTS {
-            let room = if k >= HORIZON { some(ROOM_HORIZON[k - HORIZON]) } else if k >= DISTANT { some(ROOM_DISTANT[k - DISTANT]) } else if k >= KINDS * 3 { ROOM_CAVES } else if k >= KINDS * 2 { ROOM_CLOSE[k - KINDS * 2] } else if k % 2 == 0 { ROOM_NEAR } else { some(ROOM_FAR[k / 2]) };
+            let room = if k >= UNDERFOOT { ROOM_UNDERFOOT[k - UNDERFOOT] } else if k >= HORIZON { some(ROOM_HORIZON[k - HORIZON]) } else if k >= DISTANT { some(ROOM_DISTANT[k - DISTANT]) } else if k >= KINDS * 3 { ROOM_CAVES } else if k >= KINDS * 2 { ROOM_CLOSE[k - KINDS * 2] } else if k % 2 == 0 { ROOM_NEAR } else { some(ROOM_FAR[k / 2]) };
             firsts.push(total);
-            lists.push([total, room, 0, 0]);
+            lists.push([total, room, 0, 0u32]);
             total += room;
         }
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
@@ -1416,7 +1492,7 @@ impl Pipes {
         let args = buffer("plant draws", (LISTS as u64 * 20).next_multiple_of(16), U::STORAGE | U::INDIRECT | U::COPY_DST | U::COPY_SRC);
         let lean = buffer("plant shadow draws", LISTS as u64 * 20, U::COPY_SRC | U::COPY_DST);
         let casts = Casts::new(device, &plants, &args, total, &cast_layout);
-        let lists = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&lists), usage: U::UNIFORM });
+        let lists_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&lists), usage: U::UNIFORM | U::COPY_DST });
         let caves = buffer("caves", 16 + 48 * 32 + 4096 * 4, U::STORAGE | U::COPY_DST);
         let raise_text = format!("{LATTICE_NOISE}\n{RAISE}");
         let raise_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("raised patch"), source: wgpu::ShaderSource::Wgsl(raise_text.as_str().into()) });
@@ -1437,7 +1513,7 @@ impl Pipes {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: plants.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: args.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: lists.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: lists_u.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: probe.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: caves.as_entire_binding() },
             ],
@@ -1499,6 +1575,9 @@ impl Pipes {
             between: f.between,
             distant: f.distant,
             reach: f.reach,
+            girth: f.girth,
+            lists: lists_u,
+            rooms: lists,
             firsts,
             grid_count: grid.len() as u32,
             grid_indices: buffer_init(device, "ground grid", bytemuck::cast_slice(&both), U::INDEX),
@@ -1524,7 +1603,7 @@ mod tests {
     #[test]
     fn shaders_are_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([0, 1, 1 + (DESERT - TROPICAL) as usize, 1 + (ARID - TROPICAL) as usize, 1 + (GRASS - TROPICAL) as usize, BIOTAS.len() + 1 - TROPICAL as usize].into_iter().flat_map(parts)) {
+        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([0, 1, 1 + (DESERT - TROPICAL) as usize, 1 + (ARID - TROPICAL) as usize, 1 + (GRASS - TROPICAL) as usize, BIOTAS.len() + 1 - TROPICAL as usize, BIOTAS.len() + 2 - TROPICAL as usize].into_iter().flat_map(parts)) {
             let text = source(&parts, 0);
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {

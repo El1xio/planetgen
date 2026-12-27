@@ -58,6 +58,10 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     if a.test_crash.as_deref() == Some("avis") {
         app.crash_notice = Some("crash.txt".into());
     }
+    if let Some(p) = a.code.as_deref().and_then(|c| planetgen_core::Preset::from_code(c).ok()) {
+        app.set_from_code(p);
+        app.dirty = true;
+    }
     // `--mode planete --select ID`: that body of the system opened in the planet editor.
     if let (Some(id), Some("planete" | "planet")) = (a.select, a.mode.as_deref()) {
         app.open_body(id);
@@ -116,6 +120,11 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         input.events.extend(click_events(a, frame));
         input.events.extend(key_events(a, frame, egui::pos2(w * 0.5, h * 0.5)));
         t += 1.0 / 30.0;
+        app.set_down |= a.land && frame == 6;
+        if app.descent.is_some() {
+            // (The shaders of the ground are compiled in real time, whatever the frames say.)
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
         let out = ctx.run_ui(input, |ui| app.frame_ui(ui, &rs));
         if std::env::var("PG_SYNC").is_ok() {
             let t0 = std::time::Instant::now();
@@ -157,7 +166,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             er.free_texture(id);
         }
     }
-    anyhow::bail!("les rendus ne se sont pas terminés")
+    anyhow::bail!("les rendus ne se sont pas terminés ({})", app.waiting_for())
 }
 
 /// A frame of the loading screen.

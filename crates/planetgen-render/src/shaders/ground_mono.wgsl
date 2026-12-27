@@ -57,9 +57,9 @@ struct Floor { alb: vec3f, g: vec2f }
 fn mono_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp: f32) -> Floor {
     var alb = alb0;
     var g = vec3f(0.0);
-    let f32m = smoothstep(1.5, 4.0, 32.0 / fp);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
+    let f32m = shows(32.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
     let a = wave_at(p + 19.0, 128.0).x + 0.5 * wave_at(p + 7.0, 32.0).x * f32m + 0.3 * wave_at(p + 3.0, 8.0).x * f8;
     let c = wave_at(p + 211.0, 64.0).x * f32m + 0.6 * wave_at(p + 101.0, 16.0).x * f8 + 0.35 * wave_at(p + 51.0, 4.0).x * f2;
     let l = dot(alb, vec3f(0.2126, 0.7152, 0.0722));

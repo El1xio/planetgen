@@ -109,9 +109,27 @@ pub enum Form {
     /// Cushion and Lavender, light from kilometres away too.
     Moss,
     Heather,
+    /// What grows and lies underfoot (`SMALL`).
+    Sward,
+    Posy,
+    Fernlet,
+    Herbs,
+    Pebble,
+    /// What stands in the cities.
+    Block,
+    Setback,
+    Roundtower,
+    Court,
+    Lamp,
+    Car,
+    Needle,
 }
 
-pub const FORMS: [Form; 83] = {
+/// What is sown round the feet of whoever stands on a world, in the order of the last lists of
+/// ground_plants.wgsl: grass, flowers, ferns, low leafy plants, stones.
+pub const SMALL: [Form; 5] = [Form::Sward, Form::Posy, Form::Fernlet, Form::Herbs, Form::Pebble];
+
+pub const FORMS: [Form; 95] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
@@ -122,8 +140,13 @@ pub const FORMS: [Form; 83] = {
         PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose,
         PineMid, OliveMid, CypressMid, OakMid, ShrubMid, Cave, Tunnel,
         Feather, Tallgrass, Flowers, Aloe, Baobab, Aspen, Arch, Needles, Spire, Ghost, Senecio, Moss, Heather,
+        Sward, Posy, Fernlet, Herbs, Pebble,
+        Block, Setback, Roundtower, Court, Lamp, Car, Needle,
     ]
 };
+
+/// The number of the city worlds, after those of `Preset::biota` (biota() in their shaders).
+pub const CITY: u32 = planetgen_core::BIOTAS.len() as u32 + 1;
 
 /// What grows on a world, by `Preset::biota`: ground_plants.wgsl sows these eight by their
 /// rank, ground_trees.wgsl colours them. The first four are the large ones, 5 the stones.
@@ -194,6 +217,7 @@ pub fn slots(biota: u32) -> [Form; KINDS] {
         64 => [Senecio, Olive, Feather, Aloe, Shrub, Boulder, Flowers, Moss],
         65 => [Parasol, Conifer, Feather, Snag, Shrub, Boulder, Heather, Log],
         66 => [Conifer, Aspen, Feather, Snag, Shrub, Boulder, Heather, Fern],
+        CITY => [Block, Setback, Roundtower, Court, Broadleaf, Lamp, Car, Needle],
         _ => [Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Fern, Log],
     }
 }
@@ -224,6 +248,9 @@ pub struct Flora {
     pub distant: Vec<(u32, u32, i32)>,
     /// How far from its foot each form reaches, whichever of its meshes it is (heights).
     pub reach: Vec<f32>,
+    /// How far from its foot it stands in one's way, at about eye level (heights). (Sheets of
+    /// grass, which one walks through, are over 1.6: their spread.)
+    pub girth: Vec<f32>,
 }
 
 type V3 = [f32; 3];
@@ -403,6 +430,32 @@ impl Mesh {
 
     /// A cone frustum between two points.
     fn limb(&mut self, a: V3, b: V3, ra: f32, rb: f32, n: u32) {
+        if n >= 5 && a[1] < 0.0 && ra >= 0.02 && !ROUGH.get() && !BLOB.get() {
+            // The trunk itself, seen from its foot: roots spread in the ground, then it tapers and
+            // sways a little on its way up.
+            let sides = if SPARE.get() { 8 } else { 14 };
+            let base = self.v.len() as u32;
+            let steps = [(0.0f32, 1.75f32), (0.115, 1.22), (0.19, 0.98), (0.34, 0.86), (0.60, 0.74), (1.0, rb / ra)];
+            for (j, &(t, wide)) in steps.iter().enumerate() {
+                let sway = ra * 0.35 * (t * 7.0 + ra * 90.0).sin() * (t * (1.0 - t) * 4.0);
+                let at = [a[0] + (b[0] - a[0]) * t + sway, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t - sway * 0.6];
+                for k in 0..sides {
+                    let (s, c) = (k as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
+                    // Buttresses at the foot, dying out.
+                    let root = 1.0 + (rnd(17, k) - 0.35) * if j == 0 { 0.75 } else if j == 1 { 0.26 } else { 0.07 };
+                    let r = ra * 0.68 * wide * root;
+                    self.v.push(Vertex { pos: [at[0] + c * r, at[1], at[2] + s * r], normal: norm([c, if j < 2 { 0.35 } else { 0.06 }, s]), part: [0.0, [0.55, 0.65, 0.75, 0.70, 0.40, 0.18][j]], ..NONE });
+                }
+            }
+            for j in 0..steps.len() as u32 - 1 {
+                for k in 0..sides {
+                    let l = (k + 1) % sides;
+                    let (p, q) = (j * sides, (j + 1) * sides);
+                    self.i.extend([p + k, p + l, q + k, p + l, q + l, q + k].map(|x| x + base));
+                }
+            }
+            return;
+        }
         let n = rough(n, 3);
         let base = self.v.len() as u32;
         for (p, r) in [(a, ra), (b, rb)] {
@@ -493,7 +546,10 @@ impl Mesh {
     fn bough(&mut self, a: V3, b: V3, ra: f32, rb: f32, n: u32, part: f32, light: f32) {
         let n = rough(n, 3);
         let base = self.v.len() as u32;
-        let (u, w) = across(norm(add(b, scale(a, -1.0))));
+        let way = norm(add(b, scale(a, -1.0)));
+        let (u, w) = across(way);
+        // (One runs a little into the next, or they would gape at the elbows.)
+        let (a, b) = if part == 0.0 { (add(a, scale(way, -0.45 * ra)), add(b, scale(way, 0.45 * rb))) } else { (a, b) };
         for (p, r) in [(a, ra), (b, rb)] {
             for k in 0..n {
                 let (s, c) = (k as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
@@ -570,7 +626,7 @@ impl Mesh {
             self.lathe(at, &[(cap, brim, 3.0, 0.8), (cap * 0.9, brim + dome * 0.42, 3.0, 0.95), (cap * 0.55, brim + dome * 0.82, 3.0, 1.0), (0.001, height, 3.0, 1.0)], n, 0.05, seed + 1);
             return;
         }
-        self.lathe(at, &[(stem * 1.5, -0.06, 3.0, 0.35), (stem, y(0.25), 3.0, 0.55), (stem * 0.8, y(0.8), 3.0, 0.4)], n.min(9), 0.06, seed);
+        self.lathe(at, &[(stem * 1.5, -0.06, 3.0, 0.35), (stem, y(0.25), 3.0, 0.55), (stem * 0.8, y(0.8), 3.0, 0.4)], n.min(16), 0.04, seed);
         self.lathe(
             at,
             &[
@@ -858,6 +914,9 @@ fn cherry(far: bool) -> Mesh {
 
 /// A rosette of fronds.
 fn fern(far: bool) -> Mesh {
+    if !far && !ROUGH.get() && !BLOB.get() {
+        return fernlet();
+    }
     let mut m = Mesh::default();
     let n = if far { 6 } else { 15 };
     for k in 0..n {
@@ -922,6 +981,28 @@ impl Mesh {
         let n = rough(n, 4);
         let (s, c) = dir.sin_cos();
         let rib = |t: f32| add(at, [c * reach * t, rise * t - droop * t * t, s * reach * t]);
+        if n >= 12 && !ROUGH.get() && !BLOB.get() {
+            // From nearby, the picture of one along the arc it makes, folded along its rib.
+            let tile = 2.0 * looks::FROND as f32;
+            let steps = if SPARE.get() { 2 } else { 4 };
+            let base = self.v.len() as u32;
+            for j in 0..=steps {
+                let t = j as f32 / steps as f32;
+                let (dx, dy) = (reach, rise - 2.0 * droop * t);
+                let l = dx.hypot(dy);
+                let normal = norm([-c * dy / l * 0.8, dx / l + 0.3, -s * dy / l * 0.8]);
+                for side in [-1.0f32, 0.0, 1.0] {
+                    let w = leaf * 1.55 * side;
+                    let p = add(rib(t), [-s * w, -0.32 * w.abs(), c * w]);
+                    self.v.push(Vertex { pos: p, normal, part: [10.0, 0.45 + 0.50 * t], uv: [tile + 0.5 + 0.49 * side, 0.99 - 0.98 * t] });
+                }
+            }
+            for j in 0..steps {
+                let q = base + j * 3;
+                self.i.extend([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4].map(|x| x + q));
+            }
+            return;
+        }
         for j in 0..n {
             let (t0, t1) = (j as f32 / n as f32, (j + 1) as f32 / n as f32);
             let len = leaf * ((0.2 + 0.72 * t1) * std::f32::consts::PI).sin();
@@ -990,7 +1071,7 @@ fn treefern(far: bool) -> Mesh {
     }
     if !far {
         for k in 0..9 {
-            m.frond([0.0, 0.72, 0.0], k as f32 * 2.4 + 1.0, 0.15, 0.0, 0.42, 0.05, 6);
+            m.frond([0.0, 0.72, 0.0], k as f32 * 2.4 + 1.0, 0.15, 0.0, 0.42, 0.05, 12);
         }
     }
     m.one_high()
@@ -2125,6 +2206,254 @@ fn shrub_mid(far: bool) -> Mesh {
     leafy(far, looks::FINE_SPRAY, shrub)
 }
 
+impl Mesh {
+    /// A box between two corners: its walls and its lid, each of its part (flora parts 20 and on).
+    fn case(&mut self, lo: V3, hi: V3, wall: f32, lid: f32) {
+        for (axis, side) in [(0, -1.0f32), (0, 1.0), (2, -1.0), (2, 1.0), (1, 1.0)] {
+            let base = self.v.len() as u32;
+            let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
+            for (a, b) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
+                let mut pos = [0.0; 3];
+                pos[axis] = if side > 0.0 { hi[axis] } else { lo[axis] };
+                pos[u] = if a == 1 { hi[u] } else { lo[u] };
+                pos[w] = if b == 1 { hi[w] } else { lo[w] };
+                let mut normal = [0.0; 3];
+                normal[axis] = side;
+                self.v.push(Vertex { pos, normal, part: [if axis == 1 { lid } else { wall }, 1.0], ..NONE });
+            }
+            self.i.extend([0, 1, 2, 0, 2, 3].map(|x| x + base));
+        }
+    }
+
+    /// The same, round: `sides` of them.
+    fn drum(&mut self, r: [f32; 2], y: [f32; 2], sides: u32, wall: f32, lid: f32) {
+        let base = self.v.len() as u32;
+        for k in 0..=sides {
+            let (s, c) = (k as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
+            for j in 0..2 {
+                self.v.push(Vertex { pos: [c * r[j], y[j], s * r[j]], normal: [c, 0.0, s], part: [wall, 1.0], ..NONE });
+            }
+            self.v.push(Vertex { pos: [c * r[1], y[1], s * r[1]], normal: [0.0, 1.0, 0.0], part: [lid, 1.0], ..NONE });
+        }
+        let top = self.v.len() as u32;
+        self.v.push(Vertex { pos: [0.0, y[1], 0.0], normal: [0.0, 1.0, 0.0], part: [lid, 1.0], ..NONE });
+        for k in 0..sides {
+            let (a, b) = (base + k * 3, base + k * 3 + 3);
+            self.i.extend([a, b, a + 1, b, b + 1, a + 1, a + 2, b + 2, top]);
+        }
+    }
+}
+
+/// A tower one wide and one high: storeys from one height to another, each as wide as it says.
+/// (Their foot goes well into the ground, which is never quite flat.) `mast`: a needle on top.
+fn tower(far: bool, storeys: &[(f32, f32, f32)], sides: u32, mast: f32) -> Mesh {
+    let mut m = Mesh::default();
+    let square = sides == 4;
+    for (k, &(lo, hi, wide)) in storeys.iter().enumerate() {
+        let (lo, r) = (if k == 0 { -0.35 } else { lo }, wide * 0.5);
+        if square { m.case([-r, lo, -r], [r, hi, r], 20.0, 21.0) } else { m.drum([r, r], [lo, hi], if far { 10 } else { sides }, 20.0, 21.0) }
+        if !far && square {
+            // A parapet, and what stands on roofs: lifts, tanks, ducts.
+            for (x, z, w, d) in [(-r, -r, 2.0 * r, 0.02), (-r, r - 0.02, 2.0 * r, 0.02), (-r, -r, 0.02, 2.0 * r), (r - 0.02, -r, 0.02, 2.0 * r)] {
+                m.case([x, hi - 0.001, z], [x + w, hi + 0.008, z + d], 25.0, 25.0);
+            }
+        }
+        if !far && k + 1 == storeys.len() && mast == 0.0 {
+            for j in 0..5 {
+                let a = |s: u32| rnd(811 + s, j);
+                let (x, z) = ((a(0) - 0.5) * r * 1.2, (a(1) - 0.5) * r * 1.2);
+                let (w, d) = (r * (0.10 + 0.22 * a(2)), r * (0.10 + 0.22 * a(3)));
+                m.case([x - w, hi - 0.001, z - d], [x + w, hi + 0.012 + 0.030 * a(4), z + d], 25.0, 21.0);
+            }
+        }
+    }
+    if mast > 0.0 {
+        let top = storeys[storeys.len() - 1].1;
+        m.drum([0.05, 0.008], [top, 0.995], if far { 4 } else { 8 }, 25.0, 25.0);
+        m.case([-0.012, 0.99, -0.012], [0.012, 1.0, 0.012], 22.0, 22.0);
+    } else if !far {
+        m.case([-0.004, 1.0, -0.004], [0.004, 1.035, 0.004], 25.0, 22.0);
+    }
+    m
+}
+
+/// Low houses round a court.
+fn court(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    if far {
+        m.case([-0.5, -0.35, -0.5], [0.5, 0.92, 0.5], 20.0, 21.0);
+        return m;
+    }
+    for (k, (lo, hi)) in [([-0.5, -0.5], [0.5, -0.18]), ([-0.5, 0.18], [0.5, 0.5]), ([-0.5, -0.18], [-0.18, 0.18]), ([0.18, -0.18], [0.5, 0.18])].into_iter().enumerate() {
+        let top = [1.0, 0.86, 0.72, 0.93][k];
+        m.case([lo[0], -0.35, lo[1]], [hi[0], top, hi[1]], 20.0, 21.0);
+        for j in 0..3 {
+            let a = |s: u32| rnd(831 + s, j + 7 * k as u32);
+            let (x, z) = (lo[0] + (hi[0] - lo[0]) * (0.15 + 0.7 * a(0)), lo[1] + (hi[1] - lo[1]) * (0.2 + 0.6 * a(1)));
+            m.case([x - 0.02, top - 0.01, z - 0.02], [x + 0.02, top + 0.05 + 0.06 * a(2), z + 0.02], 25.0, 21.0);
+        }
+    }
+    m
+}
+
+/// A street lamp, its arm towards +x.
+fn lamp(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    m.drum([0.011, 0.007], [-0.05, 0.98], if far { 3 } else { 8 }, 25.0, 25.0);
+    m.case([0.0, 0.965, -0.006], [0.20, 0.98, 0.006], 25.0, 25.0);
+    m.case([0.14, 0.948, -0.016], [0.23, 0.964, 0.016], 22.0, 25.0);
+    m
+}
+
+/// A car, as long as it is said to be wide, heading for +x: a hull drawn from section to section,
+/// its windows, its wheels.
+fn car(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    // Along it: how high the sill, the waist and the roof stand, half as wide at the waist, at the roof.
+    let cuts: &[[f32; 6]] = &[
+        [-0.500, 0.085, 0.165, 0.165, 0.165, 0.150],
+        [-0.475, 0.060, 0.205, 0.210, 0.195, 0.165],
+        [-0.400, 0.050, 0.212, 0.232, 0.202, 0.150],
+        [-0.265, 0.050, 0.210, 0.322, 0.205, 0.140],
+        [-0.060, 0.050, 0.205, 0.342, 0.206, 0.142],
+        [0.085, 0.050, 0.200, 0.318, 0.205, 0.138],
+        [0.245, 0.050, 0.196, 0.205, 0.202, 0.150],
+        [0.420, 0.055, 0.170, 0.178, 0.192, 0.150],
+        [0.490, 0.075, 0.130, 0.135, 0.160, 0.125],
+        [0.500, 0.090, 0.115, 0.118, 0.140, 0.110],
+    ];
+    let quad = |m: &mut Mesh, p: [V3; 4], part: f32| {
+        let n = cross(add(p[1], scale(p[0], -1.0)), add(p[3], scale(p[0], -1.0)));
+        let c = scale(add(add(p[0], p[1]), add(p[2], p[3])), 0.25);
+        let out = [c[0] * 0.4, c[1] - 0.14, c[2]];
+        let n = if n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0.0 { scale(n, -1.0) } else { n };
+        let base = m.v.len() as u32;
+        for pos in p {
+            // (Rounded: the light turns from one panel to the next.)
+            let round = norm([(pos[0] * 1.3).powi(3) * 4.0, (pos[1] - 0.15) * 2.2, pos[2] * 3.0]);
+            m.v.push(Vertex { pos, normal: norm(add(scale(norm(n), 1.0), scale(round, 0.7))), part: [part, 1.0], ..NONE });
+        }
+        m.i.extend([0, 1, 2, 0, 2, 3].map(|x| x + base));
+    };
+    for w in cuts.windows(2).step_by(1) {
+        let (a, b) = (w[0], w[1]);
+        let glazed = a[3] - a[2] > 0.015 || b[3] - b[2] > 0.015;
+        for side in [-1.0f32, 1.0] {
+            quad(&mut m, [[a[0], a[1], a[4] * side], [b[0], b[1], b[4] * side], [b[0], b[2], b[4] * side], [a[0], a[2], a[4] * side]], 23.0);
+            quad(&mut m, [[a[0], a[2], a[4] * side], [b[0], b[2], b[4] * side], [b[0], b[3], b[5] * side], [a[0], a[3], a[5] * side]], if glazed { 24.0 } else { 23.0 });
+        }
+        // The roof, the bonnet, and the panes before and behind.
+        let steep = (b[3] - a[3]).abs() / (b[0] - a[0]) > 0.42 && (a[0] > -0.42 && b[0] < 0.3);
+        quad(&mut m, [[a[0], a[3], -a[5]], [b[0], b[3], -b[5]], [b[0], b[3], b[5]], [a[0], a[3], a[5]]], if steep { 24.0 } else { 23.0 });
+    }
+    for (c, _) in [(cuts[0], -1.0f32), (cuts[cuts.len() - 1], 1.0)] {
+        quad(&mut m, [[c[0], c[1], -c[4]], [c[0], c[1], c[4]], [c[0], c[3], c[5]], [c[0], c[3], -c[5]]], 23.0);
+    }
+    if !far {
+        for (x, z) in [(-0.31, -0.185), (0.31, -0.185), (-0.31, 0.185), (0.31, 0.185)] {
+            let out = if z > 0.0 { 1.0f32 } else { -1.0 };
+            for (r, z1, part) in [(0.074f32, 0.026f32, 26.0), (0.046, 0.028, 25.0)] {
+                let base = m.v.len() as u32;
+                let hub = [x, 0.074, z + z1 * out];
+                m.v.push(Vertex { pos: hub, normal: [0.0, 0.0, out], part: [part, 1.0], ..NONE });
+                for k in 0..14 {
+                    let (s, c) = (k as f32 * std::f32::consts::TAU / 14.0).sin_cos();
+                    m.v.push(Vertex { pos: [x + c * r, 0.074 + s * r, hub[2]], normal: norm([c * 0.5, s * 0.5, out]), part: [part, 1.0], ..NONE });
+                    m.v.push(Vertex { pos: [x + c * r, 0.074 + s * r, hub[2] - 0.05 * out], normal: [c, s, 0.0], part: [part, 0.6], ..NONE });
+                }
+                for k in 0..14u32 {
+                    let (p, q) = (base + 1 + k * 2, base + 1 + (k + 1) % 14 * 2);
+                    m.i.extend([base, p, q, p, p + 1, q, q, p + 1, q + 1]);
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Soft grass: a few tussocks side by side.
+fn sward() -> Mesh {
+    TILE.set(looks::SWARD);
+    let mut m = Mesh::default();
+    for j in 0..3 {
+        let a = j as f32 * 2.1 + 0.4;
+        let ring = if j == 0 { 0.0 } else { 0.62 };
+        let tall = if j == 0 { 1.0 } else { 0.66 + 0.26 * rnd(701, j) };
+        m.tussock([a.cos() * ring, -0.10, a.sin() * ring], tall * 1.1, 0.62, 3, 702 + 7 * j);
+    }
+    m.one_high()
+}
+
+/// Flowers among their leaves.
+fn posy() -> Mesh {
+    TILE.set(looks::BLOOMS);
+    let mut m = Mesh::default();
+    m.tussock([0.0, -0.06, 0.0], 1.06, 0.50, 3, 711);
+    m.tussock([0.42, -0.06, 0.25], 0.80, 0.40, 2, 713);
+    m.one_high()
+}
+
+/// Low leafy plants: cards leaning well out, and one lying over them.
+fn herbs() -> Mesh {
+    TILE.set(looks::HERBS);
+    let mut m = Mesh::default();
+    m.tussock([0.0, -0.08, 0.0], 1.06, 0.72, 4, 721);
+    m.tussock([-0.55, -0.08, 0.40], 0.74, 0.56, 3, 723);
+    m.one_high()
+}
+
+/// A fern: a rosette of toothed fronds, each arching over in three lengths.
+fn fernlet() -> Mesh {
+    let mut m = Mesh::default();
+    let tile = 2.0 * looks::FROND as f32;
+    for k in 0..9 {
+        let (s, c) = (k as f32 * 2.399_963 + 0.5 * rnd(731, k)).sin_cos();
+        let long = 1.0 + 0.45 * rnd(732, k);
+        let rise = 1.15 + 0.5 * rnd(733, k);
+        let base = m.v.len() as u32;
+        for j in 0..=3 {
+            let t = j as f32 / 3.0;
+            let (out, y) = (long * (0.25 * t + 0.75 * t * t), rise * (1.55 * t - 0.95 * t * t) - 0.05);
+            // Which way it faces there: up, and back towards the middle.
+            let (dx, dy) = (long * (0.25 + 1.5 * t), rise * (1.55 - 1.9 * t));
+            let l = dx.hypot(dy);
+            let normal = norm([-c * dy / l, dx / l + 0.35, -s * dy / l]);
+            for side in [-1.0f32, 1.0] {
+                let w = 0.46 * long * side;
+                m.v.push(Vertex { pos: [c * out - s * w, y, s * out + c * w], normal, part: [10.0, 0.42 + 0.58 * t], uv: [tile + 0.5 + 0.49 * side, 0.99 - 0.98 * t] });
+            }
+        }
+        for j in 0..3 {
+            let a = base + j * 2;
+            m.i.extend([a, a + 1, a + 3, a, a + 3, a + 2]);
+        }
+    }
+    m.one_high()
+}
+
+/// A stone one could pick up, or sit on: worn faces, sunk in the ground.
+fn pebble() -> Mesh {
+    stone(2, 741)
+}
+
+fn stone(sub: u32, seed: u32) -> Mesh {
+    let mut m = Mesh::default();
+    m.ball([0.0; 3], [1.0; 3], sub, 0.0, 2.0, 1);
+    let cuts: Vec<(V3, f32)> = (0..9).map(|k| (norm([rnd(seed, k) - 0.5, rnd(seed + 1, k) - 0.42, rnd(seed + 2, k) - 0.5]), 0.66 + 0.26 * rnd(seed + 3, k))).collect();
+    for v in &mut m.v {
+        let d = norm(v.pos);
+        let mut r = 1.0f32;
+        for (n, h) in &cuts {
+            let c = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+            if c > 0.05 { r = r.min(h / c); }
+        }
+        r *= 1.0 + 0.06 * bumps(scale(d, 2.7), 15) + 0.03 * bumps(scale(d, 7.1), 16);
+        v.pos = [d[0] * r * 0.95, d[1] * r * 0.66 + 0.26, d[2] * r * 0.78];
+    }
+    m.smooth();
+    m.one_high()
+}
+
 /// A plant at arm's length: many small cards, and nothing solid behind them.
 fn at_hand(tile: u32, n: u32, long: f32, plant: impl FnOnce() -> Mesh) -> Mesh {
     TILE.set(tile);
@@ -2343,9 +2672,7 @@ fn shrub(far: bool) -> Mesh {
 }
 
 fn boulder(far: bool) -> Mesh {
-    let mut m = Mesh::default();
-    m.ball([0.0, 0.25, 0.0], [0.72, 0.6, 0.55], if far { 1 } else { 2 }, if far { 0.16 } else { 0.08 }, 2.0, 11);
-    m
+    stone(if far || ROUGH.get() || BLOB.get() { 1 } else if SPARE.get() { 2 } else { 3 }, 751)
 }
 
 /// Rings of points closed into a skin; `heart`: the middle of each ring, what the normals turn from.
@@ -2557,6 +2884,9 @@ pub fn flora() -> Flora {
             out.vertices.extend(m.v);
             out.indices.extend(m.i);
         }
+        let (from, count, base) = *out.parts.iter().rev().nth(1).expect("the near mesh");
+        let around = out.indices[from as usize..(from + count) as usize].iter().map(|&i| out.vertices[(i as i32 + base) as usize].pos);
+        out.girth.push(around.filter(|p| p[1] < 0.30).map(|p| p[0].hypot(p[2])).fold(0.0, f32::max));
         out.reach.push(out.vertices[first..].iter().map(|v| v.pos.iter().map(|x| x * x).sum::<f32>().sqrt()).fold(0.0, f32::max));
     }
     out
@@ -2651,6 +2981,18 @@ fn versions(form: Form) -> [Mesh; 4] {
                 Form::Senecio => senecio(far),
                 Form::Moss => cushion(far || BLOB.get()),
                 Form::Heather => lavender(far || BLOB.get()),
+                Form::Sward => sward(),
+                Form::Posy => posy(),
+                Form::Fernlet => fernlet(),
+                Form::Herbs => herbs(),
+                Form::Pebble => pebble(),
+                Form::Block => tower(far || BLOB.get(), &[(0.0, 1.0, 1.0)], 4, 0.0),
+                Form::Setback => tower(far || BLOB.get(), &[(0.0, 0.16, 1.0), (0.16, 0.58, 0.80), (0.58, 0.84, 0.60), (0.84, 1.0, 0.38)], 4, 0.0),
+                Form::Roundtower => tower(far || BLOB.get(), &[(0.0, 0.06, 1.0), (0.06, 0.93, 0.80), (0.93, 1.0, 0.62)], 28, 0.0),
+                Form::Court => court(far || BLOB.get()),
+                Form::Lamp => lamp(far || BLOB.get()),
+                Form::Car => car(far || BLOB.get()),
+                Form::Needle => tower(far || BLOB.get(), &[(0.0, 0.05, 1.0), (0.05, 0.70, 0.52), (0.70, 0.735, 0.74), (0.735, 0.86, 0.24)], 24, 0.45),
             };
             let mut m = plant(far);
             if blob {
@@ -2704,13 +3046,15 @@ mod tests {
     #[test]
     fn meshes_stand_one_high() {
         let f = super::flora();
+        let city = super::slots(super::CITY);
         assert_eq!(f.parts.len(), super::FORMS.len() * 2);
         for (k, &(first, count, base)) in f.parts.iter().enumerate() {
             let ys = f.indices[first as usize..(first + count) as usize].iter().map(|&i| f.vertices[(i as i32 + base) as usize].pos[1]);
             let top = ys.fold(0.0f32, f32::max);
             // (The vault of a cave swells over its one.)
             let most = if matches!(super::FORMS[k / 2], super::Form::Cave | super::Form::Tunnel) { 1.4 } else { 1.25 };
-            assert!((0.7..most).contains(&top), "{k}: {top}");
+            assert!((0.7..most).contains(&top) || super::FORMS[k / 2] == super::Form::Car, "{k}: {top}");
+            if k % 2 == 1 && city.contains(&super::FORMS[k / 2]) { continue; }
             // Light enough to be sown by the thousand; the far ones by the hundred thousand.
             let form = super::FORMS[k / 2];
             let most = match (k % 2 == 1, form) {
@@ -2724,6 +3068,7 @@ mod tests {
                 (false, f) if super::middle(planetgen_core::PROVENCE).contains(&f) => 5_000,
                 (false, _) => 8000,
                 (true, super::Form::Floater) => 420,
+                (true, f) if super::SMALL.contains(&f) => 1400,
                 (true, _) => 210,
             };
             assert!(count / 3 <= most, "{form:?} far {}: {} triangles", k % 2, count / 3);

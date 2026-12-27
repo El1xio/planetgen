@@ -21,12 +21,39 @@ struct PlantOut {
     @location(6) uv: vec2f,
 }
 
+// The metres of a building: at.w the larger of its height and its width, look.z one over the other.
+fn built(i: PlantIn) -> vec3f { return i.pos * i.at.w * vec3f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0), min(i.look.z, 1.0)); }
+
+// The wind: gusts that cross the country, grass that lies down before them and gets up again, leaves
+// that never keep quite still. (Only where one is close enough to see it.)
+fn swayed(p: vec3f, i: PlantIn) -> vec3f {
+    if (i.part.x < 9.5 || i.part.x > 19.5) { return p; }
+    let near_ = smoothstep(160.0, 60.0, distance(i.at.xyz, G.eye.xyz));
+    if (near_ <= 0.0) { return p; }
+    let t = u.cam.w;
+    let blow = vec2f(0.83, 0.56);
+    let x = dot(i.at.xz, blow);
+    let gust = 0.5 + 0.5 * sin(x * 0.11 - t * 0.9 + 1.7 * sin(dot(i.at.xz, vec2f(-0.56, 0.83)) * 0.045 + t * 0.13));
+    let quick = sin(t * (2.6 + 0.9 * i.look.y) + i.look.y * 40.0 + x * 0.6);
+    var push = 0.0;
+    if (i.look.x >= 80.0) { push = i.pos.y * i.pos.y * i.at.w * (0.05 + 0.20 * gust + 0.045 * quick * (0.4 + gust)); }
+    else { push = min(i.pos.y * i.pos.y * i.at.w * 0.004, 0.10) * (0.3 + gust + 0.35 * quick) + 0.018 * (0.3 + gust) * sin(t * 5.1 + dot(p, vec3f(3.1, 2.3, 2.7))); }
+    push *= near_;
+    return p + vec3f(blow.x * push, -0.35 * abs(push) * f32(i.look.x >= 80.0), blow.y * push);
+}
+
 fn stand(i: PlantIn) -> array<vec3f, 2> {
     let c = cos(i.look.x);
     let s = sin(i.look.x);
     // No two of a kind alike: slimmer, broader, leaning a little.
     let w = 0.85 + 0.35 * fract(i.look.y * 7.3);
     // (Up close no two stones are cut alike either.)
+    if (i.part.x > 19.5) {
+        // A building: as wide and as high as its lot says.
+        let v = built(i);
+        let p = i.at.xyz + vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z);
+        return array<vec3f, 2>(p, vec3f(c * i.normal.x - s * i.normal.z, i.normal.y, s * i.normal.x + c * i.normal.z));
+    }
     let squat = select(1.0, mix(0.55, 1.30, fract(i.look.y * 5.3)), up_close() && i.part.x > 1.5 && i.part.x < 2.5);
     if (up_close() && i.part.x > 2.05 && i.part.x < 2.45) {
         // Caves and arches stand as they were cut.
@@ -36,7 +63,7 @@ fn stand(i: PlantIn) -> array<vec3f, 2> {
     }
     let v = vec3f(1.0, squat, 1.0) * vec3f(i.pos.x * w + i.pos.y * i.pos.y * (i.look.y - 0.5) * 0.08, i.pos.y, i.pos.z * w);
     let p = i.at.xyz + vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z) * i.at.w;
-    return array<vec3f, 2>(p, vec3f(c * i.normal.x - s * i.normal.z, i.normal.y, s * i.normal.x + c * i.normal.z));
+    return array<vec3f, 2>(select(swayed(p, i), p, up_close()), vec3f(c * i.normal.x - s * i.normal.z, i.normal.y, s * i.normal.x + c * i.normal.z));
 }
 
 @vertex
@@ -49,6 +76,7 @@ fn vs_plant(i: PlantIn) -> PlantOut {
     o.part = i.part;
     o.look = i.look;
     o.model = i.pos * i.at.w;
+    if (i.part.x > 19.5) { o.model = built(i); }
     o.tone = i.tone;
     o.uv = i.uv;
     return o;
@@ -83,7 +111,7 @@ fn fs_shadow(i: CastOut) {
 fn cast_by(i: CastIn, k: i32) -> CastOut {
     let s = sown[i.which];
     let p = PlantIn(i.pos, i.normal, i.part, s.at, s.look, s.tone, i.uv);
-    return CastOut(casts(p) * (G.shadow[k] * vec4f(stand(p)[0], 1.0)), i.uv, step(9.5, i.part.x));
+    return CastOut(casts(p) * (G.shadow[k] * vec4f(stand(p)[0], 1.0)), i.uv, step(9.5, i.part.x) * step(i.part.x, 19.5));
 }
 
 @vertex
@@ -99,6 +127,28 @@ fn vs_shadow_3(i: CastIn) -> CastOut { return cast_by(i, 3); }
 // (Nor do the walls of a cave: they are inside.)
 fn casts(i: PlantIn) -> vec4f { return select(vec4f(1.0), vec4f(0.0, 0.0, 0.0, 1.0), (TROPIC && i.part.x > 7.5 && i.part.x < 8.5) || (up_close() && i.part.x > 2.15 && i.part.x < 2.45)); }
 
+// What grows between the plants (sow_underfoot): of the colour the place has from above.
+fn underfoot(kind: i32, tint: f32, tone: vec4f) -> vec3f {
+    let own = fract(tint * 5.7);
+    var c = tone.rgb;
+    // (From orbit that world is of the colour of its blossom: its grass is green under the petals.)
+    if (biota() == SAKURA) { c = mix(c, vec3f(0.105, 0.145, 0.050), 0.75); }
+    // A field of blades swallows light and shows less colour than a slab painted with it.
+    c = mix(vec3f(dot(c, vec3f(0.30, 0.55, 0.15))), c, 0.84);
+    if (kind == 10) { return mix(c, G.wood.rgb, select(0.40, 0.0, biota() == SAKURA)) * mix(0.70, 1.0, own); }
+    if (kind == 11) { return mix(c, G.wood.rgb, select(0.30, 0.0, biota() == SAKURA)) * mix(vec3f(0.85, 0.95, 0.80), vec3f(1.05, 1.0, 0.85), own); }
+    return c * mix(vec3f(0.95, 1.04, 0.86), vec3f(1.22, 1.12, 0.92), own);
+}
+// Flowers keep company with their own kind (`patch_`), a few strangers among them.
+fn petals(patch_: f32, tint: f32) -> vec3f {
+    let k = fract(patch_ * 3.0 + 0.12 * tint);
+    if (k < 0.30) { return vec3f(0.72, 0.70, 0.62); }
+    if (k < 0.55) { return vec3f(0.74, 0.50, 0.05); }
+    if (k < 0.75) { return vec3f(0.34, 0.20, 0.58); }
+    if (k < 0.90) { return vec3f(0.68, 0.24, 0.36); }
+    return vec3f(0.62, 0.06, 0.03);
+}
+
 @fragment
 fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     let uv_x = dpdx(i.uv);
@@ -108,6 +158,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     let model_x = dpdx(i.model);
     let model_y = dpdy(i.model);
     var part = i.part.x;
+    if (part > 19.5) { turn_shade(i.pos.xy); return house(i); }
     // A card: a picture of leaves, cut out along them.
     let on_card = part > 9.5;
     var picture = vec4f(0.5, 0.5, 0.5, 1.0);
@@ -139,7 +190,13 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         if (at.z > over - 5.0 && cave_at(i.at, at.z, 1.16).y <= 0.0) { discard; }
         if (dot(n, v) < 0.0) { n = -n; }
     }
-    let mono = biota();
+    let mono = select(biota(), 0, urban());
+    if (!up_close() && on_card) {
+        // No leaf in one's eye: those within reach thin out.
+        let grain = fract(52.9829189 * fract(dot(floor(i.pos.xy), vec2f(0.06711056, 0.00583715))) + G.flora.w * 0.61803399);
+        let room = select(2.6, 0.8, kind >= 8);
+        if (dist < room * (0.55 + 0.45 * grain)) { discard; }
+    }
     if (part > 8.5) {
         // Bladders full of gas, and lanterns: thin skins veined like leaves.
         alb = mono_leaf(mono, kind, tint, i.tone.rgb);
@@ -172,7 +229,9 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             // Stem pale, cap in rings and spots.
             let up = smoothstep(0.72, 0.95, i.part.y);
             alb = mix(vec3f(0.55, 0.49, 0.42), alb, max(up, select(0.0, 1.0, kind == 3 || (TROPIC && kind != 0 && kind != 1 && kind != 2) || mono == ATOLLS)));
-            alb *= 1.0 + 0.8 * a.x + 0.5 * b.x;
+            // (Fibres run up the stem.)
+            let fibre = noised(vec3f(i.model.x * 4.5, i.model.y * 0.45, i.model.z * 4.5) + tint * 23.0, 1024).x * smoothstep(0.30, 0.08, fp);
+            alb *= mix(vec3f(1.0 + 0.28 * a.x + 0.42 * fibre) * mix(vec3f(0.80, 0.70, 0.58), vec3f(1.0), smoothstep(0.0, 0.25, i.part.y)), vec3f(1.0 + 0.8 * a.x + 0.5 * b.x), up);
             alb = mix(alb, vec3f(0.68, 0.62, 0.54), smoothstep(0.2, 0.32, b.x + a.x * 0.5) * up * step(0.55, fract(tint * 3.7)) * 0.7);
             n = normalize(n - a.yzw * 0.2 - b.yzw * 0.12);
             through = 0.25;
@@ -237,8 +296,11 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         // Close to the colour the place has from above, so that the woods do not change as the
         // trees take over from it.
         leaf = mix(leaf * 0.7, i.tone.rgb, (0.45 + 0.35 * i.tone.w) * select(1.0, 0.45, kind == 0));
-        if (mono > 0) { leaf = mono_leaf(mono, kind, tint, i.tone.rgb); }
-        alb = leaf * mix(vec3f(0.72, 0.8, 0.8), vec3f(1.4, 1.22, 0.95), tint);
+        if (urban() && kind < 8) { leaf = city_leaf(tint); } else if (kind >= 8) {
+            // Underfoot: the colour of the place, greener below, bleached at the tips.
+            leaf = underfoot(kind, tint, i.tone);
+        } else if (mono > 0) { leaf = mono_leaf(mono, kind, tint, i.tone.rgb); }
+        alb = leaf * select(mix(vec3f(0.72, 0.8, 0.8), vec3f(1.4, 1.22, 0.95), tint), vec3f(1.0), kind >= 8);
         // Clusters of leaves.
         let show = smoothstep(0.5, 0.12, fp);
         // A spray of leaves (flora.rs, foliage): how far across it, 0 along its rib.
@@ -286,9 +348,10 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             n = normalize(n + (across * lean.x - down * lean.y) * 0.75);
             // Each plant its own green, each leaf its own tone: old ones, young ones.
             let own = fract(tint * 13.7);
-            let grass_ = tile == 12 || tile == 15;
+            let grass_ = tile == 12 || tile == 15 || tile == 16;
             let head = grass_ && lean.y < 0.12 && i.part.y > 0.62;
             if (tile == 15 && !head) { alb = mix(G.wood.rgb, i.tone.rgb, 0.6) * 0.9; }
+            if (kind == 9) { alb = select(i.tone.rgb * 1.05, petals(i.tone.w, tint), head); }
             alb *= mix(vec3f(0.80, 0.88, 0.76), vec3f(1.12, 1.04, 0.88), own);
             let t = picture.r * 1.9;
             alb *= mix(vec3f(0.68, 0.69, 0.60), vec3f(1.10, 1.09, 0.94), clamp(t * 0.8 - 0.25, 0.0, 1.0)) * (0.12 + 0.88 * t);
@@ -317,24 +380,51 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     } else {
         let a = noised(i.model * 0.9 + tint * 31.0, 1024);
         let b = noised(i.model * 3.7, 1024);
-        n = normalize(n - (a.yzw * 0.35 + b.yzw * 0.2) * smoothstep(0.6, 0.1, fp));
-        alb = mix(G.rock.rgb, i.tone.rgb, 0.45) * (0.85 + 0.3 * tint + 0.35 * a.x + 0.3 * b.x);
-        if (mono >= CASCADE) {
-            alb = ocean_stone(mono, kind, alb, tint, 0.35 * a.x + 0.3 * b.x * smoothstep(0.6, 0.1, fp), i.model, locate(i.at).z, n.y) * mix(1.0, 0.5 + 0.5 * i.part.y, select(0.35, 1.0, kind != 5));
+        let calm = select(0.45, 1.0, up_close());
+        n = normalize(n - (a.yzw * 0.35 + b.yzw * 0.2) * smoothstep(0.6, 0.1, fp) * calm);
+        alb = mix(G.rock.rgb, i.tone.rgb, 0.45) * (0.85 + 0.3 * tint + (0.35 * a.x + 0.3 * b.x) * calm);
+        if (mono >= CASCADE && kind < 8) {
+            alb = ocean_stone(mono, kind, alb, tint, (0.35 * a.x + 0.3 * b.x * smoothstep(0.6, 0.1, fp)) * calm, i.model, locate(i.at).z, n.y) * mix(1.0, 0.5 + 0.5 * i.part.y, select(0.35, 1.0, kind != 5));
         }
     }
     if (part < 0.5 && dist < 260.0) {
-        // Bark, laid on from the side one is on: plates, furrows, the light along them.
-        let w = abs(i.normal.xz) / max(abs(i.normal.x) + abs(i.normal.z), 1e-3);
-        let side_ = w.x > 0.5;
-        let q = select(i.model.xy, i.model.zy, side_) / 1.6 + tint * 7.0;
-        let dx = select(model_x.xy, model_x.zy, side_) / 1.6;
-        let dy = select(model_y.xy, model_y.zy, side_) / 1.6;
-        let b = textureSampleGrad(looks, soft, q, 7, dx, dy);
+        // Bark, laid on from two sides that melt into one another: ridges, furrows, the light along them.
+        let w0 = pow(abs(normalize(i.normal).xz), vec2f(4.0));
+        let w = w0 / max(w0.x + w0.y, 1e-4);
+        let shift = tint * 7.0;
+        let b1 = pieces(7, i.model.zy / 1.6 + shift, model_x.zy / 1.6, model_y.zy / 1.6, 4096, 0.03);
+        let b2 = pieces(7, i.model.xy / 1.6 + shift + vec2f(0.37, 0.0), model_x.xy / 1.6, model_y.xy / 1.6, 4096, 0.03);
         let on = smoothstep(260.0, 120.0, dist);
-        alb *= mix(1.0, 0.25 + 1.55 * b.r, on);
-        let lean = (b.ba - 0.5) * 2.2 * on;
-        n = normalize(n - select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), side_) * lean.x - vec3f(0.0, 1.0, 0.0) * lean.y * 0.5);
+        alb *= mix(1.0, 0.36 + 0.90 * (b1.r * w.x + b2.r * w.y), on);
+        let l1 = b1.ba * 1.5 * on * w.x;
+        let l2 = b2.ba * 1.5 * on * w.y;
+        n = normalize(n - vec3f(l2.x, (l1.y + l2.y) * 0.5, l1.x));
+        // Moss at the foot, on the side the sun leaves.
+        let damp = smoothstep(0.35, 0.8, i.tone.w) * smoothstep(3.5, 0.0, i.model.y) * smoothstep(0.1, 0.6, 0.5 - 0.4 * dot(normalize(i.normal), G.sun.xyz) + 0.5 * (b1.g * w.x + b2.g * w.y - 0.5));
+        alb = mix(alb, underfoot(8, 0.0, i.tone) * (0.4 + b1.r * w.x + b2.r * w.y), damp * 0.45 * on);
+    }
+    if (!up_close() && part > 1.5 && part < 2.5 && dist < 200.0) {
+        // Stones of the matter of the rock around.
+        let w0 = pow(abs(i.normal), vec3f(5.0));
+        let w = w0 / (w0.x + w0.y + w0.z);
+        let shift = tint * 9.0;
+        var tone = 0.0;
+        var high = 0.0;
+        var bump = vec3f(0.0);
+        for (var j = 0; j < 2; j++) {
+            let k = select(1.0 / 0.8, 1.0 / 3.4, j == 0);
+            let show = smoothstep(0.10, 0.02, fp * k) * select(0.75, 1.0, j == 0);
+            if (show <= 0.0) { continue; }
+            if (w.x > 0.05) { let q = pieces(2, i.model.zy * k + shift, model_x.zy * k, model_y.zy * k, 4096, 1.0); tone += (q.r - 0.42) * w.x * show; high += q.g * w.x; bump += vec3f(0.0, q.w, q.z) * w.x * show; }
+            if (w.y > 0.05) { let q = pieces(2, i.model.xz * k + shift, model_x.xz * k, model_y.xz * k, 4096, 1.0); tone += (q.r - 0.42) * w.y * show; high += q.g * w.y; bump += vec3f(q.z, 0.0, q.w) * w.y * show; }
+            if (w.z > 0.05) { let q = pieces(2, i.model.xy * k + shift, model_x.xy * k, model_y.xy * k, 4096, 1.0); tone += (q.r - 0.42) * w.z * show; high += q.g * w.z; bump += vec3f(q.z, q.w, 0.0) * w.z * show; }
+        }
+        let on = smoothstep(200.0, 90.0, dist);
+        alb *= max(1.0 + 1.5 * tone * on, 0.25);
+        n = normalize(n - (bump - n * dot(bump, n)) * 2.2 * on);
+        let a = vec2f(tone, high * 0.5);
+        // Lichen in blots.
+        alb = mix(alb, mix(alb, vec3f(0.34, 0.35, 0.27), 0.6), smoothstep(0.50, 0.62, a.g) * 0.30 * on * max(n.y, 0.0));
     }
     if (up_close() && part > 1.5 && part < 2.5) {
         // The same stone as the cliffs.
@@ -347,7 +437,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         alb = r.alb;
         n = normalize(n - (r.n - n * dot(r.n, n)) * 0.45);
     }
-    let snow = smoothstep(0.2, 0.8, i.look.z) * smoothstep(0.0, 0.6, n.y) * 0.85;
+    let snow = select(1.0, 0.0, urban() && kind < 8) * smoothstep(0.2, 0.8, i.look.z) * smoothstep(0.0, 0.6, n.y) * 0.85;
     alb = mix(alb, vec3f(0.82, 0.85, 0.9), snow);
     let L = light_at(vec3f(0.0, 1.0, 0.0));
     let nl = dot(n, G.sun.xyz);
@@ -358,11 +448,15 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     // (Under the giants the light comes from every side, green.)
     var ambient = around(n, L) * (0.45 + 0.55 * i.part.y) * select(1.0, 1.35, mono == GIANT);
     // Little of the sky finds its way into a crown, under it still less.
-    if (on_card) { ambient *= (0.22 + 0.78 * i.part.y) * (0.50 + 0.50 * smoothstep(-0.5, 0.7, n.y)) * 0.92; }
+    // (More of it to whoever looks up from below: leaves let light through.)
+    let foot = 1.0 - smoothstep(15.0, 110.0, G.eye.w);
+    if (on_card) { ambient *= mix(0.22 + 0.78 * i.part.y, 0.40 + 0.60 * i.part.y, foot) * mix(0.50 + 0.50 * smoothstep(-0.5, 0.7, n.y), 0.72 + 0.28 * smoothstep(-0.5, 0.7, n.y), foot) * 0.92; }
     if (!up_close() && part > 0.5 && part < 1.5) {
         // Leaves with the sun behind them glow, yellower than it came.
         ambient += L.sun / PI * vec3f(1.05, 1.15, 0.38) * (max(-nl, 0.0) * 0.45 + 0.55 * pow(max(dot(-v, G.sun.xyz), 0.0), 5.0)) * shade * i.part.y * select(1.0, 0.35, tile == 13);
     }
+    // (The trunks stand under all those leaves.)
+    if (!up_close() && part < 0.5) { ambient *= 1.0 - 0.45 * i.tone.w * smoothstep(400.0, 100.0, dist); }
     if (up_close()) {
         ambient = around(n, L) * (0.50 + 0.50 * i.part.y) * 1.25;
         if (part > 5.5 && part < 6.5) {

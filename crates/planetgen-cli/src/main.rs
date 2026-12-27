@@ -16,6 +16,7 @@ use planetgen_render::{Camera, Layer, Renderer, View};
 struct Args {
     /// Preset files (.json), planet codes (TER-1A2B3C4D) or `default`. CODE@LAT,LON,ALTITUDE or
     /// CODE@LAT,LON,ALTITUDE,HEADING flies over the ground there, by day: many views in one go.
+    /// CODE@solN,ALTITUDE: the Nth fine place to land on (1.8 m: standing there).
     presets: Vec<String>,
     /// Also render N random planets (their codes are printed).
     #[arg(long, default_value_t = 0)]
@@ -49,7 +50,7 @@ struct Args {
     pitch: f32,
     #[arg(long, default_value_t = 4.2)]
     distance: f32,
-    /// Fly over the ground of a living world, this many metres above it (100 at least), at the
+    /// Fly over the ground of a living world, this many metres above it (1.8 at least: eye height), at the
     /// point under the camera or at --lat/--lon.
     #[arg(long)]
     altitude: Option<f64>,
@@ -278,7 +279,10 @@ fn main() -> anyhow::Result<()> {
         // A view of its own after the code: where, how high, facing where.
         let (path, spot) = match item.split_once('@') {
             Some((code, at)) if !item.ends_with(".json") => {
+                // (`sol` in place of the latitude and longitude: found once the planet is there.)
+                let (at, free) = match at.strip_prefix("sol") { Some(r) => (format!("nan,{}{}", r.split(',').next().unwrap_or("0").parse::<f64>().unwrap_or(0.0), r.find(',').map_or("", |k| &r[k..])), true), None => (at.to_string(), false) };
                 let v = at.split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<Vec<_>, _>>().with_context(|| format!("vue illisible : {item}"))?;
+                anyhow::ensure!(free || v.iter().all(|x| x.is_finite()), "vue illisible : {item}");
                 anyhow::ensure!(v.len() == 3 || v.len() == 4, "vue attendue : CODE@LAT,LON,ALTITUDE[,CAP] ({item})");
                 (code.to_string(), Some(v))
             }
@@ -286,7 +290,7 @@ fn main() -> anyhow::Result<()> {
         };
         let path = &path;
         let at = |k: usize| spot.as_ref().and_then(|v| v.get(k).copied());
-        let (lat, lon, altitude, heading) = (at(0).or(args.lat), at(1).or(args.lon), at(2).or(args.altitude), at(3).or(args.heading));
+        let (mut lat, mut lon, altitude, mut heading) = (at(0).or(args.lat), at(1).or(args.lon), at(2).or(args.altitude), at(3).or(args.heading));
         let mut preset = if path == "default" {
             Preset::default()
         } else if path.ends_with(".json") {
@@ -319,6 +323,17 @@ fn main() -> anyhow::Result<()> {
             let fill = (0.9 * (preset.size.max(0.1) / 2.0).powf(0.55)).clamp(0.25, 0.92);
             view.camera.distance = 1.0 / (0.2867 * fill);
         }
+        // City worlds always at their finest detail.
+        let resolution = preset.generation_resolution(args.resolution);
+        let mut ready = None;
+        let found = lat.is_some_and(f64::is_nan);
+        if found {
+            let planet = generator.generate(&gpu.device, &gpu.queue, &preset, resolution);
+            let [la, lo, to] = maps.landing(&gpu.device, &gpu.queue, &planet, &preset, lon.unwrap_or(0.0) as u32, None)?.unwrap_or([0.3, 0.5, 0.0]);
+            (lat, lon) = (Some(la.to_degrees()), Some(lo.to_degrees()));
+            heading = heading.or(Some(to.to_degrees()));
+            ready = Some(planet);
+        }
         if let (Some(_), Some(lon)) = (&spot, lon) {
             // There, the middle of the morning, or the hour asked for.
             let sun = preset.star.direction;
@@ -330,10 +345,8 @@ fn main() -> anyhow::Result<()> {
         }
 
         let start = Instant::now();
-        // City worlds always at their finest detail.
-        let resolution = preset.generation_resolution(args.resolution);
         let detail = preset.detail_size(args.detail);
-        let planet = generator.generate(&gpu.device, &gpu.queue, &preset, resolution);
+        let planet = ready.unwrap_or_else(|| generator.generate(&gpu.device, &gpu.queue, &preset, resolution));
         renderer.set_planet(&gpu.device, &planet);
         let surface = !preset.gas.enabled && !preset.stellar.enabled;
         let _patch = match planetgen_render::detail_patch(&preset, &view, 1.0, detail, resolution) {
@@ -357,9 +370,19 @@ fn main() -> anyhow::Result<()> {
             let t = Instant::now();
             renderer.update_ground(&gpu.device, &gpu.queue, &generator, &preset, &cam, detail.min(2048), u32::MAX, 0.0);
             view.ground = Some(cam);
+            renderer.look_for_standing(found);
             // A first frame finds the height of the ground under the camera.
             render_to_image(&gpu, &mut renderer, &preset, &view, 64)?;
             renderer.settle_ground(&gpu.device);
+            if let Some(to) = renderer.ground_standing().filter(|_| found) {
+                // On dry and level ground, a little further.
+                cam.dir = to;
+                renderer.look_for_standing(false);
+                renderer.update_ground(&gpu.device, &gpu.queue, &generator, &preset, &cam, detail.min(2048), u32::MAX, 0.0);
+                view.ground = Some(cam);
+                render_to_image(&gpu, &mut renderer, &preset, &view, 64)?;
+                renderer.settle_ground(&gpu.device);
+            }
             let d = cam.dir;
             eprintln!("  sol : {:.0} m d'altitude, latitude {:.3}, longitude {:.3}, {} ms", renderer.ground_elevation(), d[1].asin().to_degrees(), d[0].atan2(d[2]).to_degrees(), t.elapsed().as_millis());
         }

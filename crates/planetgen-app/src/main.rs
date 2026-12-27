@@ -18,6 +18,7 @@ use planetgen_core::{
 mod crash;
 mod headless;
 mod flight;
+mod landing;
 mod gallery;
 mod info;
 mod loading;
@@ -64,6 +65,10 @@ struct Args {
     layer: Option<usize>,
     /// `--altitude M`: flying M metres over the ground (living worlds).
     altitude: Option<f64>,
+    /// `--code CODE`: that planet, alone (with --mode planete).
+    code: Option<String>,
+    /// `--se-poser`: the button of that name pressed, down to the ground.
+    land: bool,
     /// `--eclipse`: the editor's clock moved on to the next eclipse.
     eclipse: bool,
     /// `--jour D`: the system's clock at day D (the editor of a system body starts there).
@@ -105,6 +110,7 @@ fn args() -> Args {
         match v[i].as_str() {
             "--system" => a.system = next,
             "--mode" => a.mode = next,
+            "--code" => a.code = next,
             "--chargement" => a.loading = next.and_then(|x| x.parse().ok()),
             "--test-crash" => a.test_crash = next,
             "--select" => a.select = next.and_then(|x| x.parse().ok()),
@@ -117,6 +123,11 @@ fn args() -> Args {
             "--cap" | "--yaw" => a.yaw = next.and_then(|x| x.parse().ok()),
             "--calque" | "--layer" => a.layer = next.and_then(|x| x.parse().ok()),
             "--altitude" => a.altitude = next.and_then(|x| x.parse().ok()),
+            "--se-poser" => {
+                a.land = true;
+                i += 1;
+                continue;
+            }
             "--eclipse" => {
                 a.eclipse = true;
                 i += 1;
@@ -350,6 +361,11 @@ struct App {
     alone: Option<Preset>,
     /// The camera on its way to a body, and the double click a third one may still follow.
     flight: Option<flight::Flight>,
+    /// The way down to the ground, and the places landed on so far.
+    descent: Option<landing::Descent>,
+    landings: u32,
+    /// Asked to land (the button), until the next frame has the GPU at hand.
+    set_down: bool,
     chain: Option<Chain>,
     /// A word to the user in the top bar, for so many seconds more.
     notice: Option<(String, f32)>,
@@ -525,6 +541,9 @@ impl App {
             home: String::new(),
             alone: None,
             flight: None,
+            descent: None,
+            landings: 0,
+            set_down: false,
             chain: None,
             notice: None,
             neighbour: None,
@@ -1477,6 +1496,7 @@ impl App {
     fn set_from_code(&mut self, p: Preset) {
         self.view.ground = None;
         self.flight = None;
+        self.descent = None;
         self.view.camera.gaze = None;
         self.view.camera.look = [0.0; 2];
         self.view.camera.distance = framing_distance(&p);
@@ -1521,8 +1541,13 @@ impl App {
             self.system.thumbs.busy() || self.system.thumbs.wants_more()
         } else {
             let sky = self.editing.is_some() && (self.system.thumbs.busy() || self.system.thumbs.wants_more());
-            self.dirty || self.ground_busy || self.patch_job.is_some() || self.patch_fade_start.is_some() || sky
+            self.dirty || self.set_down || self.descent.is_some() || self.ground_busy || self.patch_job.is_some() || self.patch_fade_start.is_some() || sky
         }
+    }
+
+    /// What a capture still waits for.
+    fn waiting_for(&self) -> String {
+        format!("{} : à générer {}, atterrissage demandé {}, en descente {}, sol en travaux {}, altitude {:?}", self.preset.code, self.dirty, self.set_down, self.descent.is_some(), self.ground_busy, self.view.ground.map(|g| g.altitude))
     }
 
     /// Notes what is on screen for the crash reports: `now` before heavy work, otherwise once
@@ -1722,6 +1747,10 @@ impl App {
             self.patch = None;
             self.patch_job = None;
         }
+        if self.set_down && self.planet.is_some() && !self.dirty {
+            self.set_down = false;
+            self.land(&rs);
+        }
         self.update_ground(&ctx, &rs);
         if self.view.ground.is_none() {
             self.update_patch(&ctx, &rs, dragging);
@@ -1749,11 +1778,17 @@ impl App {
                 }
                 ctx.request_repaint();
             }
+            if !self.playing && self.view.ground.is_some_and(|g| g.altitude < 120.0) && ctx.input(|i| i.focused) {
+                // Down there the wind, the waves and the traffic never stop.
+                self.view.time += ctx.input(|i| i.stable_dt).min(0.1);
+                ctx.request_repaint();
+            }
             self.update_sky();
             self.update_motion(ctx.input(|i| i.stable_dt).min(0.1));
             if let Some(f) = &mut self.flight {
                 if f.step(ctx.input(|i| i.stable_dt), &mut self.view.camera) {
                     self.flight = None;
+                    self.descent = None;
                 }
                 self.last_move = ctx.input(|i| i.time);
                 ctx.request_repaint();
@@ -1903,7 +1938,7 @@ impl App {
             }
             if let Some(g) = self.view.ground.filter(|_| !self.bare) {
                 let tall = g.altitude + self.renderer.ground_elevation();
-                let km = |m: f64| if m < 10_000.0 { format!("{:.0} m", m) } else { format!("{:.0} km", m / 1000.0) };
+                let km = |m: f64| if m < 10.0 { format!("{m:.1} m").replace('.', ",") } else if m < 10_000.0 { format!("{:.0} m", m) } else { format!("{:.0} km", m / 1000.0) };
                 let text = format!("{} au-dessus du sol ({} d'altitude)\nZQSD : avancer à {} (Ctrl + molette : vitesse)\nglisser : se déplacer · clic droit : regarder autour · clic molette : recentrer", km(g.altitude), km(tall), speed_text(g.altitude * self.travel_speed));
                 let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
                 let font = egui::FontId::proportional(13.0);
@@ -1942,6 +1977,13 @@ impl App {
                 Some(b) => (MAX_DISTANCE_KM / b.info.radius_km.max(1.0)) as f32,
                 None => MAX_DISTANCE,
             };
+            // The user takes the camera back from the descent whenever they like.
+            if travel.is_some() || recentre || response.dragged() || (response.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0) {
+                self.descent = None;
+            }
+            if self.descend(&ctx, &rs) {
+                return;
+            }
             if let Some(mut g) = self.view.ground {
                 let d = response.drag_delta();
                 if response.dragged_by(egui::PointerButton::Primary) {
@@ -1986,6 +2028,7 @@ impl App {
                 let taken = response.drag_delta() != egui::Vec2::ZERO || travel.is_some() || (response.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0);
                 if taken {
                     self.flight = None;
+                    self.descent = None;
                 }
             }
             if self.flight.is_some() {
@@ -2151,6 +2194,11 @@ impl App {
                 ui.separator();
                 ui.toggle_value(&mut self.gallery.open, "Une planète par type")
                     .on_hover_text("Une planète de chaque type, à ouvrir d'un clic, et la liste des types habitables, que tu choisis");
+                let lands = !flat && self.planet.is_some() && !self.dirty && planetgen_render::can_land(&self.preset);
+                let hint = if lands { "Descend jusqu'au sol, à hauteur d'homme, dans un bel endroit de cette planète (un autre à chaque clic). ZQSD pour marcher, clic droit pour regarder autour" } else { "On ne peut se poser que sur un monde habitable" };
+                if ui.add_enabled(lands, egui::Button::new("Se poser")).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
+                    self.set_down = true;
+                }
                 if ui.button("Mode capture").on_hover_text("Masque toute l'interface, les noms et les orbites, pour des captures d'écran propres (F2). F2 ou Échap pour revenir").clicked() {
                     self.set_bare(&ui.ctx().clone(), true);
                 }
@@ -2244,6 +2292,7 @@ impl App {
         self.mode = Mode::Planet;
         self.view.ground = None;
         self.flight = None;
+        self.descent = None;
         self.recentring = false;
         self.view.camera.gaze = None;
         self.view.camera.look = [0.0; 2];
@@ -2283,6 +2332,7 @@ impl App {
         self.editing = None;
         self.edited = false;
         self.flight = None;
+        self.descent = None;
         self.chain = None;
         self.view.camera.gaze = None;
         self.sky = None;

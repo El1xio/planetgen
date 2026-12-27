@@ -52,8 +52,8 @@ fn swept(m: f32) -> f32 {
 
 // Old ice: blue, veined with white, cracked.
 fn ice_skin(p: vec3f, fp: f32) -> vec3f {
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
     let a = wave_at(p + 19.0, 64.0).x + 0.6 * wave_at(p + 7.0, 16.0).x * f8;
     var c = mix(vec3f(0.250, 0.440, 0.580), vec3f(0.520, 0.670, 0.740), smoothstep(-0.35, 0.40, a));
     let v = abs(wave_at(p + 3.0 * wave_at(p, 32.0).yzw, 16.0).x);
@@ -81,11 +81,11 @@ fn snow_tone(p: vec3f, mott: f32, near: f32) -> vec3f {
 fn cold_floor(b: i32, alb0: vec3f, p: vec3f, soil: Soil, fp: f32) -> Floor {
     var alb = alb0;
     var g = vec3f(0.0);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f4 = smoothstep(1.5, 4.0, 4.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
-    let f1 = smoothstep(1.2, 3.0, 1.0 / fp);
-    let a = wave_at(p + 19.0, 128.0).x + 0.5 * wave_at(p + 7.0, 32.0).x * smoothstep(1.5, 4.0, 32.0 / fp) + 0.3 * wave_at(p + 3.0, 8.0).x * f8;
+    let f8 = shows(8.0 / fp);
+    let f4 = shows(4.0 / fp);
+    let f2 = shows(2.0 / fp);
+    let f1 = shows(1.0 / fp);
+    let a = wave_at(p + 19.0, 128.0).x + 0.5 * wave_at(p + 7.0, 32.0).x * shows(32.0 / fp) + 0.3 * wave_at(p + 3.0, 8.0).x * f8;
     let c = wave_at(p + 211.0, 64.0).x + 0.6 * wave_at(p + 101.0, 16.0).x * f8 + 0.35 * wave_at(p + 51.0, 4.0).x * f2;
     let l = dot(alb, vec3f(0.2126, 0.7152, 0.0722));
     let m = soil.mat.z;
@@ -185,10 +185,10 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
     if (b >= BOREAL) { return cold_floor(b, alb0, p, soil, fp); }
     var alb = alb0;
     var g = vec3f(0.0);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
-    let f1 = smoothstep(1.2, 3.0, 1.0 / fp);
-    let a = wave_at(p + 19.0, 128.0).x + 0.5 * wave_at(p + 7.0, 32.0).x * smoothstep(1.5, 4.0, 32.0 / fp) + 0.3 * wave_at(p + 3.0, 8.0).x * f8;
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
+    let f1 = shows(1.0 / fp);
+    let a = wave_at(p + 19.0, 128.0).x + 0.5 * wave_at(p + 7.0, 32.0).x * shows(32.0 / fp) + 0.3 * wave_at(p + 3.0, 8.0).x * f8;
     let c = wave_at(p + 211.0, 64.0).x + 0.6 * wave_at(p + 101.0, 16.0).x * f8 + 0.35 * wave_at(p + 51.0, 4.0).x * f2;
     let m = soil.mat.z;
     let ice = smoothstep(1.9, 2.4, m);
@@ -225,9 +225,9 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
 // Steep ground. As ocean_cliff.
 fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp: f32) -> vec3f {
     if (cliff <= 0.0) { return alb; }
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
-    let rib = noised(p * vec3f(0.0625, 0.015625, 0.0625), i32(NOISE_PERIOD * 0.015625)).x * smoothstep(1.5, 4.0, 16.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
+    let rib = noised(p * vec3f(0.0625, 0.015625, 0.0625), i32(NOISE_PERIOD * 0.015625)).x * shows(16.0 / fp);
     if (b == SPRINGS) {
         // Curtains of stone where the water runs over.
         let run = noised(p * vec3f(0.5, 0.125, 0.5), i32(NOISE_PERIOD * 0.125)).x;
@@ -237,7 +237,7 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
     }
     if (b >= BOREAL) {
         // Rock: beds, ribs, blocks down to those a hand could move.
-        let far = smoothstep(1.5, 4.0, 64.0 / fp);
+        let far = shows(64.0 / fp);
         let y = h + 9.0 * wave_at(p, 1024.0).x + 1.2 * wave_at(p + 63.0, 32.0).x;
         let r0 = mix(0.5, fract(sin(floor(y / 21.0) * 12.9898) * 43758.547), far);
         let r1 = mix(0.5, fract(sin(floor(y / 5.0) * 78.233) * 43758.547), f8);
@@ -282,6 +282,6 @@ fn tropic_pool(b: i32, body: vec3f, p: vec3f, fp: f32) -> vec4f {
     let peat = mix(vec3f(0.010, 0.014, 0.015), vec3f(0.024, 0.022, 0.012), smoothstep(-0.2, 0.3, wave_at(p + 3.0, 64.0).x));
     let k = paving(p + wave_at(p, 16.0).yzw, 2.0);
     let mat_ = smoothstep(0.18, 0.38, wave_at(p + 19.0, 32.0).x + 0.4 * wave_at(p + 7.0, 8.0).x);
-    let pad = mat_ * mix(0.5, smoothstep(0.08, 0.18, k.x), smoothstep(1.5, 4.0, 2.0 / fp));
+    let pad = mat_ * mix(0.5, smoothstep(0.08, 0.18, k.x), shows(2.0 / fp));
     return vec4f(mix(mix(body, peat, select(0.7, 0.92, b == BOREAL)), vec3f(0.070, 0.092, 0.028) * (0.7 + 0.6 * k.y), pad * 0.6), 0.5 * pad);
 }

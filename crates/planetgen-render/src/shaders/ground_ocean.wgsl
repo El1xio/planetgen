@@ -14,7 +14,18 @@ const REEFS: i32 = 21;
 const ISLES: i32 = 22;
 
 // Cells of `size` metres (a power of two). x: distance to the border, yz: two numbers of the cell.
-fn paving(p: vec3f, size: f32) -> vec3f {
+fn paving(p0: vec3f, size: f32) -> vec3f {
+    // Basalt columns and the like are cut straight. All else is worn: outlines that wander, joints
+    // that open and close, so that nothing looks tiled.
+    let cut = biota() == COLUMNS || up_close();
+    var p = p0;
+    var shut = 0.0;
+    if (!cut) {
+        let a = noised(p0 / size, i32(NOISE_PERIOD / size));
+        let b = noised(p0 / size * 4.0 + 5.3, i32(NOISE_PERIOD / size * 4.0));
+        p += (a.yzw * 0.17 + b.yzw * 0.045) * size;
+        shut = 0.20 * smoothstep(-0.20, 0.30, wave_at(p0 + 77.0, size * 4.0).x);
+    }
     let q = p / size;
     let c = floor(q);
     let n = i32(NOISE_PERIOD / size);
@@ -28,7 +39,10 @@ fn paving(p: vec3f, size: f32) -> vec3f {
         let l = distance(q, o + 0.5 + h * 0.32);
         if (l < f1) { f2 = f1; f1 = l; id = h.zx * 0.5 + 0.5; } else if (l < f2) { f2 = l; }
     }
-    return vec3f(f2 - f1, id);
+    let x = f2 - f1 + shut;
+    // (Each melts into the next one's tone.)
+    if (!cut) { id = mix(vec2f(0.5), id, smoothstep(0.0, 0.40, f2 - f1)); }
+    return vec3f(x, id);
 }
 
 // The tide's ground, as strand_at in oceanworlds.wgsl.
@@ -48,9 +62,9 @@ fn ripples(p: vec3f, lam: f32) -> vec4f {
 fn ocean_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp: f32) -> Floor {
     var alb = alb0;
     var g = vec3f(0.0);
-    let f32m = smoothstep(1.5, 4.0, 32.0 / fp);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
+    let f32m = shows(32.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
     let a = wave_at(p + 19.0, 128.0).x + 0.5 * wave_at(p + 7.0, 32.0).x * f32m + 0.3 * wave_at(p + 3.0, 8.0).x * f8;
     let c = wave_at(p + 211.0, 64.0).x * f32m + 0.6 * wave_at(p + 101.0, 16.0).x * f8 + 0.35 * wave_at(p + 51.0, 4.0).x * f2;
     let tide = strand_of(p, h);
@@ -175,7 +189,7 @@ fn ocean_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp:
     if (b == COLUMNS) {
         let steep = smoothstep(0.3, 0.6, slope);
         if (steep <= 0.0) { return alb; }
-        let show = smoothstep(1.5, 4.0, 8.0 / fp);
+        let show = shows(8.0 / fp);
         let k = paving(p, 8.0);
         let joint = 1.0 - smoothstep(0.02, 0.16, k.x);
         // Broken across here and there.
@@ -195,9 +209,9 @@ fn ocean_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp:
 // The sea near the camera. `body`: its colour, `depth` metres, `cover` what the fields say grows
 // there. rgb: colour, a: how much of the surface is matted over, and no longer mirrors.
 fn ocean_water(b: i32, body: vec3f, p: vec3f, depth: f32, cover: f32, fp: f32) -> vec4f {
-    let f32m = smoothstep(1.5, 4.0, 32.0 / fp);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
+    let f32m = shows(32.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
     let a = wave_at(p + 19.0, 64.0).x + 0.6 * wave_at(p + 7.0, 16.0).x * f8 + 0.4 * wave_at(p + 3.0, 4.0).x * f2;
     let clear = exp(-depth / 22.0);
     switch (b) {
@@ -236,7 +250,7 @@ fn ocean_water(b: i32, body: vec3f, p: vec3f, depth: f32, cover: f32, fp: f32) -
             let head = smoothstep(0.05, 0.4, k.x + 0.35 * a) * smoothstep(1.05 - cover * 1.4, 1.25 - cover * 1.4, k.y + 0.25);
             var coral = mix(vec3f(0.27, 0.19, 0.075), vec3f(0.40, 0.20, 0.19), smoothstep(-0.15, 0.25, a + 0.3 * (k2.y - 0.5)));
             coral = mix(coral, vec3f(0.16, 0.22, 0.13), smoothstep(0.1, 0.35, -a + 0.4 * (k2.z - 0.5)));
-            coral *= mix(0.9, 0.55 + 0.7 * smoothstep(0.0, 0.5, k2.x), smoothstep(1.5, 4.0, 4.0 / fp));
+            coral *= mix(0.9, 0.55 + 0.7 * smoothstep(0.0, 0.5, k2.x), shows(4.0 / fp));
             let floor_col = mix(body * (1.0 + 0.35 * a), body, 1.0 - f32m);
             // Seen through a few metres of water.
             return vec4f(mix(floor_col, mix(coral * 0.8, body, 0.15), head * smoothstep(0.02, 0.25, cover) * f32m * 0.95), 0.35 * head * smoothstep(0.05, 0.4, cover));

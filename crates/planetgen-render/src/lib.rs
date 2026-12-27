@@ -385,6 +385,11 @@ pub fn axis_lean(p: &Preset) -> f32 {
     towards_star + p.rotation.season.to_radians()
 }
 
+/// Where the star stands over the planet, on its own ground.
+pub fn sun_over(p: &Preset, view: &View) -> Vec3 {
+    yrot(tilt_inv(p, Vec3::from(p.star.direction).normalize_or(Vec3::Z)), -spin_angle(p, view))
+}
+
 fn yrot(v: Vec3, a: f32) -> Vec3 {
     let (s, c) = a.sin_cos();
     Vec3::new(c * v.x - s * v.z, v.y, s * v.x + c * v.z)
@@ -1198,6 +1203,16 @@ impl Renderer {
         view.ground.as_ref().map_or(view.camera, |g| self.ground.camera(preset, view, g))
     }
 
+    /// Starts or stops looking for a place to stand on (`ground_standing`).
+    pub fn look_for_standing(&mut self, on: bool) {
+        self.ground.look_for_standing(on);
+    }
+
+    /// A place to stand on near the point under the low camera (planet-fixed direction).
+    pub fn ground_standing(&self) -> Option<[f64; 3]> {
+        self.ground.standing()
+    }
+
     /// Height of the ground under the low flight, metres above the sea.
     pub fn ground_elevation(&self) -> f64 {
         self.ground.elevation
@@ -1771,7 +1786,7 @@ impl Renderer {
                 let j = self.finish.jitter();
                 self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, aspect, [2.0 * j[0] as f64 / width as f64, -2.0 * j[1] as f64 / height as f64]);
                 let sees = self.ground.sees(preset, cam, aspect as f64);
-                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), near, bytemuck::bytes_of(&frame), self.ground_busy);
+                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy);
                 return;
             }
             self.finish.reset();

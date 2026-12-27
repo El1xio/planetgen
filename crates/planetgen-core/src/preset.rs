@@ -777,6 +777,12 @@ impl Preset {
             && clear
     }
 
+    /// Whether one can walk on its ground (biomes and all). A dry world said to be better than the
+    /// Earth has the look of a desert from orbit, which it keeps; close by it lives like the others.
+    pub fn has_living_ground(&self) -> bool {
+        self.is_living() || self.code.to_ascii_uppercase().starts_with("SHS-") && self.atmosphere.enabled && !self.is_city_world() && !self.gas.enabled && self.liquid.emission <= 0.0
+    }
+
     /// The flora of the worlds that belong to a single one (monobiomes.wgsl, flora.rs), 0 for
     /// the others. Read from the code's prefix: no setting to store, so that every code and
     /// file made before has it too.

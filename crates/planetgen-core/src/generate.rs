@@ -776,6 +776,14 @@ impl Generator {
         if !preset.is_living() {
             return None;
         }
+        self.climate_of_ground(device, queue, preset)
+    }
+
+    /// The same for the ground view, which a few more worlds have.
+    fn climate_of_ground(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset) -> Option<wgpu::TextureView> {
+        if !preset.has_living_ground() {
+            return None;
+        }
         self.climate.get(climate::key(preset), || {
             let heights = self.coarse_heights(device, queue, preset)?;
             Some(upload_cube(device, queue, &climate::climate_field(preset, &heights), climate::RES))
@@ -897,7 +905,7 @@ impl Generator {
         // The grid of the planet around it, whatever the patch's own size.
         u.hd[1] = geology::RESOLUTION as f32;
         let sim = self.simulation(device, queue, preset, geology::RESOLUTION, (&rv.0, &rv.1), u.v[26][3]);
-        let air = self.climate(device, queue, preset);
+        let air = if ground { self.climate_of_ground(device, queue, preset) } else { self.climate(device, queue, preset) };
         let mut job = self.begin(device, u, spec.size, 1, (&rv.0, &rv.1), sim.as_ref(), air.as_ref());
         if ground && air.is_some() {
             let shared = self.ground_shared();

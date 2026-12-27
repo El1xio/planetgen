@@ -50,6 +50,12 @@ struct Ground {
     // The rings of plants, one cell in four of the ring before: how far each goes (metres), then its
     // cells a side.
     rings: array<vec4f, 4>,
+    // The other way round from cell_a..c: the cell (from the first one) over a point of the tangent
+    // plane, (a . (x, z, 1)) / (c . (x, z, 1)). For the city worlds, w: how green the town is; 1: built
+    // over the seas too, -1: only in places; how dense.
+    lot_a: vec4f,
+    lot_b: vec4f,
+    lot_c: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> G: Ground;
@@ -68,8 +74,55 @@ const GRID: f32 = 512.0;
 
 // ---------------------------------------------------------------- noise
 
+// How much of a pattern `x` pixels wide to draw: what is but a few pixels wide is grain, not ground,
+// and comes in late.
+fn shows(x: f32) -> f32 { return smoothstep(select(3.0, 1.5, up_close()), select(10.0, 4.0, up_close()), x); }
+
 // Noise of a wavelength (metres, a power of two) at a lattice point.
 fn wave_at(p: vec3f, lam: f32) -> vec4f { return noised(p / lam, i32(NOISE_PERIOD / lam)); }
+
+// ---------------------------------------------------------------- tiles
+
+fn hash_hex(c: vec2<i32>, n: i32, salt: u32) -> vec3f {
+    var v = vec3u(vec2u(c & vec2<i32>(n - 1)), salt) * vec3u(1664525u, 1013904223u, 1597334677u) + vec3u(1013904223u, 1664525u, 3812015801u);
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> vec3u(16u);
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return vec3f(v >> vec3u(8u)) / 16777216.0;
+}
+
+// The tile `m` at `uv`, in pieces: cut into triangles, each corner of which has a piece of the tile
+// of its own, moved and turned at random. Nothing ever comes back. (`n`: corners before the lattice
+// does, a power of two; `turn`: how far a piece may be turned, 0 to 1: ripples keep their way.)
+fn pieces(m: i32, uv: vec2f, dx: vec2f, dy: vec2f, n: i32, turn: f32) -> vec4f {
+    let q = uv * 2.0;
+    let c = floor(q);
+    let f = q - c;
+    let low = f.x + f.y < 1.0;
+    var w = select(vec3f(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x), vec3f(1.0 - f.x - f.y, f.x, f.y), low);
+    // One piece rules nearly everywhere: mixed, they would turn to mush.
+    w = w * w * w;
+    w = w * w;
+    w /= w.x + w.y + w.z;
+    w *= step(vec3f(0.06), w);
+    w /= w.x + w.y + w.z;
+    let i = vec2<i32>(c);
+    var out = vec4f(0.0);
+    for (var k = 0; k < 3; k++) {
+        if (w[k] <= 0.0) { continue; }
+        var o = vec2<i32>(0, 0);
+        if (k == 0) { o = select(vec2<i32>(1, 1), vec2<i32>(0, 0), low); } else if (k == 1) { o = vec2<i32>(1, 0); } else { o = vec2<i32>(0, 1); }
+        let h = hash_hex(i + o, n, u32(m));
+        let a = (h.z - 0.5) * 6.2831853 * turn;
+        let r = vec2f(cos(a), sin(a));
+        let at = uv - (vec2f(i + o)) * 0.5;
+        let s = textureSampleGrad(looks, soft, vec2f(r.x * at.x - r.y * at.y, r.y * at.x + r.x * at.y) + h.xy, m, vec2f(r.x * dx.x - r.y * dx.y, r.y * dx.x + r.x * dx.y), vec2f(r.x * dy.x - r.y * dy.y, r.y * dy.x + r.x * dy.y));
+        // Its slope, turned back.
+        let g = s.ba - 0.5;
+        out += w[k] * vec4f(s.rg, r.x * g.x + r.y * g.y, r.x * g.y - r.y * g.x);
+    }
+    return out;
+}
 
 // ---------------------------------------------------------------- frame
 
@@ -196,6 +249,7 @@ fn macro_relief_at(q: vec2f, gap: f32) -> vec3f {
         out += left * vec3f(h - 0.0002 * step(h, 0.0), (hx - h) / e, (hz - h) / e);
     }
     raised = more;
+    if (urban()) { out.x = city_floor(out.x); }
     return out * G.up.w;
 }
 
@@ -222,7 +276,7 @@ fn macro_height(q: vec2f) -> f32 {
             let h10 = ground_at(clamp(i + vec2<i32>(1, 0), vec2<i32>(0), vec2<i32>(n - 1)), s.layer);
             let h01 = ground_at(clamp(i + vec2<i32>(0, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer);
             let h11 = ground_at(clamp(i + vec2<i32>(1, 1), vec2<i32>(0), vec2<i32>(n - 1)), s.layer);
-            let m = max(mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y) - G.rock.w, 0.0) * G.up.w;
+            var m = max(mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y) - G.rock.w, 0.0) * G.up.w;
             // Table mountains and great dunes cast their shadows too.
             if (towering(biota())) { return m + lift_at(q, 8.0); }
             return m;
@@ -242,6 +296,22 @@ struct Soil {
     texel: f32,     // metres
 }
 
+// The third share of the make-up, which stands for a height on some worlds. (The sampler only knows
+// 256 places between two texels: a wall eight hundred metres high would come down in steps.)
+fn step_of(uv: vec2f, layer: i32, lod: f32) -> f32 {
+    if (lod > 0.0) { return textureSampleLevel(g_make, lin, uv, layer, lod).z; }
+    let n = i32(textureDimensions(g_make).x);
+    let t = uv * f32(n) - 0.5;
+    let i = vec2<i32>(floor(t));
+    let f = t - floor(t);
+    let hi = vec2<i32>(n - 1);
+    let a = textureLoad(g_make, clamp(i, vec2<i32>(0), hi), layer, 0).z;
+    let b = textureLoad(g_make, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), hi), layer, 0).z;
+    let c = textureLoad(g_make, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), hi), layer, 0).z;
+    let d = textureLoad(g_make, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), hi), layer, 0).z;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 fn soil_at(q: vec2f, fp: f32) -> Soil {
     var o: Soil;
     var left = 1.0;
@@ -252,7 +322,9 @@ fn soil_at(q: vec2f, fp: f32) -> Soil {
         let lod = max(log2(fp / s.texel), 0.0);
         let uv = s.uv * 0.5 + 0.5;
         let w = left * s.w;
-        o.make += w * textureSampleLevel(g_make, lin, uv, s.layer, lod);
+        var make = textureSampleLevel(g_make, lin, uv, s.layer, lod);
+        if (stepped(biota()) && lod <= 0.0) { make.z = step_of(uv, s.layer, 0.0); }
+        o.make += w * make;
         o.albedo += w * textureSampleLevel(g_albedo, lin, uv, s.layer, lod).rgb;
         o.mat += w * textureSampleLevel(g_mat, lin, uv, s.layer, lod);
         o.texel += w * s.texel;
@@ -267,6 +339,11 @@ fn soil_at(q: vec2f, fp: f32) -> Soil {
         o.albedo += left * textureSampleLevel(albedo_tex, lin, d, lod).rgb;
         o.mat += left * vec4f(textureSampleLevel(material_tex, lin, d, lod).r, 0.0, 0.5, 10.0);
         o.texel += left * texel;
+    }
+    if (urban()) {
+        // (Its fields hold the look from orbit alone: water, and the lights in place of the snow.)
+        o.make = city_make(q);
+        o.mat = vec4f(o.mat.x, o.mat.y, 0.45, 16.0);
     }
     return o;
 }
@@ -299,6 +376,7 @@ struct Fine { h: f32, g: vec2f }
 // What the fields cannot hold: hills, spurs, ledges and boulders on rough ground, almost
 // nothing on the plains, dunes in the sand seas. `fp`: the smallest size to draw, metres.
 fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
+    if (urban()) { return Fine(0.0, vec2f(0.0)); }
     let p = lattice(q);
     // (On the wet tropical worlds the third share is something else than sand.)
     var make = make0;

@@ -9,7 +9,7 @@ const PUFFS: &str = include_str!("shaders/looks_puffs.wgsl");
 
 /// Texels a side of each tile, tiles, and side of the cube of clouds (as in the shaders).
 const SIDE: u32 = 1024;
-pub const LAYERS: u32 = 16;
+pub const LAYERS: u32 = 19;
 const CUBE: u32 = 128;
 
 /// Tiles of foliage, for the cards of flora.rs.
@@ -20,6 +20,9 @@ pub const CLUMP: u32 = 12;
 pub const CROWN: u32 = 13;
 pub const TUFTS: u32 = 14;
 pub const BLOOMS: u32 = 15;
+pub const SWARD: u32 = 16;
+pub const FROND: u32 = 17;
+pub const HERBS: u32 = 18;
 
 #[derive(Clone)]
 pub struct Looks {

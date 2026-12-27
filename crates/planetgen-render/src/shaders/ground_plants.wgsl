@@ -6,10 +6,10 @@ struct Args { index_count: u32, count: atomic<u32>, first: u32, base: i32, start
 struct Plant { at: vec4f, look: vec4f, tone: vec4f }
 
 @group(2) @binding(0) var<storage, read_write> plants: array<Plant>;
-@group(2) @binding(1) var<storage, read_write> args: array<Args, 42>;
+@group(2) @binding(1) var<storage, read_write> args: array<Args, 47>;
 // First plant and room of each list: kind x 2 + far, the kinds at arm's length, caves and arches,
 // the kinds from kilometres away, then up to the horizon.
-@group(2) @binding(2) var<uniform> lists: array<vec4u, 42>;
+@group(2) @binding(2) var<uniform> lists: array<vec4u, 47>;
 
 fn cell_hash(c: vec2<i32>) -> vec4f {
     var v = vec4u(bitcast<u32>(c.x), bitcast<u32>(c.y), u32(G.cell.w), 77u);
@@ -61,6 +61,7 @@ fn drawn_gap(q: vec2f) -> f32 {
 }
 
 fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
+    if (urban() && !small) { sow_lot(id, ring); return; }
     let grid = select(G.cell, G.near, small);
     let r = cell_hash(grid.xy + id);
     let v = vec3f(1.0, vec2f(id) + 0.15 + 0.7 * r.xy);
@@ -90,6 +91,7 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
         let ahead_ = max(dot(guess, G.fore.xyz) + 4000.0 * abs(G.fore.y), 0.0);
         if (abs(dot(guess, G.right.xyz)) > ahead_ * G.right.w + 950.0) { return; }
     }
+    if (small && !up_close()) { sow_underfoot(grid.xy + id, q, r, flat_d / far); return; }
     let big = macro_relief(q);
     let mono = biota();
     // The ocean worlds grow things in the sea too.
@@ -187,12 +189,18 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     // Nor a bush round the eye.
     if (up_close() && !small && kind < 4 && flat_d < size * 0.05 + 0.6) { return; }
     if (up_close() && dist < size * select(0.10, 1.15, kind >= 4 && !small) + 0.35) { return; }
+    if (!up_close() && G.eye.w < 60.0) {
+        // Nothing round one who stands there but what one may walk through.
+        let girth = bitcast<f32>(lists[u32(kind) * 2u].z);
+        if (girth > 1.6) { size *= mix(0.55, 1.0, smoothstep(8.0, 60.0, G.eye.w)); }
+        else if (G.eye.w < 40.0 && flat_d < size * girth * 1.25 + select(0.7, 2.4, kind >= 4)) { return; }
+    }
     if (size < select(0.15, 0.02, small) || sheer(q)) { return; }
     // Closer too it stands on the ground as drawn, or it would float where the mountains were raised.
     // (Worked out for those that do stand only; table mountains and sinkholes see to their edges.)
     if (!up_close() && ring <= 2 && !small && !sea && !stepped(mono)) {
         let fp = drawn_gap(q);
-        if (fp > 1.6) {
+        if (fp > 1.6 || (G.base.w < 0.9 && flat_d < 220.0)) {
             h = relief(q, fp).x;
             if (h < 1.0) { return; }
             p = place(q, h);
@@ -213,13 +221,79 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     plants[lists[list].x + n] = Plant(vec4f(p, size), vec4f(r.x * select(6.2832, 0.8, drawn_out(mono, kind)) + f32(kind) * 10.0, k, max(cover, soil.mat.y), lit), vec4f(soil.albedo, woods));
 }
 
+// What grows and lies underfoot, on every world one can stand on: grass, flowers, ferns, low leafy
+// plants and stones (flora::SMALL), in the colours of the place. `away`: 0 at one's feet, 1 where
+// the last of them melt into the ground.
+fn sow_underfoot(cell: vec2<i32>, q: vec2f, r: vec4f, away: f32) {
+    // Fewer and wider further off.
+    let keep = mix(1.0, 0.22, smoothstep(0.15, 0.85, away));
+    let r2 = cell_hash(cell + 7919);
+    if (r2.x > keep) { return; }
+    let guess = vec3f(q.x - G.eye.x, -G.eye.w, q.y - G.eye.z);
+    if (dot(guess, G.fore.xyz) + 12.0 * abs(G.fore.y) < -2.0) { return; }
+    if (abs(dot(guess, G.right.xyz)) > max(dot(guess, G.fore.xyz) + 12.0 * abs(G.fore.y), 0.0) * G.right.w + 3.0) { return; }
+    let fp = drawn_gap(q);
+    let at = relief(q, fp);
+    if (at.x < 0.35) { return; }
+    let soil = soil_at(q, 1.0);
+    if (soil.mat.x > 0.30) { return; }
+    let slope = length(at.yz);
+    let lp = lattice(q);
+    let cover = seasonal_cover(dir_at(q), unraised(at.x / G.up.w - datum())).x;
+    let white = smoothstep(0.15, 0.55, max(cover, soil.mat.y));
+    let patchy = wave_at(lp + 57.0, 4.0).x + 0.7 * wave_at(lp + 7.0, 16.0).x;
+    let drift = wave_at(lp + 91.0, 8.0).x + 0.8 * wave_at(lp + 33.0, 32.0).x;
+    let stony = clamp(max(smoothstep(0.25, 0.75, soil.make.w), smoothstep(0.55, 0.95, slope)), 0.0, 1.0);
+    let wood = smoothstep(0.25, 0.65, soil.make.x);
+    let warm = smoothstep(-6.0, 2.0, soil.mat.w) * (1.0 - white) * (1.0 - stony) * smoothstep(0.4, 1.6, at.x);
+    var sand = 0.0;
+    if (DRY) { sand = sandy(soil.make.z); } else if (!TROPIC) { sand = smoothstep(0.15, 0.6, soil.make.z); }
+    let green = warm * (1.0 - sand) * green_floor(biota());
+    if (urban() && soil.make.y < 0.4) { return; }
+    let lush = smoothstep(0.08, 0.45, soil.make.y + 0.35 * patchy) * mix(0.45, 1.0, smoothstep(0.05, 0.35, soil.mat.z));
+    var left = r.z;
+    var kind = -1;
+    var size = 0.0;
+    let k = r.w;
+    // Stones first: they lie wherever there is ground.
+    let loose = select(1.0, 0.0, urban()) * (0.012 + 0.030 * smoothstep(0.0, 0.5, -patchy) + 0.085 * stony * smoothstep(1.3, 0.8, slope)) * (1.0 - 0.9 * sand) * (1.0 - 0.8 * white);
+    let grass = green * lush * mix(0.86, 0.20, wood);
+    let bloom = green * smoothstep(0.12, 0.42, drift) * lush * 0.10 * (1.0 - 0.7 * wood);
+    let fern = green * wood * smoothstep(0.0, 0.45, drift) * 0.055;
+    let herb = green * (0.05 + 0.16 * wood) * smoothstep(-0.25, 0.25, patchy);
+    if (left < loose) { kind = 4; size = mix(0.03, 0.40, k * k * k * k * k); }
+    else if (left < loose + bloom) { kind = 1; size = mix(0.26, 0.52, k); }
+    else if (left < loose + bloom + fern) { kind = 2; size = mix(0.24, 0.55, k); }
+    else if (left < loose + bloom + fern + herb) { kind = 3; size = mix(0.10, 0.26, k); }
+    else if (left < loose + bloom + fern + herb + grass) { kind = 0; size = mix(0.14, 0.40, k) * (0.75 + 0.65 * smoothstep(-0.2, 0.5, drift)); }
+    if (kind < 0) { return; }
+    size *= select(pow(1.0 / keep, 0.42), 1.0, kind == 4) * smoothstep(1.0, 0.82, away);
+    let p = place(q, at.x);
+    let dist = distance(p, G.eye.xyz);
+    // (Nothing in one's eye.)
+    if (dist < size * 1.1 + 0.25 || size < 0.02) { return; }
+    let list = 42u + u32(kind);
+    let n = atomicAdd(&args[list].count, 1u);
+    if (n >= lists[list].y) { atomicSub(&args[list].count, 1u); return; }
+    let lit = cloud_shade(q) * relief_shade(place(q, max(at.x, 0.0) + 3.0), 2.0);
+    plants[lists[list].x + n] = Plant(vec4f(p, size), vec4f(r.x * 6.2832 + f32(8 + kind) * 10.0, r2.y, max(cover, soil.mat.y) * 0.8, lit), vec4f(select(soil.albedo, city_lawn(lp), urban()), r2.z));
+}
+
+// How much of the usual green (whatever its colour) there is between the plants of a world.
+fn green_floor(b: i32) -> f32 {
+    if (b == FUNGAL || b == PETRIFIED) { return 0.25; }
+    if (b == MOSSY) { return 0.5; }
+    return 1.0;
+}
+
 @group(2) @binding(3) var<storage, read_write> probe: array<f32, 4>;
 
 // Height of the ground the camera must clear.
 @compute @workgroup_size(1)
 fn sound() {
-    let r = clamp(G.eye.w * 0.7, 15.0, 3000.0);
-    let fp = max(r * 0.05, 2.0);
+    // (On foot, what is within a step.)
+    let r = clamp(G.eye.w * 0.7, select(1.2, 15.0, up_close()), 3000.0);
+    let fp = max(r * 0.05, select(0.12, 2.0, up_close()));
     var top = max(relief(G.eye.xz, fp).x, 0.0);
     for (var i = 0; i < 24; i++) {
         let a = f32(i) * 2.399963;
@@ -231,4 +305,35 @@ fn sound() {
     if (floor_ >= 0.0) { top = floor_; }
     probe[0] = top;
     probe[1] = max(relief(G.eye.xz, fp).x, 0.0);
+    // The nearest place to stand on, where one looks for one: dry, nearly level, not in a thicket.
+    // From the point under the eye, metres.
+    var best = 1e9;
+    var to = vec2f(0.0);
+    if (G.near_c.w > 0.5) {
+        for (var i = 0; i < 700; i++) {
+            let a = f32(i) * 2.399963;
+            let o = vec2f(cos(a), sin(a)) * 9.0 * f32(i);
+            let q = G.eye.xz + o;
+            // (The ground as it is drawn, terraces and table mountains too.)
+            let big = relief(q, 4.0).x;
+            if (big < 2.0) { continue; }
+            let lean = length(vec2f(relief(q + vec2f(8.0, 0.0), 4.0).x, relief(q + vec2f(0.0, 8.0), 4.0).x) - big) / 8.0;
+            let soil = soil_at(q, 6.0);
+            var bad = length(o) + 9000.0 * smoothstep(0.12, 0.35, soil.mat.x) + 2500.0 * smoothstep(0.12, 0.45, lean) + 1600.0 * smoothstep(0.12, 0.55, soil.make.x) + 1100.0 * smoothstep(0.25, 0.7, soil.make.w) * (1.0 - smoothstep(0.1, 0.4, soil.make.x));
+            if (bad < best) {
+                // Nor at the foot of a wall that shuts out the view.
+                var wall = 0.0;
+                for (var j = 0; j < 5; j++) {
+                    let w = f32(j) * 1.2566;
+                    wall = max(wall, relief(q + vec2f(cos(w), sin(w)) * 70.0, 6.0).x - big);
+                }
+                bad += 2500.0 * smoothstep(15.0, 45.0, wall);
+            }
+            // (On a pavement, not in a building nor under the wheels.)
+            if (urban()) { bad += 700.0 * city_shut(q); }
+            if (bad < best) { best = bad; to = o; }
+        }
+    }
+    probe[2] = to.x;
+    probe[3] = to.y;
 }

@@ -85,7 +85,9 @@ fn fs_settle(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     // (Fresher where it moves by a good part of a pixel.)
     let moved = length((uv - pos.xy / size) * size);
     let k = max(S.right.w * select(1.0, 0.6, sky), select(0.06 + 0.06 * smoothstep(0.0, 8.0, moved), 0.05, sky));
-    return vec4f(max(mix(was, c, k), vec3f(0.0)), 1.0);
+    // (What stands close sways in the wind: nothing tells where it was.)
+    let sways = select(0.12 * smoothstep(40.0, 6.0, d), 0.0, sky);
+    return vec4f(max(mix(was, c, min(k + sways, 1.0)), vec3f(0.0)), 1.0);
 }
 
 // To the screen, a little crisper.

@@ -88,7 +88,7 @@ fn pad_cover(p: vec3f, cover: f32, fp: f32) -> vec4f {
     var size = 32.0;
     let here = smoothstep(0.15, 0.55, cover + 0.45 * wave_at(p + 7.0, 256.0).x + 0.25 * wave_at(p, 64.0).x);
     for (var i = 0; i < 3; i++) {
-        let v = smoothstep(1.5, 4.0, size / fp);
+        let v = shows(size / fp);
         if (v <= 0.0) { break; }
         let c = pads(p + f32(i) * 53.0, size);
         let there = step(c.z, here * mix(0.55, 0.8, f32(i) * 0.5));
@@ -103,15 +103,15 @@ fn pad_cover(p: vec3f, cover: f32, fp: f32) -> vec4f {
         a = max(a, inside);
         size *= 0.25;
     }
-    return vec4f(col, mix(cover * 0.9, a, smoothstep(1.5, 4.0, 32.0 / fp)));
+    return vec4f(col, mix(cover * 0.9, a, shows(32.0 / fp)));
 }
 
 fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp: f32) -> Floor {
     var alb = alb0;
     var g = vec3f(0.0);
-    let f32m = smoothstep(1.5, 4.0, 32.0 / fp);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
+    let f32m = shows(32.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
     let a = wave_at(p + 19.0, 128.0).x + 0.5 * wave_at(p + 7.0, 32.0).x * f32m + 0.3 * wave_at(p + 3.0, 8.0).x * f8;
     let c = wave_at(p + 211.0, 64.0).x * f32m + 0.6 * wave_at(p + 101.0, 16.0).x * f8 + 0.35 * wave_at(p + 51.0, 4.0).x * f2;
     let tide = strand_of(p, h);
@@ -256,8 +256,8 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
     let steep = smoothstep(0.35, 0.8, slope);
     if (b == TEPUIS) {
         // Beds of pink sandstone, streaked black and ochre by the water that seeps down them.
-        let streak = wave_at(p * vec3f(1.0), 64.0).x + 0.6 * wave_at(p + 9.0, 16.0).x * smoothstep(1.5, 4.0, 16.0 / fp);
-        let bed = 0.82 + 0.20 * sin(h * 0.16 + 5.0 * wave_at(p, 512.0).x) + 0.14 * sin(h * 0.75 + 3.0 * n) * smoothstep(1.5, 4.0, 8.0 / fp);
+        let streak = wave_at(p * vec3f(1.0), 64.0).x + 0.6 * wave_at(p + 9.0, 16.0).x * shows(16.0 / fp);
+        let bed = 0.82 + 0.20 * sin(h * 0.16 + 5.0 * wave_at(p, 512.0).x) + 0.14 * sin(h * 0.75 + 3.0 * n) * shows(8.0 / fp);
         var c = mix(vec3f(0.36, 0.20, 0.125), vec3f(0.43, 0.29, 0.20), smoothstep(-0.2, 0.3, streak)) * bed;
         c = mix(c, vec3f(0.065, 0.052, 0.048), smoothstep(0.08, 0.38, -streak + 0.2 * n) * 0.8);
         // Plants on the ledges.
@@ -265,7 +265,7 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
         return mix(alb, c, steep * 0.95);
     }
     if (b == SINKHOLES) {
-        let bed = 0.88 + 0.12 * sin(h * 0.8 + 2.0 * wave_at(p, 128.0).x) * smoothstep(1.2, 3.0, 8.0 / fp) + 0.35 * wave_at(p + 21.0, 8.0).x * smoothstep(1.2, 3.0, 8.0 / fp);
+        let bed = 0.88 + 0.12 * sin(h * 0.8 + 2.0 * wave_at(p, 128.0).x) * shows(8.0 / fp) + 0.35 * wave_at(p + 21.0, 8.0).x * shows(8.0 / fp);
         var c = vec3f(0.42, 0.395, 0.325) * bed;
         c = mix(c, vec3f(0.050, 0.085, 0.024), smoothstep(-0.05, 0.25, n + 0.5 * wave_at(p, 8.0).x) * 0.75);
         return mix(alb, c, steep * 0.9);
@@ -279,9 +279,9 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
 
 // The sea near the camera. As ocean_water. `own`: what the fields say of it.
 fn tropic_water(b: i32, body: vec3f, p: vec3f, depth: f32, own: vec4f, fp: f32) -> vec4f {
-    let f32m = smoothstep(1.5, 4.0, 32.0 / fp);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
+    let f32m = shows(32.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
     let a = wave_at(p + 19.0, 64.0).x + 0.6 * wave_at(p + 7.0, 16.0).x * f8 + 0.4 * wave_at(p + 3.0, 4.0).x * f2;
     let cover = own.x;
     switch (b) {
@@ -290,7 +290,7 @@ fn tropic_water(b: i32, body: vec3f, p: vec3f, depth: f32, own: vec4f, fp: f32) 
             let k2 = paving(p + 11.0 + 2.5 * wave_at(p + 3.0, 8.0).yzw, 4.0);
             let head = smoothstep(0.05, 0.4, k.x + 0.35 * a) * smoothstep(1.05 - cover * 1.4, 1.25 - cover * 1.4, k.y + 0.25);
             var coral = mix(vec3f(0.27, 0.19, 0.075), vec3f(0.40, 0.20, 0.19), smoothstep(-0.15, 0.25, a + 0.3 * (k2.y - 0.5)));
-            coral *= mix(0.9, 0.55 + 0.7 * smoothstep(0.0, 0.5, k2.x), smoothstep(1.5, 4.0, 4.0 / fp));
+            coral *= mix(0.9, 0.55 + 0.7 * smoothstep(0.0, 0.5, k2.x), shows(4.0 / fp));
             var c = mix(body * (1.0 + 0.3 * a), mix(coral * 0.8, body, 0.15), head * smoothstep(0.02, 0.25, cover) * f32m * 0.95);
             // The islets: sand above the water, darker where it is wet, grass and litter inland.
             let dry_land = own.y + 0.10 * a;
@@ -358,8 +358,8 @@ fn night_life(b: i32) -> f32 {
 
 // Light given by the ground there (times night_life): threads, mats, rings.
 fn ground_glow(p: vec3f, soil: Soil, fp: f32) -> vec3f {
-    let f32m = smoothstep(1.5, 4.0, 32.0 / fp);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
+    let f32m = shows(32.0 / fp);
+    let f8 = shows(8.0 / fp);
     let net = max(line_at(p, 512.0, 0.03), max(line_at(p, 128.0, 0.05) * f32m, line_at(p + 13.0, 32.0, 0.07) * f8));
     let mats = smoothstep(0.0, 0.5, wave_at(p + 401.0, 1024.0).x + 0.6 * wave_at(p + 19.0, 128.0).x);
     let pulse = 0.75 + 0.25 * sin(u.cam.w * 0.9 + 6.0 * wave_at(p, 2048.0).x);

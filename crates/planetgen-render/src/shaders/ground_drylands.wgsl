@@ -23,7 +23,7 @@ fn step_at(q: vec2f, fp: f32) -> f32 {
     for (var k = 0; k < used; k++) {
         let s = slot_at(k, q);
         if (s.w <= 0.001) { continue; }
-        z += left * s.w * textureSampleLevel(g_make, lin, s.uv * 0.5 + 0.5, s.layer, max(log2(fp / s.texel), 0.0)).z;
+        z += left * s.w * step_of(s.uv * 0.5 + 0.5, s.layer, max(log2(fp / s.texel), 0.0));
         left *= 1.0 - s.w;
         if (left < 0.002) { break; }
     }

@@ -89,9 +89,9 @@ fn clay_beds(h: f32, p: vec3f, fp: f32) -> vec3f {
 fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp: f32) -> Floor {
     var alb = alb0;
     var g = vec3f(0.0);
-    let f32m = smoothstep(1.5, 4.0, 32.0 / fp);
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
+    let f32m = shows(32.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
     let a = wave_at(p + 19.0, 128.0).x + 0.5 * wave_at(p + 7.0, 32.0).x * f32m + 0.3 * wave_at(p + 3.0, 8.0).x * f8;
     let c = wave_at(p + 211.0, 64.0).x * f32m + 0.6 * wave_at(p + 101.0, 16.0).x * f8 + 0.35 * wave_at(p + 51.0, 4.0).x * f2;
     let l = dot(alb, vec3f(0.2126, 0.7152, 0.0722));
@@ -103,8 +103,8 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
     if (sand > 0.0) {
         let r = ripples(p, 4.0);
         let r2 = ripples(p + 9.0, 1.0);
-        let r1 = smoothstep(1.5, 4.0, 4.0 / fp);
-        let rs = smoothstep(1.2, 3.0, 1.0 / fp);
+        let r1 = shows(4.0 / fp);
+        let rs = shows(1.0 / fp);
         g += (r.yzw * 0.24 * r1 + r2.yzw * 0.20 * rs) * sand;
         alb *= 1.0 + sand * (0.30 * r.x * r1 + 0.22 * r2.x * rs + 0.05 * a);
     }
@@ -169,7 +169,7 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
             // Clay swollen and dried again: a skin like popcorn, rills down every side.
             let clay = smoothstep(0.35, 0.10, green);
             let k = paving(p + wave_at(p, 8.0).yzw, 1.0);
-            let crumb = smoothstep(1.2, 3.0, 1.0 / fp);
+            let crumb = shows(1.0 / fp);
             alb *= 1.0 + clay * (0.28 * (k.z - 0.5) - 0.30 * (1.0 - smoothstep(0.02, 0.12, k.x))) * crumb;
             let r = wave_at(p + 23.0, 8.0);
             let rill = 1.0 - smoothstep(0.02, 0.10, abs(r.x));
@@ -196,16 +196,16 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
             let y = h + 6.0 * wave_at(p, 512.0).x + 1.2 * wave_at(p + 5.0, 64.0).x;
             let k = floor(y * 0.35);
             let r = fract(sin(k * 12.9898) * 43758.547);
-            alb *= 1.0 + (0.42 * (r - 0.5) * f8 + 0.12 * sin(y * 6.0) * smoothstep(1.2, 3.0, 1.0 / fp)) * (1.0 - 0.7 * green);
+            alb *= 1.0 + (0.42 * (r - 0.5) * f8 + 0.12 * sin(y * 6.0) * shows(1.0 / fp)) * (1.0 - 0.7 * green);
             alb = mix(alb, vec3f(0.540, 0.350, 0.215), smoothstep(0.10, 0.42, c) * 0.45);
         }
         case VIOLET: {
             let gem = smoothstep(1.0, 1.25, m);
             // Glittering points of quartz in the lilac sand.
             let k = paving(p + 3.0, 1.0);
-            let spark = step(0.90, k.y) * smoothstep(1.2, 3.0, 1.0 / fp);
+            let spark = step(0.90, k.y) * shows(1.0 / fp);
             alb = mix(alb, mix(vec3f(0.700, 0.620, 0.760), vec3f(0.300, 0.110, 0.480), k.z), spark * mix(0.40, 0.75, gem));
-            g += (vec3f(k.y, k.z, fract(k.y * 7.0)) - 0.5) * (0.25 + 0.9 * gem) * smoothstep(1.2, 3.0, 1.0 / fp);
+            g += (vec3f(k.y, k.z, fract(k.y * 7.0)) - 0.5) * (0.25 + 0.9 * gem) * shows(1.0 / fp);
             alb = mix(alb, vec3f(0.160, 0.090, 0.215), smoothstep(0.10, 0.40, -c) * 0.40 * (1.0 - gem));
             alb = mix(alb, vec3f(0.520, 0.400, 0.560), smoothstep(0.15, 0.45, c) * 0.35 * (1.0 - gem));
         }
@@ -253,9 +253,9 @@ fn tropic_floor(b: i32, alb0: vec3f, p: vec3f, h: f32, soil: Soil, mott: f32, fp
 fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp: f32) -> vec3f {
     if (cliff <= 0.0) { return alb; }
     let n = wave_at(p + 63.0, 32.0).x;
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let f2 = smoothstep(1.5, 4.0, 2.0 / fp);
-    let far = smoothstep(1.5, 4.0, 64.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let f2 = shows(2.0 / fp);
+    let far = shows(64.0 / fp);
     // Beds of every thickness, hard ones standing out, worn into ribs.
     let y = h + 9.0 * wave_at(p, 1024.0).x + 1.2 * n;
     let k0 = floor(y / 23.0);
@@ -263,7 +263,7 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
     let r0 = mix(0.5, fract(sin(k0 * 12.9898) * 43758.547), far);
     let r1 = mix(0.5, fract(sin(k1 * 78.233) * 43758.547), f8);
     let joint = (1.0 - smoothstep(0.03, 0.12, fract(y / 6.0))) * f8 + (1.0 - smoothstep(0.02, 0.07, fract(y / 23.0))) * far;
-    let rib = noised(p * vec3f(0.0625, 0.015625, 0.0625), i32(NOISE_PERIOD * 0.015625)).x * smoothstep(1.5, 4.0, 16.0 / fp);
+    let rib = noised(p * vec3f(0.0625, 0.015625, 0.0625), i32(NOISE_PERIOD * 0.015625)).x * shows(16.0 / fp);
     let grit = 1.0 + 0.6 * wave_at(p, 4.0).x * f2;
     let t = 0.6 * r0 + 0.4 * r1;
     var c = G.rock.rgb;
@@ -317,8 +317,8 @@ fn tropic_cliff(b: i32, alb: vec3f, p: vec3f, h: f32, slope: f32, cliff: f32, fp
 }
 
 fn tropic_water(b: i32, body: vec3f, p: vec3f, depth: f32, own: vec4f, fp: f32) -> vec4f {
-    let f8 = smoothstep(1.5, 4.0, 8.0 / fp);
-    let a = wave_at(p + 19.0, 64.0).x + 0.6 * wave_at(p + 7.0, 16.0).x * smoothstep(1.5, 4.0, 16.0 / fp);
+    let f8 = shows(8.0 / fp);
+    let a = wave_at(p + 19.0, 64.0).x + 0.6 * wave_at(p + 7.0, 16.0).x * shows(16.0 / fp);
     let clear = exp(-depth / 16.0);
     let k = smoothstep(0.25, 0.7, own.x + 0.6 * a);
     switch (b) {
@@ -344,7 +344,7 @@ fn tropic_pool(b: i32, body: vec3f, p: vec3f, fp: f32) -> vec4f {
     if (b == YOUNG) {
         // Too hot at the heart for anything but blue; bubbles rise there.
         let k = paving(p + u.cam.w * 0.15, 2.0);
-        return vec4f(body * (1.0 + 0.35 * smoothstep(0.25, 0.4, k.x) * smoothstep(1.5, 4.0, 2.0 / fp)), 0.0);
+        return vec4f(body * (1.0 + 0.35 * smoothstep(0.25, 0.4, k.x) * shows(2.0 / fp)), 0.0);
     }
     return vec4f(body, 0.0);
 }
