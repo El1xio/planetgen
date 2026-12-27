@@ -17,6 +17,7 @@ use planetgen_core::{
 
 mod crash;
 mod headless;
+mod flight;
 mod gallery;
 mod info;
 mod loading;
@@ -79,6 +80,8 @@ struct Args {
     keys: Option<(String, f32)>,
     /// `--clics X,Y:X,Y`: clicks one after the other (menus stay open for the screenshot).
     clicks: Vec<[f32; 2]>,
+    /// `--rapides`: those clicks as fast as a double or a triple click.
+    quick: bool,
     /// `--icones FILE.png`: renders the sheet of type pictures (see types.rs), then quits.
     icons: Option<PathBuf>,
     /// `--lumiere-relative`: every world under the Earth's light.
@@ -155,6 +158,11 @@ fn args() -> Args {
             }
             "--drop" => {
                 a.drop = true;
+                i += 1;
+                continue;
+            }
+            "--rapides" => {
+                a.quick = true;
                 i += 1;
                 continue;
             }
@@ -323,6 +331,19 @@ struct App {
     system: system_view::SystemUi,
     /// The system body being edited in the planet editor, if any.
     editing: Option<u32>,
+    /// The user has changed the body at the centre, and its code before that. (The settings
+    /// alone also move values out of their range back into it: that is no change of theirs.)
+    edited: bool,
+    opened: String,
+    /// The system's code when the body was opened.
+    home: String,
+    /// The planet of no system that was in the editor before the system's bodies.
+    alone: Option<Preset>,
+    /// The camera on its way to a body, and the double click a third one may still follow.
+    flight: Option<flight::Flight>,
+    chain: Option<Chain>,
+    /// A word to the user in the top bar, for so many seconds more.
+    notice: Option<(String, f32)>,
     /// The widest other body in the view (a moon's planet, a planet's moon), rendered in 3D
     /// with the same camera; and the edited body alone, to lay over what is behind it.
     neighbour: Option<Neighbour>,
@@ -377,6 +398,14 @@ const MAX_RENDERED: f32 = 2000.0;
 /// Slowest and fastest travel with the keys, times the pace that suits the altitude.
 const TRAVEL: [f64; 2] = [0.05, 20.0];
 
+/// A double click on a body, until it is too late for a third click. Counted in frames' time,
+/// each taken for short: opening the body can hold one for longer than a click.
+struct Chain {
+    id: u32,
+    at: egui::Pos2,
+    left: f32,
+}
+
 /// Another body of the system, in 3D.
 struct Neighbour {
     id: u32,
@@ -401,6 +430,7 @@ struct RenderKey {
     size: [u32; 2],
     scene: u64,
     star: Option<planetgen_render::StarView>,
+    gaze: Option<[glam::Vec3; 3]>,
     /// The other stars, and the light of the second one.
     suns: ([Option<planetgen_render::StarView>; 2], Option<planetgen_render::Shine>),
     /// The neighbour drawn, and whether the body has its own layer.
@@ -477,6 +507,13 @@ impl App {
             mode,
             system,
             editing: None,
+            edited: false,
+            opened: String::new(),
+            home: String::new(),
+            alone: None,
+            flight: None,
+            chain: None,
+            notice: None,
             neighbour: None,
             neighbour_view: None,
             body_view: None,
@@ -1424,6 +1461,8 @@ impl App {
 
     fn set_from_code(&mut self, p: Preset) {
         self.view.ground = None;
+        self.flight = None;
+        self.view.camera.gaze = None;
         self.view.camera.look = [0.0; 2];
         self.view.camera.distance = framing_distance(&p);
         self.code_input = p.exact_code();
@@ -1481,8 +1520,9 @@ impl App {
         }
         let c = &self.view.camera;
         let view = match self.mode {
-            Mode::Planet => "éditeur de planète",
-            Mode::System if self.system.mode == system_view::SysMode::Full => "système complet",
+            Mode::Planet if self.editing.is_some() => "système en 3D",
+            Mode::Planet => "planète seule",
+            Mode::System if self.system.mode == system_view::SysMode::Full => "plan du système",
             Mode::System => "vue relative",
         };
         let fields = vec![
@@ -1539,10 +1579,12 @@ impl App {
         if let Some(code) = self.gallery.window(&ctx, &self.icons, fresh_seed(root)) {
             match Preset::from_code(&code) {
                 Ok(p) => {
-                    self.set_from_code(p);
-                    self.dirty = true;
-                    self.mode = Mode::Planet;
-                    self.gallery.open = false;
+                    // A planet of its own: it does not take the place of a body of the system.
+                    if self.leave_system() {
+                        self.set_from_code(p);
+                        self.dirty = true;
+                        self.gallery.open = false;
+                    }
                 }
                 Err(e) => self.status = format!("Erreur : {e}"),
             }
@@ -1570,7 +1612,16 @@ impl App {
                 ctx.request_repaint();
             }
         }
-        egui::Panel::left("controls").resizable(true).default_size(320.0).show(root, |ui| self.controls(ui));
+        egui::Panel::left("controls").resizable(true).default_size(320.0).show(root, |ui| {
+            let acting = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_))));
+            let before = (self.editing.is_some() && !self.edited && acting).then(|| self.body_preset());
+            let shown = before.as_ref().map(|_| self.preset.to_json());
+            self.controls(ui);
+            if let Some(before) = before.filter(|_| shown.is_some_and(|s| s != self.preset.to_json())) {
+                self.opened = before.exact_code();
+                self.edited = true;
+            }
+        });
         egui::Panel::right("infos").resizable(true).default_size(300.0).show(root, |ui| {
             // The view panel at the bottom, the planet's data sheet above it.
             egui::Panel::bottom("vue").resizable(false).show(ui, |ui| self.view_controls(ui));
@@ -1640,6 +1691,13 @@ impl App {
             }
             self.update_sky();
             self.update_motion(ctx.input(|i| i.stable_dt).min(0.1));
+            if let Some(f) = &mut self.flight {
+                if f.step(ctx.input(|i| i.stable_dt), &mut self.view.camera) {
+                    self.flight = None;
+                }
+                self.last_move = ctx.input(|i| i.time);
+                ctx.request_repaint();
+            }
             // While the view moves, lighter ray marches keep the frame rate up; the full
             // quality frame follows as soon as it has been still for a moment.
             let now = ctx.input(|i| i.time);
@@ -1688,6 +1746,7 @@ impl App {
                     self.view.sky_turn,
                 ],
                 ground: self.view.ground,
+                gaze: c.gaze,
                 star: self.view.star,
                 suns: (self.view.companions, self.view.shine.filter(|s| s.sun)),
                 layers: (beside, layered),
@@ -1699,6 +1758,9 @@ impl App {
                 use planetgen_render::Part;
                 let mut view = self.view;
                 view.camera.distance = view.camera.distance.min(MAX_RENDERED);
+                if let Some([eye, _, _]) = &mut view.camera.gaze {
+                    *eye = eye.clamp_length_max(MAX_RENDERED);
+                }
                 let draw = |renderer: &mut Renderer, vp: &Viewport, preset: &Preset, view: &View| {
                     let mut encoder = rs.device.create_command_encoder(&Default::default());
                     renderer.render(&rs.device, &rs.queue, &mut encoder, &vp.view, size[0], size[1], preset, view);
@@ -1739,6 +1801,7 @@ impl App {
             let vp = self.viewport.as_ref().expect("viewport");
 
             let response = ui.add(egui::Image::new((vp.id, avail)).sense(egui::Sense::click_and_drag()));
+            let mut pointed = None;
             if let Some(sky) = self.sky.as_ref().filter(|_| !low) {
                 let layers = sky::Layers {
                     neighbour: beside.zip(self.neighbour_view.as_ref().map(|v| v.id)),
@@ -1759,8 +1822,15 @@ impl App {
                 let hovered = sky.paint_names(ui.painter(), response.rect, &self.view.camera, self.sky_names, response.hover_pos(), medallion);
                 if let Some(b) = hovered.and_then(|id| self.system.sys.body(id)) {
                     let km = self.sky_distance_km(b.id);
-                    response.clone().on_hover_text(format!("{} · {}", b.name, system_view::km_text(km)));
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if Some(b.id) != self.editing {
+                        response.clone().on_hover_ui_at_pointer(|ui| {
+                            ui.label(format!("{} · {}", b.name, system_view::km_text(km)));
+                            ui.small("double-clic : centrer · triple-clic : y aller");
+                        });
+                    }
                 }
+                pointed = hovered;
             }
             if self.sky.is_some() && self.sky_inset {
                 self.inset(&ctx, response.rect);
@@ -1774,7 +1844,9 @@ impl App {
                 ui.painter().text(at + egui::vec2(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), egui::Color32::from_black_alpha(200));
                 ui.painter().text(at, egui::Align2::CENTER_BOTTOM, &text, font, egui::Color32::from_white_alpha(220));
             }
-            if response.double_clicked() {
+            if self.sky.is_some() && !low {
+                self.body_clicks(&ctx, &response, pointed);
+            } else if response.double_clicked() {
                 self.view.ground = None;
                 self.view.camera.look = [0.0; 2];
                 self.view.camera.distance = framing_distance(&self.preset);
@@ -1841,6 +1913,16 @@ impl App {
                 if g != self.view.ground.unwrap_or(g) || scroll != 0.0 || response.dragged() {
                     ctx.request_repaint();
                 }
+                return;
+            }
+            if self.flight.as_ref().is_some_and(|f| f.turned()) {
+                // The user takes the camera back.
+                let taken = response.drag_delta() != egui::Vec2::ZERO || travel.is_some() || (response.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0);
+                if taken {
+                    self.flight = None;
+                }
+            }
+            if self.flight.is_some() {
                 return;
             }
             // The living worlds let one down to their ground, made ready as one comes near.
@@ -1965,23 +2047,34 @@ fn advance_year(p: &mut Preset, year: Option<Year>, hours: f32) {
 
 
 impl App {
-    /// The tabs across the top: the system's two views and the planet editor; while a
-    /// system body is being edited, applying it back or leaving it.
+    /// The tabs across the top: the system on a plate, in 3D (where its bodies are edited) and
+    /// on a plan, and the planet of no system; once a body has been changed, applying it to the
+    /// system or giving it up.
     fn mode_bar(&mut self, root: &mut egui::Ui) {
         egui::Panel::top("modes").show(root, |ui| {
             ui.horizontal(|ui| {
                 use system_view::SysMode;
                 let sys_mode = self.system.mode;
-                for (label, want, sm) in [
-                    ("Vue relative", Mode::System, Some(SysMode::Relative)),
-                    ("Système complet", Mode::System, Some(SysMode::Full)),
-                    ("Éditeur de planète", Mode::Planet, None),
-                ] {
-                    let on = self.mode == want && sm.is_none_or(|m| m == sys_mode);
-                    if ui.selectable_label(on, egui::RichText::new(label).size(15.0)).clicked() {
-                        self.mode = want;
-                        if let Some(m) = sm {
-                            self.system.mode = m;
+                let (flat, solo) = (self.mode == Mode::System, self.editing.is_none());
+                let tab = |ui: &mut egui::Ui, on: bool, label: &str, tip: &str| ui.selectable_label(on, egui::RichText::new(label).size(15.0)).on_hover_text(tip).clicked();
+                if tab(ui, flat && sys_mode == SysMode::Relative, "Vue relative", "Tailles, distances et mondes du système, en planches") {
+                    self.mode = Mode::System;
+                    self.system.mode = SysMode::Relative;
+                }
+                if tab(ui, !flat && !solo, "Système", "Tout le système en 3D, à l'échelle. Double-clic sur un astre : centrer la vue sur lui ; triple-clic : voler jusqu'à lui") {
+                    self.enter_system();
+                }
+                if tab(ui, flat && sys_mode == SysMode::Full, "Plan du système", "Les orbites sur un plan, en échelle logarithmique ou vraie") {
+                    self.mode = Mode::System;
+                    self.system.mode = SysMode::Full;
+                }
+                if tab(ui, !flat && solo, "Planète seule", "Une planète hors de tout système") && (flat || !solo) {
+                    if self.editing.is_none() {
+                        self.mode = Mode::Planet;
+                    } else if self.leave_system() {
+                        if let Some(p) = self.alone.take() {
+                            self.set_from_code(p);
+                            self.dirty = true;
                         }
                     }
                 }
@@ -1990,7 +2083,13 @@ impl App {
                 ui.separator();
                 ui.toggle_value(&mut self.gallery.open, "Une planète par type")
                     .on_hover_text("Une planète de chaque type, à ouvrir d'un clic, et la liste des types habitables, que tu choisis");
-                if let Some(id) = self.editing {
+                if !flat && !solo {
+                    ui.separator();
+                    if ui.button("Vue d'ensemble").on_hover_text("Recule jusqu'à voir tout le système, autour de son étoile").clicked() {
+                        self.overview();
+                    }
+                }
+                if let Some(id) = self.editing.filter(|_| self.touched()) {
                     ui.separator();
                     let name = self.system.sys.body(id).map(|b| b.name.clone()).unwrap_or_default();
                     ui.label(format!("Retouche de « {name} »"));
@@ -2001,16 +2100,23 @@ impl App {
                                 self.system.status = format!("{name} mis à jour");
                                 self.system.selected = Some(id);
                                 self.system.changed();
-                                self.close_body();
-                                self.mode = Mode::System;
+                                self.reopen(id);
                             }
                             Err(e) => self.status = format!("Impossible d'appliquer : {e}"),
                         }
                     }
                     if ui.button("Abandonner").clicked() {
-                        self.close_body();
-                        self.mode = Mode::System;
+                        self.reopen(id);
                     }
+                }
+                if let Some((text, left)) = &mut self.notice {
+                    ui.separator();
+                    ui.colored_label(egui::Color32::from_rgb(240, 180, 90), text.as_str());
+                    *left -= ui.input(|i| i.stable_dt).min(0.1);
+                    if *left <= 0.0 {
+                        self.notice = None;
+                    }
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                 }
             });
         });
@@ -2041,7 +2147,12 @@ impl App {
             }
         });
         if let Some(system_view::Action::Edit(id)) = action {
-            self.open_body(id);
+            if self.editing == Some(id) && self.home == self.system.sys.code() {
+                self.mode = Mode::Planet;
+                self.fly();
+            } else if !self.held() {
+                self.open_body(id);
+            }
         }
     }
 
@@ -2049,6 +2160,9 @@ impl App {
     /// its star, among its moons and the other worlds.
     pub(crate) fn open_body(&mut self, id: u32) {
         let Some(b) = self.system.sys.body(id) else { return };
+        if self.editing.is_none() {
+            self.alone = Some(self.preset.clone());
+        }
         self.preset = b.preset.clone();
         self.code_input = self.preset.exact_code();
         self.dirty = true;
@@ -2056,9 +2170,12 @@ impl App {
         self.year = Year::of(&self.system.sys, id);
         self.mode = Mode::Planet;
         self.view.ground = None;
+        self.flight = None;
+        self.recentring = false;
+        self.view.camera.gaze = None;
         self.view.camera.look = [0.0; 2];
         self.view.camera.distance = framing_distance(&self.preset);
-        self.status = format!("Retouche de {} : « Appliquer au système » pour le remettre", b.name);
+        self.status = format!("{} : après une retouche, « Appliquer au système » la garde", b.name);
         self.system.selected = Some(id);
         self.days0 = self.system.days - self.view.sim_hours as f64 / 24.0;
         self.edit_season = self.preset.rotation.season;
@@ -2067,6 +2184,8 @@ impl App {
         self.set_intensity = self.preset.star.intensity;
         self.sky = None;
         self.sky_yaw = None;
+        self.edited = false;
+        self.home = self.system.sys.code();
         self.update_sky();
     }
 
@@ -2089,6 +2208,10 @@ impl App {
             self.code_input = self.preset.exact_code();
         }
         self.editing = None;
+        self.edited = false;
+        self.flight = None;
+        self.chain = None;
+        self.view.camera.gaze = None;
         self.sky = None;
         self.light_scale = 1.0;
         self.view.eclipse = Default::default();
@@ -2140,6 +2263,9 @@ impl App {
                 use std::f64::consts::{PI, TAU};
                 let turn = (sky.yaw - from + PI).rem_euclid(TAU) - PI;
                 self.view.camera.yaw = (self.view.camera.yaw - turn as f32).rem_euclid(std::f32::consts::TAU);
+                if let Some(f) = &mut self.flight {
+                    f.swing(-turn);
+                }
             }
             if let Some(m) = &self.motion {
                 self.dust += sky.dust_step(m, self.sim_speed as f64, self.view.camera.distance as f64, dt as f64).1;
@@ -2217,7 +2343,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.small(format!("Système · jour {}", info::num(self.system.days, 1)));
-                            if ui.small_button("Agrandir").on_hover_text("Le système complet en grand (Appliquer ou Abandonner restent en haut)").clicked() {
+                            if ui.small_button("Agrandir").on_hover_text("Le plan du système en grand").clicked() {
                                 self.mode = Mode::System;
                                 self.system.mode = system_view::SysMode::Full;
                             }
@@ -2226,14 +2352,8 @@ impl App {
                     });
             });
         if let Some(system_view::Action::Edit(id)) = action {
-            if Some(id) != self.editing {
-                let changed = self.editing.and_then(|e| self.system.sys.body(e)).is_some_and(|b| b.preset.exact_code() != self.body_preset().exact_code());
-                if changed {
-                    self.status = "Appliquez ou abandonnez d'abord la retouche en cours".into();
-                } else {
-                    self.close_body();
-                    self.open_body(id);
-                }
+            if self.centre_on(id) {
+                self.fly();
             }
         }
     }

@@ -10,8 +10,12 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
     Molette sur une tranche : zoomer dessus ; glisser : se déplacer ; double-clic dans le vide : revenir.
     Sur l'axe des distances, attraper une planète la déplace (Échap annule) ; Ctrl+Z ou "Annuler"
     défait le dernier changement. La fiche d'un corps permet de changer son nom et son orbite.
-  - "Système complet" : tout le système en mouvement, orbites réelles (Kepler).
+  - "Système" : tout le système en 3D, à l'échelle. Double-clic sur un astre (ou son nom) :
+    la vue se centre sur lui ; triple-clic : la caméra vole jusqu'à lui.
+    "Vue d'ensemble" recule jusqu'à tout le système.
+  - "Plan du système" : les orbites en mouvement, en échelle logarithmique ou vraie.
     Glisser pour tourner, molette pour zoomer, double-clic pour suivre un corps.
+  - "Planète seule" : une planète hors de tout système.
   - Chaque système a un code (ex. SYS-STG-0000B99A) : coller un code puis "Charger"
     le recrée exactement. "Nouveau système" en tire un autre (type d'étoile au choix).
   - "Nombre d'étoiles" : systèmes simples, binaires (codes SYS2-...), ternaires (SYS3-...),
@@ -20,15 +24,16 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - "+ Planète" ajoute une planète sur une orbite stable libre ; le dé d'un corps en tire
     un autre sur la même orbite ; "+ lune", "Retirer". Chaque changement s'ajoute au code,
     qui recrée donc toujours le système tel qu'il est.
-  - "Éditer" ouvre un corps dans l'éditeur de planète ; "Appliquer au système" l'y remet.
+  - "Éditer" va jusqu'à un corps dans la vue "Système" ; après une retouche,
+    "Appliquer au système" la garde.
   - "Enregistrer" écrit le système en JSON dans le dossier systemes\ à côté de l'exe.
 
   - "Lumière relative" montre tous les mondes sous la lumière de la Terre.
 
-Éditeur de planète :
-  - Ouvert depuis un système, le monde reste à sa place : étoile, planètes et lunes dans le ciel,
+Réglages d'une planète (onglets "Système" et "Planète seule") :
+  - Dans un système, le monde reste à sa place : étoile, planètes et lunes dans le ciel,
     éclipses ("Prochaine éclipse"), orbites, système en médaillon. La molette recule sans limite,
-    jusqu'au système entier ; double-clic pour recadrer.
+    jusqu'au système entier ; triple-clic sur le monde pour y revenir.
   - "Planète au hasard" crée une planète et affiche son code (ex. TER-2C4D2C02).
   - Coller un code puis "Charger" recrée exactement la même planète.
   - Le code suit chaque réglage : une fois des sliders bougés, il s'allonge

@@ -318,7 +318,10 @@ onglets-dossiers : tailles à l'échelle, distances à l'étoile, mondes et leur
 faire glisser sur l'axe des distances (une fiche montre sa température, sa zone, son année), on renomme un corps, on
 retouche son orbite ; Ctrl+Z défait le dernier changement.
 
-Clic droit sur un corps (ou « Éditer ») l'ouvre dans l'éditeur de planète **sans le sortir de son système** :
+L'onglet « Système » montre tout en 3D, l'étoile au centre. **Double-clic** sur un astre (ou son nom) : la vue se centre
+sur lui, sans bouger la caméra ; **triple-clic** : elle vole jusqu'à lui. « Vue d'ensemble » recule jusqu'au système entier.
+
+Les réglages de l'astre au centre sont à gauche, **sans le sortir de son système** :
 l'éditeur suit l'horloge du système (la lecture fait avancer orbites et lunes, jusqu'à ×3 000 000, un mois par
 seconde). La saison vient de la position sur l'orbite et la lumière de la distance à l'étoile ; l'étoile, les autres
 mondes et les lunes sont dans le ciel à leur vraie place, éclairés avec leur phase. Leurs ombres tombent : une lune
@@ -330,7 +333,7 @@ lumière propres : ouvrir puis appliquer sans retouche ne change pas son code.
 ![Une géante à anneaux éditée dans son système : orbites, noms des mondes, médaillon](docs/images/editeur-systeme.png)
 
 Tout y est à l'échelle 1:1 : la molette recule sans limite jusqu'à voir la planète mère, ses lunes, puis tout le système
-(double-clic : recadrer). Le voisin le plus proche (la planète d'une lune, la lune d'une planète) est rendu en 3D par la même
+(triple-clic : y revenir). Le voisin le plus proche (la planète d'une lune, la lune d'une planète) est rendu en 3D par la même
 caméra, avec ses anneaux et les ombres dans les deux sens ; la planète mère éclaire la nuit
 de sa lune, selon sa couleur et sa phase ; l'orbite d'une lune est tracée autour de sa planète.
 
@@ -602,7 +605,7 @@ suivante au lieu de revenir à leur place. La carte « Vent » trace des lignes 
 | `planetgen-core` | Presets, codes, bruit, tectonique, rivières, génération GPU des champs (hauteur, normales, albédo, masque de liquide), systèmes stellaires (`system.rs`). Sans fenêtre. |
 | `planetgen-render` | Rendu : surface déplacée, liquide, ombres des nuages et des anneaux, simulation météo, composition (étoiles, nuages, atmosphère, anneaux, tonemapping ACES). |
 | `planetgen-cli` | Rendu de presets et de codes en PNG, cartes du monde, mesures. Sans fenêtre. |
-| `planetgen-app` | Appli eframe/egui : vues du système (planche relative, système complet), éditeur de planète avec réglages, caméra orbitale, variantes, presets ; captures hors écran (`--screenshot`). |
+| `planetgen-app` | Appli eframe/egui : vues du système (planche relative, 3D à l'échelle avec réglages de chaque astre, plan), caméra orbitale, variantes, presets ; captures hors écran (`--screenshot`). |
 
 ## Rapports de crash
 

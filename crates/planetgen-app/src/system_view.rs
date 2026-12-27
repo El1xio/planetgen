@@ -1146,7 +1146,7 @@ impl SystemUi {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Éditer").on_hover_text("Ouvre ce corps dans l'éditeur de planète ; « Appliquer » le remet dans le système").clicked() {
+            if ui.button("Éditer").on_hover_text("Va jusqu'à ce corps dans la vue Système, où ses réglages s'ouvrent ; « Appliquer » les garde dans le système").clicked() {
                 action = Some(Action::Edit(b.id));
             }
             if ui.button("🎲 Autre").on_hover_text("Tire un autre corps sur cette orbite").clicked() {
@@ -1339,7 +1339,10 @@ impl SystemUi {
                 ui.label(d);
                 ui.label(format!("Ø {} · {} K", diameter_text(b.info.radius_km), num(b.info.t_eq, 0)));
             }
-            ui.small("clic : fiche · double-clic : éditer");
+            ui.small(match self.mode {
+                SysMode::Relative => "clic : fiche · double-clic : y aller en 3D",
+                SysMode::Full => "clic : fiche · double-clic : suivre · triple-clic : y aller en 3D",
+            });
             if matches!(b.role, Role::Planet | Role::Dwarf) {
                 ui.small("sur l'axe des distances : glisser pour le déplacer");
             }
@@ -2155,7 +2158,7 @@ impl SystemUi {
                 self.focus = None;
                 self.zoom = 1.0;
             }
-            ui.small("glisser : tourner · molette : zoom · double-clic : suivre un corps");
+            ui.small("glisser : tourner · molette : zoom · double-clic : suivre un corps · triple-clic : y aller en 3D");
         });
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         if self.playing {
@@ -2442,7 +2445,9 @@ impl SystemUi {
             self.tooltip(&resp, id);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if resp.double_clicked() {
+        if let Some(id) = self.focus.filter(|_| resp.triple_clicked()) {
+            action = Some(Action::Edit(id));
+        } else if resp.double_clicked() {
             self.focus = hovered.filter(|&id| id != 0);
             if self.focus.is_none() {
                 self.zoom = 1.0;

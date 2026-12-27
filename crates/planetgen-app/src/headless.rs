@@ -62,6 +62,10 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     if let (Some(id), Some("planete" | "planet")) = (a.select, a.mode.as_deref()) {
         app.open_body(id);
     }
+    // `--mode systeme`: the whole system in 3D, round its star.
+    if a.mode.as_deref() == Some("systeme") {
+        app.enter_system();
+    }
     if let Some(d) = a.distance {
         app.view.camera.distance = d.max(1.01);
     }
@@ -194,6 +198,19 @@ fn drag_events(a: &Args, frame: u32) -> Vec<egui::Event> {
 
 /// Pointer events of `--clics` for a frame: there, pressed, let go.
 fn click_events(a: &Args, frame: u32) -> Vec<egui::Event> {
+    if a.quick {
+        // As fast as a double or a triple click, once the pictures have had time to settle.
+        let Some(f) = frame.checked_sub(CLICK) else { return Vec::new() };
+        let Some(&[x, y]) = a.clicks.get((f / 5) as usize) else { return Vec::new() };
+        let pos = egui::pos2(x, y);
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        return match f % 5 {
+            0 => vec![egui::Event::PointerMoved(pos)],
+            2 => vec![button(true)],
+            3 => vec![button(false)],
+            _ => Vec::new(),
+        };
+    }
     let Some(&[x, y]) = a.clicks.get((frame / CLICK) as usize) else { return Vec::new() };
     let pos = egui::pos2(x, y);
     let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };

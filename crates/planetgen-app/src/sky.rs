@@ -69,6 +69,11 @@ pub struct Sky {
     /// How the system is turned to stand in the render frame: about y (radians), then nudged.
     pub yaw: f64,
     nudge: DQuat,
+    /// The main star, that lights the worlds: its centre (render frame) and radius, in radii of
+    /// the edited body. The centre of everything when the edited body is that star.
+    main: (DVec3, f64),
+    /// The edited body is itself a star.
+    at_star: bool,
     /// Radius of the edited body, km.
     r_km: f64,
     /// The edited body itself: seen from afar it is a point among the others.
@@ -120,7 +125,7 @@ impl Lens {
         let eye = cam.eye().as_dvec3();
         let mut fwd = (-eye).normalize();
         let mut right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
-        if cam.look != [0.0; 2] {
+        if cam.look != [0.0; 2] || cam.gaze.is_some() {
             let [f, up] = cam.aim().map(|v| v.as_dvec3());
             fwd = f.normalize();
             right = fwd.cross(up).normalize();
@@ -203,7 +208,10 @@ impl Sky {
     /// The sky of body `id` after `days`, for the preset being edited.
     pub fn compute(sys: &StarSystem, id: u32, days: f64, preset: &Preset) -> Option<Sky> {
         let me = sys.body(id)?;
-        if me.role == Role::Star || preset.stellar.enabled {
+        // Seen from a star there is no sun: neither season nor eclipse, and the system stands
+        // as it is.
+        let at_star = me.role == Role::Star;
+        if !at_star && preset.stellar.enabled {
             return None;
         }
         let r_km = me.info.radius_km.max(1.0);
@@ -213,13 +221,13 @@ impl Sky {
         let star = sys.central_stars().fold(sys.star_body(), |m, b| if lum(b.id) > lum(m.id) { b } else { m });
         let to_star = rel(sys.position(star.id, days));
         let s0 = Vec3::from(preset.star.direction).normalize_or(Vec3::Z).as_dvec3();
-        let yaw = azimuth(s0) - azimuth(to_star);
-        let nudge = DQuat::from_rotation_arc(yrot(to_star, yaw).normalize(), s0);
+        let yaw = if at_star { 0.0 } else { azimuth(s0) - azimuth(to_star) };
+        let nudge = if at_star { DQuat::IDENTITY } else { DQuat::from_rotation_arc(yrot(to_star, yaw).normalize(), s0) };
         let place = |v: DVec3| nudge * yrot(v, yaw);
 
         let dist_star = to_star.length();
         let star_r = star.info.radius_km / r_km;
-        let star_radius = (star_r / dist_star).clamp(1e-6, 1.0).asin();
+        let star_radius = (star_r / dist_star.max(1e-9)).clamp(1e-6, 1.0).asin();
 
         // A moon goes round the star with its planet.
         let around = me.parent.and_then(|h| sys.body(h)).filter(|_| me.role == Role::Moon).unwrap_or(me);
@@ -237,10 +245,11 @@ impl Sky {
         };
         // As the system softens it: insolation^0.35.
         let now: f64 = sys.starlight(p, days).iter().map(|(id, f)| f * shown(*id)).sum();
-        let light = (now / around.info.insolation.max(1e-12)).powf(0.35) as f32;
+        let light = if at_star { 1.0 } else { (now / around.info.insolation.max(1e-12)).powf(0.35) as f32 };
         let mut suns: Vec<Sun> = sys
             .starlight(here, days)
             .into_iter()
+            .filter(|(s, _)| *s != id)
             .filter_map(|(id, f)| sys.star_info(id).map(|s| Sun { id, color: s.color, kelvin: s.temperature as f32, flux: f * shown(id) }))
             .collect();
         suns.sort_by_key(|s| s.id != star.id);
@@ -267,7 +276,7 @@ impl Sky {
 
         // The bodies that can hide the star: on its side, the largest in the sky first.
         let sun = s0;
-        let mut shade: Vec<&SkyBody> = bodies.iter().filter(|b| !b.star && b.pos.dot(sun) > 0.0).collect();
+        let mut shade: Vec<&SkyBody> = bodies.iter().filter(|b| !at_star && !b.star && b.pos.dot(sun) > 0.0).collect();
         shade.sort_by(|a, b| (b.radius / b.pos.length()).total_cmp(&(a.radius / a.pos.length())));
         let mut eclipse = Eclipse { star_radius: star_radius as f32, ..Default::default() };
         for b in shade {
@@ -289,7 +298,7 @@ impl Sky {
             bodies,
             sun,
             star_radius,
-            season: (-azimuth(to_star)).to_degrees().rem_euclid(360.0) as f32,
+            season: if at_star { preset.rotation.season } else { (-azimuth(to_star)).to_degrees().rem_euclid(360.0) as f32 },
             light,
             eclipse,
             insolation: suns.iter().map(|s| s.flux).sum::<f64>().max(1e-12),
@@ -298,6 +307,8 @@ impl Sky {
             origin: place(rel([0.0; 3])),
             yaw,
             nudge,
+            main: (place(to_star), star_r),
+            at_star,
             r_km,
             me: id,
             my_name: me.name.clone(),
@@ -316,6 +327,9 @@ impl Sky {
     /// ([`Self::shine`]). Untouched with a single star.
     pub fn lit(&self, p: &mut Preset, sys: &StarSystem) {
         let [main, _, ..] = &self.suns[..] else { return };
+        if self.at_star {
+            return;
+        }
         p.star.intensity *= (main.flux / self.insolation).max(1e-3) as f32;
         if p.star.color == self.mixed {
             if let Some(s) = sys.star_info(main.id) {
@@ -361,7 +375,7 @@ impl Sky {
 
     /// The way of body `id` after `days`: round its star, or round its planet for a moon.
     pub fn motion(&self, sys: &StarSystem, id: u32, days: f64) -> Option<Motion> {
-        let me = sys.body(id)?;
+        let me = sys.body(id).filter(|b| b.role != Role::Star)?;
         let host = me.parent.and_then(|h| sys.body(h)).filter(|_| me.role == Role::Moon);
         let period = me.info.period_days.max(1e-6);
         let at = |d: f64| {
@@ -489,8 +503,7 @@ impl Sky {
     pub fn paint_orbits(&self, painter: &Painter, rect: Rect, cam: &Camera, sys: &StarSystem, days: f64) {
         let lens = self.lens(cam, rect);
         let clip = painter.with_clip_rect(rect);
-        let Some(star) = self.star() else { return };
-        let far = ((lens.eye.length() / star.pos.length() - 0.01) / 0.05).clamp(0.0, 1.0) as f32;
+        let far = if self.at_star { 1.0 } else { ((lens.eye.length() / self.main.0.length() - 0.01) / 0.05).clamp(0.0, 1.0) as f32 };
         // The ways of the stars themselves, round one another.
         for b in sys.star_bodies().filter(|_| far > 0.0) {
             let mut ways = vec![sys.star_orbit(b.id, days)];
@@ -529,7 +542,8 @@ impl Sky {
             let mut last = None;
             for k in 0..=240 {
                 let d = days + period * k as f64 / 240.0;
-                let at = if moon { sys.moon_offset(b, d, 1.0) } else { b.orbit.position(period, d) };
+                // (A world's by angle: even where a long orbit turns sharply round the star.)
+                let at = if moon { sys.moon_offset(b, d, 1.0) } else { b.orbit.point(k as f64 / 240.0 * std::f64::consts::TAU) };
                 let p = centre + self.turn(DVec3::from(at)) * (AU_KM / self.r_km);
                 if let Some(q) = last {
                     lens.segment(&clip, q, p, Stroke::new(1.0, color));
@@ -602,7 +616,7 @@ impl Sky {
     /// The next moment, after `from` (days), when a body's shadow falls on the edited one or
     /// the edited one's shadow on a body: its day and what happens, within `horizon` days.
     pub fn next_eclipse(sys: &StarSystem, id: u32, from: f64, horizon: f64, preset: &Preset) -> Option<(f64, String)> {
-        let me = sys.body(id)?;
+        let me = sys.body(id).filter(|b| b.role != Role::Star)?;
         let r_km = me.info.radius_km.max(1.0);
         // Steps short enough not to jump over a shadow: a fraction of the time the nearest
         // bodies take to cross the planet's width.
@@ -657,6 +671,9 @@ impl Sky {
     /// midnight, none when it stands before the star); its strength is softened, as the
     /// starlight of the system is, or it could seldom be seen on a picture exposed for day.
     pub fn shine(&self, sys: &StarSystem) -> Option<Shine> {
+        if self.at_star {
+            return None;
+        }
         let star = self.star()?.pos;
         let mut best: Option<(f64, Shine)> = None;
         for b in self.bodies.iter().filter(|b| !b.star) {
@@ -697,22 +714,32 @@ impl Sky {
         self.second_sun(sys).filter(|s| world.as_ref().is_none_or(|w| strength(s) >= strength(w))).or(world)
     }
 
+    /// Direction of the main star from a point of the system (render frame).
+    fn sun_from(&self, p: DVec3) -> DVec3 {
+        (self.main.0 - p).normalize_or(self.sun)
+    }
+
     /// Light reaching a point of a body (render frame) past the edited planet (radius 1,
     /// centre 0) and the other bodies: their shadows.
     fn sunlight(&self, p: DVec3, skip: u32) -> f64 {
         let mut lit = 1.0;
+        let sun = self.sun_from(p);
+        let far = (self.main.0 - p).length().max(1e-9);
+        let rs = (self.main.1 / far).clamp(1e-6, 1.0).asin();
         let mut occ = |c: DVec3, r: f64| {
             let d = c - p;
             let dist = d.length();
-            if dist <= r || d.dot(self.sun) <= 0.0 {
+            if dist <= r || dist >= far || d.dot(sun) <= 0.0 {
                 return;
             }
             let dn = d / dist;
             let ro = (r / dist).clamp(0.0, 1.0).asin();
-            let sep = dn.cross(self.sun).length().atan2(dn.dot(self.sun));
-            lit *= uncovered(self.star_radius, ro, sep);
+            let sep = dn.cross(sun).length().atan2(dn.dot(sun));
+            lit *= uncovered(rs, ro, sep);
         };
-        occ(DVec3::ZERO, 1.0);
+        if !self.at_star {
+            occ(DVec3::ZERO, 1.0);
+        }
         for b in self.bodies.iter().filter(|b| !b.star && b.id != skip) {
             occ(b.pos, b.radius);
         }
@@ -777,6 +804,18 @@ impl Sky {
         // Far ones first, by their near side.
         let near_side = |b: &SkyBody| (b.pos - eye).length() - b.radius;
         order.sort_by(|a, b| near_side(b).total_cmp(&near_side(a)));
+        // The star at the centre, once the renderer's picture of it is but a few pixels: its glow.
+        let small = lens.size(DVec3::ZERO, 1.0);
+        if let Some(s) = lens.project(DVec3::ZERO).filter(|_| self.at_star && small < 40.0) {
+            let fade = ((40.0 - small) / 25.0).clamp(0.0, 1.0);
+            let r = small.max(3.0);
+            for (k, a) in [(6.0, 0.05), (3.6, 0.08), (2.2, 0.16), (1.5, 0.3)] {
+                clip.circle_filled(s, r * k, alpha(self.my_color, a * fade));
+            }
+            if small < 3.0 {
+                clip.circle_filled(s, r, alpha(self.my_color.lerp_to_gamma(Color32::WHITE, 0.6), fade));
+            }
+        }
         for front in [false, true] {
             if front {
                 if let Some(t) = layers.body {
@@ -795,7 +834,7 @@ impl Sky {
                 } else if !lens.hidden(b.pos, b.id) {
                     // A point of light: its lit share, as a phase.
                     let to_eye = (eye - b.pos).normalize();
-                    let phase = (1.0 + to_eye.dot(self.sun)) * 0.5;
+                    let phase = (1.0 + to_eye.dot(self.sun_from(b.pos))) * 0.5;
                     let lit = self.sunlight(b.pos, b.id) * (0.15 + 0.85 * phase);
                     let r = (px * 1.4).clamp(0.7, 1.6);
                     clip.circle_filled(s, r, alpha(b.color, (0.35 + 0.65 * lit as f32).min(1.0)));
@@ -865,6 +904,10 @@ impl Sky {
             }
             tags.push((self.me, &self.my_name, Color32::WHITE, s, 6.0, false));
         }
+        if hovered.is_none() && !lens.hidden(DVec3::ZERO, self.me) {
+            let px = lens.size(DVec3::ZERO, 1.0).max(7.0);
+            hovered = lens.project(DVec3::ZERO).filter(|s| hover.is_some_and(|h| h.distance(*s) <= px)).map(|_| self.me);
+        }
         // The nearest are named first; a name that finds no room is left out (its dot stays,
         // and pointing at it tells the name).
         let mut taken: Vec<Rect> = avoid.into_iter().collect();
@@ -910,6 +953,9 @@ impl Sky {
                 clip.text(r.min + vec2(1.0, 1.0), Align2::LEFT_TOP, name, font.clone(), alpha(Color32::BLACK, 0.7));
                 clip.text(r.min, Align2::LEFT_TOP, name, font.clone(), alpha(ink, if edge { 0.6 } else { 0.9 }));
                 taken.push(r);
+                if hovered.is_none_or(|h| h == self.me) && hover.is_some_and(|h| r.expand(2.0).contains(h)) {
+                    hovered = Some(id);
+                }
             }
         }
         hovered
@@ -931,10 +977,11 @@ impl Sky {
         let fill = tex.map_or(1.0, |(_, f)| f);
         let (rings, segs) = (if px > 30.0 { 14 } else { 7 }, if px > 30.0 { 64 } else { 28 });
         let base = b.color;
+        let sun = self.sun_from(b.pos);
         let mut vertex = |u: f64, v: f64| {
             let w = (1.0 - u * u - v * v).max(0.0).sqrt();
             let n = du * u + dv * v + to_eye * w;
-            let ndl = n.dot(self.sun);
+            let ndl = n.dot(sun);
             let day = ((ndl + 0.04) / 0.12).clamp(0.0, 1.0) * (0.25 + 0.75 * ndl.max(0.0)).powf(0.8);
             let shade = if day > 0.0 { self.sunlight(b.pos + n * b.radius, b.id) } else { 1.0 };
             let k = (0.025 + 0.975 * day * shade) as f32;
