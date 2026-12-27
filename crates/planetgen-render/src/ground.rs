@@ -516,10 +516,10 @@ impl Ground {
     }
 
     /// Keeps the patches in step with the camera: works on one at a time, `rows` rows a call
-    /// (u32::MAX: all of them at once, fully shown). `whole`: the altitudes of the planet. True while
+    /// (u32::MAX: all of them at once, fully shown). `whole`: the altitudes of the planet, and its material. True while
     /// there is work left.
     #[allow(clippy::too_many_arguments)]
-    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset, whole: &wgpu::TextureView, cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
+    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset, whole: [&wgpu::TextureView; 2], cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
         self.listen(device, dt);
         if self.seen == Some(*cam) {
             self.quiet = self.quiet.saturating_add(1);
@@ -1185,7 +1185,7 @@ impl Arrays {
         Arrays { size, tex, bg }
     }
 
-    fn fill(&self, device: &wgpu::Device, queue: &wgpu::Queue, pipes: &Pipes, p: &Preset, whole: &wgpu::TextureView, layer: u32, t: &PatchTextures) {
+    fn fill(&self, device: &wgpu::Device, queue: &wgpu::Queue, pipes: &Pipes, p: &Preset, whole: [&wgpu::TextureView; 2], layer: u32, t: &PatchTextures) {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ground patch") });
         for (from, to) in [&t.surface, &t.albedo, &t.material].into_iter().zip(&self.tex) {
             for mip in 0..to.mip_level_count() {
@@ -1221,9 +1221,10 @@ impl Arrays {
             uniforms.as_entire_binding(),
             wgpu::BindingResource::TextureView(&raw),
             wgpu::BindingResource::TextureView(&material),
-            wgpu::BindingResource::TextureView(whole),
+            wgpu::BindingResource::TextureView(whole[0]),
             wgpu::BindingResource::Sampler(&pipes.raise_sampler),
             wgpu::BindingResource::TextureView(&out),
+            wgpu::BindingResource::TextureView(whole[1]),
         ];
         let entries: Vec<_> = resources.into_iter().enumerate().map(|(k, resource)| wgpu::BindGroupEntry { binding: k as u32, resource }).collect();
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("raised patch"), layout: &pipes.raise.get_bind_group_layout(0), entries: &entries });

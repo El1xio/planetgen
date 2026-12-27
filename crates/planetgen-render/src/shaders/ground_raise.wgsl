@@ -24,6 +24,7 @@ struct Raise {
 @group(0) @binding(3) var whole_tex: texture_cube<f32>;        // the planet: altitude in w
 @group(0) @binding(4) var smp: sampler;
 @group(0) @binding(5) var out_tex: texture_storage_2d_array<rg32float, write>;
+@group(0) @binding(6) var whole_ground: texture_cube<f32>;     // the planet's material: water in red
 
 // The lattice repeats every so many metres (LATTICE in ground.rs).
 const FAR_PERIOD: f32 = 524288.0;
@@ -57,8 +58,13 @@ fn furrows(p: vec3f, lam: f32, side: vec3f) -> vec4f {
 }
 
 // The country around: mean altitude (and that of the closest part), how much it varies (metres),
-// its broad slope.
-struct Around { mean: f32, close: f32, spread: f32, slope: vec3f }
+// its broad slope, the share of it under lakes. All from the whole planet: the same for every patch.
+struct Around { mean: f32, close: f32, spread: f32, slope: vec3f, lakes: f32 }
+
+// Water that is no sea, `h` being the altitude there.
+fn lake_at(d: vec3f, lod: f32, h: f32) -> f32 {
+    return textureSampleLevel(whole_ground, smp, d, lod).r * smoothstep(20.0, 80.0, h * K.t2.w);
+}
 
 fn around_at(d: vec3f) -> Around {
     let R = K.c.w;
@@ -72,17 +78,20 @@ fn around_at(d: vec3f) -> Around {
     var m2 = m * m;
     var close = m;
     var g = vec3f(0.0);
+    var lakes = lake_at(d, lod, m);
     for (var k = 0; k < 16; k++) {
         let a = f32(k) * 0.7853982 + select(0.0, 0.3927, k > 7);
         let r = select(16000.0, 38000.0, k > 7);
         let e = e1 * cos(a) + e2 * sin(a);
-        let h = textureSampleLevel(whole_tex, smp, normalize(d + e * (r / R)), lod).w;
+        let to = normalize(d + e * (r / R));
+        let h = textureSampleLevel(whole_tex, smp, to, lod).w;
+        lakes += lake_at(to, lod, h);
         m += h;
         m2 += h * h;
         if (k < 8) { close += h; g += e * h * 0.25 / 16000.0; }
     }
     m /= 17.0;
-    return Around(m * K.t2.w, close / 9.0 * K.t2.w, sqrt(max(m2 / 17.0 - m * m, 0.0)) * K.t2.w, g * K.t2.w);
+    return Around(m * K.t2.w, close / 9.0 * K.t2.w, sqrt(max(m2 / 17.0 - m * m, 0.0)) * K.t2.w, g * K.t2.w, lakes / 17.0);
 }
 
 fn water_near(uv: vec2f, texel: f32) -> f32 {
@@ -118,7 +127,10 @@ fn raise(@builtin(global_invocation_id) id: vec3u) {
     // each point of it: a cliff grows no taller, a river keeps its bed.
     var gain = 2600.0 * smoothstep(500.0, 4500.0, min(near.close, alt + 400.0)) * smoothstep(40.0, 900.0, alt);
     // Mountains: what goes up and down, and what stands high.
-    let rugged = clamp(smoothstep(50.0, 300.0, near.spread) * smoothstep(250.0, 1000.0, near.mean + near.spread) + 0.6 * smoothstep(1300.0, 2800.0, near.close), 0.0, 1.0);
+    var rugged = clamp(smoothstep(50.0, 300.0, near.spread) * smoothstep(250.0, 1000.0, near.mean + near.spread) + 0.6 * smoothstep(1300.0, 2800.0, near.close), 0.0, 1.0);
+    // Lands full of lakes lie flat, but for true mountains. (The finest patches alone know the small
+    // lakes: ground raised between them there would not be the ground of the wider patches.)
+    rugged *= 1.0 - smoothstep(0.02, 0.10, near.lakes) * smoothstep(1200.0, 600.0, near.spread);
     let dry = 1.0 - smoothstep(0.02, 0.22, water_near(uv, texel));
     // Less on the floor of the great valleys than on what stands over them. (Nothing here goes by
     // the height of the point itself, or each ledge would turn into a wall.)

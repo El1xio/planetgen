@@ -53,6 +53,13 @@ fn in_full(kind: i32, size: f32, giant: bool) -> f32 {
 fn thinned(k: i32) -> f32 { return select(select(0.0, 0.22, k == 1), 0.28, k == 0); }
 
 // The plant of a cell, counted from the first one of its grid.
+// The ground is drawn coarser further away (vs_land): the size of what it still shows at q, metres.
+fn drawn_gap(q: vec2f) -> f32 {
+    let away = max(abs(q.x - G.eye.x), abs(q.y - G.eye.z)) / (grid_side() * 0.5);
+    let step_ = G.base.w * exp2(max(ceil(log2(max(away / G.base.w, 1e-3))), 0.0));
+    return step_ * (1.0 + smoothstep(0.72, 0.94, away / step_)) * 0.8;
+}
+
 fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     let grid = select(G.cell, G.near, small);
     let r = cell_hash(grid.xy + id);
@@ -106,10 +113,7 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     if (mono > 0) { h = big.x + settle(fine.h, soil.mat.x) * closeness(); }
     if (stepped(mono)) { h += lift_seen(mono, soil.make.z, q) * closeness(); }
     if ((up_close() || ring > 2) && !small && !sea) {
-        // On the ground as it is drawn there, coarser further away (vs_land).
-        let away = max(abs(q.x - G.eye.x), abs(q.y - G.eye.z)) / (grid_side() * 0.5);
-        let step_ = G.base.w * exp2(max(ceil(log2(max(away / G.base.w, 1e-3))), 0.0));
-        let fp = step_ * (1.0 + smoothstep(0.72, 0.94, away / step_)) * 0.8;
+        let fp = drawn_gap(q);
         if (fp > 1.6) { h = relief(q, fp).x; }
     }
     if (sea) { h = 0.0; }
@@ -157,7 +161,7 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     // Boulders lie on the bottom, not on the water.
     if (up_close() && sea && kind == 5) { h = -0.16 * size; }
     if (up_close() && dug(q, max(h, 0.0))) { return; }
-    let p = place(q, h);
+    var p = place(q, h);
     let dist = distance(p, G.eye.xyz);
     // Small things go first with the distance, the trees melt into the canopy's own colour.
     let reach = select(far, min(far, 3200.0), kind >= 4 && !small);
@@ -184,6 +188,16 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     if (up_close() && !small && kind < 4 && flat_d < size * 0.05 + 0.6) { return; }
     if (up_close() && dist < size * select(0.10, 1.15, kind >= 4 && !small) + 0.35) { return; }
     if (size < select(0.15, 0.02, small) || sheer(q)) { return; }
+    // Closer too it stands on the ground as drawn, or it would float where the mountains were raised.
+    // (Worked out for those that do stand only; table mountains and sinkholes see to their edges.)
+    if (!up_close() && ring <= 2 && !small && !sea && !stepped(mono)) {
+        let fp = drawn_gap(q);
+        if (fp > 1.6) {
+            h = relief(q, fp).x;
+            if (h < 1.0) { return; }
+            p = place(q, h);
+        }
+    }
     var list = u32(kind) * 2u + select(0u, 1u, dist > G.wood.w * select(select(select(1.0, 0.6, mono > 0), 0.5, kind >= 4 || low), 2.2, giant));
     if (dist > select(1800.0, 4000.0, giant)) { list = 26u + u32(kind); }
     if (ring > 2) { list = 34u + u32(kind); }

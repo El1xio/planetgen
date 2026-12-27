@@ -1162,8 +1162,8 @@ impl Renderer {
     /// texels a call; u32::MAX: all at once. True while there is work left.
     #[allow(clippy::too_many_arguments)]
     pub fn update_ground(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, preset: &Preset, cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
-        let Some([whole, ..]) = self.planet_views.as_ref() else { return false };
-        self.ground_busy = self.ground.update(device, queue, generator, preset, whole, cam, size, rows, dt);
+        let Some([heights, _, material]) = self.planet_views.as_ref() else { return false };
+        self.ground_busy = self.ground.update(device, queue, generator, preset, [heights, material], cam, size, rows, dt);
         self.ground_busy
     }
 
