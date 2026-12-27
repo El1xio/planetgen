@@ -1010,7 +1010,7 @@ impl Generator {
             wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) } },
             wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 6 },
         );
-        queue.submit([enc.finish()]);
+        crate::turns::submit(queue, enc.finish());
         let slice = buf.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {

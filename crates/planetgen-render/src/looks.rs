@@ -1,7 +1,7 @@
 //! Textures of the ground view, drawn by the GPU when it is first needed (looks.wgsl): what the
 //! ground is made of, sprays of leaves, and the matter of the clouds. No file, no download.
 
-use planetgen_core::pipelines;
+use planetgen_core::{pipelines, turns};
 
 const DRAW: &str = include_str!("shaders/looks.wgsl");
 const SHRINK: &str = include_str!("shaders/looks_shrink.wgsl");
@@ -64,7 +64,7 @@ impl Looks {
                 pass.set_bind_group(0, &bg, &[]);
                 pass.dispatch_workgroups(SIDE / 8, SIDE / 8, 1);
             }
-            queue.submit([enc.finish()]);
+            turns::submit(queue, enc.finish());
         }
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("looks") });
         for (k, two) in levels.windows(2).enumerate() {
@@ -83,7 +83,7 @@ impl Looks {
             pass.set_bind_group(0, &bg, &[]);
             pass.dispatch_workgroups(CUBE / 4, CUBE / 4, CUBE / 4);
         }
-        queue.submit([enc.finish()]);
+        turns::submit(queue, enc.finish());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("looks"),
             address_mode_u: wgpu::AddressMode::Repeat,

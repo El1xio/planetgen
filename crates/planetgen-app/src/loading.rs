@@ -4,6 +4,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
 use eframe::egui_wgpu;
+use planetgen_core::turns;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 
 use crate::system_view::serif_bold;
@@ -29,6 +30,8 @@ impl Launch {
     pub fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
         let rs = cc.wgpu_render_state.clone().ok_or_else(|| anyhow::anyhow!("wgpu renderer required"))?;
         crash::watch_gpu(&rs.adapter, &rs.device);
+        // The window may be resized from here on: the loading thread submits in its turn only.
+        turns::hold();
         Self::start(&cc.egui_ctx, &rs)
     }
 
@@ -87,6 +90,7 @@ impl Launch {
 impl eframe::App for Launch {
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let Some(rs) = frame.wgpu_render_state().cloned() else { return };
+        let _open = turns::open();
         let waiting = matches!(self.stage, Stage::Loading(_));
         self.listen();
         if let Stage::Ready(app) = &mut self.stage {
@@ -95,6 +99,10 @@ impl eframe::App for Launch {
             }
         }
         self.frame(root, &rs);
+        if matches!(self.stage, Stage::Loading(_)) {
+            // Drawing this takes no time: leave the loading thread a real chance to submit.
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
     }
 
     fn on_exit(&mut self) {
