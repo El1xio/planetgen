@@ -44,6 +44,7 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - "Failles et canyons creusés" : même principe ; pour un système, bouton "Creuser les failles".
   - Glisser ou ZQSD pour tourner autour, molette pour zoomer, Ctrl + molette pour régler la
     vitesse des touches ZQSD.
+  - Clic droit glissé : tourner la caméra sur elle-même ; clic molette : recentrer la vue.
   - Mondes humides, déserts, terres arides, savanes et trois mondes froids : un paysage propre à chacun, de l'orbite
     au sol (planètes déjà créées comprises ; codes, côtes, relief et fleuves inchangés). Lueur jaune dans le menu des types.
   - Provençale (codes PRV-...) : des calanques, où la molette descend jusqu'à hauteur d'homme (1,80 m).

@@ -48,6 +48,8 @@ pub struct Camera {
     pub pitch: f32,
     /// Distance from the planet centre, in planet radii.
     pub distance: f32,
+    /// Turned on itself, away from the planet's centre: to the right and up, radians.
+    pub look: [f32; 2],
     /// Vertical field of view, radians.
     pub fov_y: f32,
     /// A free camera in place of the orbit one (yaw, pitch and distance are then unused):
@@ -57,7 +59,7 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { yaw: 0.0, pitch: 0.15, distance: 4.2, fov_y: 32f32.to_radians(), gaze: None }
+        Camera { yaw: 0.0, pitch: 0.15, distance: 4.2, look: [0.0; 2], fov_y: 32f32.to_radians(), gaze: None }
     }
 }
 
@@ -71,12 +73,33 @@ impl Camera {
         Vec3::new(sy * cp, sp, cy * cp) * self.distance
     }
 
+    /// Where the camera looks, and its upward direction.
+    pub fn aim(&self) -> [Vec3; 2] {
+        if let Some([_, forward, up]) = self.gaze {
+            return [forward, up];
+        }
+        let ahead = -self.eye().normalize();
+        let right = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
+        let above = right.cross(ahead);
+        let (sx, cx) = self.look[0].sin_cos();
+        let (sy, cy) = self.look[1].sin_cos();
+        let level = ahead * cx + right * sx;
+        [level * cy + above * sy, above * cy - level * sy]
+    }
+
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
         if let Some([eye, forward, up]) = self.gaze {
             // How far ahead the planet's centre is (it may be well off the middle).
             let ahead = -eye.dot(forward);
             let near = (ahead - 1.2).max(0.002);
             return Mat4::perspective_rh(self.fov_y, aspect, near, near.max(ahead) + 2.0) * Mat4::look_to_rh(eye, forward, up);
+        }
+        if self.look != [0.0; 2] {
+            let [forward, up] = self.aim();
+            let eye = self.eye();
+            // The planet may be off to the side: nearer along the view than it is far.
+            let near = (-eye.dot(forward) - 1.2).max((self.distance - 1.2) * 0.4).max(0.002);
+            return Mat4::perspective_rh(self.fov_y, aspect, near, self.distance + 2.0) * Mat4::look_to_rh(eye, forward, up);
         }
         let near = (self.distance - 1.2).max(0.002);
         let proj = Mat4::perspective_rh(self.fov_y, aspect, near, self.distance + 2.0);

@@ -99,7 +99,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     }
     let [w, h] = a.size.unwrap_or([1600.0, 1000.0]);
     let ppp = a.scale.unwrap_or(1.0).clamp(0.5, 4.0);
-    let min_frames = a.frames.unwrap_or(8).max(if a.drag.is_some() { 18 } else { 0 }).max(if a.keys.is_some() { 60 } else { 0 }).max(a.clicks.len() as u32 * CLICK + 12);
+    let min_frames = a.frames.unwrap_or(8).max(if a.recentre { 60 } else if a.drag.is_some() { 18 } else { 0 }).max(if a.keys.is_some() { 60 } else { 0 }).max(a.clicks.len() as u32 * CLICK + 12);
     let mut t = 0.0;
     for frame in 0..(4000 + min_frames) {
         let mut input = egui::RawInput {
@@ -179,12 +179,15 @@ fn loading_frame(a: &Args, rs: &egui_wgpu::RenderState, ctx: &egui::Context, ui:
 fn drag_events(a: &Args, frame: u32) -> Vec<egui::Event> {
     let Some([x0, y0, x1, y1]) = a.drag else { return Vec::new() };
     let at = |t: f32| egui::pos2(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
-    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let which = if a.right_drag { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
+    let press = |pos, button, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+    let button = |pos, pressed| press(pos, which, pressed);
     match frame {
         2 => vec![egui::Event::PointerMoved(at(0.0))],
         3 => vec![button(at(0.0), true)],
         4..=12 => vec![egui::Event::PointerMoved(at((frame - 3) as f32 / 9.0))],
-        13 if a.drop => vec![button(at(1.0), false)],
+        13 if a.drop || a.recentre => vec![button(at(1.0), false)],
+        15 | 16 if a.recentre => vec![press(at(1.0), egui::PointerButton::Middle, frame == 15)],
         _ => Vec::new(),
     }
 }

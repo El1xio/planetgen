@@ -271,6 +271,7 @@ la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchan
 - **Terrain** : collines, dunes, éboulis, falaises, mares, vagues et écume, neige, ciel de jour et brume.
 - **Commandes** : ZQSD pour se déplacer, Ctrl + molette pour régler la vitesse, molette seule pour monter ou descendre.
   Glisser déplace aussi la vue, clic droit glissé pour regarder autour, double-clic pour revenir en orbite.
+  Depuis l'orbite, le clic droit glissé tourne la caméra sur elle-même ; le clic molette recentre la vue.
   ZQSD marche aussi depuis l'orbite, autour de toutes les planètes.
 - **Toujours le même endroit** : chaque arbre et chaque rocher dépend de la graine du monde, on les retrouve en revenant.
 

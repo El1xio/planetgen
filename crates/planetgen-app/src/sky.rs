@@ -118,8 +118,13 @@ struct Lens {
 impl Lens {
     fn new(cam: &Camera, rect: Rect) -> Lens {
         let eye = cam.eye().as_dvec3();
-        let fwd = (-eye).normalize();
-        let right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
+        let mut fwd = (-eye).normalize();
+        let mut right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
+        if cam.look != [0.0; 2] {
+            let [f, up] = cam.aim().map(|v| v.as_dvec3());
+            fwd = f.normalize();
+            right = fwd.cross(up).normalize();
+        }
         Lens { eye, fwd, right, up: right.cross(fwd), tan_half: (cam.fov_y as f64 * 0.5).tan(), rect, solids: Vec::new() }
     }
 

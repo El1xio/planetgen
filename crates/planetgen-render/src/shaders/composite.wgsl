@@ -365,11 +365,10 @@ fn vs_fullscreen(@builtin(vertex_index) i: u32) -> ScreenOut {
         let dir = normalize(s.dir.xyz + side / max(length(side), 1e-6) * lift);
         src[k] = vec4f(dir, s.dir.w * part);
         light[k] = s.color.rgb * s.color.w * s.view.x * star_transmittance(dir);
-        let fwd = -normalize(u.cam.xyz);
-        let right = normalize(cross(fwd, vec3f(0.0, 1.0, 0.0)));
-        let z = dot(dir, fwd);
-        if (z > 0.05) {
-            at[k] = vec3f(dot(dir, right) / z, dot(dir, cross(right, fwd)) / z, 1.0);
+        // (Through the camera's own matrix: it may look away from the planet's centre.)
+        let c = u.view_proj * vec4f(dir, 0.0);
+        if (c.w > 0.05) {
+            at[k] = vec3f(c.xy / c.w * u.screen.xy * u.screen.z * 0.5, 1.0);
         }
     }
     out.light0 = light[0];

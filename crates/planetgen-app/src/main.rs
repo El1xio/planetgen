@@ -28,6 +28,8 @@ use planetgen_render::{GROUND_BELOW, GroundCam, Layer, Legend, Programs, Rendere
 
 /// Nearer than this (planet radii) the ground of a living world is made ready.
 const PREPARE_BELOW: f32 = 2.5;
+/// Turn of the camera on itself with the right button, radians per point.
+const LOOK_SPEED: f32 = 0.002;
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Texels per cube face while a slider is being dragged.
 const PREVIEW_RESOLUTION: u32 = 512;
@@ -68,6 +70,9 @@ struct Args {
     /// `--drag X0,Y0,X1,Y1`: the mouse pressed at one point and moved to the other, still
     /// held at the screenshot; `--drop` lets it go first.
     drag: Option<[f32; 4]>,
+    /// `--clic-droit`: that drag with the right button; `--recentrer`: a middle click after it.
+    right_drag: bool,
+    recentre: bool,
     drop: bool,
     /// `--touches ZD` or `--touches ZD:N`: those keys held for 30 frames, after N notches of
     /// Ctrl + wheel over the middle of the window.
@@ -150,6 +155,16 @@ fn args() -> Args {
             }
             "--drop" => {
                 a.drop = true;
+                i += 1;
+                continue;
+            }
+            "--clic-droit" => {
+                a.right_drag = true;
+                i += 1;
+                continue;
+            }
+            "--recentrer" => {
+                a.recentre = true;
                 i += 1;
                 continue;
             }
@@ -286,11 +301,13 @@ struct App {
     /// When the shown patch arrived (it fades in over the cube), while it fades.
     patch_fade_start: Option<f64>,
     last_move: f64,
-    last_camera: [f32; 5],
+    last_camera: [f32; 7],
     /// How much further than by itself the camera of the low flight leans (radians), and
     /// whether its ground is still on the way.
     lean: f64,
     ground_busy: bool,
+    /// The camera is turning back towards the planet's centre (middle button).
+    recentring: bool,
     /// Speed of the travel with the keys (within `TRAVEL`), and until when the orbit view
     /// shows it.
     travel_speed: f64,
@@ -378,7 +395,7 @@ fn launch_seed() -> u32 {
 struct RenderKey {
     preset: String,
     relative: bool,
-    view: [f32; 13],
+    view: [f32; 15],
     ground: Option<GroundCam>,
     interactive: bool,
     size: [u32; 2],
@@ -476,6 +493,7 @@ impl App {
             motion: None,
             sky_yaw: None,
             lean: 0.0,
+            recentring: false,
             ground_busy: false,
             dust: glam::DVec3::ZERO,
             crash_notice: None,
@@ -505,7 +523,7 @@ impl App {
             patch_rows: 64,
             patch_fade_start: None,
             last_move: 0.0,
-            last_camera: [0.0; 5],
+            last_camera: [0.0; 7],
             travel_speed: 1.0,
             travel_shown: 0.0,
             aspect: 1.5,
@@ -1189,7 +1207,7 @@ impl App {
         let c = &mut self.view.camera;
         (c.yaw, c.pitch, c.distance) = cam.to_orbit(&self.preset, &View { camera: *c, ..self.view });
         self.patch_job = None;
-        let at = [cam.dir[0] as f32, cam.dir[2] as f32, cam.altitude as f32, cam.heading as f32, cam.tilt as f32];
+        let at = [cam.dir[0] as f32, cam.dir[2] as f32, cam.altitude as f32, cam.heading as f32, cam.tilt as f32, 0.0, 0.0];
         if at != self.last_camera {
             self.last_camera = at;
             self.last_move = ctx.input(|i| i.time);
@@ -1213,7 +1231,7 @@ impl App {
         let now = ctx.input(|i| i.time);
         // The planet's spin and tilt move it under the camera just as the camera does.
         let c = &self.view.camera;
-        let cam = [c.yaw, c.pitch, c.distance, spin_angle(&self.preset, &self.view), axis_tilt(&self.preset)];
+        let cam = [c.yaw, c.pitch, c.distance, spin_angle(&self.preset, &self.view), axis_tilt(&self.preset), c.look[0], c.look[1]];
         if cam != self.last_camera || dragging {
             self.last_camera = cam;
             self.last_move = now;
@@ -1406,6 +1424,7 @@ impl App {
 
     fn set_from_code(&mut self, p: Preset) {
         self.view.ground = None;
+        self.view.camera.look = [0.0; 2];
         self.view.camera.distance = framing_distance(&p);
         self.code_input = p.exact_code();
         self.status.clear();
@@ -1655,6 +1674,8 @@ impl App {
                     c.yaw,
                     c.pitch,
                     c.distance,
+                    c.look[0],
+                    c.look[1],
                     c.fov_y,
                     self.view.rotation,
                     self.view.exposure,
@@ -1747,7 +1768,7 @@ impl App {
             if let Some(g) = self.view.ground {
                 let tall = g.altitude + self.renderer.ground_elevation();
                 let km = |m: f64| if m < 10_000.0 { format!("{:.0} m", m) } else { format!("{:.0} km", m / 1000.0) };
-                let text = format!("{} au-dessus du sol ({} d'altitude)\nZQSD : avancer à {} (Ctrl + molette : vitesse) · glisser : se déplacer · clic droit : regarder autour", km(g.altitude), km(tall), speed_text(g.altitude * self.travel_speed));
+                let text = format!("{} au-dessus du sol ({} d'altitude)\nZQSD : avancer à {} (Ctrl + molette : vitesse)\nglisser : se déplacer · clic droit : regarder autour · clic molette : recentrer", km(g.altitude), km(tall), speed_text(g.altitude * self.travel_speed));
                 let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
                 let font = egui::FontId::proportional(13.0);
                 ui.painter().text(at + egui::vec2(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), egui::Color32::from_black_alpha(200));
@@ -1755,8 +1776,10 @@ impl App {
             }
             if response.double_clicked() {
                 self.view.ground = None;
+                self.view.camera.look = [0.0; 2];
                 self.view.camera.distance = framing_distance(&self.preset);
             }
+            let recentre = response.hovered() && ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Middle));
             // ZQSD travel over the surface, Ctrl + wheel sets how fast.
             let notch = if response.hovered() { ctx.input(|i| i.zoom_delta()) as f64 } else { 1.0 };
             if notch != 1.0 {
@@ -1787,10 +1810,20 @@ impl App {
                     // The ground follows the pointer (at the middle of the view).
                     let m = 2.0 * g.altitude * (g.fov() * 0.5).tan() / response.rect.height().max(1.0) as f64 / g.tilt.cos().max(0.35);
                     g.glide(&self.preset, -d.x as f64 * m, d.y as f64 * m);
-                } else if response.dragged() {
+                } else if response.dragged_by(egui::PointerButton::Secondary) {
                     g.heading += d.x as f64 * 0.005;
                     self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, 1.7) - GroundCam::natural_tilt(g.altitude);
                     g.lean(self.lean);
+                }
+                if recentre {
+                    // As the camera stands by itself: the same way up as from orbit.
+                    let c = self.view.camera;
+                    let (yaw, pitch, distance) = g.to_orbit(&self.preset, &self.view);
+                    let above = View { camera: planetgen_render::Camera { yaw, pitch, distance, ..c }, ..self.view };
+                    g.heading = GroundCam::from_orbit(&self.preset, &above).heading;
+                    self.lean = 0.0;
+                    g.lean(0.0);
+                    ctx.request_repaint();
                 }
                 if let Some([right, ahead]) = travel {
                     // The height above the ground each second: the same pace on screen at any altitude.
@@ -1820,7 +1853,24 @@ impl App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
             let cam = &mut self.view.camera;
-            if response.dragged() {
+            if response.dragged_by(egui::PointerButton::Secondary) {
+                // The camera turns on itself, where it stands.
+                let d = response.drag_delta();
+                cam.look[0] = (cam.look[0] + d.x * LOOK_SPEED + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                cam.look[1] = (cam.look[1] - d.y * LOOK_SPEED).clamp(-1.5, 1.5);
+                self.recentring = false;
+            }
+            self.recentring |= recentre;
+            if self.recentring {
+                let k = (-10.0 * ctx.input(|i| i.stable_dt).min(0.1)).exp();
+                cam.look = cam.look.map(|a| a * k);
+                if cam.look[0].hypot(cam.look[1]) < 0.0005 {
+                    cam.look = [0.0; 2];
+                    self.recentring = false;
+                }
+                ctx.request_repaint();
+            }
+            if response.dragged_by(egui::PointerButton::Primary) {
                 let d = response.drag_delta();
                 cam.yaw -= d.x * 0.006;
                 cam.pitch = (cam.pitch + d.y * 0.006).clamp(-1.5, 1.5);
@@ -1847,7 +1897,16 @@ impl App {
                     if let Some(s) = &self.sky {
                         cam.distance = s.clear_distance(cam, Some(scroll < 0.0));
                     }
-                    if ready && scroll > 0.0 && cam.distance < GROUND_BELOW {
+                    // On the way down to the ground the view comes back to the planet, which the
+                    // low flight takes over looking straight down.
+                    if lands && scroll > 0.0 && cam.distance < 1.5 {
+                        let k = (-scroll * 0.012).exp();
+                        cam.look = cam.look.map(|a| a * k);
+                        if cam.look[0].hypot(cam.look[1]) < 0.02 {
+                            cam.look = [0.0; 2];
+                        }
+                    }
+                    if ready && scroll > 0.0 && cam.distance < GROUND_BELOW && cam.look == [0.0; 2] {
                         self.lean = 0.0;
                         self.view.ground = Some(GroundCam::from_orbit(&self.preset, &self.view));
                         ctx.request_repaint();
@@ -1997,6 +2056,7 @@ impl App {
         self.year = Year::of(&self.system.sys, id);
         self.mode = Mode::Planet;
         self.view.ground = None;
+        self.view.camera.look = [0.0; 2];
         self.view.camera.distance = framing_distance(&self.preset);
         self.status = format!("Retouche de {} : « Appliquer au système » pour le remettre", b.name);
         self.system.selected = Some(id);
