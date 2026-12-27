@@ -51,14 +51,29 @@ fn vs_plant(i: PlantIn) -> PlantOut {
     return o;
 }
 
+// (In the maps of the shadows, only the plants ground_casts.wgsl kept, by number.)
+struct Sown { at: vec4f, look: vec4f, tone: vec4f }
+@group(2) @binding(3) var<storage, read> sown: array<Sown>;
+struct CastIn {
+    @location(0) pos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) part: vec2f,
+    @location(3) which: u32,
+}
+fn cast_by(i: CastIn, k: i32) -> vec4f {
+    let s = sown[i.which];
+    let p = PlantIn(i.pos, i.normal, i.part, s.at, s.look, s.tone);
+    return casts(p) * (G.shadow[k] * vec4f(stand(p)[0], 1.0));
+}
+
 @vertex
-fn vs_shadow_0(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[0] * vec4f(stand(i)[0], 1.0)); }
+fn vs_shadow_0(i: CastIn) -> @builtin(position) vec4f { return cast_by(i, 0); }
 @vertex
-fn vs_shadow_1(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[1] * vec4f(stand(i)[0], 1.0)); }
+fn vs_shadow_1(i: CastIn) -> @builtin(position) vec4f { return cast_by(i, 1); }
 @vertex
-fn vs_shadow_2(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[2] * vec4f(stand(i)[0], 1.0)); }
+fn vs_shadow_2(i: CastIn) -> @builtin(position) vec4f { return cast_by(i, 2); }
 @vertex
-fn vs_shadow_3(i: PlantIn) -> @builtin(position) vec4f { return casts(i) * (G.shadow[3] * vec4f(stand(i)[0], 1.0)); }
+fn vs_shadow_3(i: CastIn) -> @builtin(position) vec4f { return cast_by(i, 3); }
 
 // Steam casts no shadow: its triangles shrink to a point.
 // (Nor do the walls of a cave: they are inside.)

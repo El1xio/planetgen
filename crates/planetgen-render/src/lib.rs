@@ -1135,6 +1135,12 @@ impl Renderer {
         self.ground.settle(device);
     }
 
+    /// Gets the low flight over `preset` ready in the background, as one comes near: landing
+    /// before that waits for it. True once it is.
+    pub fn prepare_ground(&mut self, device: &wgpu::Device, generator: &Generator, preset: &Preset) -> bool {
+        self.ground.prepare(device, generator, preset)
+    }
+
     /// Frees the ground's patches, once back in orbit.
     pub fn release_ground(&mut self) {
         self.ground.release();

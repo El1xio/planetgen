@@ -26,6 +26,8 @@ mod types;
 mod variants;
 use planetgen_render::{GROUND_BELOW, GroundCam, Layer, Legend, Programs, Renderer, View, axis_tilt, detail_patch, spin_angle};
 
+/// Nearer than this (planet radii) the ground of a living world is made ready.
+const PREPARE_BELOW: f32 = 2.5;
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Texels per cube face while a slider is being dragged.
 const PREVIEW_RESOLUTION: u32 = 512;
@@ -1163,7 +1165,8 @@ impl App {
     fn pace(&mut self, ctx: &egui::Context) -> u32 {
         let dt = ctx.input(|i| i.unstable_dt);
         self.patch_rows = if dt < 1.0 / 55.0 {
-            (self.patch_rows + self.patch_rows / 4).min(2048)
+            // (Never a whole patch at once: that would be a frame of its own.)
+            (self.patch_rows + self.patch_rows / 4).min(512)
         } else if dt > 1.0 / 45.0 {
             (self.patch_rows * 2 / 3).max(16)
         } else {
@@ -1807,9 +1810,15 @@ impl App {
                 }
                 return;
             }
-            // The living worlds let one down to their ground.
+            // The living worlds let one down to their ground, made ready as one comes near.
             let lands = planetgen_render::can_land(&self.preset);
-            let closest = if lands { GROUND_BELOW * 0.99 } else { 1.15 };
+            let ready = lands && self.view.camera.distance < PREPARE_BELOW && self.renderer.prepare_ground(&rs.device, &self.generator, &self.preset);
+            let closest = if ready { GROUND_BELOW * 0.99 } else if lands { GROUND_BELOW } else { 1.15 };
+            if lands && !ready && self.view.camera.distance < GROUND_BELOW * 1.02 {
+                let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
+                ui.painter().text(at, egui::Align2::CENTER_BOTTOM, "Préparation du sol…", egui::FontId::proportional(13.0), egui::Color32::from_white_alpha(220));
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
             let cam = &mut self.view.camera;
             if response.dragged() {
                 let d = response.drag_delta();
@@ -1838,7 +1847,7 @@ impl App {
                     if let Some(s) = &self.sky {
                         cam.distance = s.clear_distance(cam, Some(scroll < 0.0));
                     }
-                    if lands && scroll > 0.0 && cam.distance < GROUND_BELOW {
+                    if ready && scroll > 0.0 && cam.distance < GROUND_BELOW {
                         self.lean = 0.0;
                         self.view.ground = Some(GroundCam::from_orbit(&self.preset, &self.view));
                         ctx.request_repaint();

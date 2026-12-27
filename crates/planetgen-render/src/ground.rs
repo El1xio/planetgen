@@ -6,6 +6,8 @@
 //! sown one by one. Positions are in metres from an anchor near the camera; whatever needs
 //! more than single precision is worked out here.
 
+use std::sync::{Arc, Mutex, OnceLock};
+
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use planetgen_core::{ARID, BIOTAS, COLD, DESERT, GRASS, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
 use wgpu::util::DeviceExt;
@@ -49,6 +51,7 @@ const NO_TROPIC_TONES: &str = include_str!("shaders/ground_no_tropic_tones.wgsl"
 const LAND: &str = include_str!("shaders/ground_land.wgsl");
 const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
+const CASTS: &str = include_str!("shaders/ground_casts.wgsl");
 const TREES: &str = include_str!("shaders/ground_trees.wgsl");
 
 /// Below this distance (planet radii) a living world is drawn by the ground view.
@@ -354,7 +357,7 @@ struct Programs {
 
 struct Pipes {
     /// By `variant`, compiled when needed.
-    programs: [std::cell::OnceCell<Programs>; 1 + BIOTAS.len() + 1 - TROPICAL as usize],
+    programs: [OnceLock<Programs>; 1 + BIOTAS.len() + 1 - TROPICAL as usize],
     /// Pipeline layouts: lit by the shadows, bare, compute.
     layouts: [wgpu::PipelineLayout; 3],
     shadow_views: [wgpu::TextureView; SHADOWS],
@@ -364,6 +367,8 @@ struct Pipes {
     args: wgpu::Buffer,
     /// The same plants in fewer triangles, for the wider maps of the shadows.
     lean: wgpu::Buffer,
+    /// The plants each map of the shadows can show (ground_casts.wgsl).
+    casts: Casts,
     /// The caves around the camera: how many, then where (ground_caves.wgsl).
     caves: wgpu::Buffer,
     /// Index ranges of the meshes, by form x 2 + far.
@@ -372,6 +377,8 @@ struct Pipes {
     between: Vec<(u32, u32, i32)>,
     /// And from kilometres away.
     distant: Vec<(u32, u32, i32)>,
+    /// How far from its foot a plant reaches, by form.
+    reach: Vec<f32>,
     firsts: Vec<u32>,
     grid_indices: wgpu::Buffer,
     grid_count: u32,
@@ -381,8 +388,38 @@ struct Pipes {
     probe_read: wgpu::Buffer,
     uniforms: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
-    waves: Waves,
+    waves: Mutex<Waves>,
 }
+
+/// Sorts out the plants a map of the shadows can show, one map after the other.
+struct Casts {
+    measure: wgpu::ComputePipeline,
+    choose: wgpu::ComputePipeline,
+    bg: wgpu::BindGroup,
+    /// A `Cast` for each map and list.
+    each: wgpu::Buffer,
+    each_bg: wgpu::BindGroup,
+    kept: wgpu::Buffer,
+    draws: wgpu::Buffer,
+    groups: wgpu::Buffer,
+    groups_bg: wgpu::BindGroup,
+    /// The plants, for the shaders that draw the maps.
+    plants_bg: wgpu::BindGroup,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Cast {
+    x: [f32; 4],
+    y: [f32; 4],
+    first: u32,
+    list: u32,
+    reach: f32,
+    spare: u32,
+}
+
+/// Bytes between two of them in their buffer.
+const CAST_STRIDE: usize = 256;
 
 struct Arrays {
     size: u32,
@@ -392,7 +429,10 @@ struct Arrays {
 }
 
 pub(crate) struct Ground {
-    pipes: Option<Pipes>,
+    pipes: Arc<OnceLock<Pipes>>,
+    /// The programs asked for ahead of need, and the threads at work on them (`prepare`).
+    asked: Option<usize>,
+    under_way: Vec<std::thread::JoinHandle<()>>,
     arrays: Option<Arrays>,
     slots: [Option<Slot>; LAYERS],
     job: Option<(usize, PatchJob)>,
@@ -418,7 +458,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: None, arrays: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, heard, tell }
+        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, heard, tell }
     }
 
     /// Another planet: its patches go.
@@ -475,8 +515,7 @@ impl Ground {
         if self.arrays.as_ref().is_none_or(|a| a.size != size) {
             self.reset();
             self.arrays = None;
-            self.pipes(device);
-            self.arrays = Some(Arrays::new(device, size, self.pipes.as_ref().expect("pipelines")));
+            self.arrays = Some(Arrays::new(device, size, self.pipes.get_or_init(|| Pipes::new(device))));
         }
         let r = radius(p);
         let now = rows == u32::MAX;
@@ -529,7 +568,7 @@ impl Ground {
         if self.known {
             self.elevation += (self.heard_height - self.elevation) * (1.0 - (-dt as f64 * 5.0).exp());
         }
-        let Some(pipes) = &self.pipes else { return };
+        let Some(pipes) = self.pipes.get() else { return };
         if self.reading == Reading::Recorded {
             let tell = self.tell.clone();
             pipes.probe_read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -567,10 +606,21 @@ impl Ground {
         }
     }
 
-    fn pipes(&mut self, device: &wgpu::Device) {
-        if self.pipes.is_none() {
-            self.pipes = Some(Pipes::new(device));
+    /// Gets ready, on threads of their own, what the ground of `p` needs before it can be drawn:
+    /// half a second, and many the first time on a machine. True once nothing is under way.
+    pub fn prepare(&mut self, device: &wgpu::Device, generator: &Generator, p: &Preset) -> bool {
+        let v = variant(p);
+        if self.asked != Some(v) {
+            self.asked = Some(v);
+            let (pipes, own) = (self.pipes.clone(), device.clone());
+            self.under_way.push(std::thread::spawn(move || {
+                pipes.get_or_init(|| Pipes::new(&own)).programs(&own, v);
+            }));
+            self.under_way.push(std::thread::spawn(generator.ground_preparation(device, p)));
         }
+        // (One that failed counts as done: the work is then tried again on landing.)
+        self.under_way.retain(|t| !t.is_finished());
+        self.under_way.is_empty()
     }
 
     fn uniforms(&mut self, p: &Preset, view: &View, cam: &GroundCam, aspect: f64) -> Uniforms {
@@ -726,7 +776,7 @@ impl Ground {
     /// Draws the ground into the HDR target; the distance (km) goes in its alpha.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, view: &View, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, aspect: f32) {
-        if self.pipes.is_none() || self.arrays.is_none() {
+        if self.pipes.get().is_none() || self.arrays.is_none() {
             return;
         }
         let mut u = self.uniforms(p, view, cam, aspect as f64);
@@ -745,8 +795,8 @@ impl Ground {
                 None => self.maps[k] = Some(now),
             }
         }
-        self.pipes.as_mut().expect("pipelines").waves.update(queue, encoder, Weather::of(p), view.time);
-        let (pipes, arrays) = (self.pipes.as_ref().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
+        self.pipes.get().expect("pipelines").waves.lock().unwrap_or_else(|e| e.into_inner()).update(queue, encoder, Weather::of(p), view.time);
+        let (pipes, arrays) = (self.pipes.get().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
         let programs = pipes.programs(device, variant(p));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
         let all = draws(&pipes.parts, &pipes.between, &pipes.distant, p.biota());
@@ -791,25 +841,58 @@ impl Ground {
             encoder.copy_buffer_to_buffer(&pipes.probe, 0, &pipes.probe_read, 0, 16);
             self.reading = Reading::Recorded;
         }
-        for k in 0..LISTS as u64 {
-            encoder.copy_buffer_to_buffer(&pipes.args, k * 20 + 4, &pipes.lean, k * 20 + 4, 4);
-        }
-        let sow = |pass: &mut wgpu::RenderPass, args: &wgpu::Buffer, wanted: &dyn Fn(usize) -> bool| {
-            pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
-            pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
-            // The nearest first: they hide much of the others, which are then never coloured.
-            let rank = |k: usize| if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
-            for (k, &first) in (0..5).flat_map(|r| pipes.firsts.iter().enumerate().filter(move |(k, _)| rank(*k) == r)).filter(|(k, _)| wanted(*k)) {
-                pass.set_vertex_buffer(1, pipes.plants.slice(first as u64 * 48..));
-                pass.draw_indexed_indirect(args, k as u64 * 20);
-            }
-        };
         // Near and far plants lie in lists of their own: the finest map is all among the first, the
         // widest among the others.
         let far_list = |k: usize| k < 2 * KINDS && k % 2 == 1;
+        // (What the plants of a list are, whichever its mesh.)
+        let forms = forms(p.biota());
+        let shows = |k: usize, list: usize| list < HORIZON && match k {
+            0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
+            1 => cam.altitude > 600.0 || list < DISTANT,
+            // (What is at arm's length lies well within the second.)
+            2 => !(2 * KINDS..3 * KINDS).contains(&list),
+            _ => far_list(list) || list >= DISTANT,
+        };
+        let mut each = vec![0u8; SHADOWS * LISTS * CAST_STRIDE];
+        for k in 0..SHADOWS {
+            let line = |r: usize| [0, 1, 2, 3].map(|c| u.shadow[k][c][r]);
+            for list in 0..LISTS {
+                // (Slimmer, broader, leaning: `stand` in ground_trees.wgsl.)
+                let reach = pipes.reach[forms[list] as usize] * 1.35 + 0.1;
+                let c = Cast { x: line(0), y: line(1), first: pipes.firsts[list], list: list as u32, reach, spare: 0 };
+                let at = (k * LISTS + list) * CAST_STRIDE;
+                each[at..at + size_of::<Cast>()].copy_from_slice(bytemuck::bytes_of(&c));
+            }
+        }
+        queue.write_buffer(&pipes.casts.each, 0, &each);
+        // The nearest first: they hide much of the others, which are then never coloured.
+        let rank = |k: usize| if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
+        let ranked = |r| (0..LISTS).filter(move |&k| rank(k) == r);
+        if plants {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: None });
+            pass.set_bind_group(0, &pipes.casts.bg, &[]);
+            pass.set_bind_group(1, &pipes.casts.each_bg, &[0]);
+            pass.set_bind_group(2, &pipes.casts.groups_bg, &[]);
+            pass.set_pipeline(&pipes.casts.measure);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
         for k in 0..SHADOWS {
             if kept[k] {
                 continue;
+            }
+            let casts = &pipes.casts;
+            if plants {
+                encoder.copy_buffer_to_buffer(if k == 0 { &pipes.args } else { &pipes.lean }, 0, &casts.draws, 0, LISTS as u64 * 20);
+                for list in 0..LISTS as u64 {
+                    encoder.clear_buffer(&casts.draws, list * 20 + 4, Some(4));
+                }
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: None });
+                pass.set_bind_group(0, &casts.bg, &[]);
+                pass.set_pipeline(&casts.choose);
+                for list in (0..LISTS).filter(|&list| shows(k, list)) {
+                    pass.set_bind_group(1, &casts.each_bg, &[((k * LISTS + list) * CAST_STRIDE) as u32]);
+                    pass.dispatch_workgroups_indirect(&casts.groups, list as u64 * 12);
+                }
             }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("plant shadows"),
@@ -824,13 +907,13 @@ impl Ground {
                 pass.set_pipeline(&programs.shadows[k]);
                 pass.set_bind_group(0, planet_bg, &[]);
                 pass.set_bind_group(1, &arrays.bg, &[]);
-                sow(&mut pass, if k == 0 { &pipes.args } else { &pipes.lean }, &|list| list < HORIZON && match k {
-                    0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
-                    1 => cam.altitude > 600.0 || list < DISTANT,
-                    // (What is at arm's length lies well within the second.)
-                    2 => !(2 * KINDS..3 * KINDS).contains(&list),
-                    _ => far_list(list) || list >= DISTANT,
-                });
+                pass.set_bind_group(2, &casts.plants_bg, &[]);
+                pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
+                pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
+                for list in (0..5).flat_map(ranked).filter(|&list| shows(k, list)) {
+                    pass.set_vertex_buffer(1, casts.kept.slice(pipes.firsts[list] as u64 * 4..));
+                    pass.draw_indexed_indirect(&casts.draws, list as u64 * 20);
+                }
             }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -853,7 +936,12 @@ impl Ground {
         pass.set_bind_group(2, &pipes.shadow_bg, &[]);
         if plants {
             pass.set_pipeline(&programs.tree);
-            sow(&mut pass, &pipes.args, &|_| true);
+            pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
+            pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
+            for list in (0..5).flat_map(ranked) {
+                pass.set_vertex_buffer(1, pipes.plants.slice(pipes.firsts[list] as u64 * 48..));
+                pass.draw_indexed_indirect(&pipes.args, list as u64 * 20);
+            }
         }
         pass.set_pipeline(&programs.land);
         pass.set_index_buffer(pipes.grid_indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -991,6 +1079,19 @@ fn draws(parts: &[(u32, u32, i32)], between: &[(u32, u32, i32)], distant: &[(u32
         .collect()
 }
 
+/// The form of the plants of each list (`draws`).
+fn forms(biota: u32) -> Vec<flora::Form> {
+    flora::middle(biota)
+        .into_iter()
+        .zip(flora::middle(biota))
+        .flat_map(|(near, far)| [near, far])
+        .chain(flora::close(biota))
+        .chain([flora::Form::Cave, flora::Form::Tunnel])
+        .chain(flora::slots(biota))
+        .chain(flora::slots(biota))
+        .collect()
+}
+
 fn axis(v: [f32; 3]) -> DVec3 {
     Vec3::from(v).as_dvec3()
 }
@@ -1036,8 +1137,9 @@ impl Arrays {
         let views = tex.each_ref().map(|t| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }));
         let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: pipes.uniforms.as_entire_binding() }];
         entries.extend(views.iter().enumerate().map(|(k, v)| wgpu::BindGroupEntry { binding: k as u32 + 1, resource: wgpu::BindingResource::TextureView(v) }));
-        entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&pipes.waves.view) });
-        entries.push(wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&pipes.waves.sampler) });
+        let waves = pipes.waves.lock().unwrap_or_else(|e| e.into_inner());
+        entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&waves.view) });
+        entries.push(wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&waves.sampler) });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
         Arrays { size, tex, bg }
     }
@@ -1055,6 +1157,58 @@ impl Arrays {
             }
         }
         queue.submit([enc.finish()]);
+    }
+}
+
+impl Casts {
+    fn new(device: &wgpu::Device, plants: &wgpu::Buffer, args: &wgpu::Buffer, total: u32, for_shadows: &wgpu::BindGroupLayout) -> Self {
+        let c = wgpu::ShaderStages::COMPUTE;
+        let entry = |binding, ty, has_dynamic_offset| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: c,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset, min_binding_size: None },
+            count: None,
+        };
+        let storage = |read_only| wgpu::BufferBindingType::Storage { read_only };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("plants casting shadows"),
+            entries: &[entry(0, storage(true), false), entry(1, storage(true), false), entry(2, storage(false), false), entry(3, storage(false), false)],
+        });
+        let each_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("map of the shadows"), entries: &[entry(0, wgpu::BufferBindingType::Uniform, true)] });
+        let groups_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("plant shadow groups"), entries: &[entry(0, storage(false), false)] });
+        let pl = |l: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("plants casting shadows"), bind_group_layouts: l, ..Default::default() });
+        // (`choose` is sent out by the groups `measure` writes: they cannot be bound to it.)
+        let (first, second) = (pl(&[Some(&layout), Some(&each_layout), Some(&groups_layout)]), pl(&[Some(&layout), Some(&each_layout)]));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("plants casting shadows"), source: wgpu::ShaderSource::Wgsl(CASTS.into()) });
+        let pipeline = |entry: &str, layout: &wgpu::PipelineLayout| planetgen_core::pipelines::compute(device, &format!("casts-{entry}"), CASTS, &module, Some(layout), entry);
+        use wgpu::BufferUsages as U;
+        let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
+        let kept = buffer("plants casting shadows", total as u64 * 4, U::STORAGE | U::VERTEX);
+        let draws = buffer("plant shadow draws", LISTS as u64 * 20, U::STORAGE | U::INDIRECT | U::COPY_DST);
+        let groups = buffer("plant shadow groups", LISTS as u64 * 12, U::STORAGE | U::INDIRECT);
+        let each = buffer("maps of the shadows", (SHADOWS * LISTS * CAST_STRIDE) as u64, U::UNIFORM | U::COPY_DST);
+        let group = |layout, resources: &[wgpu::BindingResource]| {
+            let entries: Vec<_> = resources.iter().enumerate().map(|(k, r)| wgpu::BindGroupEntry { binding: k as u32, resource: r.clone() }).collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("plants casting shadows"), layout, entries: &entries })
+        };
+        let one = wgpu::BufferBinding { buffer: &each, offset: 0, size: wgpu::BufferSize::new(size_of::<Cast>() as u64) };
+        Casts {
+            measure: pipeline("measure", &first),
+            choose: pipeline("choose", &second),
+            // (The draws, five words each, are read as vectors of four: rounded up to whole ones.)
+            bg: group(&layout, &[plants.as_entire_binding(), args.as_entire_binding(), kept.as_entire_binding(), draws.as_entire_binding()]),
+            groups_bg: group(&groups_layout, &[groups.as_entire_binding()]),
+            each_bg: group(&each_layout, &[wgpu::BindingResource::Buffer(one)]),
+            plants_bg: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("plants casting shadows"),
+                layout: for_shadows,
+                entries: &[wgpu::BindGroupEntry { binding: 3, resource: plants.as_entire_binding() }],
+            }),
+            each,
+            kept,
+            draws,
+            groups,
+        }
     }
 }
 
@@ -1098,6 +1252,8 @@ impl Programs {
                     cache,
                 })
             };
+            let number = wgpu::VertexBufferLayout { array_stride: 4, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![3 => Uint32] };
+            let cast_buffers = [Some(mesh.clone()), Some(number)];
             let plant_buffers = [Some(mesh), Some(each)];
             let compute_p = |entry_point| {
                 device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -1112,7 +1268,7 @@ impl Programs {
             Programs {
                 land: render("ground land", lit, &land_m, "vs_land", Some("fs_land"), &[]),
                 tree: render("ground plants", lit, &tree_m, "vs_plant", Some("fs_plant"), &plant_buffers),
-                shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, None, &plant_buffers)),
+                shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, None, &cast_buffers)),
                 sow: compute_p("sow"),
                 sow_far: compute_p("sow_far"),
                 sound: compute_p("sound"),
@@ -1151,12 +1307,16 @@ impl Pipes {
             label: Some("plants"),
             entries: &[entry(0, c, storage), entry(1, c, storage), entry(2, c, uniform), entry(3, c, storage), entry(4, c, storage)],
         });
+        let cast_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("plants casting shadows"),
+            entries: &[entry(3, wgpu::ShaderStages::VERTEX, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None })],
+        });
         let pl = |third: Option<&wgpu::BindGroupLayout>| {
             let mut l = vec![Some(&layout0), Some(&layout)];
             l.extend(third.map(Some));
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ground"), bind_group_layouts: &l, ..Default::default() })
         };
-        let (lit, bare, compute) = (pl(Some(&shadow_layout)), pl(None), pl(Some(&plants_layout)));
+        let (lit, bare, compute) = (pl(Some(&shadow_layout)), pl(Some(&cast_layout)), pl(Some(&plants_layout)));
         let f: Flora = flora::flora();
         let mut firsts = Vec::new();
         let mut lists = Vec::new();
@@ -1175,8 +1335,9 @@ impl Pipes {
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         use wgpu::BufferUsages as U;
         let plants = buffer("plants", total as u64 * 48, U::STORAGE | U::VERTEX);
-        let args = buffer("plant draws", LISTS as u64 * 20, U::STORAGE | U::INDIRECT | U::COPY_DST | U::COPY_SRC);
-        let lean = buffer("plant shadow draws", LISTS as u64 * 20, U::INDIRECT | U::COPY_DST);
+        let args = buffer("plant draws", (LISTS as u64 * 20).next_multiple_of(16), U::STORAGE | U::INDIRECT | U::COPY_DST | U::COPY_SRC);
+        let lean = buffer("plant shadow draws", LISTS as u64 * 20, U::COPY_SRC | U::COPY_DST);
+        let casts = Casts::new(device, &plants, &args, total, &cast_layout);
         let lists = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&lists), usage: U::UNIFORM });
         let caves = buffer("caves", 16 + 48 * 32 + 4096 * 4, U::STORAGE | U::COPY_DST);
         let probe = buffer("ground probe", 16, U::STORAGE | U::COPY_SRC);
@@ -1244,10 +1405,12 @@ impl Pipes {
             plants,
             args,
             lean,
+            casts,
             caves,
             parts: f.parts,
             between: f.between,
             distant: f.distant,
+            reach: f.reach,
             firsts,
             grid_count: grid.len() as u32,
             grid_indices: buffer_init(device, "ground grid", bytemuck::cast_slice(&both), U::INDEX),
@@ -1257,7 +1420,7 @@ impl Pipes {
             probe_read,
             uniforms,
             layout,
-            waves: Waves::new(device),
+            waves: Mutex::new(Waves::new(device)),
         }
     }
 }

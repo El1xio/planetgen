@@ -282,11 +282,14 @@ fn cloud_lag(n: vec3f, b: bool) -> vec3f {
 var<private> ray_lag_set: bool = false;
 var<private> ray_lag_a: vec3f;
 var<private> ray_lag_b: vec3f;
+// (And which keyframe their small texture is of there: a noise too dear for every step.)
+var<private> ray_flow: f32;
 
 fn cloud_lag_ray(n: vec3f) {
     if (u.simu.x < 0.5) { return; }
     ray_lag_a = cloud_lag(n, false);
     ray_lag_b = cloud_lag(n, true);
+    ray_flow = cloud_flow_mix(n);
     ray_lag_set = true;
 }
 
@@ -393,6 +396,10 @@ fn sim_clouds(n: vec3f, w: vec2f, lod: f32, na: vec3f, nb: vec3f) -> vec2f {
 // so the swap creeps across it instead of the whole sky changing at once halfway between
 // keyframes, a jump every keyframe.
 fn cloud_flow_mix(n: vec3f) -> f32 {
+    if (ray_lag_set) { return ray_flow; }
+    // (Before and after the swap, the same everywhere.)
+    if (u.wclock.w <= 0.02) { return 0.0; }
+    if (u.wclock.w >= 0.98) { return 1.0; }
     let c = 0.5 + 0.28 * clamp(snoise(n * 2.2 + u.seed.yzx) * 1.4, -1.0, 1.0);
     return smoothstep(c - 0.2, c + 0.2, u.wclock.w);
 }

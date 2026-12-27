@@ -876,6 +876,19 @@ impl Generator {
         self.patch_job(device, queue, preset, spec, true)
     }
 
+    fn ground_shared(&self) -> GroundShared {
+        GroundShared { pipes: self.ground.clone(), hd: self.hd.clone(), relief_bgl: self.relief_bgl.clone() }
+    }
+
+    /// The work that compiles what `start_ground_patch` needs for `preset`, for a thread of its
+    /// own: seconds, the first time on a machine.
+    pub fn ground_preparation(&self, device: &wgpu::Device, preset: &Preset) -> impl FnOnce() + Send + 'static {
+        let (shared, device, biota, simulated) = (self.ground_shared(), device.clone(), preset.biota(), preset.simulation() > 0.0);
+        move || {
+            shared.passes(&device, biota, simulated);
+        }
+    }
+
     fn patch_job(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, spec: PatchSpec, ground: bool) -> PatchJob {
         let spec = PatchSpec { size: spec.size.clamp(64, 8192), half_tan: spec.half_tan.clamp(1e-4, 4.0), ..spec };
         let (rv, on) = self.river_network(device, queue, preset);
@@ -887,22 +900,9 @@ impl Generator {
         let air = self.climate(device, queue, preset);
         let mut job = self.begin(device, u, spec.size, 1, (&rv.0, &rv.1), sim.as_ref(), air.as_ref());
         if ground && air.is_some() {
-            let pipes = self.ground.get_or_init(|| {
-                let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("relief"), bind_group_layouts: &[Some(&self.relief_bgl)], ..Default::default() });
-                GroundPipes::new(device, &layout, self.hd(device))
-            });
-            let v = variant(preset.biota());
-            job.materials = pipes.materials[v].get_or_init(|| living_pipeline(device, "materials_ground", v)).clone();
-            job.relief = if preset.biota() == PROVENCE {
-                // (The layout of the pass it takes the place of, whose bindings are made.)
-                let (entry_point, source) = if sim.is_some() { ("relief_hd", SHADER_HD) } else { ("relief_main", SHADER) };
-                let make = || relief_calanques(device, "ground-calanques", entry_point, &exact(&with_calanques(source)), &job.relief.get_bind_group_layout(0));
-                pipes.calanques[sim.is_some() as usize].get_or_init(make).clone()
-            } else if sim.is_some() {
-                pipes.relief_hd.clone()
-            } else {
-                pipes.relief.clone()
-            };
+            let shared = self.ground_shared();
+            (job.materials, job.relief) = shared.passes(device, preset.biota(), sim.is_some());
+            let pipes = shared.pipes(device);
             // Thirty metres on the Earth, in texels; hardly four where the rock itself is modelled.
             let rocky = preset.biota() == PROVENCE;
             let texel = 2.0 * spec.half_tan / spec.size as f32;
@@ -1290,6 +1290,42 @@ struct GroundPipes {
     materials: Variants,
     smooth: wgpu::ComputePipeline,
     carve: wgpu::ComputePipeline,
+}
+
+/// What the passes of the ground view are made from, shared between threads.
+struct GroundShared {
+    pipes: Arc<OnceLock<GroundPipes>>,
+    hd: Arc<OnceLock<Hd>>,
+    relief_bgl: wgpu::BindGroupLayout,
+}
+
+impl GroundShared {
+    fn hd(&self, device: &wgpu::Device) -> &Hd {
+        self.hd.get_or_init(|| Hd::new(device))
+    }
+
+    fn pipes(&self, device: &wgpu::Device) -> &GroundPipes {
+        self.pipes.get_or_init(|| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("relief"), bind_group_layouts: &[Some(&self.relief_bgl)], ..Default::default() });
+            GroundPipes::new(device, &layout, self.hd(device))
+        })
+    }
+
+    /// Materials and relief for a world of this `Preset::biota`.
+    fn passes(&self, device: &wgpu::Device, biota: u32, simulated: bool) -> (wgpu::ComputePipeline, wgpu::ComputePipeline) {
+        let pipes = self.pipes(device);
+        let v = variant(biota);
+        let materials = pipes.materials[v].get_or_init(|| living_pipeline(device, "materials_ground", v)).clone();
+        if biota != PROVENCE {
+            return (materials, if simulated { &pipes.relief_hd } else { &pipes.relief }.clone());
+        }
+        // (The layout of the pass it takes the place of, whose bindings are made.)
+        let make = || {
+            let (entry_point, source, bgl) = if simulated { ("relief_hd", SHADER_HD, self.hd(device).relief.get_bind_group_layout(0)) } else { ("relief_main", SHADER, self.relief_bgl.clone()) };
+            relief_calanques(device, "ground-calanques", entry_point, &exact(&with_calanques(source)), &bgl)
+        };
+        (materials, pipes.calanques[simulated as usize].get_or_init(make).clone())
+    }
 }
 
 fn exact(source: &str) -> String {
