@@ -27,7 +27,7 @@ fn air_of() -> Air {
     let c = clamp(r, vec3f(0.02), vec3f(2.5)) * 31.0e-6;
     // (Under a sky that is not blue the clouds would turn the other colour: they stay nearly white.)
     let blue = smoothstep(0.1, 0.6, (c.b - c.r) / max(c.b, 1e-9));
-    return Air(mix(mix(vec3f(dot(c, vec3f(0.3, 0.4, 0.3))), c, 0.42) * vec3f(0.92, 1.0, 1.12), c, blue), mix(vec3f(dot(c, vec3f(0.35, 0.40, 0.25))), c, mix(0.25, 1.0, blue)), clamp(m, 0.15, 2.5) * 1.25e-5, vec3f(0.0125, 0.0400, 0.0022) * blue);
+    return Air(mix(mix(vec3f(dot(c, vec3f(0.3, 0.4, 0.3))), c, 0.42) * vec3f(0.92, 1.0, 1.12), c, blue), mix(vec3f(dot(c, vec3f(0.35, 0.40, 0.25))), c, mix(0.25, 1.0, blue)), clamp(m, 0.15, 2.5) * 0.85e-5, vec3f(0.0125, 0.0400, 0.0022) * blue);
 }
 
 // Height above the ground's sphere after `t` metres, starting at `h0`; mu: cosine to the vertical.
@@ -93,7 +93,7 @@ fn air_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, steps: i32, e: vec3f, jitt
             sun *= mix(0.15, 1.0, cloud_shadow(pp * R, normalize(pp), sun_p, cover));
         }
         // Light come round by other ways: from the whole sky and off the ground.
-        let round = (sr * 0.052 + vec3f(sm) * 0.060) * sunlight(max(h, 200.0), max(mus0, mus) + 0.05, a) * smoothstep(-0.16, 0.25, mus);
+        let round = (sr * 0.040 + vec3f(sm) * 0.030) * sunlight(max(h, 200.0), max(mus0, mus) + 0.05, a) * smoothstep(-0.16, 0.25, mus);
         let source = (sr * ph_r + sm * ph_m) * sun + round;
         out.inscatter += trans * source * (1.0 - step_) / max(ext, vec3f(1e-9));
         trans *= step_;
@@ -353,7 +353,9 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     let dim = near * smoothstep(0.0, -0.22, mus) * smoothstep(0.10, 0.012, luma3(col) * u.sun_color.w * open);
     col = mix(col, luma3(col) * vec3f(0.62, 0.92, 1.55), 0.72 * dim);
     let was = aces(col * u.sun_color.w * 0.5);
-    var shown = mix(was, agx(col * u.sun_color.w * 0.86 * open), near);
+    // (Half of each curve: the depth of the one in the shadows, the soft whites of the other.)
+    let lit = col * u.sun_color.w * open;
+    var shown = mix(was, mix(agx(lit * 0.74), aces(lit * 0.49), 0.60), near);
     if (u.view2.x > 0.5 && on_ground && u.detail.z > 0.5) {
         let nf = spin(normalize(ro + rd * t_hit / R), -u.ring_color.w);
         let ov = climate_layer(nf, max(t_hit / R, 1e-7) * u.screen.z, in.pos.xy);

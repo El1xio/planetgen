@@ -2118,7 +2118,7 @@ fn cypress_mid(far: bool) -> Mesh {
 }
 
 fn oak_mid(far: bool) -> Mesh {
-    leafy(far, looks::SPRAY, |far| broadleaf(far, false))
+    leafy(far, looks::FINE_SPRAY, |far| broadleaf(far, false))
 }
 
 fn shrub_mid(far: bool) -> Mesh {
@@ -2569,8 +2569,8 @@ fn versions(form: Form) -> [Mesh; 4] {
             BLOB.set(blob);
             let plant = |far: bool| match form {
                 Form::Conifer => leafy(far, looks::BOUGH, conifer),
-                Form::Broadleaf => leafy(far, looks::SPRAY, |far| broadleaf(far, false)),
-                Form::Tall => leafy(far, looks::SPRAY, |far| broadleaf(far, true)),
+                Form::Broadleaf => leafy(far, looks::FINE_SPRAY, |far| broadleaf(far, false)),
+                Form::Tall => leafy(far, looks::FINE_SPRAY, |far| broadleaf(far, true)),
                 Form::Acacia => leafy(far, looks::FINE_SPRAY, acacia),
                 Form::Shrub => leafy(far, looks::FINE_SPRAY, shrub),
                 Form::Boulder => boulder(far),
@@ -2581,7 +2581,7 @@ fn versions(form: Form) -> [Mesh; 4] {
                 Form::Cushion => cushion(far),
                 Form::Reeds => reeds(far),
                 Form::Cypress => leafy(far, looks::FINE_SPRAY, cypress),
-                Form::Giant => leafy(far, looks::SPRAY, giant),
+                Form::Giant => leafy(far, looks::FINE_SPRAY, giant),
                 Form::Stump => stump(far),
                 Form::Log => log(far),
                 Form::Poplar => leafy(far, looks::SPRAY, poplar),

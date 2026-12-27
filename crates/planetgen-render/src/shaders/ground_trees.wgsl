@@ -273,9 +273,9 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         }
         alb *= 0.45 + 0.55 * i.part.y;
         // (No leaf is as green as a colour of the palette, in the light of so much sky.)
-        alb = mix(vec3f(dot(alb, vec3f(0.30, 0.55, 0.15))), alb, 0.76);
-        through = 0.50;
-        if (tile == 13) { through = 0.32; }
+        // (Gold and blossom keep theirs.)
+        alb = mix(vec3f(dot(alb, vec3f(0.30, 0.55, 0.15))), alb, mix(1.0, 0.76, smoothstep(0.0, 0.22, (alb.g - max(alb.r, alb.b)) / max(alb.g, 1e-4))));
+        through = select(0.45, 0.26, on_card);
         if (on_card) {
             let lean = picture.gb * 2.0 - 1.0;
             // Which way across and down the card lie.
@@ -289,17 +289,17 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             let grass_ = tile == 12 || tile == 15;
             let head = grass_ && lean.y < 0.12 && i.part.y > 0.62;
             if (tile == 15 && !head) { alb = mix(G.wood.rgb, i.tone.rgb, 0.6) * 0.9; }
-            alb *= mix(vec3f(0.74, 0.90, 0.78), vec3f(1.10, 1.04, 0.88), own);
+            alb *= mix(vec3f(0.80, 0.88, 0.76), vec3f(1.12, 1.04, 0.88), own);
             let t = picture.r * 1.9;
-            alb *= mix(vec3f(0.62, 0.72, 0.60), vec3f(1.08, 1.10, 0.94), clamp(t * 0.8 - 0.25, 0.0, 1.0)) * (0.12 + 0.88 * t);
+            alb *= mix(vec3f(0.68, 0.69, 0.60), vec3f(1.10, 1.09, 0.94), clamp(t * 0.8 - 0.25, 0.0, 1.0)) * (0.12 + 0.88 * t);
             // Stands of one kind, or of one age: no forest is even.
             let on_ = lattice(locate(i.at).xy);
             let stand_ = textureSampleLevel(looks, soft, vec2f(on_.x + 0.37 * on_.y, on_.z - 0.41 * on_.y) / 4096.0, 8, max(log2(fp * 0.25), 0.0));
             let seen_far = smoothstep(60.0, 15.0, fp);
             alb *= 1.0 + 0.95 * (stand_.r - 0.5) * seen_far;
-            alb *= mix(vec3f(1.0), vec3f(1.20, 1.02, 0.72), clamp(2.0 * (stand_.a - 0.5), -0.6, 0.8) * seen_far);
+            alb *= mix(vec3f(1.0), vec3f(1.20, 1.02, 0.72), clamp(1.6 * (stand_.a - 0.5), -0.12, 0.7) * seen_far);
             // From the inside of a crown to its rim there is more light than on a ball.
-            alb *= select(1.0, 0.74, up_close());
+            alb *= select(0.94, 0.68, up_close());
         }
         if (mono == GIANT && kind == 2 && !card && !on_card) {
             // Clumps the size of ordinary trees make up a crown this wide.
@@ -355,6 +355,8 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     if (mono >= CASCADE && part > 5.5 && i.look.w > 0.0 && locate(i.at).z < 1.5) { shade = i.look.w; }
     // (Under the giants the light comes from every side, green.)
     var ambient = around(n, L) * (0.45 + 0.55 * i.part.y) * select(1.0, 1.35, mono == GIANT);
+    // Little of the sky finds its way into a crown, under it still less.
+    if (on_card) { ambient *= (0.22 + 0.78 * i.part.y) * (0.50 + 0.50 * smoothstep(-0.5, 0.7, n.y)) * 0.92; }
     if (!up_close() && part > 0.5 && part < 1.5) {
         // Leaves with the sun behind them glow, yellower than it came.
         ambient += L.sun / PI * vec3f(1.05, 1.15, 0.38) * (max(-nl, 0.0) * 0.45 + 0.55 * pow(max(dot(-v, G.sun.xyz), 0.0), 5.0)) * shade * i.part.y * select(1.0, 0.35, tile == 13);

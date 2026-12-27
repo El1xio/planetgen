@@ -98,7 +98,7 @@ fn dressed(alb: vec3f, p: vec3f, n: vec3f, cover: vec4f, slope: f32, cliff: f32,
         let t = m.tone;
         switch i {
             // Green shoots below, bleached tips.
-            case 0: { c = alb * mix(vec3f(0.60, 0.74, 0.52), vec3f(1.38, 1.24, 1.05), clamp(t * 0.62 - 0.10, 0.0, 1.0)) * (0.35 + 0.65 * t); }
+            case 0: { c = alb * mix(vec3f(0.68, 0.72, 0.54), vec3f(1.38, 1.24, 1.05), clamp(t * 0.62 - 0.10, 0.0, 1.0)) * (0.35 + 0.65 * t); }
             case 1: { c = mix(alb, vec3f(dot(alb, vec3f(0.42, 0.42, 0.16))) * vec3f(1.12, 0.95, 0.78), 0.40) * (0.15 + 0.85 * t); }
             case 2: { c = alb * mix(vec3f(0.92, 0.96, 1.04), vec3f(1.06, 1.0, 0.92), clamp(t - 0.5, 0.0, 1.0)) * (0.05 + 0.95 * t); }
             case 4: { c = mix(alb, vec3f(0.115, 0.075, 0.042), 0.35) * mix(vec3f(0.75, 0.85, 0.75), vec3f(1.45, 1.15, 0.80), clamp(t * 0.7 - 0.2, 0.0, 1.0)) * t; }
@@ -114,7 +114,7 @@ fn dressed(alb: vec3f, p: vec3f, n: vec3f, cover: vec4f, slope: f32, cliff: f32,
     g /= max(sum, 1e-4);
     high /= max(sum, 1e-4);
     if (sum <= 0.0) { col = alb; }
-    col *= 1.0 + 0.42 * patches * (1.0 - 0.4 * stone);
+    col *= 1.0 + 0.62 * patches * (1.0 - 0.4 * stone);
     col *= mix(vec3f(1.0), vec3f(1.22, 1.03, 0.74), clamp(hue * 1.1, -0.5, 0.6) * (1.0 - stone) * (1.0 - 0.7 * sand));
     var o = Dressed(max(col, vec3f(0.0)), g, clamp(1.0 + high * 0.75, 0.45, 1.12), grass * (1.0 - snow));
     if (snow > 0.02) {
