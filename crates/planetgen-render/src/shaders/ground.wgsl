@@ -38,7 +38,7 @@ struct Ground {
     fore: vec4f,
     slots: array<Slot, 7>,
     // The world's own flora (Preset::biota), 0: the usual one; where the woods are drawn as a
-    // canopy, metres; how high the clouds begin.
+    // canopy, metres; how high the clouds begin; the frame's number.
     flora: vec4f,
     // The small cells close to the eye, for what is knee-high (`up_close`); as cell, cell_a...
     near: vec4<i32>,
@@ -410,7 +410,7 @@ fn light_at(up_l: vec3f) -> Light {
     let day = smoothstep(-0.08, 0.12, mu);
     let near = closeness();
     // A low sun reddens through the thickness of the air.
-    let red = exp(-sky_tint() * 0.06 / max(mu + 0.12, 0.05) * near);
+    let red = exp(-(sky_tint() * 0.06 + vec3f(0.010, 0.034, 0.0) * step(sky_tint().r, sky_tint().b)) / max(mu + 0.12, 0.05) * near);
     let sky = e * mix(vec3f(0.5), sky_tint(), 0.6) * smoothstep(-0.12, 0.35, mu) * 0.17 * near * u.atm2.y;
     // A second sun lights the ground too (without shadows of its own).
     let other = second_sun(to_world(dir_at(vec2f(0.0)))) * 0.6;
@@ -428,13 +428,22 @@ fn all_round(n: vec3f, L: Light, sky: f32) -> vec3f {
 }
 
 fn cloud_low() -> f32 { return G.flora.z; }
+// (The weather over it, when it is known already: it takes many reads.)
+var<private> cover_here: f32 = -1.0;
+fn cover_at(q: vec2f) -> f32 {
+    if (u.cloud.y <= 0.0 || closeness() < 0.55) { return 0.0; }
+    return low_cover(dir_at(q));
+}
 fn cloud_shade(q: vec2f) -> f32 {
     if (u.cloud.y <= 0.0) { return 1.0; }
     let d = dir_at(q);
     // Those one sees from below (low_clouds.wgsl), or from high up those of the view from orbit.
     let under = smoothstep(0.55, 0.95, closeness());
     var lit = 1.0;
-    if (under > 0.0) { lit = cloud_shadow(d * G.t1.w, d, to_fixed(G.sun.xyz)); }
+    if (under > 0.0) { 
+        if (cover_here < 0.0) { cover_here = cover_at(q); }
+        lit = cloud_shadow(d * G.t1.w, d, to_fixed(G.sun.xyz), cover_here);
+    }
     if (under < 1.0) {
         let p = to_world(d) * (1.0 + u.cloud.w) + normalize(u.sun.xyz) * u.cloud.w * 1.5;
         lit = mix(1.0 - 0.7 * u.cloud.y * cloud_density(to_planet(normalize(p)), 0.0), lit, under);

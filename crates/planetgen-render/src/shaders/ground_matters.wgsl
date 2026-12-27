@@ -46,7 +46,10 @@ fn matter2(m: i32, p: vec3f, w: vec3f, side: f32, deep: f32, wide: f32, dx: vec3
         b = matter(PATCHES, p + 37.7, w, side * wide, 0.0, dx, dy);
         b = Matter(0.30 + 0.70 * b.tone, b.high * 0.7, vec3f(0.0));
     } else { b = matter(m, p + 37.7, w, side * wide, deep * wide * 0.55, dx, dy); }
-    let show = smoothstep(side * 0.10, side * 0.035, fp);
+    // (Nor, from far above, that of the large one.)
+    let far_ = smoothstep(side * wide * 0.055, side * wide * 0.014, fp);
+    b = Matter(mix(1.0, b.tone, far_), b.high * far_, b.g * far_);
+    let show = smoothstep(side * 0.12, side * 0.04, fp);
     if (show <= 0.0) { return b; }
     let a = matter(m, p, w, side, deep, dx, dy);
     return Matter(mix(b.tone, a.tone * mix(1.0, b.tone, 0.55), show), mix(b.high, a.high + 0.4 * b.high, show), b.g * mix(1.0, 0.7, show) + a.g * show);
@@ -61,8 +64,10 @@ fn dressed(alb: vec3f, p: vec3f, n: vec3f, cover: vec4f, slope: f32, cliff: f32,
     // Broad patches: no meadow is of one green, no slope of one stone.
     let wide = textureSampleGrad(looks, soft, vec2f(p.x + 0.37 * p.y, p.z - 0.41 * p.y) / 2048.0, PATCHES, (dx.xz + 0.4 * dx.yy) / 2048.0, (dy.xz + 0.4 * dy.yy) / 2048.0);
     let small = textureSampleGrad(looks, soft, vec2f(p.x - 0.31 * p.y, p.z + 0.43 * p.y) / 256.0, PATCHES, (dx.xz + 0.4 * dx.yy) / 256.0, (dy.xz + 0.4 * dy.yy) / 256.0);
-    let patches = (wide.r - 0.5) + 0.6 * (small.r - 0.5);
-    let hue = (wide.a - 0.5) + 0.6 * (small.a - 0.5);
+    let on_w = smoothstep(40.0, 12.0, fp);
+    let on_s = 0.6 * smoothstep(9.0, 2.5, fp);
+    let patches = on_w * (wide.r - 0.5) + on_s * (small.r - 0.5);
+    let hue = on_w * (wide.a - 0.5) + on_s * (small.a - 0.5);
 
     let stone = clamp(max(cliff, smoothstep(0.45, 0.9, cover.w + 0.5 * patches)), 0.0, 1.0);
     let loose = (1.0 - stone) * clamp(smoothstep(0.42, 0.80, slope + 0.4 * patches) * 0.8 + smoothstep(0.15, 0.5, cover.w + 0.6 * patches) * 0.75, 0.0, 1.0);
@@ -74,7 +79,7 @@ fn dressed(alb: vec3f, p: vec3f, n: vec3f, cover: vec4f, slope: f32, cliff: f32,
     var got: array<Matter, 6>;
     let side = array<f32, 6>(16.0, 16.0, 32.0, 16.0, 16.0, 16.0);
     let deep = array<f32, 6>(0.42, 0.34, 1.9, 0.18, 0.20, 0.75);
-    let more = array<f32, 6>(8.0, 8.0, 8.0, 16.0, 8.0, 8.0);
+    let more = array<f32, 6>(32.0, 32.0, 8.0, 16.0, 32.0, 8.0);
     for (var i = 0; i < 6; i++) {
         if (k[i] < 0.04) { k[i] = 0.0; continue; }
         got[i] = matter2(i, p, w, side[i], deep[i], more[i], dx, dy, fp);

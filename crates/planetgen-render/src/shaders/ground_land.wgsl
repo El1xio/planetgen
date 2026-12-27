@@ -6,6 +6,7 @@ struct LandOut {
     @location(0) q: vec2f,       // tangent point, metres
     @location(1) rel: vec3f,     // from the eye, metres
     @location(2) @interpolate(flat) level: u32,
+    @location(3) cover: f32,
 }
 
 fn grid_centre(s: f32) -> vec2f {
@@ -40,6 +41,7 @@ fn vs_land(@builtin(vertex_index) vi: u32, @builtin(instance_index) sheet: u32) 
     o.rel = place(q, e) - G.eye.xyz;
     o.pos = G.view_proj * vec4f(o.rel, 1.0);
     o.level = sheet;
+    o.cover = cover_at(q);
     return o;
 }
 
@@ -63,6 +65,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let d = abs(in.q - grid_centre(s));
         if (max(d.x, d.y) < side * 0.5 * s) { discard; }
     }
+    cover_here = in.cover;
+    turn_shade(in.pos.xy);
     var q = in.q;
     if (up_close() && in.level < 32u) {
         // The mouth of a cave.

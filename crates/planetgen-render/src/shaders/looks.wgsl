@@ -403,7 +403,7 @@ fn crown(p: vec2f) -> Leaf {
             let d = vec2f(cos(b * 3.1 + g.y * 6.0), sin(b * 3.1 + g.y * 6.0));
             let s = vec2f(dot(e, d) / 0.20, dot(e, vec2f(-d.y, d.x)) / 0.095);
             if (dot(s, s) > 1.0) { continue; }
-            acc = Leaf((0.26 + 0.42 * depth + 0.18 * f32(j) / 90.0) * (0.62 + 0.76 * g.z), clamp(q * 0.7 + (at - 0.5) * 1.2, vec2f(-0.9), vec2f(0.9)), 1.0);
+            acc = Leaf((0.36 + 0.34 * depth + 0.20 * f32(j) / 90.0) * (0.62 + 0.76 * g.z), clamp(q * 0.7 + (at - 0.5) * 1.2, vec2f(-0.9), vec2f(0.9)), 1.0);
         }
     }
     return acc;

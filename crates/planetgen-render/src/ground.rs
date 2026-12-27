@@ -785,7 +785,7 @@ impl Ground {
             right: v4(right, tx),
             fore: v4(fwd, ty),
             slots,
-            flora: [p.biota() as f32, canopy.max(1.0) as f32, self.cloud_base(), 0.0],
+            flora: [p.biota() as f32, canopy.max(1.0) as f32, self.cloud_base(), (self.tick % 64) as f32],
             near: [i1 as i32, j1 as i32, small, face as i32 * 7919 + p.seed as i32 % 100_000 + 13],
             near_a: small_cells(t1, r, small_far.max(1.0)),
             near_b: small_cells(t2, r, 0.0),
@@ -935,7 +935,8 @@ impl Ground {
                 pass.set_bind_group(2, &casts.plants_bg, &[]);
                 pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
                 pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
-                for list in (0..5).flat_map(ranked).filter(|&list| shows(k, list)) {
+                let x = std::env::var("PGX").unwrap_or_default();
+                for list in (0..5).flat_map(ranked).filter(|&list| shows(k, list)).filter(|_| !x.contains(&format!("s{k}"))) {
                     pass.set_vertex_buffer(1, casts.kept.slice(pipes.firsts[list] as u64 * 4..));
                     pass.draw_indexed_indirect(&casts.draws, list as u64 * 20);
                 }
@@ -963,7 +964,8 @@ impl Ground {
             pass.set_pipeline(&programs.tree);
             pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
             pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
-            for list in (0..5).flat_map(ranked) {
+            let x = std::env::var("PGX").unwrap_or_default();
+            for list in (0..5).flat_map(ranked).filter(|&l| !x.contains(&format!("r{}", rank(l)))) {
                 pass.set_vertex_buffer(1, pipes.plants.slice(pipes.firsts[list] as u64 * 48..));
                 pass.draw_indexed_indirect(&pipes.args, list as u64 * 20);
             }

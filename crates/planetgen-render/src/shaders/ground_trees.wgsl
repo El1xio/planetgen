@@ -105,6 +105,8 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     let uv_y = dpdy(i.uv);
     let at_x = dpdx(i.at);
     let at_y = dpdy(i.at);
+    let model_x = dpdx(i.model);
+    let model_y = dpdy(i.model);
     var part = i.part.x;
     // A card: a picture of leaves, cut out along them.
     let on_card = part > 9.5;
@@ -117,6 +119,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         if (picture.a < leaf_cut(lod_of(uv_x, uv_y))) { discard; }
         part = 1.0;
     }
+    turn_shade(i.pos.xy);
     let rel = i.at - G.eye.xyz;
     let dist = length(rel);
     let v = -rel / dist;
@@ -272,6 +275,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         // (No leaf is as green as a colour of the palette, in the light of so much sky.)
         alb = mix(vec3f(dot(alb, vec3f(0.30, 0.55, 0.15))), alb, 0.76);
         through = 0.50;
+        if (tile == 13) { through = 0.32; }
         if (on_card) {
             let lean = picture.gb * 2.0 - 1.0;
             // Which way across and down the card lie.
@@ -291,8 +295,9 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             // Stands of one kind, or of one age: no forest is even.
             let on_ = lattice(locate(i.at).xy);
             let stand_ = textureSampleLevel(looks, soft, vec2f(on_.x + 0.37 * on_.y, on_.z - 0.41 * on_.y) / 4096.0, 8, max(log2(fp * 0.25), 0.0));
-            alb *= 1.0 + 0.95 * (stand_.r - 0.5);
-            alb *= mix(vec3f(1.0), vec3f(1.20, 1.02, 0.72), clamp(2.0 * (stand_.a - 0.5), -0.6, 0.8));
+            let seen_far = smoothstep(60.0, 15.0, fp);
+            alb *= 1.0 + 0.95 * (stand_.r - 0.5) * seen_far;
+            alb *= mix(vec3f(1.0), vec3f(1.20, 1.02, 0.72), clamp(2.0 * (stand_.a - 0.5), -0.6, 0.8) * seen_far);
             // From the inside of a crown to its rim there is more light than on a ball.
             alb *= select(1.0, 0.74, up_close());
         }
@@ -305,6 +310,8 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             n = normalize(n - c.yzw * 0.55 - e.yzw * 0.45);
             through = 0.55;
         }
+    } else if (part < 0.5) {
+        alb = vec3f(0.0);
     } else {
         let a = noised(i.model * 0.9 + tint * 31.0, 1024);
         let b = noised(i.model * 3.7, 1024);
@@ -313,6 +320,19 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         if (mono >= CASCADE) {
             alb = ocean_stone(mono, kind, alb, tint, 0.35 * a.x + 0.3 * b.x * smoothstep(0.6, 0.1, fp), i.model, locate(i.at).z, n.y) * mix(1.0, 0.5 + 0.5 * i.part.y, select(0.35, 1.0, kind != 5));
         }
+    }
+    if (part < 0.5 && dist < 260.0) {
+        // Bark, laid on from the side one is on: plates, furrows, the light along them.
+        let w = abs(i.normal.xz) / max(abs(i.normal.x) + abs(i.normal.z), 1e-3);
+        let side_ = w.x > 0.5;
+        let q = select(i.model.xy, i.model.zy, side_) / 1.6 + tint * 7.0;
+        let dx = select(model_x.xy, model_x.zy, side_) / 1.6;
+        let dy = select(model_y.xy, model_y.zy, side_) / 1.6;
+        let b = textureSampleGrad(looks, soft, q, 7, dx, dy);
+        let on = smoothstep(260.0, 120.0, dist);
+        alb *= mix(1.0, 0.25 + 1.55 * b.r, on);
+        let lean = (b.ba - 0.5) * 2.2 * on;
+        n = normalize(n - select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), side_) * lean.x - vec3f(0.0, 1.0, 0.0) * lean.y * 0.5);
     }
     if (up_close() && part > 1.5 && part < 2.5) {
         // The same stone as the cliffs.
@@ -337,7 +357,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     var ambient = around(n, L) * (0.45 + 0.55 * i.part.y) * select(1.0, 1.35, mono == GIANT);
     if (!up_close() && part > 0.5 && part < 1.5) {
         // Leaves with the sun behind them glow, yellower than it came.
-        ambient += L.sun / PI * vec3f(1.05, 1.15, 0.38) * (max(-nl, 0.0) * 0.45 + 0.55 * pow(max(dot(-v, G.sun.xyz), 0.0), 5.0)) * shade * i.part.y;
+        ambient += L.sun / PI * vec3f(1.05, 1.15, 0.38) * (max(-nl, 0.0) * 0.45 + 0.55 * pow(max(dot(-v, G.sun.xyz), 0.0), 5.0)) * shade * i.part.y * select(1.0, 0.35, tile == 13);
     }
     if (up_close()) {
         ambient = around(n, L) * (0.50 + 0.50 * i.part.y) * 1.25;

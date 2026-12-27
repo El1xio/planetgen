@@ -3,6 +3,11 @@
 @group(2) @binding(0) var shadow_tex: texture_depth_2d_array;
 @group(2) @binding(1) var shadow_samp: sampler_comparison;
 
+// The points looked at are turned another way at each pixel and each frame: few of them do, once
+// the frames are put together (finish.rs).
+var<private> turned: f32 = 0.0;
+fn turn_shade(px: vec2f) { turned = 6.2831853 * fract(52.9829189 * fract(dot(px + 5.588238 * G.flora.w, vec2f(0.06711056, 0.00583715)))); }
+
 // Light reaching the point `h` of the map k. Sharp where the shadow meets what casts it, softer
 // and softer away from it, as the star is a disc and leaves let light through.
 fn soft_shade(k: i32, h: vec3f, texel: f32, deep: f32) -> f32 {
@@ -11,13 +16,13 @@ fn soft_shade(k: i32, h: vec3f, texel: f32, deep: f32) -> f32 {
     // What stands in the way, and how far.
     let look = clamp(0.9 / texel, 1.5, 9.0);
     // (The wide maps show too little for fine edges.)
-    let looks = select(select(4, 5, k == 1), 7, k == 0);
-    let taps = select(select(6, 9, k == 1), 14, k == 0);
+    let seen_ = select(3, 4, k == 0);
+    let taps = select(4, 5, k == 0);
     var sum = 0.0;
     var n = 0.0;
-    for (var i = 0; i < looks; i++) {
-        let a = f32(i) * 2.399963;
-        let r = sqrt((f32(i) + 0.5) / f32(looks)) * look;
+    for (var i = 0; i < seen_; i++) {
+        let a = f32(i) * 2.399963 + turned;
+        let r = sqrt((f32(i) + 0.5) / f32(seen_)) * look;
         let at = clamp(vec2<i32>(floor(uv * side + vec2f(cos(a), sin(a)) * r)), vec2<i32>(0), vec2<i32>(i32(side) - 1));
         let z = textureLoad(shadow_tex, at, k, 0);
         if (z < h.z - r * texel * deep * 0.7) { sum += z; n += 1.0; }
@@ -27,7 +32,7 @@ fn soft_shade(k: i32, h: vec3f, texel: f32, deep: f32) -> f32 {
     let wide = clamp(gap * 0.028 / texel, 1.3, 9.0);
     var lit = 0.0;
     for (var i = 0; i < taps; i++) {
-        let a = f32(i) * 2.399963;
+        let a = f32(i) * 2.399963 + turned;
         let r = sqrt((f32(i) + 0.5) / f32(taps)) * wide;
         // (Further from the middle, further from the surface: a slope does not shade itself.)
         lit += textureSampleCompareLevel(shadow_tex, shadow_samp, uv + vec2f(cos(a), sin(a)) * r / side, k, h.z - r * texel * deep * 0.7);

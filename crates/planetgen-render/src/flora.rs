@@ -329,8 +329,15 @@ fn leafy(far: bool, tile: u32, plant: impl Fn(bool) -> Mesh) -> Mesh {
     if blob {
         let mut m = plant(true);
         if BALLS.get() == 0 {
-            // (Conifers: their boughs, as they are.)
-            return dressed(cards(1, 1.0, 0.0), || plant(true));
+            // Conifers: a bough stood on end has their very shape.
+            let wide = m.v.iter().map(|v| v.pos[0].hypot(v.pos[2])).fold(0.0f32, f32::max) * 1.25;
+            m = Mesh::default();
+            for k in 0..2 {
+                let (s, c) = (k as f32 * 1.571 + 0.3).sin_cos();
+                m.card([0.0, 0.50, 0.0], [c * wide, 0.0, s * wide], [0.0, 0.53, 0.0], [0.0, 0.2, 0.0], [wide, 0.8, wide], 0.74, k == 1);
+            }
+            m.card([0.0, 0.34, 0.0], [wide * 0.85, 0.02, 0.0], [0.0, 0.05, wide * 0.85], [0.0, 0.0, 0.0], [wide, 0.5, wide], 0.55, false);
+            return m;
         }
         let crown = || m.v.iter().filter(|v| v.part[0] == 1.0).map(|v| v.pos);
         let lo = crown().fold([9.0f32; 3], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])]);
@@ -346,8 +353,8 @@ fn leafy(far: bool, tile: u32, plant: impl Fn(bool) -> Mesh) -> Mesh {
         return dressed(cards((36 / balls).clamp(4, 13), 0.86, 0.0), || plant(true)).no_higher();
     }
     // As many leaves to each tree, however many balls make up its crown.
-    let n = if SPARE.get() { (150 / balls).clamp(4, 24) } else { (420 / balls).clamp(9, 64) };
-    let long = (if SPARE.get() { 11.0 } else { 18.0 } / n as f32).sqrt().clamp(0.52, 1.05);
+    let n = if SPARE.get() { (120 / balls).clamp(4, 20) } else { (360 / balls).clamp(9, 56) };
+    let long = (if SPARE.get() { 10.0 } else { 17.0 } / n as f32).sqrt().clamp(0.52, 1.05);
     dressed(cards(n, long, if SPARE.get() { 0.66 } else { 0.58 }), || plant(false)).no_higher()
 }
 
@@ -376,7 +383,7 @@ impl Mesh {
             Some(_) => 0.30,
             None => 1.0,
         };
-        let (vs, fs) = ico(if SPARE.get() && part == 1.0 { 0 } else { rough(sub, 0) });
+        let (vs, fs) = ico(if part == 1.0 && DRESS.get().is_some_and(|l| l.crown) { 0 } else { rough(sub, 0) });
         let base = self.v.len() as u32;
         for (k, d) in vs.iter().enumerate() {
             let s = 1.0 + knobs * (rnd(seed, k as u32) - 0.5) * 2.0;
@@ -414,7 +421,7 @@ impl Mesh {
     fn skirt(&mut self, y: f32, top: f32, r: f32, n: u32, seed: u32) {
         let r = if DRESS.get().is_some_and(|l| l.crown) {
             // Boughs all round, each a card folded along its middle, drooping towards its tip.
-            let boughs = if BLOB.get() { 4 } else if n <= 6 { 5 } else if SPARE.get() { 6 } else { 11 };
+            let boughs = if BLOB.get() { 4 } else if n <= 6 { 4 } else if SPARE.get() { 6 } else { 11 };
             for k in 0..boughs {
                 let a = |j: u32| rnd(seed * 7 + 501 + j, k);
                 let (s, c) = ((k as f32 + 0.35 * a(0)) / boughs as f32 * std::f32::consts::TAU + seed as f32 * 2.4).sin_cos();
@@ -2040,15 +2047,15 @@ impl Mesh {
 
     /// A whole crown from kilometres away: pictures of it from every side, and from above.
     fn head(&mut self, at: V3, r: V3, seed: u32) {
-        for k in 0..3 {
-            let (s, c) = (k as f32 * 1.047 + rnd(seed, k)).sin_cos();
+        for k in 0..2 {
+            let (s, c) = (k as f32 * 1.571 + rnd(seed, k)).sin_cos();
             let lean = 0.25 * (rnd(seed + 1, k) - 0.5);
-            self.card(at, [c * r[0] * 1.08, lean * r[1], s * r[2] * 1.08], [-s * r[0] * 0.2, r[1] * 1.12, c * r[2] * 0.2], at, r, 0.70, k == 1);
+            self.card(at, [c * r[0] * 1.08, lean * r[1], s * r[2] * 1.08], [-s * r[0] * 0.2, r[1] * 1.12, c * r[2] * 0.2], at, r, 0.86, k == 1);
         }
-        for k in 0..3 {
-            let (s, c) = (k as f32 * 2.094 + 0.4).sin_cos();
-            let p = add(at, [c * r[0] * 0.16, r[1] * (0.62 - 0.30 * k as f32), s * r[2] * 0.16]);
-            self.card(p, [r[0] * 0.98, 0.20 * c * r[1], 0.0], [0.0, 0.20 * s * r[1], r[2] * 0.98], at, r, 0.80 - 0.08 * k as f32, k == 0);
+        for k in 0..2 {
+            let (s, c) = (k as f32 * 2.6 + 0.4).sin_cos();
+            let p = add(at, [c * r[0] * 0.16, r[1] * (0.55 - 0.40 * k as f32), s * r[2] * 0.16]);
+            self.card(p, [r[0] * 0.98, 0.20 * c * r[1], 0.0], [0.0, 0.20 * s * r[1], r[2] * 0.98], at, r, 1.0 - 0.08 * k as f32, k == 0);
         }
     }
 
@@ -2118,20 +2125,26 @@ fn shrub_mid(far: bool) -> Mesh {
     leafy(far, looks::FINE_SPRAY, shrub)
 }
 
+/// A plant at arm's length: many small cards, and nothing solid behind them.
+fn at_hand(tile: u32, n: u32, long: f32, plant: impl FnOnce() -> Mesh) -> Mesh {
+    TILE.set(tile);
+    dressed(Leaves { n, long, wide: long, out: 0.7, heart: 0.0, crown: true }, plant)
+}
+
 /// Aleppo and umbrella pines: tufts of needles.
 fn pine_close(far: bool) -> Mesh {
     if far { return parasol(true); }
-    dressed(Leaves { n: 740, long: 0.0140, wide: 0.0030, out: 1.3, heart: 0.04, crown: false }, || parasol(false))
+    at_hand(looks::TUFTS, 60, 0.46, || parasol(false))
 }
 
 fn olive_close(far: bool) -> Mesh {
     if far { return olive(true); }
-    dressed(Leaves { n: 420, long: 0.022, wide: 0.0042, out: 0.7, heart: 0.04, crown: false }, || olive(false))
+    at_hand(looks::FINE_SPRAY, 34, 0.56, || olive(false))
 }
 
 fn cypress_close(far: bool) -> Mesh {
     if far { return poplar(true); }
-    dressed(Leaves { n: 620, long: 0.016, wide: 0.0030, out: 0.5, heart: 0.72, crown: false }, || {
+    at_hand(looks::FINE_SPRAY, 60, 0.50, || {
         let mut m = poplar(false);
         // Their sprays all point up.
         for v in &mut m.v {
@@ -2143,7 +2156,7 @@ fn cypress_close(far: bool) -> Mesh {
 
 fn oak_close(far: bool) -> Mesh {
     if far { return broadleaf(true, false); }
-    dressed(Leaves { n: 640, long: 0.0165, wide: 0.0066, out: 0.6, heart: 0.04, crown: false }, || broadleaf(false, false))
+    at_hand(looks::SPRAY, 54, 0.46, || broadleaf(false, false))
 }
 
 /// Mastic, myrtle, rosemary: small leaves on twigs that show.

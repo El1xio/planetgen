@@ -44,9 +44,8 @@ fn cloud_full(P: vec3f, h: f32, cover: f32) -> f32 {
 }
 
 // Share of the sun that comes through to P, on the ground; `sun`: planet-fixed.
-fn cloud_shadow(P: vec3f, up: vec3f, sun: vec3f) -> f32 {
+fn cloud_shadow(P: vec3f, up: vec3f, sun: vec3f, cover: f32) -> f32 {
     let mu = max(dot(up, sun), 0.10);
-    let cover = low_cover(normalize(P + sun * 2000.0 / mu));
     var thick = 0.0;
     for (var k = 0; k < 2; k++) {
         let h = 0.16 + 0.22 * f32(k);

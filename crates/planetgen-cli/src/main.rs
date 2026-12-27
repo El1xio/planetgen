@@ -63,6 +63,9 @@ struct Args {
     heading: Option<f64>,
     #[arg(long)]
     lean: Option<f64>,
+    /// With CODE@LAT,LON,ALTITUDE: how far the sun is from noon there, degrees (90: about sunrise, -90: sunset)
+    #[arg(long, default_value_t = 40.0, allow_hyphen_values = true)]
+    sun: f32,
     /// Spin of the planet about its axis, degrees.
     #[arg(long, default_value_t = 0.0)]
     rotation: f32,
@@ -317,10 +320,10 @@ fn main() -> anyhow::Result<()> {
             view.camera.distance = 1.0 / (0.2867 * fill);
         }
         if let (Some(_), Some(lon)) = (&spot, lon) {
-            // There, the middle of the morning.
+            // There, the middle of the morning, or the hour asked for.
             let sun = preset.star.direction;
             let turned = preset.rotation.angle(view.sim_hours, planetgen_render::locked(&preset));
-            view.rotation = lon.to_radians() as f32 - (sun[0].atan2(sun[2]) - 40f32.to_radians()) - turned;
+            view.rotation = lon.to_radians() as f32 - (sun[0].atan2(sun[2]) - args.sun.to_radians()) - turned;
         }
         if preset.rings.enabled {
             view.camera.distance = view.camera.distance.max(preset.rings.outer * 3.8);

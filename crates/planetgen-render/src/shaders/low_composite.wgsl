@@ -18,7 +18,8 @@ const AIR_H: f32 = 8000.0;
 const HAZE_H: f32 = 1300.0;
 
 // What the air sends round (r), what it takes from the light that goes on (t), its haze (m).
-struct Air { r: vec3f, t: vec3f, m: f32 }
+// (And what its ozone, high up, keeps of a low sun: the green first, which leaves the dusk its rose.)
+struct Air { r: vec3f, t: vec3f, m: f32, o: vec3f }
 fn air_of() -> Air {
     // (lib.rs: what the planet's atmosphere was set to.)
     let r = u.atm.xyz * u.atm.w / 1.55;
@@ -26,7 +27,7 @@ fn air_of() -> Air {
     let c = clamp(r, vec3f(0.02), vec3f(2.5)) * 31.0e-6;
     // (Under a sky that is not blue the clouds would turn the other colour: they stay nearly white.)
     let blue = smoothstep(0.1, 0.6, (c.b - c.r) / max(c.b, 1e-9));
-    return Air(mix(mix(vec3f(dot(c, vec3f(0.3, 0.4, 0.3))), c, 0.42) * vec3f(0.92, 1.0, 1.12), c, blue), mix(vec3f(dot(c, vec3f(0.35, 0.40, 0.25))), c, mix(0.25, 1.0, blue)), clamp(m, 0.15, 2.5) * 1.7e-5);
+    return Air(mix(mix(vec3f(dot(c, vec3f(0.3, 0.4, 0.3))), c, 0.42) * vec3f(0.92, 1.0, 1.12), c, blue), mix(vec3f(dot(c, vec3f(0.35, 0.40, 0.25))), c, mix(0.25, 1.0, blue)), clamp(m, 0.15, 2.5) * 1.25e-5, vec3f(0.0125, 0.0400, 0.0022) * blue);
 }
 
 // Height above the ground's sphere after `t` metres, starting at `h0`; mu: cosine to the vertical.
@@ -44,7 +45,7 @@ fn sun_air(h: f32, mu: f32) -> vec2f {
 }
 fn sunlight(h: f32, mu: f32, a: Air) -> vec3f {
     let o = sun_air(h, mu);
-    return exp(-(a.t * o.x + a.m * 1.1 * o.y)) * smoothstep(-0.07, 0.02, mu);
+    return exp(-(a.t * o.x + a.m * 1.1 * o.y) - a.o * min(1.0 / (max(mu, 0.0) + 0.05), 20.0)) * smoothstep(-0.07, 0.02, mu);
 }
 
 fn mie(mu: f32) -> f32 {
@@ -67,6 +68,9 @@ fn air_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, steps: i32, e: vec3f, jitt
     let ph_m = mie(nu);
     var last = 0.0;
     var trans = vec3f(1.0);
+    var cover = 0.0;
+    if (shafts) { cover = low_cover(normalize(spin(ro + rd * min(t1, 12000.0) / R, -u.ring_color.w))); }
+    let sun_p = spin(l, -u.ring_color.w);
     for (var i = 0; i < steps; i++) {
         // Finer near the eye.
         let f = (f32(i) + 1.0) / f32(steps);
@@ -85,7 +89,8 @@ fn air_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, steps: i32, e: vec3f, jitt
         var sun = sunlight(h, mus, a);
         if (shafts && h < cloud_low() && t < 30000.0) {
             let p = ro + rd * (t / R);
-            sun *= mix(0.15, 1.0, cloud_shadow(spin(p, -u.ring_color.w) * R, normalize(spin(p, -u.ring_color.w)), spin(l, -u.ring_color.w)));
+            let pp = spin(p, -u.ring_color.w);
+            sun *= mix(0.15, 1.0, cloud_shadow(pp * R, normalize(pp), sun_p, cover));
         }
         // Light come round by other ways: from the whole sky and off the ground.
         let round = (sr * 0.052 + vec3f(sm) * 0.060) * sunlight(max(h, 200.0), max(mus0, mus) + 0.05, a) * smoothstep(-0.16, 0.25, mus);
@@ -173,7 +178,7 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
         od *= sigma;
         let ext = d * sigma;
         let powder = 1.0 - 0.75 * exp(-ext * 140.0) * smoothstep(0.6, -0.4, nu);
-        let lit = sun * (exp(-od) * ph0 * powder + exp(-od * 0.36) * ph1 * 0.62 + exp(-od * 0.12) * ph2 * 0.55) * 1.9;
+        let lit = sun * (exp(-od) * ph0 * powder + exp(-od * 0.36) * ph1 * 0.62 + exp(-od * 0.12) * ph2 * 0.70) * 2.5;
         let amb = sky_ * (0.30 + 0.70 * smoothstep(0.0, 0.9, h)) + ground * (1.0 - h) * 0.9;
         let gone = 1.0 - exp(-ext * dt);
         out.light += out.left * gone * (lit + amb);
@@ -220,8 +225,8 @@ fn agx(c0: vec3f) -> vec3f {
     x = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
     // A little contrast and colour of its own.
     let l = luma3(x);
-    x = pow(max(x, vec3f(0.0)), vec3f(1.34)) * 1.06;
-    x = max(mix(vec3f(luma3(x)), x, 1.32), vec3f(0.0));
+    x = pow(max(x, vec3f(0.0)), vec3f(1.42)) * 1.09;
+    x = max(mix(vec3f(luma3(x)), x, 1.20), vec3f(0.0));
     return pow(clamp(back * x, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
 }
 
@@ -338,7 +343,7 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     col += spill(px) * 0.10 * near;
 
     // Exposed for the light there is: longer as the day goes down.
-    let open = mix(1.0, 1.0 + 2.2 * smoothstep(0.45, -0.05, mus), near);
+    let open = mix(1.0, 1.0 + 1.4 * smoothstep(0.35, 0.0, mus) + 4.0 * smoothstep(0.02, -0.12, mus), near);
     let was = aces(col * u.sun_color.w * 0.5);
     var shown = mix(was, agx(col * u.sun_color.w * 0.86 * open), near);
     if (u.view2.x > 0.5 && on_ground && u.detail.z > 0.5) {
