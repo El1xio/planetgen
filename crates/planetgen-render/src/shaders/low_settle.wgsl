@@ -61,14 +61,22 @@ fn fs_settle(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     var up_ = vec3f(-9.0);
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
+    // What the middle of the pixel shows: this frame looks beside it, by its jitter. Taken as it
+    // is, the few frames a moving picture is made of would shake it up and down.
+    var mid = vec3f(0.0);
+    var sum = 0.0;
     for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
         let q = clamp(px + vec2i(x, y), vec2i(0), hi);
         let a = textureLoad(hdr, q, 0).a;
         if (a > 0.0) { d = min(d, a * 1000.0); }
         let v = into(textureLoad(now, q, 0).rgb);
+        let off = vec2f(vec2i(x, y)) - S.jitter.xy;
+        let w = exp(-2.29 * dot(off, off));
+        mid += v * w; sum += w;
         m1 += v; m2 += v * v;
         lo = min(lo, v); up_ = max(up_, v);
     } }
+    let fresh = max(back(mid / sum), vec3f(0.0));
     // (The sky is soft: what trembles there is only the grain of the clouds.)
     let sky = d > 1e8;
     if (sky) { d = 15000.0; }
@@ -76,7 +84,7 @@ fn fs_settle(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let dir = normalize(S.right.xyz * ndc.x + S.up.xyz * ndc.y + S.fore.xyz);
     let q = S.before * vec4f(dir * d, 1.0);
     let uv = vec2f(q.x / q.w * 0.5 + 0.5, 0.5 - q.y / q.w * 0.5);
-    if (q.w <= 0.0 || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(c, 1.0); }
+    if (q.w <= 0.0 || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(fresh, 1.0); }
     let mean = m1 / 9.0;
     let dev = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0))) * 1.25;
     let a = select(max(lo, mean - dev), mean - dev * 2.6 - 0.015, sky);
@@ -87,7 +95,7 @@ fn fs_settle(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let k = max(S.right.w * select(1.0, 0.6, sky), select(0.06 + 0.06 * smoothstep(0.0, 8.0, moved), 0.05, sky));
     // (What stands close sways in the wind: nothing tells where it was.)
     let sways = select(0.12 * smoothstep(40.0, 6.0, d), 0.0, sky);
-    return vec4f(max(mix(was, c, min(k + sways, 1.0)), vec3f(0.0)), 1.0);
+    return vec4f(max(mix(was, fresh, min(k + sways, 1.0)), vec3f(0.0)), 1.0);
 }
 
 // To the screen, a little crisper.

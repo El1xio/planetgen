@@ -547,10 +547,9 @@ impl Ground {
         if level + 1 < levels(p) && half < cam.altitude * 0.25 {
             return None;
         }
-        // A little ahead of the camera, where it looks.
-        let mut c = *cam;
-        c.glide(p, 0.0, half * 0.25 * cam.tilt.sin().max(0.0));
-        Some((DVec3::from(c.dir), half))
+        // Around the camera, wherever it looks: a patch laid elsewhere has its heights at other
+        // points, and the ground would rise and sink (by metres near cliffs) as the head turns.
+        Some((DVec3::from(cam.dir), half))
     }
 
     /// Keeps the patches in step with the camera: works on one at a time, `rows` rows a call

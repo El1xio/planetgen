@@ -142,6 +142,10 @@ struct Args {
     frames: u32,
     #[arg(long, default_value_t = 0.25)]
     frame_step: f32,
+    /// With --frames, over the ground: the head turns, this many degrees each way in one second of
+    /// 60 images, everything kept up as in the app (its height above the ground is printed).
+    #[arg(long, default_value_t = 0.0)]
+    swing: f64,
     /// With --frames: the camera turns with the ground, so only the weather moves.
     #[arg(long)]
     still_ground: bool,
@@ -419,6 +423,16 @@ fn main() -> anyhow::Result<()> {
             let rot0 = v.rotation;
             let mut evolution = Evolution::default();
             for f in 0..args.frames {
+                if let (Some(cam), true) = (&view.ground, args.swing != 0.0) {
+                    let mut cam = *cam;
+                    cam.heading += args.swing.to_radians() * (f as f64 / 60.0 * std::f64::consts::TAU).sin();
+                    renderer.update_ground(&gpu.device, &gpu.queue, &generator, &preset, &cam, detail.min(2048), 512, 1.0 / 60.0);
+                    v.ground = Some(cam);
+                    let img = render_frames(&gpu, &mut renderer, &preset, &v, args.size, 1)?;
+                    eprintln!("  image {f:>3}  cap {:>7.2}  sol {:.3} m", cam.heading.to_degrees(), renderer.ground_elevation());
+                    img.save(dir.join(format!("{stem}-f{f:03}.png")))?;
+                    continue;
+                }
                 if args.still_ground {
                     v.rotation = rot0 + spin0 - preset.rotation.angle(v.sim_hours, planetgen_render::locked(&preset));
                 }
@@ -717,6 +731,12 @@ fn bench(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &View, size:
 }
 
 fn render_to_image(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &View, size: u32) -> anyhow::Result<image::RgbaImage> {
+    // (A view of the ground grows finer with each frame, up to a point.)
+    render_frames(gpu, renderer, preset, view, size, 48)
+}
+
+/// The picture after at most `frames` frames.
+fn render_frames(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &View, size: u32, frames: u32) -> anyhow::Result<image::RgbaImage> {
     let device = &gpu.device;
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("output"),
@@ -738,8 +758,7 @@ fn render_to_image(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &V
         mapped_at_creation: false,
     });
 
-    // (A view of the ground grows finer with each frame, up to a point.)
-    for _ in 0..48 {
+    for _ in 0..frames {
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.render(device, &gpu.queue, &mut encoder, &target_view, size, size, preset, view);
         gpu.queue.submit([encoder.finish()]);
