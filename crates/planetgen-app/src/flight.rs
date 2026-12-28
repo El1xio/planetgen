@@ -79,7 +79,7 @@ impl Flight {
         // By powers of ten: as steady far out as close in.
         let dist = (self.dist[0].ln() * (1.0 - k) + self.dist[1].ln() * k).exp();
         cam.gaze = None;
-        cam.look = [0.0; 2];
+        cam.recentre();
         cam.yaw = dir.x.atan2(dir.z) as f32;
         cam.pitch = (dir.y.clamp(-1.0, 1.0).asin() as f32).clamp(-1.5, 1.5);
         cam.distance = dist as f32;
@@ -137,7 +137,7 @@ impl App {
     /// changes to the present one hold it.
     pub(crate) fn centre_on(&mut self, id: u32) -> bool {
         if self.editing == Some(id) {
-            if self.view.ground.is_none() && self.flight.is_none() && self.view.camera.look != [0.0; 2] {
+            if self.view.ground.is_none() && self.flight.is_none() && !self.view.camera.centred() {
                 self.flight = Some(Flight::new(&self.view.camera, None));
             }
             return true;

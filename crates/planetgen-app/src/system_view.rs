@@ -515,6 +515,8 @@ pub struct SystemUi {
     yaw: f32,
     pitch: f32,
     zoom: f32,
+    /// Slid aside, points at zoom 1.
+    pan: Vec2,
     log: bool,
     pub days: f64,
     pub playing: bool,
@@ -651,6 +653,7 @@ impl SystemUi {
             yaw: 0.35,
             pitch: 0.95,
             zoom: 1.0,
+            pan: Vec2::ZERO,
             log: true,
             days: 0.0,
             playing: true,
@@ -748,6 +751,7 @@ impl SystemUi {
         self.selected = None;
         self.focus = None;
         self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
         self.band_zoom = [1.0; 3];
         self.band_off = [Vec2::ZERO; 3];
         self.changed();
@@ -2162,8 +2166,9 @@ impl SystemUi {
             if ui.button("Recentrer").clicked() {
                 self.focus = None;
                 self.zoom = 1.0;
+                self.pan = Vec2::ZERO;
             }
-            ui.small("glisser : tourner · molette : zoom · double-clic : suivre un corps · triple-clic : y aller en 3D");
+            ui.small("glisser : tourner · Ctrl + glisser : déplacer · molette : zoom · double-clic : suivre un corps · triple-clic : y aller en 3D");
         };
         if !self.bare {
             ui.horizontal(tools);
@@ -2194,8 +2199,12 @@ impl SystemUi {
         let rect = resp.rect;
         if resp.dragged() {
             let d = resp.drag_delta();
-            self.yaw += d.x * 0.006;
-            self.pitch = (self.pitch + d.y * 0.006).clamp(0.05, 1.5707);
+            if ui.input(|i| i.modifiers.command) {
+                self.pan += d / self.zoom;
+            } else {
+                self.yaw += d.x * 0.006;
+                self.pitch = (self.pitch + d.y * 0.006).clamp(0.05, 1.5707);
+            }
         }
         if resp.hovered() {
             let s = ui.input(|i| i.smooth_scroll_delta.y);
@@ -2235,7 +2244,7 @@ impl SystemUi {
         };
         let days = self.days;
         let focus = self.focus.map(|id| warp(sys.position(id, days))).unwrap_or([0.0; 3]);
-        let origin = rect.center();
+        let origin = rect.center() + self.pan * self.zoom;
         let project = |p: [f64; 3]| -> (Pos2, f64) {
             let q = warp(p);
             let (x, y, depth) = rot([q[0] - focus[0], q[1] - focus[1], q[2] - focus[2]]);
@@ -2457,6 +2466,7 @@ impl SystemUi {
             action = Some(Action::Edit(id));
         } else if resp.double_clicked() {
             self.focus = hovered.filter(|&id| id != 0);
+            self.pan = Vec2::ZERO;
             if self.focus.is_none() {
                 self.zoom = 1.0;
             }

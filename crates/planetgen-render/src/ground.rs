@@ -141,7 +141,8 @@ pub struct GroundCam {
     pub dir: [f64; 3],
     /// Metres above the ground.
     pub altitude: f64,
-    /// Where it looks: clockwise from north, and up from straight down (radians).
+    /// Where it looks: clockwise from north, and up from straight down (radians), as far as
+    /// straight up.
     pub heading: f64,
     pub tilt: f64,
 }
@@ -217,7 +218,7 @@ impl GroundCam {
 
     /// Leans the camera, `extra` radians further than it does by itself.
     pub fn lean(&mut self, extra: f64) {
-        self.tilt = (Self::natural_tilt(self.altitude) + extra).clamp(0.0, 100f64.to_radians());
+        self.tilt = (Self::natural_tilt(self.altitude) + extra).clamp(0.0, std::f64::consts::PI);
     }
 
     /// Field of view, wider near the ground.

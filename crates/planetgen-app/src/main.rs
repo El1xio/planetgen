@@ -78,6 +78,8 @@ struct Args {
     drag: Option<[f32; 4]>,
     /// `--clic-droit`: that drag with the right button; `--recentrer`: a middle click after it.
     right_drag: bool,
+    /// `--ctrl`: that drag with Ctrl held.
+    ctrl_drag: bool,
     recentre: bool,
     drop: bool,
     /// `--touches ZD` or `--touches ZD:N`: those keys held for 30 frames, after N notches of
@@ -186,6 +188,11 @@ fn args() -> Args {
             }
             "--clic-droit" => {
                 a.right_drag = true;
+                i += 1;
+                continue;
+            }
+            "--ctrl" => {
+                a.ctrl_drag = true;
                 i += 1;
                 continue;
             }
@@ -330,7 +337,7 @@ struct App {
     /// When the shown patch arrived (it fades in over the cube), while it fades.
     patch_fade_start: Option<f64>,
     last_move: f64,
-    last_camera: [f32; 7],
+    last_camera: [f32; 9],
     /// How much further than by itself the camera of the low flight leans (radians), and
     /// whether its ground is still on the way.
     lean: f64,
@@ -456,7 +463,7 @@ fn launch_seed() -> u32 {
 struct RenderKey {
     preset: String,
     relative: bool,
-    view: [f32; 15],
+    view: [f32; 17],
     ground: Option<GroundCam>,
     interactive: bool,
     size: [u32; 2],
@@ -597,7 +604,7 @@ impl App {
             patch_rows: 64,
             patch_fade_start: None,
             last_move: 0.0,
-            last_camera: [0.0; 7],
+            last_camera: [0.0; 9],
             travel_speed: 1.0,
             travel_shown: 0.0,
             aspect: 1.5,
@@ -1288,7 +1295,7 @@ impl App {
                 self.renderer.set_patch(&rs.device, None);
             }
         }
-        let at = [cam.dir[0] as f32, cam.dir[2] as f32, cam.altitude as f32, cam.heading as f32, cam.tilt as f32, 0.0, 0.0];
+        let at = [cam.dir[0] as f32, cam.dir[2] as f32, cam.altitude as f32, cam.heading as f32, cam.tilt as f32, 0.0, 0.0, 0.0, 0.0];
         if at != self.last_camera {
             self.last_camera = at;
             self.last_move = ctx.input(|i| i.time);
@@ -1317,7 +1324,7 @@ impl App {
         let now = ctx.input(|i| i.time);
         // The planet's spin and tilt move it under the camera just as the camera does.
         let c = &self.view.camera;
-        let cam = [c.yaw, c.pitch, c.distance, spin_angle(&self.preset, &self.view), axis_tilt(&self.preset), c.look[0], c.look[1]];
+        let cam = [c.yaw, c.pitch, c.distance, spin_angle(&self.preset, &self.view), axis_tilt(&self.preset), c.look[0], c.look[1], c.slide[0], c.slide[1]];
         // (Over the ground, `update_ground` has seen to that.)
         if self.view.ground.is_none() && cam != self.last_camera || dragging {
             self.last_camera = cam;
@@ -1515,7 +1522,7 @@ impl App {
         self.flight = None;
         self.descent = None;
         self.view.camera.gaze = None;
-        self.view.camera.look = [0.0; 2];
+        self.view.camera.recentre();
         self.view.camera.distance = framing_distance(&p);
         self.code_input = p.exact_code();
         self.status.clear();
@@ -1847,6 +1854,8 @@ impl App {
                     c.distance,
                     c.look[0],
                     c.look[1],
+                    c.slide[0],
+                    c.slide[1],
                     c.fov_y,
                     self.view.rotation,
                     self.view.exposure,
@@ -1967,7 +1976,7 @@ impl App {
                 self.body_clicks(&ctx, &response, pointed);
             } else if response.double_clicked() {
                 self.view.ground = None;
-                self.view.camera.look = [0.0; 2];
+                self.view.camera.recentre();
                 self.view.camera.distance = framing_distance(&self.preset);
             }
             let recentre = response.hovered() && ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Middle));
@@ -2010,7 +2019,7 @@ impl App {
                     g.glide(&self.preset, -d.x as f64 * m, d.y as f64 * m);
                 } else if response.dragged_by(egui::PointerButton::Secondary) {
                     g.heading += d.x as f64 * 0.005;
-                    self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, 1.7) - GroundCam::natural_tilt(g.altitude);
+                    self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, std::f64::consts::PI) - GroundCam::natural_tilt(g.altitude);
                     g.lean(self.lean);
                 }
                 if recentre {
@@ -2074,17 +2083,23 @@ impl App {
             self.recentring |= recentre;
             if self.recentring {
                 let k = (-10.0 * ctx.input(|i| i.stable_dt).min(0.1)).exp();
-                cam.look = cam.look.map(|a| a * k);
-                if cam.look[0].hypot(cam.look[1]) < 0.0005 {
-                    cam.look = [0.0; 2];
-                    self.recentring = false;
-                }
+                self.recentring = !cam.ease_back(k, 0.0005);
                 ctx.request_repaint();
             }
             if response.dragged_by(egui::PointerButton::Primary) {
                 let d = response.drag_delta();
-                cam.yaw -= d.x * 0.006;
-                cam.pitch = (cam.pitch + d.y * 0.006).clamp(-1.5, 1.5);
+                if ctx.input(|i| i.modifiers.command) {
+                    // Ctrl: the camera slides sideways, the planet following the pointer.
+                    if let Some(at) = response.interact_pointer_pos().filter(|_| d != egui::Vec2::ZERO) {
+                        let half = response.rect.height().max(1.0) * 0.5;
+                        let from = (at - d - response.rect.center()) / half;
+                        cam.slide_by([from.x, -from.y], [d.x / half, -d.y / half]);
+                        self.recentring = false;
+                    }
+                } else {
+                    cam.yaw -= d.x * 0.006;
+                    cam.pitch = (cam.pitch + d.y * 0.006).clamp(-1.5, 1.5);
+                }
             }
             if let Some([right, ahead]) = travel {
                 // As over the ground, but no faster than the eye follows once far out.
@@ -2112,12 +2127,9 @@ impl App {
                     // low flight takes over looking straight down.
                     if lands && scroll > 0.0 && cam.distance < 1.5 {
                         let k = (-scroll * 0.012).exp();
-                        cam.look = cam.look.map(|a| a * k);
-                        if cam.look[0].hypot(cam.look[1]) < 0.02 {
-                            cam.look = [0.0; 2];
-                        }
+                        cam.ease_back(k, 0.02);
                     }
-                    if ready && scroll > 0.0 && cam.distance < GROUND_BELOW && cam.look == [0.0; 2] {
+                    if ready && scroll > 0.0 && cam.distance < GROUND_BELOW && cam.centred() {
                         self.lean = 0.0;
                         self.view.ground = Some(GroundCam::from_orbit(&self.preset, &self.view));
                         ctx.request_repaint();
@@ -2313,7 +2325,7 @@ impl App {
         self.descent = None;
         self.recentring = false;
         self.view.camera.gaze = None;
-        self.view.camera.look = [0.0; 2];
+        self.view.camera.recentre();
         self.view.camera.distance = framing_distance(&self.preset);
         self.status = format!("{} : après une retouche, « Appliquer au système » la garde", b.name);
         self.system.selected = Some(id);

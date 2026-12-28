@@ -125,7 +125,7 @@ impl Lens {
         let eye = cam.eye().as_dvec3();
         let mut fwd = (-eye).normalize();
         let mut right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
-        if cam.look != [0.0; 2] || cam.gaze.is_some() {
+        if !cam.centred() || cam.gaze.is_some() {
             let [f, up] = cam.aim().map(|v| v.as_dvec3());
             fwd = f.normalize();
             right = fwd.cross(up).normalize();
@@ -478,8 +478,11 @@ impl Sky {
     /// a moon can run into its planet. Past it on the way `outward` (or back), else on the
     /// nearer side.
     pub fn clear_distance(&self, cam: &Camera, outward: Option<bool>) -> f32 {
-        let d = cam.distance as f64;
-        let u = cam.eye().as_dvec3().normalize_or(DVec3::Z);
+        // (Slid aside, it is a little farther than `distance`.)
+        let eye = cam.eye().as_dvec3();
+        let u = eye.normalize_or(DVec3::Z);
+        let part = if cam.slide == [0.0; 2] { 1.0 } else { cam.distance as f64 / eye.length() };
+        let d = cam.distance as f64 / part;
         for b in &self.bodies {
             let r = b.radius * 1.06;
             let along = b.pos.dot(u);
@@ -493,7 +496,7 @@ impl Sky {
                 continue;
             }
             let out = near < 1.05 || outward.unwrap_or(d > along);
-            return if out { far * 1.0001 } else { near * 0.9999 } as f32;
+            return (part * if out { far * 1.0001 } else { near * 0.9999 }) as f32;
         }
         cam.distance
     }

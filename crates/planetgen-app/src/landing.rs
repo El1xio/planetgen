@@ -30,7 +30,7 @@ impl App {
             Ok(Some([lat, lon, heading])) => {
                 self.flight = None;
                 self.recentring = false;
-                self.view.camera.look = [0.0; 2];
+                self.view.camera.recentre();
                 if self.view.ground.take().is_some() {
                     // From one place to the next, by way of the sky.
                     self.view.camera.distance = GROUND_BELOW * 1.35;

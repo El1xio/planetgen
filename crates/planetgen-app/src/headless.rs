@@ -117,6 +117,9 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
         input.events = drag_events(a, frame);
+        if a.ctrl_drag {
+            input.events.push(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND | egui::Modifiers::CTRL));
+        }
         input.events.extend(click_events(a, frame));
         input.events.extend(key_events(a, frame, egui::pos2(w * 0.5, h * 0.5)));
         t += 1.0 / 30.0;

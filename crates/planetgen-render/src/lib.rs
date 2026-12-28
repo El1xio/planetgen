@@ -3,7 +3,7 @@
 //! Layers: displaced surface with liquid and cloud shadows (HDR pass), then a full-screen
 //! composite with stars, clouds, single-scattering atmosphere and ACES tonemapping.
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
 
 pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_close};
@@ -59,6 +59,8 @@ pub struct Camera {
     pub distance: f32,
     /// Turned on itself, away from the planet's centre: to the right and up, radians.
     pub look: [f32; 2],
+    /// Slid sideways, without turning: to the right and up, in parts of `distance`.
+    pub slide: [f32; 2],
     /// Vertical field of view, radians.
     pub fov_y: f32,
     /// A free camera in place of the orbit one (yaw, pitch and distance are then unused):
@@ -68,7 +70,7 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { yaw: 0.0, pitch: 0.15, distance: 4.2, look: [0.0; 2], fov_y: 32f32.to_radians(), gaze: None }
+        Camera { yaw: 0.0, pitch: 0.15, distance: 4.2, look: [0.0; 2], slide: [0.0; 2], fov_y: 32f32.to_radians(), gaze: None }
     }
 }
 
@@ -77,9 +79,64 @@ impl Camera {
         if let Some([eye, _, _]) = self.gaze {
             return eye;
         }
+        if self.slide == [0.0; 2] {
+            return self.outward() * self.distance;
+        }
+        let [ahead, right, above] = self.frame();
+        (right * self.slide[0] + above * self.slide[1] - ahead) * self.distance
+    }
+
+    /// From the planet's centre to the camera, before it slides.
+    fn outward(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
-        Vec3::new(sy * cp, sp, cy * cp) * self.distance
+        Vec3::new(sy * cp, sp, cy * cp)
+    }
+
+    /// Ahead, right and up of the camera facing the planet's centre.
+    fn frame(&self) -> [Vec3; 3] {
+        let ahead = -(self.outward() * self.distance).normalize();
+        let right = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
+        [ahead, right, right.cross(ahead)]
+    }
+
+    /// Whether it faces the planet's centre, neither turned on itself nor slid aside.
+    pub fn centred(&self) -> bool {
+        self.look == [0.0; 2] && self.slide == [0.0; 2]
+    }
+
+    /// Faces the planet's centre again.
+    pub fn recentre(&mut self) {
+        (self.look, self.slide) = ([0.0; 2], [0.0; 2]);
+    }
+
+    /// Part of the way back to facing the planet's centre: what is left is `k` of what was,
+    /// or nothing once below `least`. True once there.
+    pub fn ease_back(&mut self, k: f32, least: f32) -> bool {
+        self.look = self.look.map(|a| a * k);
+        self.slide = self.slide.map(|a| a * k);
+        let done = [self.look, self.slide].iter().all(|v| v[0].hypot(v[1]) < least);
+        if done {
+            self.recentre();
+        }
+        done
+    }
+
+    /// Slides so that what is under a point of the picture follows it. `at`: that point, from
+    /// the middle, to the right and up, in half-heights of the picture; `by`: its move.
+    pub fn slide_by(&mut self, at: [f32; 2], by: [f32; 2]) {
+        let open = (self.fov_y * 0.5).tan();
+        let [forward, up] = self.aim();
+        let ray = forward + (forward.cross(up) * at[0] + up * at[1]) * open;
+        let eye = self.eye();
+        // How far ahead the surface is there, or the centre beside the planet.
+        let (a, b) = (ray.length_squared(), eye.dot(ray));
+        let disc = b * b - a * (eye.length_squared() - 1.0);
+        let depth = if disc >= 0.0 && b < 0.0 { (-b - disc.sqrt()) / a } else { -eye.dot(forward) };
+        let k = depth.max(self.distance - 1.0) / self.distance * open;
+        // Never so far that the planet is lost.
+        let to = Vec2::from(self.slide) - Vec2::from(by) * k;
+        self.slide = to.clamp_length_max(1.5).to_array();
     }
 
     /// Where the camera looks, and its upward direction.
@@ -87,9 +144,7 @@ impl Camera {
         if let Some([_, forward, up]) = self.gaze {
             return [forward, up];
         }
-        let ahead = -self.eye().normalize();
-        let right = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
-        let above = right.cross(ahead);
+        let [ahead, right, above] = self.frame();
         let (sx, cx) = self.look[0].sin_cos();
         let (sy, cy) = self.look[1].sin_cos();
         let level = ahead * cx + right * sx;
@@ -103,7 +158,7 @@ impl Camera {
             let near = (ahead - 1.2).max(0.002);
             return Mat4::perspective_rh(self.fov_y, aspect, near, near.max(ahead) + 2.0) * Mat4::look_to_rh(eye, forward, up);
         }
-        if self.look != [0.0; 2] {
+        if !self.centred() {
             let [forward, up] = self.aim();
             let eye = self.eye();
             // The planet may be off to the side: nearer along the view than it is far.
@@ -2153,6 +2208,26 @@ pub fn detail_patch(p: &Preset, view: &View, aspect: f32, size: u32, cube_res: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the pointer holds follows it when the camera slides, on the planet and beside it.
+    #[test]
+    fn sliding_follows_the_pointer() {
+        for (distance, at) in [(4.2, [0.3, -0.2]), (1.2, [0.5, 0.4]), (40.0, [0.0, 0.0]), (4.2, [0.0, 0.9])] {
+            let mut cam = Camera { yaw: 0.8, pitch: 1.2, distance, ..Default::default() };
+            let [forward, up] = cam.aim();
+            let open = (cam.fov_y * 0.5).tan();
+            let ray = (forward + (forward.cross(up) * at[0] + up * at[1]) * open).normalize();
+            let b = cam.eye().dot(ray);
+            let disc = b * b - (distance * distance - 1.0);
+            let held = if disc >= 0.0 { cam.eye() + ray * (-b - disc.sqrt()) } else { cam.eye() + ray * distance / ray.dot(forward) };
+            cam.slide_by(at, [0.1, -0.05]);
+            let seen = cam.view_proj(1.0).project_point3(held);
+            assert!((seen.x - at[0] - 0.1).abs() < 1e-3 && (seen.y - at[1] + 0.05).abs() < 1e-3, "{distance} {at:?} {seen}");
+            // Without turning.
+            assert!(cam.aim()[0].distance(forward) < 1e-6 && cam.aim()[1].distance(up) < 1e-6);
+            assert!(cam.eye().length() >= distance * 0.9999);
+        }
+    }
 
     #[test]
     fn frame_uniforms_match_wgsl_layout() {
