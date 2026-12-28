@@ -77,9 +77,25 @@ pub enum CityForm {
     Mass2,
     Mass3,
     Mass4,
+    // What gives the quarters each a face of its own (plan::Trade): blocks of the port, of industry, of the old town,
+    // gardens; then towers, homes piled up four blocks wide, and what stands alone.
+    Pads,
+    Hangars,
+    Tanks,
+    Old1,
+    Old2,
+    Park,
+    Watch,
+    Power,
+    Stacks,
+    Belfry,
+    Hive,
+    Palace,
+    Arena,
+    Park2,
 }
 
-pub const CITY_KINDS: usize = 50;
+pub const CITY_KINDS: usize = 64;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -87,6 +103,7 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Court, Terrace, Works, Vaults, Deco, Twin, Fin, Arch, Needle, Lantern, Strata, Shell, Assembly, Nave, Speeder, Barge, Mast, Bridge, Rail, Statue,
         Plaza, Cascade, Ledge, Steps, Block1, Block2, Block3, Block4, Block5, Block6, Block7, Block8, Block9, Block10, Block11, Block12, Tower1, Tower2, Tower3,
         Tower4, Tower5, Tower6, Tower7, Tower8, Tower9, Tower10, Mass1, Mass2, Mass3, Mass4,
+        Pads, Hangars, Tanks, Old1, Old2, Park, Watch, Power, Stacks, Belfry, Hive, Palace, Arena, Park2,
     ]
 };
 
@@ -97,7 +114,7 @@ impl CityForm {
 /// (By number, as the plan and the lists have them; the same in ground_city_sow.wgsl.)
 /// Whether it is a megablock of the crust, or a square.
 pub fn is_block(kind: usize) -> bool {
-    matches!(kind, 0..=3 | 20 | 24..=35)
+    matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63)
 }
 /// Whether it is small: ships, bridges, what hangs on walls or stands on the squares.
 pub fn is_small(kind: usize) -> bool {
@@ -113,6 +130,16 @@ pub fn cousin(kind: usize) -> usize {
         24..=35 => (kind - 24) / 3,
         36..=45 => [4, 4, 5, 5, 6, 6, 7, 9, 10, 21][kind - 36],
         _ => kind,
+    }
+}
+
+/// The older one that stands for it in a style without it.
+fn elder(kind: usize) -> CityForm {
+    use CityForm::*;
+    match kind {
+        46..=49 => Cascade,
+        50..=63 => [Works, Works, Works, Terrace, Terrace, Terrace, Lantern, Cascade, Deco, Arch, Cascade, Assembly, Shell, Terrace][kind - 50],
+        _ => CITY_FORMS[cousin(kind)],
     }
 }
 
@@ -163,6 +190,18 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Mass2 => [300.0, 460.0],
         CityForm::Mass3 => [280.0, 820.0],
         CityForm::Mass4 => [240.0, 1000.0],
+        CityForm::Pads => [110.0, 70.0],
+        CityForm::Hangars | CityForm::Tanks => [110.0, 80.0],
+        CityForm::Old1 => [110.0, 75.0],
+        CityForm::Old2 => [110.0, 65.0],
+        CityForm::Park | CityForm::Park2 => [110.0, 95.0],
+        CityForm::Watch => [90.0, 260.0],
+        CityForm::Power => [240.0, 230.0],
+        CityForm::Stacks => [110.0, 420.0],
+        CityForm::Belfry => [80.0, 380.0],
+        CityForm::Hive => [240.0, 290.0],
+        CityForm::Palace => [360.0, 190.0],
+        CityForm::Arena => [320.0, 95.0],
     }
 }
 
@@ -255,7 +294,7 @@ fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
 /// The meshes of a form: near, middle, far. Where a style has none, those of the old form it stands for,
 /// then those of the first style.
 pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
-    let elder = if is_mass(kind as usize) { CityForm::Cascade } else { CITY_FORMS[cousin(kind as usize)] };
+    let elder = elder(kind as usize);
     [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")))
 }
 
@@ -288,12 +327,12 @@ mod tests {
     /// Most triangles of its three meshes.
     fn budget(kind: CityForm) -> [usize; 3] {
         match kind as u32 {
-            0..=3 | 24..=35 => [16000, 2000, 220],
+            0..=3 | 24..=35 | 50..=55 | 63 => [16000, 2000, 220],
             20 => [19000, 2000, 220],
             22 => [3000, 260, 44],
-            4..=10 | 21 | 36..=45 => [14000, 2000, 220],
-            46..=49 => [18000, 2400, 260],
-            11..=13 => [26000, 3000, 300],
+            4..=10 | 21 | 36..=45 | 56..=59 => [14000, 2000, 220],
+            46..=49 | 60 => [18000, 2400, 260],
+            11..=13 | 61 | 62 => [26000, 3000, 300],
             _ => [1600, 230, 24],
         }
     }
@@ -313,7 +352,7 @@ mod tests {
     #[test]
     fn sound() {
         for style in Style::ALL {
-            assert!(style.pack().len() < 24 << 20, "{style:?}: {} bytes", style.pack().len());
+            assert!(style.pack().len() < 32 << 20, "{style:?}: {} bytes", style.pack().len());
         }
         for (style, kind, forms) in every() {
             // (People stand on these, at 1; what they bear is above.)

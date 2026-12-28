@@ -62,7 +62,7 @@ const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
 const CASTS: &str = include_str!("shaders/ground_casts.wgsl");
 const TREES: &str = include_str!("shaders/ground_trees.wgsl");
-const CITY_PLAN: [&str; 4] = [concat!(include_str!("shaders/city_tint.wgsl"), include_str!("shaders/ground_city.wgsl")), include_str!("shaders/ground_city_land.wgsl"), concat!(include_str!("shaders/city_taste.wgsl"), include_str!("shaders/city_wet.wgsl"), include_str!("shaders/ground_city_styles.wgsl"), include_str!("shaders/ground_city_neon.wgsl"), include_str!("shaders/ground_city_towns.wgsl"), include_str!("shaders/ground_city_tones.wgsl")), include_str!("shaders/ground_city_sow.wgsl")];
+const CITY_PLAN: [&str; 4] = [concat!(include_str!("shaders/city_tint.wgsl"), include_str!("shaders/ground_city.wgsl")), include_str!("shaders/ground_city_land.wgsl"), concat!(include_str!("shaders/city_taste.wgsl"), include_str!("shaders/city_wet.wgsl"), include_str!("shaders/ground_city_styles.wgsl"), include_str!("shaders/ground_city_neon.wgsl"), include_str!("shaders/ground_city_towns.wgsl"), include_str!("shaders/ground_city_tones.wgsl")), concat!(include_str!("shaders/city_trade.wgsl"), include_str!("shaders/ground_city_sow.wgsl"))];
 pub(crate) const CITY_MAPPED: &str = include_str!("shaders/city_mapped.wgsl");
 const NO_CITY: [&str; 4] = [include_str!("shaders/ground_no_city.wgsl"), include_str!("shaders/ground_no_city_land.wgsl"), include_str!("shaders/ground_no_city_tones.wgsl"), include_str!("shaders/ground_no_city_sow.wgsl")];
 /// How much of the height of its relief a city keeps: it levels the ground it stands on.
@@ -115,7 +115,7 @@ const HORIZON: usize = DISTANT + KINDS;
 const UNDERFOOT: usize = HORIZON + KINDS;
 const LISTS: usize = UNDERFOOT + flora::SMALL.len();
 /// Lists there is room for: those, or the ones of a city (town.rs). As in the shaders.
-const MOST_LISTS: usize = 200;
+const MOST_LISTS: usize = 256;
 const _: () = assert!(LISTS <= MOST_LISTS && town::LISTS <= MOST_LISTS);
 const ROOM_UNDERFOOT: [u32; flora::SMALL.len()] = [70_000, 14_000, 14_000, 20_000, 24_000];
 const ROOM_CAVES: u32 = 48;
@@ -1352,8 +1352,8 @@ fn source(parts: &[&str], variant: usize) -> String {
             ("    o.normal = pn[1];\n", "    // (Those that pass from one mesh to the next only throw their shadow from here.)\n    if (i.look.w > 900.0) { o.pos = vec4f(0.0, 0.0, 0.0, 0.0); }\n    o.normal = pn[1];\n"),
             ("        o.uv.y += o.model.y - built(i,", "        // (A sign has measures of its own: neon_sign in ground_city_neon.wgsl.)\n        if (abs(i.part.x - 42.0) < 0.5 && city_style() == 2) { o.uv = i.uv * 64.0; return o; }\n        o.uv.y += o.model.y - built(i,"),
             ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21 || kind > 23)"),
-            ("array<Args, 47>", "array<Args, 200>"),
-            ("array<vec4u, 47>", "array<vec4u, 200>"),
+            ("array<Args, 47>", "array<Args, 256>"),
+            ("array<vec4u, 47>", "array<vec4u, 256>"),
             ("bad += 700.0 * city_shut(q);", "bad += 9000.0 * built_at(q, 0.5);"),
             ("probe[3] = to.y;", "probe[3] = to.y;\n    city_sound(top);"),
         ] {
@@ -1861,7 +1861,7 @@ mod tests {
         let [land, trees, plants] = parts(city).map(|p| source(&p, city));
         assert!(land.contains("e - sunk(q)") && land.contains("town_sun(cs") && land.contains("@group(3) @binding(0) var<uniform> chart"));
         assert!(trees.contains("@invariant pos") && trees.contains("i.look.w > 900.0") && trees.contains("kind == 20 || kind == 21 || kind > 23)"));
-        assert!(plants.contains("array<vec4u, 200>") && plants.contains("array<Args, 200>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
+        assert!(plants.contains("array<vec4u, 256>") && plants.contains("array<Args, 256>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
     }
 
     #[test]

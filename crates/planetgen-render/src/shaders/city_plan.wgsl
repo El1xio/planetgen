@@ -296,6 +296,19 @@ fn plan_tint(q: Lies) -> vec3f {
     return light * vec3f(1.0 + warm, 1.0, 1.0 - warm);
 }
 
+// The trade of a throw (plan::thrown), and those of a quarter: its own, then two others (plan::leaning).
+fn plan_thrown(x: f32) -> i32 {
+    for (var k = 0; k < 8; k++) { if (x < chart.trades[k / 4][k % 4]) { return k; } }
+    return 8;
+}
+fn plan_leaning(q: Lies) -> vec3<i32> {
+    let a = thrown(q.n, 41u);
+    let b = thrown(q.n, 42u);
+    var own = a.y;
+    if (a.x < 0.45) { own = thrown(q.ward, 40u).x; }
+    return vec3<i32>(plan_thrown(own), plan_thrown(b.x), plan_thrown(b.y));
+}
+
 struct Afar { colour: vec3f, street: f32, there: f32 }
 
 // The city from further out than its map goes: `fp`, metres a pixel.
@@ -305,7 +318,8 @@ fn plan_afar(d: vec3f, fp: f32) -> Afar {
     let q = plan_lies(d, fp);
     let floor_ = dark() * 0.10;
     var street = 0.0;
-    var roofs = chart.mean.rgb;
+    let lean = plan_leaning(q);
+    var roofs = 0.60 * spread(chart.mean.rgb, lean.x) + 0.24 * spread(chart.mean.rgb, lean.y) + 0.16 * spread(chart.mean.rgb, lean.z);
     // (Its avenues and its lots, for as long as a pixel can tell.)
     let fine = 1.0 - smoothstep(900.0, 1600.0, fp);
     if (fine > 0.0) {
@@ -313,9 +327,10 @@ fn plan_afar(d: vec3f, fp: f32) -> Afar {
         street = l.cover * fine;
         if (fp < 1400.0) {
             deal(q.n, 1000u + l.piece);
-            _ = unit();
+            let one = unit();
+            let trade = select(select(lean.z, lean.y, one < 0.84), lean.x, one < 0.60);
             let zone = vec2f(unit(), unit());
-            roofs = mix(roofs, roofs_of(zone), fine * (1.0 - smoothstep(250.0, 1400.0, fp)));
+            roofs = mix(roofs, spread(roofs_of(zone), trade), fine * (1.0 - smoothstep(250.0, 1400.0, fp)));
         }
     }
     street = max(mix(0.055, street, fine), q.avenue);

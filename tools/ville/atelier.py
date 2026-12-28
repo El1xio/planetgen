@@ -329,8 +329,8 @@ def whole(ob, most, fine, wide, crust):
 
 
 def recipe(style, name):
-    """That of the style's own (recettes_<style>.py, _blocs.py, _tours.py), or else the city's said with its table."""
-    for m in (f"recettes_{style}", f"recettes_{style}_blocs", f"recettes_{style}_tours"):
+    """That of the style's own (recettes_<style>.py, _blocs.py, _tours.py, _quartiers.py), or else the city's said with its table."""
+    for m in (f"recettes_{style}", f"recettes_{style}_blocs", f"recettes_{style}_tours", f"recettes_{style}_quartiers"):
         if importlib.util.find_spec(m) and hasattr(importlib.import_module(m), name):
             return getattr(importlib.import_module(m), name)
     return getattr(recettes, name)

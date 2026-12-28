@@ -12,6 +12,7 @@ struct Chart {
     gain: vec4f,   // of the fields
     plan: vec4f,   // districts across a face, shares of rings and of combs, provinces across a face
     dice: vec4u,   // where its dice start
+    trades: array<vec4f, 3>, // up to where a throw means each trade (plan::Temper)
 }
 @group(CHART) @binding(0) var<uniform> chart: Chart;
 @group(CHART) @binding(1) var chart_colours: texture_2d_array<f32>;

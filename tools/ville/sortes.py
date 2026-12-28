@@ -60,6 +60,22 @@ SORTES = {
     "large2": dict(numero=47, large=300, haut=460, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
     "large3": dict(numero=48, large=280, haut=820, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
     "large4": dict(numero=49, large=240, haut=1000, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
+    # What gives the quarters of a city each a face of its own (recettes_<style>_quartiers.py): the port, industry, the old
+    # town, gardens; the seat of power, homes, games. Blocks first, then towers, then the great ones.
+    "port1": dict(numero=50, large=110, haut=70, toits=45, triangles=BLOC, fin=1.6, params={}),
+    "port2": dict(numero=51, large=110, haut=80, toits=52, triangles=BLOC, fin=1.6, params={}),
+    "cuves": dict(numero=52, large=110, haut=80, toits=48, triangles=BLOC, fin=1.6, params={}),
+    "vieux1": dict(numero=53, large=110, haut=75, toits=46, triangles=BLOC, fin=1.4, params={}),
+    "vieux2": dict(numero=54, large=110, haut=65, toits=44, triangles=BLOC, fin=1.4, params={}),
+    "parc": dict(numero=55, large=110, haut=95, toits=70, triangles=BLOC, fin=1.4, params={}),
+    "vigie": dict(numero=56, large=90, haut=260, toits=None, croute=48, triangles=TOUR, fin=2.0, params={}),
+    "centrale": dict(numero=57, large=240, haut=230, toits=None, croute=50, triangles=TOUR, fin=3.0, params={}),
+    "cheminees": dict(numero=58, large=110, haut=420, toits=None, croute=52, triangles=TOUR, fin=2.5, params={}),
+    "campanile": dict(numero=59, large=80, haut=380, toits=None, croute=60, triangles=TOUR, fin=2.0, params={}),
+    "ruche": dict(numero=60, large=240, haut=290, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
+    "palais": dict(numero=61, large=360, haut=190, toits=None, croute=60, triangles=REPERE, fin=5.0, params={}),
+    "arene": dict(numero=62, large=320, haut=95, toits=None, croute=50, triangles=REPERE, fin=5.0, params={}),
+    "parc2": dict(numero=63, large=110, haut=95, toits=70, triangles=BLOC, fin=1.4, params={}),
 }
 
 # Those that must go from the widest, at their foot, to the finest (silhouette.py): all towers.

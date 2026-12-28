@@ -30,6 +30,7 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `recettes.py` | une fonction par sorte : la recette |
 | `recettes_<style>.py` | les recettes à lui d'un style : `ville-<style>.bin` |
 | `recettes_<style>_blocs.py`, `recettes_<style>_tours.py` | ses douze mégablocs, ses dix tours et ses quatre grandes tours de plus |
+| `recettes_<style>_quartiers.py` | ses quatorze bâtiments propres aux quartiers |
 | `silhouette.py` | la règle des tours : du plus large, en bas, au plus fin, en haut |
 | `grammaire.py` | les mots des recettes : façades, toits, édicules, morceaux de tours |
 | `kit.py` | les outils du maçon : solides fermés, matières, uv |
@@ -50,6 +51,17 @@ les maillages de loin ont perdu une partie du corps. Une sorte de tour ajoutée 
 Les sortes `bloc1` à `bloc12`, `tour1` à `tour10` prennent dans le plan la place d'une ancienne (`cousin` dans `sortes.py` et
 dans `flora_city.rs`) : le plan choisit une ancienne sorte, puis tire l'une de celles qui peuvent la remplacer, jamais la même que
 sa voisine. `large1` à `large4` couvrent trois ou quatre blocs, au pied des groupes de tours et semées dans la croûte.
+
+## Des quartiers
+
+Chaque lot de la ville, entre deux avenues, a un métier (`Trade` dans `town/plan.rs`, `city_trade.wgsl` pour sa teinte) : affaires,
+résidences, industrie, port, siège du pouvoir, vieille ville, jardins, jeux, ou de tout. Leur part dépend du monde (`Temper::trades`).
+`port1`, `port2`, `cuves`, `vieux1`, `vieux2`, `parc`, `parc2` y forment la croûte ; `vigie`, `centrale`, `cheminees`, `campanile`, `ruche`,
+`palais` et `arene` y sont posés seuls. Dans les parcs, tout ce qui pousse est en SHELL et rien d'autre : le programme le peint en vert.
+Les 64 numéros de sortes sont tous pris : pour en ajouter une, il faudra élargir leur place dans les sites (`plan.rs`, `pack`).
+Un point au cœur de chaque quartier d'un monde :
+
+    AT=ECT-00000001 NEAR=24,176 cargo test --release -p planetgen-render --lib -- plan::tests::trades --ignored --nocapture
 
 ## Ajouter une sorte
 

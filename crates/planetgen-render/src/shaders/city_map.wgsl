@@ -46,8 +46,8 @@ fn vs_roof(@builtin(vertex_index) k: u32, @location(0) at: vec2f, @location(1) s
     o.pos = on_sheet(at + c * p.x + vec2f(-c.y, c.x) * p.y);
     o.p = p;
     // (Towers narrow towards their top.)
-    o.half = half * select(1.0, 0.72, kind > 3u && kind != 20u && kind != 11u && kind != 12u && kind != 13u && (kind < 24u || kind > 35u));
-    o.colour = roof_of(tone_of(zone, r), r.zw);
+    o.half = half * select(1.0, 0.72, kind > 3u && kind != 20u && kind != 11u && kind != 12u && kind != 13u && (kind < 24u || kind > 35u) && (kind < 50u || kind > 55u) && kind < 60u);
+    o.colour = traded(roof_of(tone_of(vec2f(fract(zone.x), zone.y), r), r.zw), i32(zone.x));
     if (kind == 20u) { o.colour = mix(o.colour, vec3f(0.30, 0.255, 0.20), 0.45) * 0.62; }
     o.colour *= Q.tint.rgb;
     o.high = height_code(tall);
@@ -64,7 +64,7 @@ fn fs_roof(i: Out) -> Both {
 struct Line { @builtin(position) pos: vec4f, @location(0) tone: vec2f, @location(1) p: vec2f, @location(2) @interpolate(flat) mean: vec3f }
 
 @vertex
-fn vs_stroke(@location(0) at: vec2f, @location(1) tone: vec2f) -> Line { return Line(on_sheet(at), tone, at, roofs_of(max(tone, vec2f(0.0))) * Q.tint.rgb); }
+fn vs_stroke(@location(0) at: vec2f, @location(1) tone: vec2f) -> Line { let t = max(tone, vec2f(0.0)); return Line(on_sheet(at), tone, at, spread(roofs_of(vec2f(fract(t.x), t.y)), i32(t.x)) * Q.tint.rgb); }
 
 @fragment
 fn fs_stroke(i: Line) -> Both {

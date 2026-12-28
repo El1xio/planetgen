@@ -288,9 +288,28 @@ fn cleft_light(sky_part: f32, N: vec3f, high: f32, own: vec2f, along: f32) -> ve
     return warm * inside * inside * glow * lit * 0.40;
 }
 
+// What grows in the gardens (kind 55, its shells): lawns and beds underfoot, leaves on all that stands.
+// `p`: metres; `fp`: metres a pixel; `up`: how much it faces the sky. A colour, and how it leans.
+struct Grown { alb: vec3f, lean: vec3f }
+fn grown_of(p: vec3f, own: vec2f, up: f32, fp: f32) -> Grown {
+    let q = p + vec3f(own.x, 0.0, own.y) * 911.0;
+    let wide = noised(q * 0.021, 1024).x + 0.5 * noised(q * 0.083, 1024).x * smoothstep(16.0, 5.0, fp);
+    let clump = noised(q * 0.55, 1024) * smoothstep(2.2, 0.6, fp);
+    let leaf = noised(q * 2.7, 4096) * smoothstep(0.45, 0.12, fp);
+    let blade = noised(q * 11.0, 4096) * smoothstep(0.11, 0.03, fp);
+    let flat_ = smoothstep(0.80, 0.97, up);
+    // (Meadow, mown grass, then trees of several greens.)
+    var lawn = mix(vec3f(0.072, 0.108, 0.030), vec3f(0.108, 0.122, 0.044), clamp(0.5 + 1.3 * wide, 0.0, 1.0));
+    lawn *= 0.9 + 0.35 * fract(own.y * 9.7);
+    let tree = mix(vec3f(0.034, 0.058, 0.018), vec3f(0.066, 0.086, 0.026), clamp(0.5 + 1.6 * wide + 0.3 * up, 0.0, 1.0));
+    var c = mix(tree, lawn, flat_);
+    c *= max(1.0 + mix(1.5, 0.5, flat_) * clump.x + mix(1.6, 0.9, flat_) * leaf.x + 1.2 * blade.x, 0.15);
+    return Grown(c, clump.yzw * mix(0.55, 0.10, flat_) + leaf.yzw * mix(0.45, 0.16, flat_) + blade.yzw * 0.12);
+}
+
 // A building kilometres off, a wall a few pixels wide, and there are tens of thousands of them: the
 // mean of all that `house` shows, one look at the texture, one at the widest map of the shadows.
-fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0: i32, own: vec2f, deep: f32, small: bool) -> vec4f {
+fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0: i32, own: vec2f, deep: f32, small: bool, grown: bool) -> vec4f {
     let N = normalize(i.normal);
     let L = city_light();
     let high = select(i.model.y, 200.0, small);
@@ -311,6 +330,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     if (to_come() && flat_ && id != 9) { alb = planted(alb, own); }
     else if (G.lot_a.w > 0.02 && flat_ && (id == 4 || id == 5)) { alb = mix(alb, vec3f(0.068, 0.085, 0.035), G.lot_a.w * select(0.61, 0.29, id == 5)); }
     alb = mix(alb, vec3f(0.014, 0.018, 0.022), a.a);
+    if (grown && high > 0.0) { alb = grown_of(i.model, own, N.y, max(fu, fv)).alb; }
     if (flat_) {
         let at = locate(i.at);
         let d = dir_at(at.xy);
@@ -410,7 +430,10 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         return vec4f(abyss_air(c, rel, dist, deep, L), far.w);
     }
 
-    if (max(length(uv_x), length(uv_y)) > 5.0 && !ship) { return house_afar(i, uv_x, uv_y, rel, dist, id, own, deep, small); }
+    // (In the gardens the shells are what grows.)
+    let grown = ((kind == 55 || kind == 63) && id == 6) || (kind == 61 && id == 10 && city_style() == 3);
+    if (grown) { id = 4; }
+    if (max(length(uv_x), length(uv_y)) > 5.0 && !ship) { return house_afar(i, uv_x, uv_y, rel, dist, id, own, deep, small, grown); }
 
     // ------------------------------------------------ its place on the tile
     // (Light thrown from wall to wall softens what was baked.)
@@ -533,7 +556,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         if (to_come() && !ship) { alb = shells_paint(own) * 1.3; }
         if ((of_glass() || of_steel()) && !ship) {
             // (White or pale grey for the most part; what stands on a square always.)
-            let k = select(fract(own.x * 13.7), 0.0, kind >= 16 && kind < 24);
+            let k = select(fract(own.x * 13.7), 0.0, (kind >= 16 && kind < 24) || kind == 59 || kind == 61);
             alb = vec3f(0.60, 0.61, 0.62) * 1.3;
             if (k > 0.66) { alb = vec3f(0.27, 0.115, 0.080); }
             if (k > 0.76) { alb = vec3f(0.46, 0.27, 0.050); }
@@ -614,6 +637,16 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         rough = mix(rough, 0.9, on);
         metal *= 1.0 - on;
         glass *= 1.0 - 0.9 * on;
+    }
+
+    if (grown && !below) {
+        let g = grown_of(i.model, own, N.y, fp);
+        alb = g.alb;
+        // (`lean` is told in the frame of the building; its yaw does not show in leaves.)
+        n = normalize(N - (g.lean - N * dot(g.lean, N)));
+        rough = 0.92;
+        metal = 0.0;
+        glass = 0.0;
     }
 
     // ------------------------------------------------ time and weather

@@ -13,10 +13,10 @@ use crate::flora_city::Style;
 
 use super::plan::{self, Number, Roof, Sketch, Stroke, Temper};
 
-const MAP: &str = concat!(include_str!("../shaders/city_taste.wgsl"), include_str!("../shaders/city_roofs.wgsl"), include_str!("../shaders/city_map.wgsl"));
+const MAP: &str = concat!(include_str!("../shaders/city_taste.wgsl"), include_str!("../shaders/city_trade.wgsl"), include_str!("../shaders/city_roofs.wgsl"), include_str!("../shaders/city_map.wgsl"));
 /// What the look from orbit shares with it (lib.rs, `planet_city_text`).
 pub const TASTE: &str = include_str!("../shaders/city_taste.wgsl");
-pub const ROOFS: &str = include_str!("../shaders/city_roofs.wgsl");
+pub const ROOFS: &str = concat!(include_str!("../shaders/city_trade.wgsl"), include_str!("../shaders/city_roofs.wgsl"));
 /// Side of a sheet, texels, and their half-widths, metres: 17 metres a texel, then four times that. (Further out
 /// the look from orbit works the plan out by itself: city_plan.wgsl.)
 const SIDE: u32 = 4096;
@@ -53,6 +53,7 @@ struct ChartU {
     /// Its plan (plan::numbers).
     plan: [f32; 4],
     dice: [u32; 4],
+    trades: [[f32; 4]; 3],
 }
 
 /// The mean of the roofs of a style (city_roofs.wgsl, over all its houses and districts).
@@ -92,7 +93,7 @@ fn numbers(p: &Preset, radius: f64) -> ChartU {
     // (Half the way each: a planet keeps its colour from afar, its houses theirs from the street.)
     let accord = [0, 1, 2].map(|k| ((fields[k] / light(fields).max(1e-3)) / (mean[k] / light(mean).max(1e-3)).max(1e-3)).powf(0.5).clamp(0.70, 1.40));
     let gain = [0, 1, 2].map(|k| (mean[k] * accord[k] * 0.74 / fields[k].max(1e-3)).clamp(0.4, 2.2));
-    let (dice, plan) = plan::numbers(&Temper::of(p), radius);
+    let (dice, plan, trades) = plan::numbers(&Temper::of(p), radius);
     ChartU {
         more: [(HALF[1] / HALF[0]) as f32, (2.0 * HALF[0] / SIDE as f64) as f32, radius as f32, if c.oceans >= 0.999 { 1.0 } else if c.coverage < 0.999 { -1.0 } else { 0.0 }],
         rock: four(main, Style::of(p) as u32 as f32),
@@ -103,6 +104,7 @@ fn numbers(p: &Preset, radius: f64) -> ChartU {
         gain: four(gain, 0.0),
         plan,
         dice,
+        trades,
         ..Default::default()
     }
 }

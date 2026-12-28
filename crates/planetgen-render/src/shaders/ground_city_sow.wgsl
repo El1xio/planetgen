@@ -4,18 +4,18 @@
 
 struct Batch { at: vec4f, what: vec4u, tone: vec4f, lane: vec4f }
 struct Quarter { a: vec4f, b: vec4f, c: vec4f }
-struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 200> }
+struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 256> }
 
 @group(3) @binding(0) var<storage, read> sites: array<vec4u>;
 @group(3) @binding(1) var<storage, read> batches: array<Batch>;
 @group(3) @binding(2) var<storage, read> seen: array<u32>;
 @group(3) @binding(3) var<uniform> P: Plan;
-@group(3) @binding(4) var<storage, read_write> fades: array<Args, 200>;
+@group(3) @binding(4) var<storage, read_write> fades: array<Args, 256>;
 
 const BATCHES: u32 = 7000u;
 
 // (As flora_city::is_block, without the squares, and is_small.)
-fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36); }
+fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36) || (kind > 49 && kind < 56) || kind == 63; }
 fn is_small(kind: i32) -> bool { return (kind > 13 && kind < 20) || kind == 22 || kind == 23; }
 
 // From the plane of a quarter to the tangent plane.
@@ -152,7 +152,7 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     // of metres.
     let own = select(f32((s.w >> 20u) & 63u) * 2.0, floor(max(-lift, 0.0) / 10.0), is_small(kind));
     let yaw = f32(s.z & 0xffffu) * 6.2831853 / 65536.0 + P.quarters[quarter].a.w;
-    put_up(q, h + lift, yaw, kind, tall, wide, tinted(tone_of(b.tone.xy, r), tint_of(quarter, q)), vec2f(r.z, r.w + own));
+    put_up(q, h + lift, yaw, kind, tall, wide, tinted(tone_of(vec2f(fract(b.tone.x), b.tone.y), r), tint_of(quarter, q) * trade_tint(i32(b.tone.x))), vec2f(r.z, r.w + own));
 }
 
 // The skylanes. Who comes by at a place follows from the time: they keep their distance, with gaps.
