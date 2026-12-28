@@ -1803,8 +1803,9 @@ impl App {
                 }
                 ctx.request_repaint();
             }
-            if !self.playing && self.view.ground.is_some_and(|g| g.altitude < 120.0) && ctx.input(|i| i.focused) {
-                // Down there the wind, the waves and the traffic never stop.
+            if !self.playing && self.view.ground.is_some_and(|g| g.altitude < if self.preset.is_city_world() { 12_000.0 } else { 120.0 }) && ctx.input(|i| i.focused) {
+                // Down there the wind, the waves and the traffic never stop, nor do the lamps on the
+                // towers of a city blink any less, seen from higher up.
                 self.view.time += ctx.input(|i| i.stable_dt).min(0.1);
                 ctx.request_repaint();
             }

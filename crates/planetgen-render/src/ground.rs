@@ -14,6 +14,7 @@ use wgpu::util::DeviceExt;
 
 use crate::finish::Sees;
 use crate::flora::{self, Flora, KINDS};
+use crate::beacons;
 use crate::flora_city::{CityForm, Style};
 use crate::town::{self, Streets, Town};
 use crate::looks::Looks;
@@ -400,6 +401,8 @@ struct Programs {
     fade: Option<wgpu::RenderPipeline>,
     /// The near squares of the towns whose trees are cut out leaf by leaf.
     leafy: Option<wgpu::RenderPipeline>,
+    /// The lamps on its towers (beacons.rs).
+    beacon: Option<wgpu::RenderPipeline>,
     shadows: [wgpu::RenderPipeline; SHADOWS],
     sow: wgpu::ComputePipeline,
     /// The same from further away, fewer of them. (None in a city, which has a plan.)
@@ -1155,6 +1158,9 @@ impl Ground {
         }
         let flags = std::env::var("PGX").unwrap_or_default();
         // (From high up, where a pixel holds many of them; close by it costs as much as it spares.)
+        if let (true, Some(t)) = (plants, town) {
+            t.beacons.count(queue, encoder, &stock.args);
+        }
         let first = programs.stand.as_ref().filter(|_| plants && cam.altitude > 900.0 && !flags.contains('p'));
         if let Some(stand) = first {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1215,6 +1221,10 @@ impl Ground {
                 pass.set_vertex_buffer(1, stock.plants.slice(room[0] as u64 * 48..));
                 pass.draw_indexed_indirect(&s.fades, list as u64 * 20);
             }
+        }
+        if let (true, Some(beacon), Some(t)) = (plants, &programs.beacon, town) {
+            pass.set_pipeline(beacon);
+            t.beacons.draw(&mut pass, &stock.plants, &t.firsts);
         }
         pass.set_pipeline(&programs.land);
         if let Some((s, _)) = &streets {
@@ -1305,12 +1315,14 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     let city = variant as u32 + TROPICAL > flora::CITY;
     let [plan, streets, houses, lots] = if city { CITY_PLAN } else { NO_CITY };
     let mut land = vec![shared, own, a, b, c, SHADE, MATTERS, plan, streets, LAND];
+    let mut trees = vec![shared, own, a, b, c, SHADE, TONES, OCEAN_TONES, tones, plan, houses, TREES];
     if city {
         land.push(CITY_MAPPED);
+        trees.push(beacons::SHADER);
     }
     [
         land,
-        vec![shared, own, a, b, c, SHADE, TONES, OCEAN_TONES, tones, plan, houses, TREES],
+        trees,
         vec![shared, own, d, e, f, SOW, OCEAN_SOW, sow, plan, lots, PLANTS],
     ]
 }
@@ -1694,6 +1706,7 @@ impl Programs {
                 stand: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "", true, &plant_buffers)),
                 fade: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_fade", true, &plant_buffers)),
                 leafy: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_leafy", true, &plant_buffers)),
+                beacon: city.then(|| render("tower lamps", lit, &tree_m, "vs_beacon", "fs_beacon", true, &[Some(beacons::LAYOUT), plant_buffers[1].clone()])),
                 shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, "fs_shadow", false, &cast_buffers)),
                 sow: compute_p(if city { "sow_city" } else { "sow" }),
                 sow_far: (!city).then(|| compute_p("sow_far")),

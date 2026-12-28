@@ -22,6 +22,7 @@ const SIM_VIEW_WGSL: &str = include_str!("shaders/sim_view.wgsl");
 const SIM_GRID_WGSL: &str = include_str!("shaders/sim_grid.wgsl");
 const SIM_LAG_WGSL: &str = include_str!("shaders/sim_lag.wgsl");
 
+mod beacons;
 mod city_looks;
 mod clock;
 mod flora;

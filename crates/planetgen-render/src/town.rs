@@ -12,6 +12,7 @@ use std::sync::mpsc;
 use glam::{DVec2, DVec3, Vec2};
 use planetgen_core::Preset;
 
+use crate::beacons::{Beacons, Lamps};
 use crate::city_looks::CityLooks;
 use crate::flora::Vertex;
 use crate::flora_city::{self, CITY_KINDS, CityMesh, Style, is_block, is_small};
@@ -129,6 +130,8 @@ pub struct Town {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     pub looks: CityLooks,
+    /// The lamps on its towers.
+    pub beacons: Beacons,
     /// First index, count and base vertex, by kind x LODS + mesh.
     parts: Vec<(u32, u32, i32)>,
     /// First instance and room of each list: kind x LODS + lod.
@@ -141,6 +144,7 @@ pub struct Town {
 impl Town {
     /// `most`: instances the buffer they share with the plants has room for.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, style: Style, most: u32) -> Town {
+        let mut lamps = Lamps::default();
         use wgpu::util::DeviceExt;
         let (mut v, mut i, mut parts) = (Vec::<Vertex>::new(), Vec::<u32>::new(), Vec::new());
         for (kind, forms) in flora_city::all(style).into_iter().enumerate() {
@@ -151,6 +155,7 @@ impl Town {
                 v.extend(&m.v);
                 i.extend(&m.i);
             }
+            lamps.add(kind, &forms[0]);
             if far.is_none() {
                 parts.push(parts[parts.len() - 1]);
             }
@@ -170,6 +175,7 @@ impl Town {
             vertices: buffer("city vertices", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX),
             indices: buffer("city indices", bytemuck::cast_slice(&i), wgpu::BufferUsages::INDEX),
             looks: CityLooks::new(device, queue, style),
+            beacons: lamps.done(device, LODS),
             parts,
             firsts,
             rooms,
