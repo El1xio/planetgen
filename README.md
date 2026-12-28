@@ -274,6 +274,9 @@ la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchan
   Glisser déplace aussi la vue, clic droit glissé pour regarder autour et jusqu'au ciel, double-clic pour revenir en orbite.
   Depuis l'orbite, le clic droit glissé tourne la caméra sur elle-même et Ctrl + glisser la fait glisser de côté ; le clic molette recentre la vue.
   ZQSD marche aussi depuis l'orbite, autour de toutes les planètes.
+- **Mode contemplatif** : la touche C (ou « Contempler ») laisse la caméra se promener toute seule. Elle regarde de droite à
+  gauche, marche, bondit de toit en toit dans les villes, survole le paysage, fait des pauses, puis change d'endroit. Autour des
+  mondes sans sol où se poser, elle tourne et s'approche. C, Échap, la souris ou ZQSD pour reprendre la main.
 - **Toujours le même endroit** : chaque arbre et chaque rocher dépend de la graine du monde, on les retrouve en revenant.
 
 En ligne de commande : `--altitude 300 --lat -10 --lon 40`, avec `--heading` et `--lean` pour orienter la caméra.

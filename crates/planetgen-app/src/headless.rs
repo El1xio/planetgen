@@ -109,7 +109,8 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     let ppp = a.scale.unwrap_or(1.0).clamp(0.5, 4.0);
     let min_frames = a.frames.unwrap_or(8).max(if a.recentre { 60 } else if a.drag.is_some() { 18 } else { 0 }).max(if a.keys.is_some() { 60 } else { 0 }).max(a.clicks.len() as u32 * CLICK + 12);
     let mut t = 0.0;
-    for frame in 0..(4000 + min_frames) {
+    let mut walk: Option<(f64, u32, String)> = None;
+    for frame in 0..(4000 + min_frames + a.contemplate.map_or(0, |c| c.0 as u32 * 60)) {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
             time: Some(t),
@@ -122,7 +123,11 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         }
         input.events.extend(click_events(a, frame));
         input.events.extend(key_events(a, frame, egui::pos2(w * 0.5, h * 0.5)));
-        t += 1.0 / 30.0;
+        t += if a.contemplate.is_some() { 1.0 / 60.0 } else { 1.0 / 30.0 };
+        if a.contemplate.is_some() && walk.is_none() && frame > 20 && !app.busy() {
+            app.toggle_contemplation(&ctx);
+            walk = Some((t, 0, "t,x,y,z,oeil,altitude,cap,inclinaison,distance\n".into()));
+        }
         app.set_down |= a.land && frame == 6;
         if app.descent.is_some() {
             // (The shaders of the ground are compiled in real time, whatever the frames say.)
@@ -134,12 +139,37 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
             eprintln!("SYNC frame {frame} {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
         }
-        let done = frame > min_frames && !app.busy();
+        let mut done = frame > min_frames && !app.busy() && a.contemplate.is_none();
+        let mut shoot = None;
+        if let (Some((secs, every)), Some((t0, n, way))) = (a.contemplate, walk.as_mut()) {
+            let past = t - *t0;
+            if let Some(g) = &app.view.ground {
+                let eye = app.renderer.ground_elevation() + g.altitude;
+                way.push_str(&format!("{past:.3},{:.9},{:.9},{:.9},{eye:.3},{:.3},{:.4},{:.4},0\n", g.dir[0], g.dir[1], g.dir[2], g.altitude, g.heading, g.tilt));
+            } else {
+                let c = &app.view.camera;
+                way.push_str(&format!("{past:.3},0,0,0,0,0,{:.4},{:.4},{:.5}\n", c.yaw, c.pitch, c.distance));
+            }
+            if past >= *n as f64 * every as f64 {
+                *n += 1;
+                shoot = Some(path.with_file_name(format!("{}-{:02}.png", path.file_stem().unwrap_or_default().to_string_lossy(), *n)));
+                eprintln!("{past:.1} s : {}", app.contemplating());
+            }
+            if past > secs as f64 {
+                std::fs::write(path.with_extension("csv"), &*way)?;
+                done = true;
+            }
+        }
         let mut er = rs.renderer.write();
         for (id, deltas) in &out.textures_delta.set {
             for d in deltas {
                 er.update_texture(&rs.device, &rs.queue, *id, d);
             }
+        }
+        if let Some(to) = &shoot {
+            let prims = ctx.tessellate(out.shapes.clone(), out.pixels_per_point);
+            let img = paint(&rs, &mut er, &prims, [(w * ppp).round() as u32, (h * ppp).round() as u32], ppp)?;
+            img.save(to)?;
         }
         if done {
             planetgen_core::memory_report(&rs.device, "tout dessiné");

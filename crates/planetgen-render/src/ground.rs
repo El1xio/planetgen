@@ -541,6 +541,11 @@ pub(crate) struct Ground {
     known: bool,
     /// The last height read, the camera it was asked for, and the calls since that one moved.
     heard_height: f64,
+    /// The roof the camera goes by, metres over the deck of the city (`stand_on`); the height of that
+    /// deck, and for how long the ground has been far from it (a cleft: nothing stands there), seconds.
+    stand: Option<f64>,
+    level: f64,
+    adrift: f32,
     seen: Option<GroundCam>,
     quiet: u32,
     reading: Reading,
@@ -558,7 +563,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
+        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
     }
 
     /// Another planet: its patches go.
@@ -570,6 +575,7 @@ impl Ground {
         self.laid = None;
         self.known = false;
         self.elevation = 0.0;
+        self.stand = None;
         self.standing = None;
     }
 
@@ -689,13 +695,23 @@ impl Ground {
         }
         planning || self.job.is_some() || self.slots.iter().flatten().any(|s| s.fade < 1.0)
             // (Its height is found as it is drawn: not where the look from orbit has it all.)
-            || (city.is_none() || shown) && (!self.known || self.quiet < 6 || (self.heard_height - self.elevation).abs() > 0.3)
+            || (city.is_none() || shown) && (!self.known || self.quiet < 6 || self.stand.is_none() && (self.heard_height - self.elevation).abs() > 0.3)
     }
 
     /// The height of the ground under the camera, as the GPU found it a frame or two ago.
     fn listen(&mut self, device: &wgpu::Device, dt: f32) {
         // The camera eases over the relief.
-        if self.known {
+        if let Some(stand) = self.stand {
+            // (It goes by the roofs it was told of: only the lie of the land comes from the GPU.)
+            let off = self.heard_height - self.level;
+            if off.abs() < 40.0 {
+                self.level += off * (1.0 - (-dt as f64 * 2.5).exp());
+                self.adrift = 0.0;
+            } else {
+                self.adrift += dt;
+            }
+            self.elevation = self.level + stand;
+        } else if self.known {
             self.elevation += (self.heard_height - self.elevation) * (1.0 - (-dt as f64 * 5.0).exp());
         }
         let Some(pipes) = self.pipes.get() else { return };
@@ -721,7 +737,8 @@ impl Ground {
                     let v = if v.is_finite() { v as f64 } else { 0.0 };
                     self.heard_height = v;
                     if !self.known {
-                        self.elevation = v;
+                        self.level = v;
+                        self.elevation = v + self.stand.unwrap_or(0.0);
                         self.known = true;
                     }
                 }
@@ -750,6 +767,31 @@ impl Ground {
         let (e, n) = compass(dir);
         // (Off the middle of the picture.)
         Some(to.dot(e).atan2(to.dot(n)) + 0.12)
+    }
+
+    /// Has the altitude over a city count from a surface so many metres over its deck, at once, instead of
+    /// what the GPU finds under the camera; None: as usual again, eased.
+    pub fn stand_on(&mut self, stand: Option<f64>) {
+        if let Some(h) = stand {
+            if self.stand.is_none() {
+                self.level = self.elevation;
+                self.adrift = 0.0;
+            }
+            self.elevation = self.level + h;
+        }
+        self.stand = stand;
+    }
+
+    /// For how long the ground has been far below the city one is told to stand on, seconds.
+    pub fn adrift(&self) -> f32 {
+        if self.stand.is_some() { self.adrift } else { 0.0 }
+    }
+
+    /// The buildings of the city within `reach` metres of a direction, once it is planned there.
+    pub fn rooftops(&self, dir: [f64; 3], reach: f32) -> Option<town::roofs::Rooftops> {
+        let pipes = self.pipes.get()?;
+        let town = pipes.town.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        Some(self.streets.as_ref()?.rooftops(&town, DVec3::from(dir).normalize(), reach)).filter(|r| !r.is_empty())
     }
 
     /// Whether the height under the camera is settled (for still pictures).
@@ -1032,7 +1074,7 @@ impl Ground {
             let (e, n) = compass(anchor);
             let (right, up, fore) = cam.axes();
             let ty = (cam.fov() * 0.5).tan();
-            let look = town::Look { anchor, t1: e, t2: -n, dir: DVec3::from(cam.dir).normalize(), eye: DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64), right, up, fore, open: glam::DVec2::new(ty * aspect as f64, ty), sun: DVec3::new(u.sun[0] as f64, u.sun[1] as f64, u.sun[2] as f64), altitude: cam.altitude, elevation: self.elevation };
+            let look = town::Look { anchor, t1: e, t2: -n, dir: DVec3::from(cam.dir).normalize(), eye: DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64), right, up, fore, open: glam::DVec2::new(ty * aspect as f64, ty), sun: DVec3::new(u.sun[0] as f64, u.sun[1] as f64, u.sun[2] as f64), altitude: cam.altitude, elevation: self.elevation, told: self.stand.is_some() };
             let seen = s.see(queue, town.expect("town"), &look.framed(), self.landing);
             (s, if plants { seen } else { 0 })
         });

@@ -18,6 +18,7 @@ use planetgen_core::{
 mod crash;
 mod headless;
 mod flight;
+mod contemplation;
 mod landing;
 mod gallery;
 mod info;
@@ -69,6 +70,9 @@ struct Args {
     code: Option<String>,
     /// `--se-poser`: the button of that name pressed, down to the ground.
     land: bool,
+    /// `--contempler SECS:EVERY`: the contemplative mode for so long, a picture every so often
+    /// (FILE-01.png and on), the way of the camera in FILE.csv.
+    contemplate: Option<(f32, f32)>,
     /// `--eclipse`: the editor's clock moved on to the next eclipse.
     eclipse: bool,
     /// `--jour D`: the system's clock at day D (the editor of a system body starts there).
@@ -129,6 +133,12 @@ fn args() -> Args {
                 a.land = true;
                 i += 1;
                 continue;
+            }
+            "--contempler" => {
+                a.contemplate = next.and_then(|x| {
+                    let (secs, every) = x.split_once(':')?;
+                    Some((secs.parse().ok()?, every.parse().ok()?))
+                })
             }
             "--eclipse" => {
                 a.eclipse = true;
@@ -372,6 +382,8 @@ struct App {
     /// The way down to the ground, and the places landed on so far.
     descent: Option<landing::Descent>,
     landings: u32,
+    /// The camera goes about by itself (key C).
+    contemplation: Option<contemplation::Contemplation>,
     /// Asked to land (the button), until the next frame has the GPU at hand.
     set_down: bool,
     chain: Option<Chain>,
@@ -553,6 +565,7 @@ impl App {
             flight: None,
             descent: None,
             landings: 0,
+            contemplation: None,
             set_down: false,
             chain: None,
             notice: None,
@@ -1643,6 +1656,10 @@ impl App {
 
     /// The keys of the capture mode (F2, and Escape to leave), and for a moment how to leave it.
     fn bare_mode(&mut self, ctx: &egui::Context) {
+        let plain = |key| ctx.input_mut(|i| !i.modifiers.any() && i.consume_key(egui::Modifiers::NONE, key));
+        if !ctx.egui_wants_keyboard_input() && plain(egui::Key::C) || self.contemplation.is_some() && plain(egui::Key::Escape) {
+            self.toggle_contemplation(ctx);
+        }
         let toggle = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2));
         // Escape first lets go of what is being dragged.
         let leave = self.bare && ctx.input_mut(|i| !i.pointer.any_down() && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
@@ -1655,7 +1672,7 @@ impl App {
             let at = ctx.content_rect().center_bottom() - egui::vec2(0.0, 24.0);
             let fade = (left / 0.5).min(1.0) as f32;
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("bare_hint")));
-            let text = "Mode capture : F2 ou Échap pour retrouver l'interface";
+            let text = if self.contemplation.is_some() { "Mode contemplatif : C, Échap ou la souris pour reprendre la main" } else { "Mode capture : F2 ou Échap pour retrouver l'interface" };
             for (shift, color) in [(1.0, egui::Color32::BLACK), (0.0, egui::Color32::WHITE)] {
                 painter.text(at + egui::vec2(shift, shift), egui::Align2::CENTER_BOTTOM, text, egui::FontId::proportional(15.0), color.gamma_multiply(fade));
             }
@@ -1777,6 +1794,7 @@ impl App {
             self.land(&rs);
         }
         self.update_ground(&ctx, &rs);
+        self.contemplate(&ctx);
         if self.view.ground.is_none() || self.patch_from_ground() {
             self.update_patch(&ctx, &rs, dragging);
         }
@@ -1803,7 +1821,7 @@ impl App {
                 }
                 ctx.request_repaint();
             }
-            if !self.playing && self.view.ground.is_some_and(|g| g.altitude < if self.preset.is_city_world() { 12_000.0 } else { 120.0 }) && ctx.input(|i| i.focused) {
+            if !self.playing && (self.contemplation.is_some() || self.view.ground.is_some_and(|g| g.altitude < if self.preset.is_city_world() { 12_000.0 } else { 120.0 })) && ctx.input(|i| i.focused) {
                 // Down there the wind, the waves and the traffic never stop, nor do the lamps on the
                 // towers of a city blink any less, seen from higher up.
                 self.view.time += ctx.input(|i| i.stable_dt).min(0.1);
@@ -2229,6 +2247,10 @@ impl App {
                 let hint = if lands { "Descend jusqu'au sol, à hauteur d'homme, dans un bel endroit de cette planète (un autre à chaque clic). ZQSD pour marcher, clic droit pour regarder autour" } else { "On ne peut se poser que sur un monde habitable" };
                 if ui.add_enabled(lands, egui::Button::new("Se poser")).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
                     self.set_down = true;
+                }
+                let hint = "La caméra se promène toute seule : elle regarde autour d'elle, marche, bondit de toit en toit, survole le paysage, puis change d'endroit (C). C, Échap ou la souris pour reprendre la main";
+                if ui.add_enabled(!flat, egui::Button::new("Contempler")).on_hover_text(hint).on_disabled_hover_text("Ouvre d'abord une planète").clicked() {
+                    self.toggle_contemplation(&ui.ctx().clone());
                 }
                 if ui.button("Mode capture").on_hover_text("Masque toute l'interface, les noms et les orbites, pour des captures d'écran propres (F2). F2 ou Échap pour revenir").clicked() {
                     self.set_bare(&ui.ctx().clone(), true);

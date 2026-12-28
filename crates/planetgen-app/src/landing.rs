@@ -17,6 +17,13 @@ pub(crate) struct Descent {
     picked: bool,
 }
 
+impl Descent {
+    /// Down from a low flight, to about there.
+    pub(crate) fn to(dir: DVec3, heading: f64) -> Descent {
+        Descent { dir, heading, pace: 0.0, picked: false }
+    }
+}
+
 impl App {
     /// Heads for a fine place of the world in view, another one each time.
     pub(crate) fn land(&mut self, rs: &eframe::egui_wgpu::RenderState) {
@@ -45,7 +52,8 @@ impl App {
 
     /// Moves the camera on its way down. True as long as it has it.
     pub(crate) fn descend(&mut self, ctx: &egui::Context, rs: &eframe::egui_wgpu::RenderState) -> bool {
-        self.renderer.look_for_standing(self.descent.as_ref().is_some_and(|d| !d.picked) && self.view.ground.is_some_and(|g| g.altitude < 8000.0));
+        let seeking = self.contemplation.as_ref().is_some_and(|c| c.seeking());
+        self.renderer.look_for_standing(seeking || self.descent.as_ref().is_some_and(|d| !d.picked) && self.view.ground.is_some_and(|g| g.altitude < 8000.0));
         let Some(d) = &mut self.descent else { return false };
         let dt = ctx.input(|i| i.stable_dt).min(0.05) as f64;
         ctx.request_repaint();

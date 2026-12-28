@@ -6,6 +6,7 @@
 use glam::{Mat4, Vec2, Vec3};
 use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
 
+pub use town::{DECK, roofs::{Perch, Rooftops}};
 pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_close};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
@@ -1326,6 +1327,21 @@ impl Renderer {
     /// Which way to look from a place to stand on, where there is a finest one (radians from north).
     pub fn ground_outlook(&self, dir: [f64; 3]) -> Option<f64> {
         self.ground.outlook(dir)
+    }
+
+    /// The roofs of the city around a point (planet-fixed direction), within `reach` metres.
+    pub fn rooftops(&self, dir: [f64; 3], reach: f32) -> Option<Rooftops> {
+        self.ground.rooftops(dir, reach)
+    }
+
+    /// Over a city, counts the altitude from a roof so many metres over its deck (see Ground::stand_on).
+    pub fn stand_on(&mut self, stand: Option<f64>) {
+        self.ground.stand_on(stand);
+    }
+
+    /// For how long nothing has been under the roofs told by `stand_on`, seconds.
+    pub fn ground_adrift(&self) -> f32 {
+        self.ground.adrift()
     }
 
     /// Height of the ground under the low flight, metres above the sea.

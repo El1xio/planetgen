@@ -5,6 +5,7 @@
 
 pub mod map;
 mod plan;
+pub mod roofs;
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -130,6 +131,8 @@ pub struct Town {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     pub looks: CityLooks,
+    /// The heights of its buildings, for who goes from roof to roof.
+    pub tops: std::sync::Arc<roofs::Tops>,
     /// The lamps on its towers.
     pub beacons: Beacons,
     /// First index, count and base vertex, by kind x LODS + mesh.
@@ -147,7 +150,9 @@ impl Town {
         let mut lamps = Lamps::default();
         use wgpu::util::DeviceExt;
         let (mut v, mut i, mut parts) = (Vec::<Vertex>::new(), Vec::<u32>::new(), Vec::new());
-        for (kind, forms) in flora_city::all(style).into_iter().enumerate() {
+        let all = flora_city::all(style);
+        let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| &forms[0])));
+        for (kind, forms) in all.into_iter().enumerate() {
             // (Towers and ships keep the same mesh up to the horizon.)
             let far = is_block(kind).then(|| outline(&forms[2]));
             for m in forms.iter().chain(&far) {
@@ -175,6 +180,7 @@ impl Town {
             vertices: buffer("city vertices", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX),
             indices: buffer("city indices", bytemuck::cast_slice(&i), wgpu::BufferUsages::INDEX),
             looks: CityLooks::new(device, queue, style),
+            tops,
             beacons: lamps.done(device, LODS),
             parts,
             firsts,
@@ -253,6 +259,8 @@ pub struct Look {
     pub sun: DVec3,
     pub altitude: f64,
     pub elevation: f64,
+    /// The camera goes by roofs it was told of (Ground::stand_on): nothing to clear.
+    pub told: bool,
 }
 
 impl Look {
@@ -397,6 +405,12 @@ impl Streets {
         }).next()
     }
 
+    /// The buildings within `reach` metres of a direction.
+    pub fn rooftops(&self, town: &Town, dir: DVec3, reach: f32) -> roofs::Rooftops {
+        let far = 26_000.0 + reach as f64;
+        roofs::Rooftops::new(self.held.values().map(|h| &h.quarter).filter(|q| q.at.distance(dir) * self.radius < far), town.tops.clone(), dir, self.radius, reach)
+    }
+
     /// Finds which batches are in view and tells the GPU; how many.
     pub fn see(&self, queue: &wgpu::Queue, town: &Town, l: &Look, landing: bool) -> u32 {
         let r = self.radius;
@@ -405,7 +419,7 @@ impl Streets {
         // What is under the eye: a square, or roofs to clear.
         let [x, z] = tangent(l.dir);
         let mut foot = [x, z, DECK, 0.0];
-        if let Some(q) = self.at(l.dir) {
+        if let Some(q) = self.at(l.dir).filter(|_| !l.told) {
             let p = q.local(l.dir, r);
             let spare = (l.altitude as f32 - 6.0).max(0.0);
             for (s, tall, kind) in q.round(p, (l.altitude * 0.5).clamp(0.8, 30.0) as f32) {
