@@ -1893,7 +1893,11 @@ impl Renderer {
                     above: cam.altitude as f32,
                     sun: yrot(tilt_inv(preset, Vec3::from(preset.star.direction).normalize_or(Vec3::Z)), -spin_angle(preset, view)),
                     built: preset.city.coverage.clamp(0.0, 1.0),
+                    time: view.time,
+                    weather: frame.wclock[0],
                     dust: if flora_city::Style::of(preset) == flora_city::Style::Yards { 1.0 } else { 0.0 },
+                    neon: if flora_city::Style::of(preset) == flora_city::Style::Racks { 1.0 } else { 0.0 },
+                    sphere: ground::radius(preset),
                     over: over.as_ref().map(|o| (o, orbit, ground::nearness(preset, cam))),
                 });
                 self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, town);

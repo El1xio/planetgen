@@ -164,8 +164,27 @@ def stack(k, x, y, z, r, h, hoops=3):
 PAINTS = (HULL, HULL, SHELL, STONE, TRIM)  # HULL: of a colour that changes from house to house
 
 
-def freight(k, p, z, r, most=3, share=0.75):
-    """Rows of freight; far off, a few heaps."""
+def container(k, x0, x1, y0, y1, z, mat, r):
+    """One of them, to be stood beside: folded sides, corner posts, doors at one end."""
+    stand(k, x0 + .05, x1 - .05, y0 + .05, y1 - .05, z, z + 2.62, mat, mat)
+    for x in (x0, x1 - .22):
+        for y in (y0, y1 - .22):
+            stand(k, x, x + .22, y, y + .22, z, z + 2.7, TRIM)
+    n = 9
+    for y, s in ((y0, -1), (y1, 1)):
+        for i in range(n):
+            x = lerp(x0 + .9, x1 - .9, i / (n - 1))
+            k.box(x - .34, x + .34, y + (-.02 if s < 0 else -.05), y + (.05 if s < 0 else .02), z + .24, z + 2.42, mat)
+        k.box(x0 + .2, x1 - .2, y - .04, y + .04, z + 2.5, z + 2.66, TRIM)
+    x, s = (x0, -1) if r.random() < .5 else (x1, 1)
+    for f in (.2, .4, .62, .82):
+        y = lerp(y0, y1, f)
+        k.box(x - .05, x + .05, y - .04, y + .04, z + .1, z + 2.55, TRIM)
+    k.box(x - .04, x + .04, lerp(y0, y1, .56), lerp(y0, y1, .9), z + 1.3, z + 1.85, BANDS)
+
+
+def freight(k, p, z, r, most=3, share=0.75, fine=False):
+    """Rows of freight; far off, a few heaps. fine: one walks among them."""
     x0, x1, y0, y1 = p
     nx, ny = max(1, int((x1 - x0) / 12.8)), max(1, int((y1 - y0) / 2.9))
     for i in range(nx):
@@ -177,7 +196,12 @@ def freight(k, p, z, r, most=3, share=0.75):
         j = 0
         while j < ny:
             run, t = min(r.choice((1, 1, 2, 3)), ny - j), r.randint(1, most)
-            if r.random() < share:
+            if fine:
+                for m in range(run):
+                    for q in range(max(1, t - r.randint(0, 1)) if r.random() < share else 0):
+                        o, y = r.uniform(0, .35), y0 + 2.9 * (j + m)
+                        container(k, x + o, min(x + 12.2, x1) + o - .35, y, y + 2.55, z + 2.7 * q, r.choice(PAINTS), r)
+            elif r.random() < share:
                 stand(k, x + r.uniform(0, .4), min(x + 12.2, x1), y0 + 2.9 * j, y0 + 2.9 * (j + run) - .35, z, z + 2.7 * t, r.choice(PAINTS))
             j += run
 
@@ -571,9 +595,9 @@ def plaza(k, p, s):
                 mouth(k, 7, 5, z + .1, 3.4, .7)
         k.mast(-42, -42, z + 13.1, .2, 4)
         # Freight in rows, by the south walk and in the west.
-        freight(k, (2, 28, -47, -36), h, r, 2)
-        freight(k, (32, 46, -47, -30), h, r, 3)
-        freight(k, (-49, -36, 8, 26), h, r, 2, .6)
+        freight(k, (2, 28, -47, -36), h, r, 2, fine=True)
+        freight(k, (32, 46, -47, -30), h, r, 3, fine=True)
+        freight(k, (-49, -36, 8, 26), h, r, 2, .6, fine=True)
         # Bollards, hatches, a low rack of pipes.
         for i in range(k.by(9, 0, 0)):
             k.lathe([(.5, h - .05), (.32, h + .3), (.32, h + .75), (.55, h + .9), (.55, h + 1.05)], 8, SHELL, (6 + 5 * i, 5.2), top=SHELL)

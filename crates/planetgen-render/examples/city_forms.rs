@@ -202,7 +202,7 @@ fn main() -> anyhow::Result<()> {
     let gpu = planetgen_core::Gpu::headless()?;
     let (device, queue) = (&gpu.device, &gpu.queue);
     let begun = std::time::Instant::now();
-    let style = if std::env::args().any(|a| a == "yards") { Style::Yards } else { Style::Cleft };
+    let style = Style::ALL.into_iter().find(|s| std::env::args().any(|a| a == format!("{s:?}").to_lowercase())).unwrap_or(Style::Cleft);
     let all = planetgen_render::flora_city::all(style);
     println!("all 24 kinds: {:.0} ms", begun.elapsed().as_secs_f32() * 1e3);
     if std::env::args().any(|a| a == "stats") {

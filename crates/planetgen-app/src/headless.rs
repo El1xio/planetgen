@@ -139,6 +139,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             }
         }
         if done {
+            planetgen_core::memory_report(&rs.device, "tout dessiné");
             assert!(a.test_crash.as_deref() != Some("app"), "essai de crash, tout dessiné");
             let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
             let size = [(w * ppp).round() as u32, (h * ppp).round() as u32];

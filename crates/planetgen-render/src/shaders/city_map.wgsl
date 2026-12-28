@@ -36,6 +36,7 @@ fn dice(s: u32) -> vec4f {
     return vec4f(v >> vec4u(8u)) / 16777216.0;
 }
 fn tone_of(zone: vec2f, r: vec4f) -> vec3f {
+    if (Q.rock.w > 1.5 && Q.rock.w < 3.5) { return vec3f(zone, r.y); }
     let c = mix(Q.rock.rgb, Q.beach.rgb, clamp(0.06 + 0.34 * zone.x * zone.x + 0.22 * r.x * r.x * r.x, 0.0, 1.0));
     return mix(c, Q.trop.rgb, 0.16 * zone.y * zone.y) * (0.84 + 0.30 * r.y);
 }
@@ -48,17 +49,20 @@ fn city_stone(c: vec3f) -> vec3f {
     return mix(c, g * vec3f(1.06, 1.0, 0.90), smoothstep(0.35, 1.3, loud) * 0.75);
 }
 // (Of the yards: their decks, steel, pale plates, a share of ochre.)
-fn yards_roof(own: vec2f) -> vec3f {
+fn yards_roof(own: vec2f, zone: vec2f) -> vec3f {
+    let plate = yards_plate(vec3f(0.115, 0.104, 0.092), vec3f(0.262, 0.234, 0.198), own, zone);
+    return mix(plate, yards_deck(own, zone), 0.38 + 0.25 * (fract(own.x * 21.3) - 0.5)) * 0.90 + vec3f(0.022, 0.010, 0.001);
+}
+// (Of the carried cities: their stained roofs, paving, the pale tops of parapets.)
+fn carried_roof(own: vec2f) -> vec3f {
     let h = fract(own.x * 7.7 + own.y * 3.1);
-    let k = fract(own.y * 9.7 + own.x * 2.3);
-    var deck = mix(vec3f(0.225, 0.074, 0.040), vec3f(0.165, 0.092, 0.062), h);
-    if (k > 0.52) { deck = mix(vec3f(0.128, 0.098, 0.076), vec3f(0.158, 0.132, 0.104), h); }
-    if (k > 0.82) { deck = vec3f(0.076, 0.070, 0.064) * (0.8 + 0.5 * h); }
-    let plate = mix(vec3f(0.095, 0.086, 0.076), vec3f(0.180, 0.160, 0.135), step(0.55, fract(own.y * 12.7 + own.x)));
-    return mix(plate, deck, 0.38 + 0.25 * (fract(own.x * 21.3) - 0.5)) * 0.90 + vec3f(0.022, 0.010, 0.001);
+    let c = mix(vec3f(0.236, 0.236, 0.232), vec3f(0.268, 0.252, 0.222), h);
+    return c * (0.80 + 0.36 * fract(own.x * 3.31));
 }
 fn roof_of(tone: vec3f, own: vec2f) -> vec3f {
-    if (Q.rock.w > 2.5) { return yards_roof(own); }
+    if (Q.rock.w > 0.5 && Q.rock.w < 1.5) { return carried_roof(own); }
+    if (Q.rock.w > 1.5 && Q.rock.w < 2.5) { return racks_roof(own, tone.xy) * 0.95; }
+    if (Q.rock.w > 2.5) { return yards_roof(own, tone.xy); }
     let c = city_stone(tone);
     let g = dot(c, vec3f(0.30, 0.55, 0.15));
     let h = fract(own.x * 7.7 + own.y * 3.1);

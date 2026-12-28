@@ -48,13 +48,25 @@ def encode(a, lod, sort, style):
     return head + body + b"\0" * (-len(body) % 4), len(seen), len(index)
 
 
+def signs(a, wide):
+    """What a sign of the racks is and says goes in place of its light, which it does not need; its uv, in letters,
+    64 to the unit whatever the size of the house (neon_sign in ground_city_neon.wgsl)."""
+    s = a["mat"] == ENGINE
+    code = np.floor(a["uv"][s, 0] / 1000 + 0.5)
+    a["uv"][s] = np.column_stack([a["uv"][s, 0] - 1000 * code, a["uv"][s, 1]]) * wide / 64
+    a["ao"][s] = code * 3 / 255
+
+
 def check(ob, a, sort):
     """What could be wrong with a mesh, in numbers: sides left open, faces against their normals, uv out
     of scale; and where its triangles are."""
     import bmesh
     bm = bmesh.new()
     bm.from_mesh(ob.data)
-    loose = sum(len(e.link_faces) == 1 for e in bm.edges)
+    open_ = [e for e in bm.edges if len(e.link_faces) == 1]
+    loose = len(open_)
+    if open_:
+        print("  open at:", *(tuple(round(x, 1) for x in (e.verts[0].co + e.verts[1].co) / 2) for e in open_[:: max(1, loose // 6)]))
     bm.free()
     t, uv = a["p"].reshape(-1, 3, 3).astype(float), a["uv"].reshape(-1, 3, 2).astype(float)
     c = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
@@ -294,6 +306,27 @@ def pictures(made, sort, path, size=420):
     im.save()
 
 
+def whole(ob, most, fine, wide, crust):
+    """Cut for the shade, then mended. Splinters cut too often leave sides open: then a little less finely."""
+    def torn():
+        sides = np.zeros(len(ob.data.edges), np.int32)
+        np.add.at(sides, np.array([l.edge_index for l in ob.data.loops]), 1)
+        return int((sides == 1).sum())
+    bare = ob.data.copy()
+    # (Of what was laid on without its back, sides are open from the first.)
+    last = 0 if torn() else 6
+    for turn in range(last + 1):
+        finish.refine(ob, int(most * (1 - 0.07 * turn)), fine, wide, crust)
+        finish.mend(ob)
+        if turn == last or not torn():
+            break
+        print("  sides left open:", torn(), "- again, less finely", flush=True)
+        if turn < last:
+            old, ob.data = ob.data, bare.copy()
+            bpy.data.meshes.remove(old)
+    bpy.data.meshes.remove(bare)
+
+
 def recipe(style, name):
     """That of the style's own (recettes_<style>.py), or else the city's said with its table."""
     own = importlib.import_module(f"recettes_{style}") if importlib.util.find_spec(f"recettes_{style}") else recettes
@@ -332,9 +365,8 @@ def main():
         t.append(time.time())
         print("  spent:", *(f"{n} {c}" for n, c in sorted(k.spent.items(), key=lambda q: -q[1])[:12]))
         t.append(time.time())
-        finish.refine(ob, most, sort["fin"] * (1, 3, 8)[lod], sort["large"], crust)
+        whole(ob, most, sort["fin"] * (1, 3, 8)[lod], sort["large"], crust)
         t.append(time.time())
-        finish.mend(ob)
         finish.shade(ob)
         a = finish.arrays(ob, finish.occlusion(ob, sort["large"], crust))
         if made:
@@ -342,6 +374,8 @@ def main():
         t.append(time.time())
         made.append(a)
         check(ob, a, sort)
+        if job["style"] == "neon":
+            signs(a, sort["large"])
         blob, corners, tris = encode(a, lod, sort, style["numero"])
         blobs.append(blob)
         counts.append(tris)

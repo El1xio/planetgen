@@ -98,6 +98,8 @@ fn add_to(list: u32, one: Plant) {
 
 // The matter of a district, and a little of each building's own.
 fn tone_of(zone: vec2f, r: vec4f) -> vec3f {
+    // (Styles that paint their houses want the numbers of the district themselves.)
+    if (city_style() == 2 || city_style() == 3) { return vec3f(zone, r.y); }
     let c = mix(G.rock.rgb, G.beach.rgb, clamp(0.06 + 0.34 * zone.x * zone.x + 0.22 * r.x * r.x * r.x, 0.0, 1.0));
     return mix(c, G.trop.rgb, 0.16 * zone.y * zone.y) * (0.84 + 0.30 * r.y);
 }

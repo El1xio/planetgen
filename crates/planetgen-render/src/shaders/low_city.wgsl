@@ -10,7 +10,11 @@ struct City {
     sun: vec4f,
     look: vec4f,
     more: vec4f,    // how much of the view from orbit lies over this one; how near the ground is without it; the dust
-                    // the works of the town fill its air with
+                    // the works of the town fill its air with; how much the town is one of neon, wet and rose
+    here: vec4f,    // the ground under the eye, on the lattice of 32768 m of the planet; metres of the sphere
+    right: vec4f,   // the axes of the view, planet-fixed
+    above: vec4f,
+    ahead: vec4f,
 }
 @group(1) @binding(4) var<uniform> C: City;
 @group(1) @binding(5) var hidden: texture_2d<f32>;   // light from the walls around, share of the sky seen
@@ -23,6 +27,8 @@ const SMOG_H: f32 = 260.0;
 // Its lights by night, as the ground has them (city_night in ground_city.wgsl).
 fn town_night(mus: f32) -> f32 { return u.city.w * (1.0 - smoothstep(-0.10, 0.16, mus)) * u.sun.w; }
 // What they colour the air with: embers, whatever the hue of the lamps.
+// The dust of the works; less of its colour where the star is an ember already.
+fn dust() -> f32 { return C.more.z * mix(1.0, 0.25, smoothstep(1.15, 1.9, u.sun_color.r / max(u.sun_color.b, 0.05))); }
 fn embers() -> vec3f { return mix(mix(u.city.rgb, u.city2.rgb, 0.22), vec3f(1.0, 0.50, 0.17), 0.60); }
 
 // How much longer the picture is exposed as the day goes down.
@@ -121,7 +127,7 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
     // Banks of it, thicker here than there.
     let mid = spin(ro + rd * (min(t1, 9000.0) * 0.6 / R), -u.ring_color.w) * R;
     let bank = textureSampleLevel(fluff, soft, mid / 21000.0, 0.0).r;
-    let sigma = C.look.z * m * (1.0 + 0.6 * C.more.z) * mix(0.6, 1.45, smoothstep(0.35, 0.75, bank)) / mix(9500.0, 14500.0, smoothstep(0.08, 0.40, mus));
+    let sigma = C.look.z * m * (1.0 + 0.6 * C.more.z + 0.9 * C.more.w * smoothstep(0.10, -0.10, mus)) * mix(0.6, 1.45, smoothstep(0.35, 0.75, bank)) / mix(9500.0, 14500.0, smoothstep(0.08, 0.40, mus));
     var tau = 0.0;
     var was = 0.0;
     var h = h0;
@@ -149,10 +155,12 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
     let round_ = mix(sunny, vec3f(0.80, 0.98, 1.22) * luma3(sunny), 0.55 * smoothstep(0.30, 0.02, mus) * smoothstep(0.95, 0.10, nu)) * day;
     let cool = mix(vec3f(1.0, 0.96, 0.92), vec3f(0.68, 0.92, 1.28), smoothstep(0.05, 0.40, mus));
     var light = e * (sun * phase * open + round_ * cool * 0.085);
-    light *= mix(vec3f(1.0), vec3f(1.12, 0.97, 0.78), C.more.z);
+    light *= mix(vec3f(1.0), vec3f(1.12, 0.97, 0.78), dust()) * mix(vec3f(1.0), vec3f(1.05, 0.95, 1.08), C.more.w);
     // By night, the town below: embers low down, and the blue of the sky over them.
     let lamps = town_night(mus);
-    light += embers() * lamps * (0.0085 + 0.0028 * C.more.z) * exp(-hm / 170.0) + e * vec3f(0.0010, 0.0024, 0.0046) * smoothstep(0.04, -0.18, mus) * (1.0 - 0.85 * exp(-hm / 170.0));
+    // (Over the racks rose, and blue-green in banks.)
+    let rose = mix(vec3f(1.0, 0.22, 0.60), vec3f(0.20, 0.52, 0.86), smoothstep(0.54, 0.80, textureSampleLevel(fluff, soft, mid / 9000.0 + 0.37, 0.0).r)) * (0.75 + 0.5 * bank);
+    light += mix(embers(), rose, C.more.w) * lamps * (0.0085 + 0.0028 * C.more.z + 0.0180 * C.more.w) * exp(-hm / mix(170.0, 260.0, C.more.w)) + e * vec3f(0.0010, 0.0024, 0.0046) * smoothstep(0.04, -0.18, mus) * (1.0 - 0.85 * exp(-hm / 170.0));
     return Smog(light, left, far);
 }
 
@@ -416,8 +424,9 @@ fn fs_veil(in: ScreenOut) -> Both {
         let smog = smog_along(r.ro, r.rd, r.l, t_air, e, air, open);
         seen_ = before(seen_, vec3f(smog.left), smog.light * (1.0 - smog.left));
         // By night, a sky of deep blue.
+        let violet = mix(vec3f(1.0), vec3f(2.3, 0.85, 1.25), C.more.w);
         let dark = smoothstep(0.04, -0.18, mus) * (1.0 - exp(-min(t_air, 60000.0) / 22000.0)) * mix(1.0, smog.left, 0.8);
-        seen_.light += e * vec3f(0.0005, 0.0011, 0.0024) * dark * select(1.0, 0.45 * mix(1.0, 0.2, smoothstep(1200.0, 6000.0, C.up.w)), on_ground) * (0.55 + 1.1 * exp(-6.0 * max(dot(r.rd, r.up), 0.0)));
+        seen_.light += e * vec3f(0.0005, 0.0011, 0.0024) * violet * dark * select(1.0, 0.45 * mix(1.0, 0.2, smoothstep(1200.0, 6000.0, C.up.w)), on_ground) * (0.55 + 1.1 * exp(-6.0 * max(dot(r.rd, r.up), 0.0)));
         col = Veil(mix(high.left, seen_.left, near), mix(high.light, seen_.light, near));
     } else {
         col = high;
@@ -434,7 +443,7 @@ fn fs_veil(in: ScreenOut) -> Both {
         col.light += u.ring_color.rgb / PI * u.sun.w * u.sun_color.rgb * lit * 0.6 * ring_density(rh.y) * 0.6;
     }
     // (Ochre by day, all of it, up to the clouds.)
-    let dusty = C.more.z * u.occl_n.w * smoothstep(-0.12, 0.10, dot(r.up, r.l));
+    let dusty = dust() * u.occl_n.w * smoothstep(-0.12, 0.10, dot(r.up, r.l));
     col.light *= mix(vec3f(1.0), vec3f(1.20, 0.945, 0.72), dusty);
     return Both(vec4f(col.left, 1.0), vec4f(min(col.light, vec3f(6.0e4)), 1.0));
 }
@@ -465,13 +474,84 @@ fn four_of(px: vec2i, z: f32) -> Four {
     return o;
 }
 
+// What the wet floors mirror, looked for in the picture itself: from a floor's pixel the way goes on over the
+// picture, by the distances, until it runs into something. (What the picture does not show, the ground has
+// put there already: city_seen.)
+fn in_the_wet(px: vec2i, at: vec3f, n: vec3f, under: vec3f) -> vec3f {
+    let up = C.up.xyz;
+    let flat_ = smoothstep(0.965, 0.992, dot(n, up));
+    let far_ = length(at);
+    let fade = flat_ * smoothstep(900.0, 500.0, far_);
+    if (fade <= 0.0) { return under; }
+    let rel = C.right.xyz * at.x + C.above.xyz * at.y + C.ahead.xyz * at.z;
+    let zenith = C.right.xyz * up.x + C.above.xyz * up.y + C.ahead.xyz * up.z;
+    let p = C.here.xyz + rel - zenith * dot(rel, zenith);
+    let fp = far_ * u.screen.z / max(abs(dot(at, up)) / far_, 0.05);
+    let pool = puddle(p, min(fp, 4.0));
+    let v = at / far_;
+    // Water barely stirs; damp stone breaks the picture up, most along the way one looks.
+    let grain = fract(52.9829189 * fract(dot(vec2f(px), vec2f(0.06711056, 0.00583715))) + low_u.jitter.z * 0.61803399);
+    let other = fract(dot(vec2f(px), vec2f(0.7548777, 0.5698403)) + low_u.jitter.z * 0.7548777);
+    let stir = (vec2f(wet_noise(p * 4.0, 131072.0), wet_noise(p.zxy * 4.0 + 9.0, 131072.0)) - 0.5) * 0.008 * smoothstep(0.3, 0.05, fp);
+    let break_ = (vec2f(grain, other) - 0.5) * mix(0.085, 0.004, pool);
+    let side = normalize(cross(up, v) + 1e-6);
+    let m = normalize(up + side * (stir.x + break_.x * 0.5) + cross(side, up) * (stir.y + break_.y));
+    var d = reflect(v, m);
+    if (dot(d, up) < 0.004) { d = normalize(d + up * (0.004 - dot(d, up))); }
+    // Its way over the picture: a straight line, 1/z even along it.
+    let size = C.size.xy;
+    let long = min(select(1e5, (at.z - 0.2) / max(-d.z, 1e-6), d.z < 0.0), 6000.0);
+    let end = at + d * long;
+    let to_px = vec2f(0.5, -0.5) * size / C.lens.xy;
+    let a = vec2f(px) + 0.5;
+    var b = end.xy / end.z * to_px + 0.5 * size + C.look.xy;
+    // (No further than the edge of the picture.)
+    let way = b - a;
+    var most = 1.0;
+    if (way.x > 0.0) { most = min(most, (size.x - 1.0 - a.x) / way.x); } else if (way.x < 0.0) { most = min(most, (1.0 - a.x) / way.x); }
+    if (way.y > 0.0) { most = min(most, (size.y - 1.0 - a.y) / way.y); } else if (way.y < 0.0) { most = min(most, (1.0 - a.y) / way.y); }
+    most = max(most, 0.0);
+    let w0 = 1.0 / at.z;
+    let w1 = 1.0 / end.z;
+    let steps = 56;
+    var last = 0.0;
+    var found = -1.0;
+    for (var k = 0; k < steps; k++) {
+        let s = most * pow((f32(k) + 0.35 + 0.65 * grain) / f32(steps), 1.35);
+        let q = vec2i(a + way * s);
+        let zs = textureLoad(deep, q, 0).r;
+        let zr = 1.0 / mix(w0, w1, s);
+        let hop = abs(zr - 1.0 / mix(w0, w1, last));
+        if (zr > zs * 1.0015 + 0.02 && zr - zs < max(1.2 * hop, 0.6) + 0.10 * zs) {
+            // Back between the last two, closer and closer.
+            var lo = last;
+            var hi = s;
+            for (var j = 0; j < 5; j++) {
+                let mid = 0.5 * (lo + hi);
+                if (1.0 / mix(w0, w1, mid) > textureLoad(deep, vec2i(a + way * mid), 0).r) { hi = mid; } else { lo = mid; }
+            }
+            found = hi;
+            break;
+        }
+        last = s;
+    }
+    let nv = clamp(-dot(v, m), 0.0, 1.0);
+    let f = (0.045 + 0.955 * pow(1.0 - nv, 4.0)) * mix(0.55, 1.0, pool);
+    if (found < 0.0) { return under; }
+    let q = a + way * found;
+    let hit = textureLoad(hdr_tex, vec2i(q), 0);
+    let rim = min(min(q.x, size.x - q.x) / (0.06 * size.x), min(q.y, size.y - q.y) / (0.05 * size.y));
+    let sure = fade * clamp(rim, 0.0, 1.0) * step(1e-6, abs(hit.a));
+    return mix(under, under * (1.0 - 0.75 * f) + min(hit.rgb, vec3f(40.0)) * f, sure);
+}
+
 @fragment
 fn fs_city(in: ScreenOut) -> @location(0) vec4f {
     let px = vec2i(in.pos.xy);
     let near = u.occl_n.w;
     let hdr = textureLoad(hdr_tex, px, 0);
     let r = ray_at(in.pos.xy);
-    let on_ground = hdr.a > 0.0;
+    let on_ground = hdr.a != 0.0;
     let z = textureLoad(deep, px, 0).r;
     let t_hit = select(1e9, z * length(vec3f(r.ndc * C.lens.xy, 1.0)), on_ground);
     let mus = dot(r.up, r.l);
@@ -495,6 +575,7 @@ fn fs_city(in: ScreenOut) -> @location(0) vec4f {
             return vec4f(h.rgb * u.sun_color.w, -1.0);
         }
         col = mix(hdr.rgb, col, near);
+        if (C.more.w > 0.0 && t_hit < 900.0) { col = in_the_wet(px, vec3f(r.ndc * C.lens.xy, 1.0) * z, normalize(f.xyz + vec3f(0.0, 0.0, 1e-6)), col); }
         if (C.more.x > 0.0) {
             let o = textureLoad(from_orbit, px, 0);
             // (Each as bright as it would be on its own: they are not exposed alike by night.)

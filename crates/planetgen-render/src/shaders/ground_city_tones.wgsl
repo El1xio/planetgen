@@ -74,6 +74,8 @@ fn city_seen(r: vec3f, L: Light, rough: f32) -> vec3f {
 // (On the worlds of neon, pinks and blues by halves.)
 fn neon_world() -> f32 { return smoothstep(0.0, 0.10, u.city.b - u.city.g); }
 fn lamp_tone(h0: f32) -> vec3f {
+    if (city_style() == 1) { return carried_window(h0); }
+    if (city_style() == 2) { return rack_window(h0); }
     if (city_style() == 3) { return yards_window(h0); }
     let warm = u.city.rgb;
     let h = mix(h0, sqrt(sqrt(h0)), max(0.75 * neon_world(), 0.60 * frost_world()));
@@ -87,6 +89,8 @@ fn lamp_tone(h0: f32) -> vec3f {
 // is awake from top to bottom; all of them more so low down, by the canyons, and hardly on the roofs:
 // it is by this that their masses are told apart.
 fn lights_of(id: i32, own: vec2f, high: f32) -> vec2f {
+    if (city_style() == 1) { return carried_lights(id, own, high); }
+    if (city_style() == 2) { return rack_lights(id, own, high); }
     if (city_style() == 3) { return yards_lights(id, own, high); }
     let h = fract(own.y * 7.9 + own.x * 3.3);
     let awake = select(select(0.20, 0.62, h > 0.80), 0.012, h < 0.36);
@@ -228,6 +232,8 @@ fn moved(id: i32, uv: vec2f, own: vec2f) -> Moved {
 struct Made { stone: vec3f, dark: vec3f, bronze: vec3f, alb: vec3f, glazed: f32 }
 // `quarter`: -0.5 to 0.5, what the houses of a district have in common.
 fn made_of(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
+    if (city_style() == 1) { return carried_made(id, tone, own, quarter); }
+    if (city_style() == 2) { return rack_made(id, tone, own, quarter); }
     if (city_style() == 3) { return yards_made(id, tone, own, quarter); }
     let c = city_stone(tone);
     let g = dot(c, vec3f(0.30, 0.55, 0.15));
@@ -334,11 +340,11 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         let level = mix(1.0, 0.15 + 3.4 * h * h * h, smoothstep(26.0, 9.0, fv));
         col += alb * ember_at(deep) * lower_lights() * 0.035 * level * smoothstep(70.0, 190.0, deep) * mix(1.0, 0.45, smoothstep(150.0, 2200.0, deep));
     }
-    if (night > 0.0 && id == 7 && !small && high > 0.0 && city_style() != 3) { col += cleft_light(i.part.y * 0.8, N, high, own, 0.0) * (alb * 1.3 + 0.022) * night * 1.4; }
+    if (night > 0.0 && id == 7 && !small && high > 0.0 && city_style() == 0) { col += cleft_light(i.part.y * 0.8, N, high, own, 0.0) * (alb * 1.3 + 0.022) * night * 1.4; }
     if (night > 0.0 && a.a > 0.004 && high > 0.0) {
         let lights = lights_of(id, own, high);
         let share = lights.x;
-        let strong = lights.y;
+        let strong = lights.y * select(1.0, 0.55, city_style() == 2);
         // (Far enough for windows_lit to show its points of light.)
         col += windows_lit(uv, a.a, 0.5, floor(own * 64.0), own, max(fu, 1.0), max(fv, 1.8), clamp(share, 0.0, 0.95), clamp(night / max(power, 1e-4), 0.0, 1.0)) * strong * power;
     }
@@ -355,13 +361,16 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let rel = i.at - G.eye.xyz;
     let dist = length(rel);
     let v = -rel / dist;
-    let far = vec4f(0.0, 0.0, 0.0, max(dist * 1e-3, 1e-6));
     let N = normalize(i.normal);
     let L = city_light();
     let night = city_night();
     let eve = clamp(night / max(u.city.w * u.sun.w, 1e-4), 0.0, 1.0);
     let kind = i32(floor(i.look.x / 10.0));
     let ship = kind == 14 || kind == 15;
+    // (Below nought: it flies by itself, and the picture must not look for it where it was; a hundred further
+    // off, it is but a spark, thinner than a pixel: settle_city in finish.rs.)
+    let spark = dist * u.screen.z > select(1.1, 5.5, kind == 15);
+    let far = vec4f(0.0, 0.0, 0.0, select(max(dist * 1e-3, 1e-6), min(-dist * 1e-3, -1e-6) - select(0.0, 100.0, spark), ship));
     let own = vec2f(i.look.y, fract(i.tone.w));
     var id = i32(i.part.x + 0.5) - 30;
     // (Metres under the deck. The small things carry theirs, tens of metres, with their number.)
@@ -370,10 +379,13 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // How wide the gap is it stands on: streets, or the great wells.
     let gap = select(select(24.0, floor(i.tone.w) * 10.0, i.tone.w >= 1.0), 60.0, small);
     let power = u.city.w * u.sun.w;
+    if (id == 13 && city_style() == 2) { return vec4f(abyss_air(monolith(i, N, v, vec2f(length(vec2f(uv_x.x, uv_y.x)), length(vec2f(uv_x.y, uv_y.y))), own, L, night, ship), rel, dist, deep, L), far.w); }
     if (id == 13) { return vec4f(abyss_air(basin(i, v, dist, L, night), rel, dist, deep, L), far.w); }
     if (id == 11 || id == 12) {
         var c = vec3f(0.0);
         if (city_style() == 3 && !ship) { c = yards_lamp(id == 12, N.y, own, i.model, night); }
+        else if (city_style() == 1 && id == 11 && !ship) { c = carried_lamp(own, night); }
+        else if (city_style() == 2 && !ship) { c = rack_lamp(id == 12, i, own, max(abs(uv_x), abs(uv_y)), kind, night); }
         else if (id == 12) { c = vec3f(0.45, 0.72, 1.0) * (0.10 * u.sun.w + 0.25 * night); }
         else if (ship) {
             // Lights ahead white, behind red.
@@ -508,6 +520,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         if (h > 0.74) { alb = vec3f(0.055, 0.15, 0.24); }
         if (h > 0.84) { alb = vec3f(0.10, 0.20, 0.13); }
         if (h > 0.91) { alb = G.trop.rgb; }
+        if (city_style() == 2 && !ship) { alb = rack_paint(fract(own.y * 23.1 + 0.37)) * 1.3; }
         if (city_style() == 3) { alb = yards_paint(own) * 1.3; }
         alb = mix(alb * 0.72, vec3f(0.16, 0.155, 0.145), select(0.15, 0.60, kind == 15));
         // (From afar they are drawn larger than they are: quieter too.)
@@ -516,7 +529,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // Glass between the ribs of some vaults (their panels, not the frames that stand out or lie in shade).
     let panes = made.glazed * smoothstep(0.66, 0.86, a.g) * (1.0 - glass);
     var tone_ = a.r;
-    if (city_style() == 3 && id == 6) { tone_ = mix(0.5, tone_, 0.62); }
+    if (city_style() == 3 && id == 6) { tone_ = mix(0.5, tone_, 0.36); }
     if (made.glazed > 0.5) {
         alb = mix(bronze * 1.3, alb, panes);
         metal = mix(0.85, 0.0, panes);
@@ -562,7 +575,9 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let neon_ = neon_world();
     if (neon_ > 0.0 && !ship && flat_) {
         // It has just rained on the worlds of neon: dark roofs, water standing in their hollows.
-        let pool = smoothstep(-0.02, 0.16, noised(vec3f(i.uv * 0.16, own.x * 41.0), 1024).x + 0.35 * (0.5 - a.g));
+        // (The same puddles as in low_city.wgsl, which mirrors the town in them.)
+        var pool = puddle(lattice(locate(i.at).xy), fp);
+        if (city_style() != 2) { pool = smoothstep(-0.02, 0.16, noised(vec3f(i.uv * 0.16, own.x * 41.0), 1024).x + 0.35 * (0.5 - a.g)); }
         alb *= mix(1.0, 0.62, neon_);
         rough = mix(rough, mix(0.42, 0.07, pool), neon_ * 0.9 * (1.0 - glass));
         n = normalize(mix(n, N, neon_ * pool * 0.9));
@@ -703,7 +718,9 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         let lamps = lower_lights();
         let on = smoothstep(70.0, 190.0, deep);
         let far_down = smoothstep(150.0, 2200.0, deep);
-        let hue = ember_at(deep);
+        var hue = ember_at(deep);
+        // (Under the racks each level has lamps of its own: rose, blue, a few of them amber.)
+        if (city_style() == 2) { hue = mix(hue, select(vec3f(0.07, 0.34, 0.62), vec3f(0.70, 0.34, 0.12), level.w > 0.72), select(0.0, 0.85, level.x > 0.45)); }
         let busy = select(0.4, level.y * level.y * level.y * 2.6, below);
         let up_ = 0.55 + 0.45 * smoothstep(tall_, 0.0, e) * f32(below);
         col += alb * hue * lamps * on * a.g * (0.010 + 0.075 * busy * smoothstep(90.0, 330.0, deep)) * up_ * (1.0 - 0.5 * under_ledge) * mix(1.0, 0.45, far_down);
@@ -739,13 +756,14 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         if (!ship) { col += alb * hue * night * (0.020 * well * from_below * mix(0.35, 1.0, i.part.y * a.g) + 0.0008 * i.part.y); }
         // The clefts, all bronze, are lit from inside: the mark of these cities.
         // (Not the benches and arches on the squares.)
-        if (id == 7 && !small && !(kind == 20 && high > DECK_AT - 6.0) && city_style() != 3) { col += cleft_light(i.part.y, N, high, own, uv.x) * (alb * 1.3 + 0.022) * a.g * night; }
+        if (id == 7 && !small && !(kind == 20 && high > DECK_AT - 6.0) && city_style() == 0) { col += cleft_light(i.part.y, N, high, own, uv.x) * (alb * 1.3 + 0.022) * a.g * night; }
         if (id == 5) {
             // The lamps let into the paving light it around them.
             let pool = textureSampleLevel(walls, soft, uv / size, 5, 6.0).a + 0.5 * textureSampleLevel(walls, soft, uv / size, 5, 7.0).a;
             col += alb * mix(u.city.rgb, vec3f(1.0, 0.80, 0.55), 0.6) * pool * night * 1.6;
             // (The mesh of a square is 110 m wide and 90 tall.)
-            if (city_style() == 3 && kind == 20) { col += alb * yards_quay(i.uv / max(i.look.z * 90.0 / 110.0, 0.2)) * a.g * i.part.y * night * 0.075; }
+            if (city_style() == 2) { col += alb * NEONS[i32(own.x * 7.0) & 1] * pool * night * 0.8; }
+            if (city_style() == 3 && kind == 20) { col += alb * yards_quay(i.uv / max(i.look.z * 90.0 / 110.0, 0.2)) * a.g * i.part.y * night * 0.20; }
         }
         // Great glass roofs glow from the halls under them, dimly, some of them.
         if (panes > 0.0) {
@@ -782,17 +800,25 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
             let lane = floor(uv.x / 12.0);
             let h = grain3(vec3f(lane, floor(uv.y / 88.0), own.x * 511.0));
             let g = grain3(vec3f(floor(uv.y / 44.0), own.y * 377.0, 9.0));
-            let house_ = step(fract(own.y * 23.7), mix(0.02, 0.60, bold));
+            let house_ = step(fract(own.y * 23.7), select(mix(0.02, 0.60, bold), 0.30, city_style() == 2));
             // (Never thinner than a pixel, dimmer instead.)
             let wu = max(0.16, fu * 0.6);
             let wv = max(0.16, fv * 0.6);
             let up = exp(-pow((uv.x - (lane + 0.5) * 12.0) / wu, 2.0)) * 0.16 / wu * step(h.x, 0.16);
             let along = exp(-pow((fract(uv.y / 44.0) - 0.5) * 44.0 / wv, 2.0)) * 0.16 / wv * step(g.x, 0.22);
-            let hue_ = select(select(u.city2.rgb, u.city.rgb, h.y < 0.5), vec3f(1.0, 0.75, 0.10), h.y > 0.90);
-            let hue2 = select(u.city2.rgb, u.city.rgb, g.y < 0.5);
+            var hue_ = select(select(u.city2.rgb, u.city.rgb, h.y < 0.5), vec3f(1.0, 0.75, 0.10), h.y > 0.90);
+            var hue2 = select(u.city2.rgb, u.city.rgb, g.y < 0.5);
+            if (city_style() == 2) {
+                hue_ = NEONS[hue_of(i32(h.y * 8.0), own, true)];
+                hue2 = NEONS[hue_of(i32(g.y * 8.0), own, true)];
+                // (What such a line throws on the wall round it.)
+                let near2 = vec2f((uv.x - (lane + 0.5) * 12.0) / 2.6, (fract(uv.y / 44.0) - 0.5) * 44.0 / 3.4);
+                col += alb * a.g * house_ * (hue_ * step(h.x, 0.16) / (1.0 + near2.x * near2.x) + hue2 * step(g.x, 0.22) / (1.0 + near2.y * near2.y)) * night * 0.10;
+            }
             col += house_ * (up * hue_ + along * hue2) * mix(0.5, 1.0, bold) * 0.75 * max(night, 0.42 * u.sun.w * bold);
         }
         if (ship && glass > 0.01) { col += glass * vec3f(1.0, 0.80, 0.50) * 0.02 * night; }
+        if (city_style() == 2 && !ship) { col += rack_glow(i, nn, alb, a.g, kind, high, own, night); }
     }
     if (ship) {
         // White ahead, red behind, a line of light under the flanks; in the depths by day too. From afar

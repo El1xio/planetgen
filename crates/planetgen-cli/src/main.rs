@@ -480,6 +480,7 @@ fn main() -> anyhow::Result<()> {
         }
         let ss = args.ssaa.clamp(1, 4);
         let mut img = render_to_image(&gpu, &mut renderer, &preset, &view, args.size * ss)?;
+        planetgen_core::memory_report(&gpu.device, item);
         if ss > 1 {
             img = image::imageops::resize(&img, args.size, args.size, image::imageops::FilterType::Triangle);
         }

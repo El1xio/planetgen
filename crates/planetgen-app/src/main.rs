@@ -11,7 +11,7 @@ use eframe::egui;
 use eframe::egui_wgpu;
 use eframe::wgpu;
 use planetgen_core::{
-    ARCHETYPES, BodyClass, ColorPart, Generator, MapMaker, MapMode, MapStats, PatchJob, PatchSpec, PatchTextures, PlanetTextures, Preset, Projection, Rgb,
+    ARCHETYPES, BodyClass, ColorPart, Generator, MapMaker, MapMode, MapStats, PatchJob, PatchSpec, PlanetTextures, Preset, Projection, Rgb,
     CITY_LAYOUTS, HEX_GRID_MAX, HEX_WIDTH_RANGE, MEGA_SHAPES, hex_grid_cells, apparent_size, body_class, facts, parse_code, styles,
 };
 
@@ -246,6 +246,7 @@ fn main() -> eframe::Result<()> {
             let mut d = usual(adapter);
             d.required_features |= planetgen_core::pipelines::cache_features(adapter);
             // (The ground view reads a few textures more than the usual sixteen.)
+            d.memory_hints = eframe::wgpu::MemoryHints::MemoryUsage;
             d.required_limits.max_sampled_textures_per_shader_stage = adapter.limits().max_sampled_textures_per_shader_stage.clamp(16, 32);
             d
         });
@@ -321,7 +322,7 @@ struct App {
     /// Local high-resolution patch over the region in view (0: off), and when the camera
     /// last moved: the patch is regenerated once it has been still for a moment.
     detail_size: u32,
-    patch: Option<PatchTextures>,
+    patch: Option<PatchSpec>,
     /// A patch being generated a band of rows per frame, so the view never freezes.
     patch_job: Option<PatchJob>,
     /// Rows of the patch generated per frame, adjusted to keep the frame rate up.
@@ -422,6 +423,8 @@ const MAX_DISTANCE: f32 = 20_000.0;
 const MAX_DISTANCE_KM: f64 = 7.5e11;
 /// Texels per cube face of a neighbour's fields.
 const NEIGHBOUR_RESOLUTION: u32 = 1024;
+/// Below this height a city is drawn from its own map alone (`on_chart` in planet_city.wgsl), metres.
+const CITY_MAPPED: f64 = 165_000.0;
 /// Farthest the 3D renderer is asked for: the planet is then smaller than a pixel.
 const MAX_RENDERED: f32 = 2000.0;
 /// Slowest and fastest travel with the keys, times the pace that suits the altitude.
@@ -1277,7 +1280,14 @@ impl App {
         // The orbit camera waits above the same place.
         let c = &mut self.view.camera;
         (c.yaw, c.pitch, c.distance) = cam.to_orbit(&self.preset, &View { camera: *c, ..self.view });
-        self.patch_job = None;
+        // The patch of the view from orbit goes on where that is still what one sees. A city closer than
+        // that is all on its map, and wants the room.
+        if !self.patch_from_ground() {
+            self.patch_job = None;
+            if self.preset.is_city_world() && cam.altitude < CITY_MAPPED * 0.8 && self.patch.take().is_some() {
+                self.renderer.set_patch(&rs.device, None);
+            }
+        }
         let at = [cam.dir[0] as f32, cam.dir[2] as f32, cam.altitude as f32, cam.heading as f32, cam.tilt as f32, 0.0, 0.0];
         if at != self.last_camera {
             self.last_camera = at;
@@ -1296,6 +1306,11 @@ impl App {
         }
     }
 
+    /// Whether a low flight is still so high over a city that it needs the patch of the view from orbit.
+    fn patch_from_ground(&self) -> bool {
+        self.preset.is_city_world() && self.view.ground.is_some_and(|g| g.altitude > CITY_MAPPED)
+    }
+
     /// Keeps the detail patch in step with the camera: once the view has been still for a
     /// moment, regenerates it if the region in view is no longer covered finely enough.
     fn update_patch(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState, dragging: bool) {
@@ -1303,7 +1318,8 @@ impl App {
         // The planet's spin and tilt move it under the camera just as the camera does.
         let c = &self.view.camera;
         let cam = [c.yaw, c.pitch, c.distance, spin_angle(&self.preset, &self.view), axis_tilt(&self.preset), c.look[0], c.look[1]];
-        if cam != self.last_camera || dragging {
+        // (Over the ground, `update_ground` has seen to that.)
+        if self.view.ground.is_none() && cam != self.last_camera || dragging {
             self.last_camera = cam;
             self.last_move = now;
         }
@@ -1343,7 +1359,7 @@ impl App {
         }
         let still = now - self.last_move > 0.25 && !dragging && !self.playing;
         if still {
-            let covered = self.patch.as_ref().is_some_and(|p| covers(&p.spec, &want));
+            let covered = self.patch.as_ref().is_some_and(|p| covers(p, &want));
             let underway = self.patch_job.as_ref().is_some_and(|j| covers(&j.spec, &want));
             if covered {
                 self.patch_job = None;
@@ -1366,7 +1382,8 @@ impl App {
                     self.renderer.set_patch_fade(0.0);
                 }
                 self.renderer.set_patch(&rs.device, Some(&pt));
-                self.patch = Some(pt);
+                // (Its heights go with it: only what is drawn stays.)
+                self.patch = Some(pt.spec);
                 self.patch_job = None;
                 self.scene_serial += 1;
             }
@@ -1724,13 +1741,14 @@ impl App {
             if !dragging {
                 crash::event(&format!("Génération de la planète en {target}"));
             }
-            if target >= 4096 {
+            if target >= 4096 || self.preset.is_city_world() && target > PREVIEW_RESOLUTION {
                 // Fine fields take gigabytes: let the old ones go first rather than hold
                 // both at once.
                 self.renderer.release_fields();
                 self.planet = None;
                 self.patch = None;
                 self.patch_job = None;
+                let _ = rs.device.poll(eframe::wgpu::PollType::wait_indefinitely());
             }
             let planet = self.generator.generate(&rs.device, &rs.queue, &self.preset, target);
             self.renderer.set_planet(&rs.device, &planet);
@@ -1752,7 +1770,7 @@ impl App {
             self.land(&rs);
         }
         self.update_ground(&ctx, &rs);
-        if self.view.ground.is_none() {
+        if self.view.ground.is_none() || self.patch_from_ground() {
             self.update_patch(&ctx, &rs, dragging);
         }
         if !self.bare {

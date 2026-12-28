@@ -72,6 +72,10 @@ pub struct Finish {
     still: u32,
     /// How many frames the last picture is worth.
     worth: u32,
+    /// The clock of what moves, seconds.
+    clock: f32,
+    /// And that of the weather, days.
+    weather: f32,
 }
 
 /// The shader of the low picture: that of the view from orbit is part of it, its first stage too.
@@ -87,10 +91,23 @@ pub(crate) fn low_text() -> String {
 fn settle_city() -> String {
     let mut text = SETTLE.replace("\r\n", "\n");
     for (a, b) in [
-        ("select(0.06 + 0.06 * smoothstep(0.0, 8.0, moved), 0.05, sky)", "select(0.038 + 0.080 * smoothstep(0.3, 8.0, moved), 0.045, sky)"),
+        ("select(0.06 + 0.06 * smoothstep(0.0, 8.0, moved), 0.05, sky)", "select(0.038 + 0.080 * smoothstep(0.3, 8.0, moved), max(0.045, S.up.w), sky)"),
         (" * -0.145;", " * -0.145 * (1.0 - S.right.w);"),
         ("let fresh = max(back(mid / sum), vec3f(0.0));", "let fresh = mix(max(back(mid / sum), vec3f(0.0)), c, S.right.w);"),
         ("- mean * mean, vec3f(0.0))) * 1.25;", "- mean * mean, vec3f(0.0))) * mix(1.25, 2.1, smoothstep(500.0, 5000.0, d));"),
+        // What flies (its distance is below nought) is not to be looked for where it was, nor what it hid
+        // before. Sparks further off, seen in one frame and not in the next, are gathered from a few of them.
+        // The past holds, beside the colour, how many frames it is worth, 64 for each it still has to forget
+        // a spark in, and 1024 where something flew.
+        ("if (a > 0.0) { d = min(d, a * 1000.0); }", "if (a != 0.0) { d = min(d, select(abs(a), -a - 100.0, a < -90.0) * 1000.0); }\n        flies = flies || (a < 0.0 && a > -90.0);\n        spark = spark || a <= -90.0;"),
+        ("    var sum = 0.0;\n", "    var sum = 0.0;\n    var flies = false;\n    var spark = false;\n"),
+        ("c, S.right.w), 1.0);", "c, S.right.w), textureLoad(past, px, 0).a);"),
+        ("    let mean = m1 / 9.0;\n", "    let mark = textureLoad(past, clamp(vec2i(uv * size), vec2i(0), hi), 0).a;\n    let flew = mark > 1000.0;\n    let rest = mark - select(0.0, 1024.0, flew);\n    let left = select(max(floor(rest / 64.0) - 1.0, 0.0), 14.0, spark);\n    let own = left * 64.0 + select(0.0, 1024.0, flies);\n    // (Alone, one frame is all steps and grain: a little of what is around.)\n    let alone = mix(fresh, max(back(m1 / 9.0), vec3f(0.0)), select(select(0.25, 1.0, sky), 0.35, flies));\n    if (flew != flies) { return vec4f(alone, 1.0 + own); }\n    let count = min(rest % 64.0 + 1.0, 32.0);\n    let mean = m1 / 9.0;\n"),
+        ("mix(was, fresh, min", "mix(was, select(fresh, alone, flies), min"),
+        ("min(k + sways, 1.0)), vec3f(0.0)), 1.0);", "min(max(k, max(1.0 / count, select(select(0.0, 0.16, left > 0.0), 0.35, flies))) + sways, 1.0)), vec3f(0.0)), count + own);"),
+        // (Of a dark sky a hundredth is much.)
+        ("mean - dev * 2.6 - 0.015", "mean - dev * 2.6 - min(0.015, 0.002 + 0.10 * mean.x)"),
+        ("mean + dev * 2.6 + 0.015", "mean + dev * 2.6 + min(0.015, 0.002 + 0.10 * mean.x)"),
         ("select(max(lo, mean - dev)", "select(max(lo - 0.25 * dev, mean - dev)"),
         ("select(min(up_, mean + dev)", "select(min(up_ + 0.25 * dev, mean + dev)"),
     ] {
@@ -239,13 +256,22 @@ impl Finish {
             let moved = (b.eye.distance(sees.eye) / above.max(1.0) as f64 + b.fore.distance(sees.fore)) as f32 * size[0] as f32;
             ((o - 0.3) / 0.7).max(0.0) * (moved / 3.0).min(1.0)
         });
-        let share = (1.0 / self.worth as f32).max(up);
+        // (Few pictures a second: each counts for more, or what passes would trail as many behind it.)
+        let gone = town.as_ref().map_or(0.0, |t| (t.time - self.clock).clamp(0.0, 0.1) * 60.0);
+        self.clock = town.as_ref().map_or(0.0, |t| t.time);
+        let late = if same || gone <= 1.01 { 0.0 } else { (1.0 - 0.962f32.powf(gone)).min(0.12) };
+        let share = (1.0 / self.worth as f32).max(up).max(late);
+        // (The clouds run when the simulation is played fast: the sky keeps as much less of its past, told
+        // where a still picture says so.)
+        let ran = town.as_ref().map_or(0.0, |t| (t.weather - self.weather).abs() * 86400.0 * 9.0 / 3000.0 / (2.0 * sees.up.length() as f32) * size[1] as f32);
+        self.weather = town.as_ref().map_or(0.0, |t| t.weather);
+        let sky = if same || ran < 0.2 { 0.0 } else { (0.045 + 0.06 * ran).min(0.45) };
         let v = |v: DVec3, w: f32| [v.x as f32, v.y as f32, v.z as f32, w];
         let before = self.before.as_ref().map(|b| b.0);
         let m = before.unwrap_or(sees).clip(sees.eye).as_mat4().to_cols_array();
         let mut u = [0.0f32; 32];
         u[..4].copy_from_slice(&v(sees.right, share));
-        u[4..8].copy_from_slice(&v(sees.up, same as u32 as f32));
+        u[4..8].copy_from_slice(&v(sees.up, if same { 1.0 } else { sky }));
         u[8..12].copy_from_slice(&v(sees.fore, before.is_none() as u32 as f32));
         u[12..16].copy_from_slice(&[jitter[0], jitter[1], size[0] as f32, size[1] as f32]);
         u[16..].copy_from_slice(&m);

@@ -103,17 +103,23 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
 pub enum Style {
     /// Masses split by a cleft, slabs slid over one another, ribs of bronze.
     Cleft = 0,
+    /// Raw concrete: masses held up on blades, wider upward, shafts apart, rooms thrown out.
+    Carried = 1,
+    /// The racks: dwellings in trays between pylons, signs, wet floors.
+    Racks = 2,
     /// The yards: plates of steel set on edge, prows, gantries, stacks.
     Yards = 3,
 }
 
 impl Style {
-    pub const ALL: [Style; 2] = [Style::Cleft, Style::Yards];
+    pub const ALL: [Style; 4] = [Style::Cleft, Style::Carried, Style::Racks, Style::Yards];
 
     /// That of a world, by its kind.
     pub fn of(p: &Preset) -> Style {
         match p.code.get(..3).unwrap_or("").to_ascii_uppercase().as_str() {
             "ECI" => Style::Yards,
+            "ECM" => Style::Carried,
+            "ECN" => Style::Racks,
             _ => Style::Cleft,
         }
     }
@@ -122,6 +128,8 @@ impl Style {
     fn pack(self) -> &'static [u8] {
         match self {
             Style::Cleft => include_bytes!("assets/ville.bin"),
+            Style::Carried => include_bytes!("assets/ville-beton.bin"),
+            Style::Racks => include_bytes!("assets/ville-neon.bin"),
             Style::Yards => include_bytes!("assets/ville-consortium.bin"),
         }
     }

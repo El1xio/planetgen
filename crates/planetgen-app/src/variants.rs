@@ -6,11 +6,11 @@ pub fn variant_text(prefix: &str) -> Option<&'static str> {
         // Mondes artificiels
         "ECC" => "Le siège d'un pouvoir galactique : d'immenses districts en anneaux concentriques autour de mégastructures étagées, de marbre et d'or, qui brillent toute la nuit.",
         "ECR" => "Une ruche d'acier sombre et de bronze, dense à perte de vue, où les tours s'allument en blanc froid.",
-        "ECI" => "Un monde-usine sous un smog roussâtre : ateliers et raffineries rouillés à perte de vue, torchères et lumières orangées.",
-        "ECN" => "Des tours sombres sous des néons roses et cyan, un monde qui vit la nuit.",
+        "ECI" => "Un monde-usine bâti comme un chantier naval : plaques d'acier rouillé, proues ocre penchées sur le vide, grues et hauts fourneaux sous une poussière rousse.",
+        "ECN" => "Des logements empilés entre des pylônes sombres, des enseignes dans une écriture inconnue, des places mouillées où se reflètent les néons : un monde qui vit la nuit.",
         "ECJ" => "Une ville basse et verte, semée de jardins et de bosquets entre les constructions.",
         "ECG" => "Une ville sous le givre : des tours bleutées aux toits enneigés, sur un monde froid.",
-        "ECM" => "Pas encore une écuménopolis : des mégalopoles de centaines de millions d'habitants s'étalent le long des côtes et dans les plaines, entre des campagnes restées sauvages.",
+        "ECM" => "Pas encore une écuménopolis : des mégalopoles de centaines de millions d'habitants s'étalent le long des côtes et dans les plaines, en béton brut porté sur de hautes lames, entre des champs, des haies et des bois.",
         // Humides — continentaux
         "RET" => "Ses forêts forment de grands réseaux ramifiés, comme les vaisseaux d'une rétine vus d'orbite, séparés par des clairières pâles.",
         "FOR" => "Une forêt presque continue recouvre les continents, des tropiques aux abords des pôles ; peu de prairies, beaucoup de pluie.",

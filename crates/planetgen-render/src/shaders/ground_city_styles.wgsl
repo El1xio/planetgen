@@ -4,7 +4,8 @@
 // The yards: steel painted dark, pale plates gone rusty, ochre on the edges that lead, red-brown decks.
 // Little of it is the world's own colour: it is paint.
 fn yards_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
-    let c = city_stone(tone);
+    // (`tone`: the two numbers of its district, see tone_of in ground_city_sow.wgsl.)
+    let c = city_stone(mix(G.rock.rgb, G.beach.rgb, 0.10));
     let g = dot(c, vec3f(0.30, 0.55, 0.15));
     let h = fract(own.x * 7.7 + own.y * 3.1);
     let worn = fract(own.y * 5.3);
@@ -22,14 +23,8 @@ fn yards_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
         case 0: { alb = steel * 0.88; }
         case 2: { alb = pale; }
         case 3: { alb = mix(steel, pale, 0.12 + 0.20 * worn); }
-        case 4: { alb = mix(steel * 0.82, pale * 0.62, step(0.68, fract(own.y * 12.7 + own.x))); }
-        // (Red lead, or what is left of it; one deck in three was never painted.)
-        case 5: {
-            let k = fract(own.y * 9.7 + own.x * 2.3);
-            alb = mix(vec3f(0.225, 0.074, 0.040), vec3f(0.165, 0.092, 0.062), h);
-            if (k > 0.52) { alb = mix(vec3f(0.128, 0.098, 0.076), vec3f(0.158, 0.132, 0.104), h); }
-            if (k > 0.82) { alb = vec3f(0.076, 0.070, 0.064) * (0.8 + 0.5 * h); }
-        }
+        case 4: { alb = yards_plate(steel, pale, own, tone.xy); }
+        case 5: { alb = yards_deck(own, tone.xy); }
         case 6: { alb = ochre; }
         // (Lattices: rust-black, some of them red lead.)
         case 7: { alb = select(vec3f(0.066, 0.056, 0.048), vec3f(0.190, 0.052, 0.028), fract(own.x * 29.3) > 0.80); }
@@ -90,4 +85,59 @@ fn yards_quay(uv: vec2f) -> vec3f {
         sum += pow(1.0 + dot(d, d) / 150.0, -1.5);
     }
     return vec3f(0.80, 0.93, 1.0) * sum;
+}
+
+// The carried cities: concrete left as the boards made it, grey or a little warm by the sand of the day
+// it was poured, never painted. Dark steel left to rust.
+fn carried_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
+    let c = city_stone(tone);
+    let h = clamp(fract(own.x * 7.7 + own.y * 3.1) + 0.5 * quarter, 0.0, 1.0);
+    let worn = fract(own.y * 5.3);
+    var raw = mix(vec3f(0.268, 0.268, 0.266), vec3f(0.318, 0.292, 0.252), h) * (0.78 + 0.40 * worn) * (1.0 + 0.25 * quarter);
+    // (One in nine of a darker, blue-black mix; one in fourteen nearly white.)
+    if (h > 0.89) { raw = vec3f(0.150, 0.152, 0.156) * (0.9 + 0.3 * worn); }
+    if (h < 0.07) { raw = vec3f(0.420, 0.405, 0.372); }
+    raw = mix(raw, c, 0.12);
+    let steel = mix(vec3f(0.060, 0.052, 0.046), vec3f(0.150, 0.066, 0.034), fract(own.x * 13.1) * 0.8);
+    var alb = raw;
+    switch (id) {
+        // (What the hammer has broken is warmer and lighter than the skin.)
+        case 0: { alb = raw * vec3f(1.12, 1.06, 0.98); }
+        case 1: { alb = raw * 0.94; }
+        case 2: { alb = raw * 1.02; }
+        case 3: { alb = raw * 1.06; }
+        case 4: { alb = mix(raw, vec3f(0.19, 0.187, 0.180), 0.42) * 1.06; }
+        case 5: { alb = mix(raw, vec3f(0.26, 0.245, 0.222), 0.55) * 0.80; }
+        case 6: { alb = raw; }
+        case 7: { alb = steel; }
+        case 8: { alb = mix(steel, raw, 0.30); }
+        case 9: { alb = raw * 0.52; }
+        default: {}
+    }
+    return Made(raw, steel * 1.4, steel, alb, 0.0);
+}
+
+// Light only in the hollows: the amber of stairs and undersides.
+fn carried_lamp(own: vec2f, night: f32) -> vec3f {
+    return mix(vec3f(1.0, 0.50, 0.17), vec3f(1.0, 0.70, 0.40), fract(own.y * 9.7)) * (0.045 * u.sun.w + 0.26 * night);
+}
+
+// Behind its windows it is warm: bulbs, a few white rooms.
+fn carried_window(h: f32) -> vec3f {
+    if (h < 0.55) { return vec3f(1.0, 0.60, 0.27); }
+    if (h < 0.84) { return vec3f(1.0, 0.76, 0.48); }
+    return vec3f(0.92, 0.94, 0.96);
+}
+
+// How many are lit, how strongly: flats, most of them asleep early; a house in six stays up. The rooms under
+// a corbel and those low over the streets more than the rest.
+fn carried_lights(id: i32, own: vec2f, high: f32) -> vec2f {
+    let h = fract(own.y * 7.9 + own.x * 3.3);
+    let awake = select(select(0.17, 0.52, h > 0.83), 0.035, h < 0.30);
+    let low = mix(0.70, 1.8, smoothstep(DECK_AT + 60.0, DECK_AT - 60.0, high)) * mix(1.0, 1.4, smoothstep(250.0, 700.0, high));
+    if (id == 1) { return vec2f(0.55, 0.16); }
+    if (id == 9) { return vec2f(0.60, 0.28); }
+    if (id == 4) { return vec2f(min(awake * 0.5, 0.25), 0.12); }
+    if (id == 5) { return vec2f(0.9, 0.12); }
+    return vec2f(min(awake * low, 0.95), 0.21);
 }

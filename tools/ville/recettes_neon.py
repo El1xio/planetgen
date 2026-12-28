@@ -1,0 +1,1671 @@
+"""Style "neon", the racks, for the program: the 24 kinds of sortes.py as people have filled them in. Dark pylons
+come up from the deep, trays of dwellings hang between them, each further out than the last; what was added since is
+what one sees: closed balconies, awnings, coolers, huts on the roofs, signs hung out on blades. Over it stand the
+sheer slabs of those who own it, with one line of light. (style_neon.py: the pictures it was chosen from.)
+
+Matters: PIERS the fronts of flats, STONE balconies one above the other, PLATES patched cladding, BANDS strips of
+windows, SHELL and HULL painted sheet, ROOF tar and all that lies on it, DECK wet stone, TRIM dark steel; LAMP a
+lantern, ENGINE all that is a sign: which one, `board` and `tube` say (neon_sign in ground_city_neon.wgsl)."""
+import math
+import random
+from contextlib import contextmanager
+from kit import BANDS, DECK, EMPTY, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, WATER, facet, grown, lerp, rect, ring, soft, square
+from mathutils import Matrix, Vector
+
+SUNK = 0.06  # how deep what is laid on goes into what bears it
+TUBE, LETTERS, SHEET, SCREEN, STALL = range(5)  # what a sign may be
+MAG, CYAN, ACID, RED = 0, 1, 3, 5  # numbers of signs that have that colour (hue_of in the shader); 8 more: upright
+GROW = 16  # a tube that is a glass house
+PAINTS = (SHELL, HULL, PLATES, SHELL, MACHINE)
+
+
+# ---- Words ----
+
+@contextmanager
+def laid(k):
+    """What is set on the mass as it stands, not made one with it: details by the hundred, for few triangles."""
+    was, k.heaps, into, k.into = k.heaps, EMPTY(), k.into, "add"
+    yield k
+    k.laid = getattr(k, "laid", []) + [s for h in k.heaps.values() for s in h]
+    k.heaps, k.into = was, into
+
+
+def less(k, *which):
+    """The last solid without some of its faces: those nobody will see."""
+    f = k.heaps[k.into][-1].f
+    for i in sorted((w % len(f) for w in which), reverse=True):
+        f.pop(i)
+
+
+def panel(k, x0, x1, y0, y1, out, mat, top=None, deep=SUNK):
+    """In the frame of a wall: a caisson, no back to it."""
+    k.box(x0, x1, y0, y1, -deep, out, mat, top)
+    less(k, 0)
+
+
+def stand(k, x0, x1, y0, y1, z0, z1, mat, top=None):
+    """On a level: a box without a bottom."""
+    k.box(x0, x1, y0, y1, z0 - SUNK, z1, mat, top)
+    less(k, 0)
+
+
+def coded(code, uv):
+    """A place on a sign with the number of the sign (undone by `signs` in atelier.py)."""
+    return [(u + 1000 * code, v) for u, v in uv]
+
+
+def board(k, p, across, up, what, which, cells, thick=0.2, both=False, edge=TRIM):
+    """A sign: p its lower left corner seen from the front, across and up its sides; cells: how many of its own
+    measure it has each way (letters, metres of a stall, folds of a screen)."""
+    p, a, u = Vector(p), Vector(across), Vector(up)
+    n = a.cross(u).normalized() * thick
+    v = [p, p + a, p + a + u, p + u, p - n, p + a - n, p + a + u - n, p + u - n]
+    uv = coded(what * 17 + which, [(0, 0), (cells[0], 0), cells, (0, cells[1])])
+    k.put([tuple(q) for q in v], [((0, 1, 2, 3), ENGINE, 1, uv), ((5, 4, 7, 6), ENGINE if both else edge, 1 if both else 0, list(uv) if both else None)] + [(c, edge, 0, None) for c in ((1, 0, 4, 5), (2, 1, 5, 6), (3, 2, 6, 7), (0, 3, 7, 4))])
+
+
+def tube(k, a, b, r, which, only=None):
+    """A line of light; only: the sides that are seen of it (0 to 3)."""
+    a, b = Vector(a), Vector(b)
+    z = (b - a).normalized()
+    x = Vector((1, 0, 0)) if abs(z.z) > 0.99 else Vector((z.y, -z.x, 0)).normalized()
+    y = z.cross(x)
+    v = [tuple(q + x * (s * r) + y * (t * r)) for q in (a, b) for s, t in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    uv = coded(TUBE * 17 + which, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    f = [((i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i), ENGINE, 1, list(uv)) for i in range(4)]
+    k.put(v, f + [((3, 2, 1, 0), TRIM, 0, None), ((4, 5, 6, 7), TRIM, 0, None)])
+    less(k, 4, 5)
+
+
+def cable(k, a, b, sag, r=0.05, n=7):
+    p = [(lerp(a[0], b[0], i / n), lerp(a[1], b[1], i / n), lerp(a[2], b[2], i / n) - sag * 4 * (i / n) * (1 - i / n)) for i in range(n + 1)]
+    k.pipe(p, r, 3, TRIM)
+    less(k, -1, -2)
+    return p
+
+
+def lanterns(k, a, b, sag, n, size=0.17):
+    """Lamps on a string."""
+    p = cable(k, a, b, sag, 0.028, n)
+    for x, y, z in p[1:-1]:
+        k.box(x - size, x + size, y - size, y + size, z - .10 - 2.3 * size, z - .10, LAMP)
+
+
+def awning(k, x0, x1, y, out0, out1, drop, mat):
+    """In the frame of a wall: a sheet that slopes away from it."""
+    v = [(x0, y, out0), (x1, y, out0), (x1, y - drop, out1), (x0, y - drop, out1)]
+    v += [(a, b - .07, c) for a, b, c in v]
+    k.put(v, [((0, 3, 2, 1), mat, 0, None), ((4, 5, 6, 7), TRIM, 0, None), ((3, 7, 6, 2), mat, 0, None), ((0, 4, 7, 3), mat, 0, None), ((1, 2, 6, 5), mat, 0, None), ((0, 1, 5, 4), mat, 0, None)])
+    less(k, 5)
+
+
+def blade(k, x, y0, y1, out0, w, which, thick=0.32, what=LETTERS, over=1.0):
+    """In the frame of a wall: a sign hung out from it, letters one above the other, a line of light down its edge."""
+    n = max(2, round((y1 - y0) / w))
+    board(k, (x + thick / 2, y0, out0 + w), (0, 0, -w), (0, y1 - y0, 0), what, which + 8, (1, n), thick, True)
+    tube(k, (x, y0 - over, out0 + w + .16), (x, y1 + over, out0 + w + .16), max(.07, w * .035), which)
+    if k.near:
+        for y in (lerp(y0, y1, .12), lerp(y0, y1, .88)):
+            k.box(x - .09, x + .09, y - .09, y + .09, -SUNK, out0 + .1, TRIM)
+            less(k, 0, 1)
+
+
+def screen(k, x0, x1, y0, y1, out, which, legs=True, frame=0.5):
+    """In the frame of a wall: a great screen on its frame, a metre or two before it."""
+    w, h = x1 - x0, y1 - y0
+    m = max(w, h)
+    board(k, (x0, y0, out), (w, 0, 0), (0, h, 0), SCREEN, which, (7 * w / m, 7 * h / m), .4)
+    if k.far:
+        return
+    for a, b, c, d in ((x0 - frame, x1 + frame, y0 - frame, y0 - .02), (x0 - frame, x1 + frame, y1 + .02, y1 + frame), (x0 - frame, x0 - .02, y0, y1), (x1 + .02, x1 + frame, y0, y1)):
+        k.box(a, b, c, d, out - .45, out + .18, TRIM)
+    if k.near and legs:
+        for f in (.14, .5, .86):
+            for y in (y0 + h * .12, y0 + h * .85):
+                k.box(x0 + w * f - .2, x0 + w * f + .2, y - .2, y + .2, -SUNK, out - .3, TRIM)
+                less(k, 0, 1)
+
+
+def someone(k, x, y, z, turn, r, shade=False):
+    """Someone, for the scale: a long coat, a hood, perhaps an umbrella."""
+    h = r.uniform(1.56, 1.86)
+    coat = r.choice((HULL, MACHINE, SHELL, HULL, UNDER))
+    with k.at(x, y, z, turn):
+        if not k.near:
+            return k.box(-.18, .18, -.25, .25, -.02, h, coat)
+        o = lambda a, b: [(a * math.cos(i * PI / 3 + .52), b * math.sin(i * PI / 3 + .52)) for i in range(6)]
+        k.loft([(o(.17, .22), -.02), (o(.24, .31), .30), (o(.19, .29), h * .80), (o(.08, .10), h * .87)], [TRIM, coat], coat, coat, (1,))
+        less(k, -1, -2)
+        k.lathe([(0, h * .84), (.12, h * .91), (0, h)], 6, coat)
+        if shade:
+            k.box(.18, .205, -.012, .012, h * .6, h + .5, TRIM)
+            k.lathe([(.60, h + .22), (.34, h + .45), (0, h + .55)], 7, r.choice((SHELL, HULL, PLATES)), (.19, 0))
+
+
+def stalls(k, l, h, r, first=0, deep=2.6, blades=(), step=(4.4, 7.2)):
+    """In the frame of a wall, from its left end to `l`, on the floor `h`: stalls side by side, each lit, each with
+    its counter, its awning and its name over it."""
+    x, i = 0.0, first
+    while x < l - 3:
+        w = min(r.uniform(*step), l - x)
+        if l - x - w < 3:
+            w = l - x
+        a, b = x + .16, x + w - .16
+        c = (RED, MAG, CYAN, ACID, MAG, RED, CYAN)[i % 7]
+        board(k, (a, h + .02, .12), (b - a, 0, 0), (0, 3.45, 0), STALL, r.randrange(17), (b - a, 3.45), .1)
+        less(k, 1)
+        n = max(3, round((w - .5) / 1.05))
+        board(k, (x + .25, h + 3.72, deep + .14), (w - .5, 0, 0), (0, 1.05, 0), SHEET if i % 3 == 2 else LETTERS, c, (n, 1), .16)
+        k.box(x - .11, x + .11, h - .05, h + 5.1, -SUNK, deep, r.choice(PAINTS))
+        less(k, 0, 2)
+        if k.near:
+            k.box(a, a + (b - a) * r.uniform(.5, .74), h - .05, h + 1.0, deep - 1.0, deep - .35, r.choice(PAINTS))
+            k.box(a - .06, a + (b - a) * .76, h + 1.0, h + 1.07, deep - 1.08, deep - .27, TRIM)
+            awning(k, a, b, h + 3.62, deep - .1, deep + r.uniform(.75, 1.05), r.uniform(.25, .6), r.choice((SHELL, HULL, SHELL, PLATES)))
+            k.box(lerp(a, b, .3), lerp(a, b, .7), h + 3.30, h + 3.38, deep - 1.5, deep - 1.3, LAMP)
+            for _ in range(r.choice((0, 1, 2))):
+                u, s = r.uniform(a, b - .9), r.uniform(.45, .8)
+                k.box(u, u + s, h - .05, h + r.uniform(.4, 1.3), deep - .1, deep - .1 + s, r.choice(PAINTS))
+        if i - first in blades:
+            top, wide = blades[i - first]
+            blade(k, x + w * .5, h + 5.6, h + top, deep + .1, wide, c, .30)
+        x, i = x + w, i + 1
+    k.box(l - .11, l + .11, h - .05, h + 5.1, -SUNK, deep, SHELL)
+    less(k, 0, 2)
+
+
+def balconies(k, l, y0, y1, r, full=0.8, storey=None):
+    """In the frame of a wall: what each has made of the front of his flat, storey by storey."""
+    n = max(1, round((y1 - y0) / (storey or 4.0)))
+    t = (y1 - y0) / n
+    m = max(1, round(l / 5.2))
+    w = l / m
+    if k.far:
+        return
+    for j in range(n):
+        y = y0 + j * t
+        # A parapet all along, in lengths: each painted when its owner had paint.
+        i = 0
+        while i < m:
+            run = min(m - i, r.choice((1, 2, 2, 3)))
+            if r.random() < full:
+                a, b, o = i * w + .1, (i + run) * w - .1, r.uniform(.9, 1.35)
+                k.box(a, b, y - .12, y + r.uniform(.95, 1.2), -SUNK, o, r.choice((SHELL, PLATES, HULL, MACHINE, SHELL)), TRIM)
+                less(k, 0)
+                if k.near:
+                    for q in range(run):
+                        a, b, e = (i + q) * w + .25, (i + q + 1) * w - .25, r.random()
+                        if e < .26:
+                            # Closed in with windows, and pushed out a little.
+                            k.box(a, b, y + .9, y + t - .5, -SUNK, o + r.uniform(.1, .8), STONE if r.random() < .5 else BANDS, HULL)
+                            less(k, 0)
+                        elif e < .52:
+                            awning(k, a, b, y + t - .55, -SUNK, o + r.uniform(.1, .7), r.uniform(.3, .7), r.choice((SHELL, HULL, PLATES)))
+                        elif e < .74:
+                            c = r.uniform(a + .6, b - .6)
+                            k.box(c - .55, c + .55, y + .05, y + .95, o - .05, o + .55, MACHINE)
+                            less(k, 0)
+            i += run
+
+
+def tank(k, x, y, z, r, h):
+    n = k.by(9, 6, 4)
+    if k.near:
+        for a in range(4):
+            c, s = x + math.cos(a * PI / 2 + .8) * r * .78, y + math.sin(a * PI / 2 + .8) * r * .78
+            k.box(c - .1, c + .1, s - .1, s + .1, z - SUNK, z + 1.7, TRIM)
+            less(k, 0, 1)
+    k.lathe([(r, z + 1.6), (r, z + 1.6 + h), (0, z + 1.8 + h + r * .35)], n, [SHELL if r > 1.6 else HULL, TRIM], (x, y))
+    less(k, -1)
+
+
+def huts(k, p, z, r, tall=2):
+    """People have built on the roof: a few rooms heaped up, sheets over them."""
+    x0, x1, y0, y1 = p
+    w, d = x1 - x0, y1 - y0
+    for j in range(tall):
+        q = (x0 + r.uniform(0, .22) * w, x1 - r.uniform(0, .25) * w, y0 + r.uniform(0, .22) * d, y1 - r.uniform(0, .25) * d)
+        stand(k, *q, z, z + 3.4, r.choice((STONE, PLATES, BANDS)), ROOF)
+        if k.near:
+            k.box(q[0] - .4, q[1] + .5, q[2] - .6, q[3] + .3, z + 3.36, z + 3.56, r.choice(PAINTS))
+        z += 3.5
+        if min(w, d) < 6:
+            break
+    return z
+
+
+def roof(k, p, z, r, which=None):
+    """The roof of a tray: a kerb, then lots with alleys between: huts, tanks, coolers, a glass house for plants."""
+    x0, x1, y0, y1 = p
+    if k.far:
+        return
+    for a, b, c, d in ((x0, x1, y0, y0 + .35), (x0, x1, y1 - .35, y1), (x0, x0 + .35, y0 + .35, y1 - .35), (x1 - .35, x1, y0 + .35, y1 - .35)):
+        if k.near:
+            stand(k, a, b, c, d, z, z + 1.0, PLATES, TRIM)
+    x0, x1, y0, y1 = x0 + 1.5, x1 - 1.5, y0 + 1.5, y1 - 1.5
+    w, d = x1 - x0, y1 - y0
+    n = max(1, round(max(w, d) / 11))
+    kinds = ["huts", "coolers", "tanks", "grow", "huts", "plant", "yard"]
+    r.shuffle(kinds)
+    for i in range(n):
+        a, b = i / n, (i + 1) / n
+        q = (lerp(x0, x1, a) + .7, lerp(x0, x1, b) - .7, y0, y1) if w > d else (x0, x1, lerp(y0, y1, a) + .7, lerp(y0, y1, b) - .7)
+        cx, cy, sx, sy = (q[0] + q[1]) / 2, (q[2] + q[3]) / 2, q[1] - q[0], q[3] - q[2]
+        what = kinds[i % 7]
+        if what == "huts":
+            m = q[2] + sy * r.uniform(.45, .7)
+            huts(k, (q[0], q[1], q[2], m), z, r, r.choice((1, 2, 2, 3)))
+            if q[3] - m > 5:
+                tank(k, cx, (m + q[3]) / 2 + .6, z, min(sx, q[3] - m) * .3, r.uniform(2.5, 4))
+        elif what == "coolers" and k.near:
+            nx, ny = min(3, max(1, int(sx / 4.2))), min(3, max(1, int(sy / 5.4)))
+            for u in range(nx):
+                for v in range(ny):
+                    a, b = q[0] + (u + .5) * sx / nx, q[2] + (v + .5) * sy / ny
+                    stand(k, a - 1.5, a + 1.5, b - 2.0, b + 2.0, z, z + 2.0, MACHINE, TRIM)
+                    k.lathe([(1.2, z + 1.9), (1.2, z + 2.4), (0, z + 2.2)], 7, [TRIM, MACHINE], (a, b))
+                    less(k, -1)
+            stand(k, q[0], q[1], cy - .4, cy + .4, z, z + 1.0, TRIM)
+        elif what == "tanks":
+            t = min(sx, sy) * .24
+            for u, v in ((-.24, -.25), (.25, -.2), (0, .26)):
+                tank(k, cx + u * sx, cy + v * sy, z, t * r.uniform(.8, 1.1), r.uniform(3, 5.5))
+        elif what == "grow":
+            # Under glass, a violet light by day and by night.
+            stand(k, q[0] + .8, q[1] - .8, q[2] + .8, q[3] - .8, z, z + 1.0, PLATES)
+            board(k, (q[0] + 1, q[2] + .9, z + 3.2), (sx - 2, 0, 0), (0, sy - 1.8, 0), TUBE, GROW, (sx - 2, sy - 1.8), 2.4, edge=BANDS)
+            if k.near:
+                for j in range(4):
+                    x = lerp(q[0] + 1, q[1] - 1, j / 3)
+                    k.box(x - .12, x + .12, q[2] + .8, q[3] - .8, z + 3.1, z + 3.35, TRIM)
+                for j in range(5):
+                    y = lerp(q[2] + 1, q[3] - 1, j / 4)
+                    k.box(q[0] + .9, q[1] - .9, y - .1, y + .1, z + 3.1, z + 3.33, TRIM)
+        elif what == "plant":
+            stand(k, q[0], q[1], q[2], q[2] + sy * .5, z, z + 4.6, PLATES, ROOF)
+            if k.near:
+                panelled = q[2] - .2
+                k.box(q[0] + .8, q[1] - .8, panelled, panelled + .4, z + .8, z + 3.8, MACHINE)
+                for u in range(3):
+                    x = lerp(q[0], q[1], .25 + .25 * u)
+                    k.pipe([(x, q[2] + sy * .4, z + 2.4 + u * .4), (x, q[3] - 1, z + 2.4 + u * .4), (x, q[3] - 1, z - .1)], .42, 6, r.choice((SHELL, HULL, TRIM)))
+                    less(k, -1, -2)
+                k.mast(q[0] + 1.3, q[2] + 1.3, z + 4.5, .22, r.uniform(5, 9))
+        elif k.near:
+            for v in (.15, .55, .95):
+                y = lerp(q[2], q[3], v)
+                lanterns(k, (q[0], y, z + 3.4), (q[1], y, z + 3.4), .6, 5, .2)
+                for x in q[:2]:
+                    stand(k, x - .07, x + .07, y - .07, y + .07, z, z + 3.5, TRIM)
+
+
+def pylon(k, x, y, w, z0, z1, r, which=None, head=True):
+    """What bears it all: a shaft with planed corners, its ribs, its collars, a head of frames."""
+    o = facet(square(x, y, w), w * .2)[0] if k.near else square(x, y, w)
+    k.loft([(o, z0), (o, z1)], PLATES, ROOF, TRIM)
+    less(k, -1, -2) if not head and k.near else less(k, -2)
+    if k.far:
+        return
+    for a in range(4):
+        with k.at(x, y, 0, a * PI / 2):
+            if k.near:
+                k.box(-w * .13, w * .13, -w / 2 - .5, -w / 2 + .1, z0, z1 - 2, TRIM)
+                less(k, 0, 4)
+            if which is not None and a in (0, 2):
+                tube(k, (0, -w / 2 - .62, z0 + 10), (0, -w / 2 - .62, z1 - 3), .13, which)
+    if not k.near:
+        return
+    z = z0 + 9
+    while z < z1 - 8:
+        k.prism(square(x, y, w + 1.7), z, z + 1.1, TRIM, TRIM, TRIM)
+        z += r.uniform(15, 26)
+    if head:
+        q = w * .5
+        k.prism(square(x, y, w + 1.8), z1 - .2, z1 + .5, PLATES, ROOF, TRIM)
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            stand(k, x + sx * q - .25, x + sx * q + .25, y + sy * q - .25, y + sy * q + .25, z1 + .4, z1 + 5.2, TRIM)
+        k.prism(square(x, y, w + 1.4), z1 + 5.0, z1 + 5.7, TRIM, TRIM, TRIM)
+        stand(k, x - w * .3, x + w * .3, y - w * .3, y + w * .3, z1 + .4, z1 + 4.0, MACHINE)
+        k.mast(x + w * .2, y - w * .1, z1 + 5.6, .26, r.uniform(5, 9))
+        if which is not None:
+            for a in range(4):
+                c = square(x, y, w + 1.5)
+                tube(k, (*c[a], z1 + 5.35), (*c[(a + 1) % 4], z1 + 5.35), .12, which)
+
+
+# ---- The square ----
+
+# What its signs throw on it: x, y, height over the floor, strength; colour; how wide they are, metres, squared.
+# (SOURCES in ground_city_neon.wgsl.)
+SOURCES = [
+    (-14.6, 14, 9.5, 60, MAG, 10), (-14.6, 27, 9.5, 60, CYAN, 10), (-14.6, 40, 9.5, 60, ACID, 10), (-14.8, 20, 4.0, 30, RED, 6),
+    (-14.8, 35, 4.0, 30, MAG, 6), (-29, 2.6, 9.0, 55, CYAN, 10), (-41, 3.0, 4.0, 34, RED, 6), (14, -10.6, 8.0, 50, ACID, 9),
+    (28, -10.8, 4.2, 36, MAG, 7), (43, -10.6, 8.0, 50, CYAN, 9), (30, 40, 9.0, 130, MAG, 60), (-33, -27, 4.2, 40, RED, 8)]
+
+
+def plaza(k, p, s):
+    """The square: a wet floor level with the deck, two broad walks free across it. Stalls along one corner under
+    three storeys of flats, more of them across; a great screen, a kitchen under lanterns, a rail over the void."""
+    h, r, e = 90.0, random.Random(s + 3), 52.0
+    with k.heap("body"):
+        o = rect(-50, 50, -50, 50)
+        k.loft([(o, -31.5), (o, 0), (o, h - 9)], [UNDER, PIERS], ROOF, TRIM)
+        k.loft([(rect(-49.9, 49.9, -49.9, 49.9), h - 9.4), (rect(-51.2, 51.2, -51.2, 51.2), h - 3), (rect(-e, e, -e, e), h - 2.4), (rect(-e, e, -e, e), h)], [PLATES, TRIM, TRIM], DECK, TRIM)
+    gates = (-9.6, -4.0, 9.6, 12.0)
+    with laid(k):
+        # Its flanks, over the streets: balconies, signs that show the way up.
+        for q in range(4):
+            c = rect(-50, 50, -50, 50)
+            with k.wall(c[q], c[(q + 1) % 4]):
+                if not k.far:
+                    balconies(k, 100, 34, 78, r, .5, 5.5)
+                for j in range(k.by(3, 2, 0)):
+                    blade(k, 18 + 31 * j + r.uniform(-5, 5), r.uniform(28, 40), r.uniform(56, 76), 1.4, r.uniform(2.4, 3.0), (MAG, CYAN, ACID, RED)[(q + j) % 4])
+                if k.near:
+                    tube(k, (1, 81.2, .35), (99, 81.2, .35), .13, (MAG, CYAN)[q % 2])
+        # A step out over the canyon at each opening of the rail.
+        for q, at in enumerate(gates if not k.far else ()):
+            with k.at(turn=q * PI / 2):
+                o = [(at - 6, -e + .5), (at - 4.2, -54.8), (at + 4.2, -54.8), (at + 6, -e + .5)]
+                k.loft([([(lerp(at, x, .8), lerp(-e + .5, y, .4)) for x, y in o], h - 2.3), (o, h - .6), (o, h)], TRIM, DECK, TRIM)
+    if k.far:
+        k.box(-50, -18, 6, 50, h - .3, h + 16, STONE, ROOF)
+        k.box(6, 50, -22, -13, h - .3, h + 9, STONE, ROOF)
+        return
+    with laid(k):
+        flats(k, (-50, -19, 6, 50), h, r)
+        # Across the walk: a lower row, a single storey over it.
+        x0, x1, y0, y1 = 6, 50, -23, -14.6
+        stand(k, x0, x1, y0, y1, h, h + 5.3, PLATES, ROOF)
+        stand(k, x0 - .8, x1 + .6, y0 + .8, y1 + 1.6, h + 5.4, h + 9.0, STONE, ROOF)
+        stand(k, x0 + 4, x0 + 21, y0 + 1.5, y1 + .3, h + 9.0, h + 12.4, PIERS, ROOF)
+        roof(k, (x0 + 22, x1, y0 + 1, y1 + 1), h + 9.0, r)
+        with k.wall((x1, y1), (x0, y1)):
+            stalls(k, x1 - x0, h, r, 1, 2.4, {1: (11.5, 1.35), 5: (12.5, 1.5)})
+        with k.wall((x1 + .6, y1 + 1.6), (x0 - .8, y1 + 1.6)):
+            balconies(k, x1 - x0 + 1.4, h + 5.5, h + 9.0, r, .85, 3.5)
+        with k.wall((x0, y0), (x1, y0)):
+            for i in range(k.by(9, 0, 0)):
+                panel(k, 2 + 4.7 * i, 3.4 + 4.7 * i, h + 2.2, h + 3.3, .6, MACHINE)
+        # The great screen, on its legs, over a bench.
+        with k.wall((19, 45), (43, 45)):
+            screen(k, 0, 24, h + 3.6, h + 16.2, .5, 0, False, .55)
+            for x in (2, 12, 22):
+                k.box(x - .45, x + .45, h - .05, h + 16, -.9, .1, TRIM)
+                less(k, 0)
+            tube(k, (-.5, h + 3.0, .7), (24.5, h + 3.0, .7), .08, CYAN)
+        kitchen(k, -33, -30, h, r)
+        # A pylon of the deep comes up through the floor; signs on it.
+        pylon(k, -44, -19, 4.6, h - .5, h + 12.6, r, CYAN, False)
+        with k.wall((-41.7, -21.3), (-41.7, -16.7)):
+            blade(k, 2.3, h + 3.6, h + 14.6, .1, 1.7, MAG)
+        with k.wall((-46.3, -21.3), (-41.7, -21.3)):
+            blade(k, 2.3, h + 5, h + 12, .1, 1.4, ACID)
+        edges(k, h, e, gates)
+        if k.near:
+            fittings(k, h, r)
+
+
+def flats(k, p, h, r):
+    """Stalls round a corner, and three storeys over them, each pushed out as it could be."""
+    x0, x1, y0, y1 = p
+    stand(k, x0, x1, y0, y1, h, h + 5.4, PLATES, ROOF)
+    z = h + 5.3
+    for j, o in enumerate((1.4, 2.7, 1.9)):
+        q = (x0 + .3 * j, x1 + o, y0 - o * .8, y1 + .7 - .5 * j)
+        k.box(*q, z, z + 3.6, (STONE, PIERS, STONE)[j], ROOF, 0)
+        with k.wall((q[1], q[2]), (q[1], q[3])):
+            balconies(k, q[3] - q[2], z + .1, z + 3.6, r, .85, 3.5)
+        with k.wall((q[0], q[2]), (q[1], q[2])):
+            balconies(k, q[1] - q[0], z + .1, z + 3.6, r, .85, 3.5)
+        if j == 1:
+            tube(k, (q[1] + .1, q[2], z - .12), (q[1] + .1, q[3], z - .12), .09, MAG)
+            tube(k, (q[0], q[2] - .1, z - .12), (q[1], q[2] - .1, z - .12), .09, MAG)
+        z += 3.62
+    if k.near:
+        for i in range(7):
+            x, y = r.uniform(x0 + 3, x1 - 4), y0 + 4 + 6 * i
+            stand(k, x, x + 2.4, y, y + 2.2, z, z + r.uniform(.8, 1.25), MACHINE, TRIM)
+    with k.wall((x1, y0), (x1, y1)):
+        stalls(k, y1 - y0, h, r, 0, 2.5, {1: (13.5, 1.6), 3: (12.0, 1.35), 5: (14.5, 1.75)})
+    with k.wall((x0, y0), (x1, y0)):
+        stalls(k, x1 - x0, h, r, 2, 2.5, {1: (11.0, 1.3), 3: (13.2, 1.5)})
+
+
+def kitchen(k, x, y, h, r):
+    """A bar under a roof of sheets, stools round it, lanterns out to four posts."""
+    stand(k, x - 3.2, x + 3.2, y - 2, y + 2, h, h + 1.05, SHELL, TRIM)
+    stand(k, x - 2, x + 2, y - 1, y + 1, h, h + 2.9, PLATES)
+    for q in ((x - 3, y - 1.9), (x + 3, y - 1.9), (x + 3, y + 1.9), (x - 3, y + 1.9)):
+        k.box(q[0] - .06, q[0] + .06, q[1] - .06, q[1] + .06, h, h + 3.0, TRIM)
+        less(k, 0, 1)
+    c = rect(x - 2, x + 2, y - 1, y + 1)
+    for i in range(4):
+        a, b = c[i], c[(i + 1) % 4]
+        l = math.dist(a, b)
+        with k.wall(a, b):
+            board(k, (.05, h + 1.0, .06), (l - .1, 0, 0), (0, 1.8, 0), STALL, 3 + i, (l, 2.4), .06)
+            less(k, 1)
+    k.prism(rect(x - 4, x + 4, y - 2.9, y + 2.9), h + 2.95, h + 3.12, HULL, HULL, TRIM)
+    c = rect(x - 3.6, x + 3.6, y - 2.6, y + 2.6)
+    for i in range(4):
+        a, b = c[i], c[(i + 1) % 4]
+        l = math.dist(a, b)
+        with k.wall(a, b):
+            board(k, (.1, h + 3.2, .08), (l - .2, 0, 0), (0, 1.0, 0), LETTERS, RED if i % 2 == 0 else ACID, (round(l - .2), 1), .14)
+    if not k.near:
+        return
+    for i in range(7):
+        for t in (-1, 1):
+            u = x - 2.7 + .9 * i
+            k.box(u - .16, u + .16, y + t * 2.75 - .16, y + t * 2.75 + .16, h + .62, h + .70, HULL)
+            k.box(u - .03, u + .03, y + t * 2.75 - .03, y + t * 2.75 + .03, h, h + .62, TRIM)
+            less(k, 0, 1)
+    posts = [(x - 14, y - 11), (x + 9, y - 14), (x + 15.5, y + 12), (x - 5, y + 14)]
+    for q in posts:
+        stand(k, q[0] - .11, q[0] + .11, q[1] - .11, q[1] + .11, h, h + 6.3, TRIM)
+    for q in posts:
+        lanterns(k, (x, y, h + 5.2), (*q, h + 6.2), 1.0, 7)
+    k.box(x - .07, x + .07, y - .07, y + .07, h + 3, h + 5.3, TRIM)
+    for i in range(6):
+        # Tables, each with its lamp.
+        a = i * TAU / 6 + .4
+        u, v = x + 8.2 * math.cos(a), y + 7.4 * math.sin(a)
+        k.box(u - .55, u + .55, v - .55, v + .55, h + .70, h + .76, PLATES)
+        k.box(u - .05, u + .05, v - .05, v + .05, h, h + .7, TRIM)
+        k.box(u - .07, u + .07, v - .07, v + .07, h + .76, h + .98, LAMP)
+        for c, d in ((-.95, 0), (.95, 0), (0, .95)):
+            stand(k, u + c - .19, u + c + .19, v + d - .19, v + d + .19, h, h + .44, HULL)
+
+
+def edges(k, h, e, gates):
+    """A rail with an opening on each side, never in the middle; a line of light at its foot."""
+    for q, at in enumerate(gates):
+        with k.at(turn=q * PI / 2):
+            y, up = -e + .5, h + .02 * q
+            for a, b in ((-e + .3, at - 7), (at + 7, e - .3)):
+                stand(k, a, b, y - .3, y + .3, h, up + .18, TRIM)
+                tube(k, (a, y + .36, up + .10), (b, y + .36, up + .10), .045, (CYAN, MAG)[q % 2])
+                k.box(a, b, y - .06, y + .06, up + 1.04, up + 1.14, TRIM)
+                if k.near:
+                    for z in (.42, .73):
+                        k.box(a, b, y - .025, y + .025, up + z, up + z + .05, TRIM)
+                    n = max(2, round((b - a) / 3.4))
+                    for i in range(n + 1):
+                        x = lerp(a + .1, b - .1, i / n)
+                        k.box(x - .05, x + .05, y - .05, y + .05, up + .12, up + 1.06, TRIM)
+                        less(k, 0, 1)
+            for x in (at - 7, at + 7):
+                stand(k, x - .4, x + .4, y - .4, y + .4, h, h + 2.3, TRIM)
+                tube(k, (x, y + .44, h + .3), (x, y + .44, h + 2.1), .05, (CYAN, MAG)[q % 2])
+
+
+def fittings(k, h, r):
+    """What stands about: strings of lanterns over the walks, machines that sell, benches, crates; people."""
+    for y in (9, 17, 25, 33, 41, 48):
+        stand(k, -3.3, -3.1, y - .1, y + .1, h, h + 6.4, TRIM)
+        lanterns(k, (-3.2, y, h + 6.3), (-16.4, y + r.uniform(-2, 2), h + 7.2), 1.1, 7)
+    for x in (9, 19, 29, 39, 48):
+        stand(k, x - .1, x + .1, 2.6, 2.8, h, h + 6.2, TRIM)
+        lanterns(k, (x, 2.7, h + 6.1), (x + r.uniform(-2, 2), -12.6, h + 6.6), 1.1, 7)
+    for i, (x, y, t) in enumerate(((2.2, 47, 0), (3.5, 47, 0), (4.8, 47, 0), (-21, -11.2, PI), (-22.3, -11.2, PI), (48.4, 24, -PI / 2), (48.4, 25.3, -PI / 2))):
+        with k.at(x, y, 0, t):
+            stand(k, -.55, .55, -.4, .4, h, h + 1.95, SHELL if i % 2 else HULL)
+            board(k, (-.45, -.42, h + .75), (.9, 0, 0), (0, 0, 1.1), (SCREEN, SHEET, STALL)[i % 3], (CYAN, MAG, ACID, 6)[i % 4], ((1.6, 2) if i % 3 == 0 else (2, 2.4) if i % 3 == 1 else (1.6, 2)), .06)
+    for x, y, t in ((6, 8, 0), (13, 8, 0), (6, 30, .5), (14, 26, .5), (-8, -30, 1.57), (-1, -30, 1.57), (34, 12, 0), (42, 30, 1.2)):
+        with k.at(x, y, 0, t):
+            k.box(-1.5, 1.5, -.25, .25, h + .40, h + .48, HULL)
+            for a in (-1.2, 1.2):
+                k.box(a - .07, a + .07, -.2, .2, h, h + .4, TRIM)
+                less(k, 0, 1)
+    for x, y in ((12, 17), (31, 24), (4, -34), (22, -38), (38, -33)):
+        # A tree-box: grass that glows, a mast of light.
+        stand(k, x - 1.6, x + 1.6, y - 1.6, y + 1.6, h, h + .55, PLATES, UNDER)
+        tube(k, (x, y, h + .5), (x, y, h + 4.6), .07, (CYAN, MAG)[int(x) % 2])
+        for a in range(5):
+            u, v = x + 1.0 * math.cos(a * 1.257), y + 1.0 * math.sin(a * 1.257)
+            k.lathe([(.32, h + .5), (.5, h + 1.0), (0, h + r.uniform(1.6, 2.4))], 5, HULL, (u, v))
+            less(k, -1)
+    crowd = [(r.uniform(-14.6, -11.6), r.uniform(8, 50)) for _ in range(9)] + [(r.uniform(-48, -18), r.uniform(-.6, 1.4)) for _ in range(6)] + [(r.uniform(8, 48), r.uniform(-11.2, -7.6)) for _ in range(8)]
+    crowd += [(-33 + 4.0 * math.cos(a), -30 + 3.6 * math.sin(a)) for a in (.4, 1.3, 2.2, 3.7, 4.6, 5.4)] + [(r.uniform(2, 46), r.uniform(6, 38)) for _ in range(10)] + [(r.uniform(-1, 46), r.uniform(-48, -28)) for _ in range(5)]
+    for x, y in crowd:
+        someone(k, x, y, h, r.uniform(0, TAU), r, r.random() < .42)
+
+
+# ---- The crust: from the deck down into the streets, by the hundred ----
+
+def core(k, q, tall, h, wall=PLATES):
+    """The mass something is hung on, its foot buried."""
+    with k.heap("body"):
+        k.loft([(rect(*q), -0.35 * tall), (rect(*q), 0), (rect(*q), h)], [UNDER, wall], ROOF, TRIM)
+
+
+def tray(k, q, z0, z1, r, open_=(1, 1, 1, 1), full=.8, wall=STONE, which=None, storey=4.0, bare=False):
+    """One tray of flats, hung on what is behind it: its body, what has been made of its fronts (-y, +x, +y, -x)."""
+    k.box(*q, z0, z1, wall, ROOF)
+    if k.far:
+        return
+    c = rect(*q)
+    for i in range(4):
+        if open_[i]:
+            a, b = c[i], c[(i + 1) % 4]
+            l = math.dist(a, b)
+            with k.wall(a, b):
+                if k.near and not bare:
+                    balconies(k, l, z0, z1, r, full, storey)
+                if which is not None:
+                    tube(k, (.2, z0 - .22, .1), (l - .2, z0 - .22, .1), k.by(.12, .16, .2), which)
+
+
+def stack(k, q0, out, z0, top, r, reach, roofs=True, which=None, most=51.4, floors=(2, 3, 3, 4, 5)):
+    """A pile of trays, each further out over the street than the last; out: the sides that look on it."""
+    z, n, q = z0, 0, q0
+    while z < top - 5:
+        z1 = min(z + 4.0 * r.choice(floors), top)
+        if top - z1 < 6:
+            z1 = top
+        o = reach * max(0.0, (z - z0) / max(top - z0, 1)) ** 1.2 + (r.uniform(-1.6, 1.8) if n else 0)
+        g = r.uniform(-.6, .8)
+        lim = lambda v: max(-most, min(most, v))
+        q = (lim(q0[0] - (o if out[3] else g)), lim(q0[1] + (o if out[1] else g)), lim(q0[2] - (o if out[0] else g)), lim(q0[3] + (o if out[2] else g)))
+        tray(k, q, z, z1 - 1.3, r, out, r.uniform(.6, .9), r.choice((STONE, STONE, PIERS, PLATES)), which if n and r.random() < .30 else None)
+        if not k.far:
+            # A dark storey between two trays, where the ducts run.
+            k.box(q0[0] + .8, q0[1] - .8, q0[2] + .8, q0[3] - .8, z1 - 1.35, z1 + .05, TRIM)
+            less(k, 0, 1)
+        z, n = z1, n + 1
+    if roofs:
+        roof(k, q, z - 1.3, r, which)
+    return q, z - 1.3
+
+
+def struts(k, a, b, z, out, n, down=8.0):
+    """In the frame of a wall: what bears that which leans out."""
+    l = b - a
+    for i in range(n):
+        u = a + l * (i + .5) / n
+        k.bar((u, z - down, -.1), (u, z, out), .5, .5, TRIM)
+
+
+HUES = ((MAG, CYAN), (CYAN, MAG), (ACID, RED), (MAG, ACID), (CYAN, RED))
+
+
+def hung(k, sides, z0, z1, r, hues, n, wide=(2.0, 3.0), out=.4):
+    """Signs hung out over the streets. sides: (a, b) of the walls that take them."""
+    for i in range(n):
+        a, b = sides[i % len(sides)]
+        l = math.dist(a, b)
+        lo = r.uniform(z0, lerp(z0, z1, .45))
+        hi = min(z1, lo + r.uniform(12, 26))
+        with k.wall(a, b):
+            blade(k, l * r.uniform(.12, .88), lo, hi, out, r.uniform(*wide), hues[i % 2] if r.random() < .7 else r.choice((MAG, CYAN, ACID, RED)), .4)
+
+
+def court(k, p, s):
+    """The racks: eight piles round a well without a floor, no two of a height, bridges across it."""
+    r = random.Random(s * 7 + 1)
+    hues, e = HUES[s % 5], 47.0
+    w = [r.uniform(15, 19) for _ in range(4)]
+    x0, x1, y0, y1 = -w[0], w[1], -w[2] + 2, w[3] - 2
+    with k.heap("body"):
+        k.loft([(rect(-e, e, -e, e), -31.5), (rect(-e, e, -e, e), 0), (rect(-e, e, -e, e), 34)], [UNDER, PIERS], ROOF, TRIM)
+    with k.heap("cut"):
+        k.box(x0, x1, y0, y1, 6 if not k.far else 14, 60, STONE, UNDER)
+    a, b, c, f = lerp(-e, x1, r.uniform(.4, .6)), lerp(-e, y1, r.uniform(.4, .6)), lerp(x0, e, r.uniform(.4, .6)), lerp(y0, e, r.uniform(.4, .6))
+    piles = [((-e, a, -e, y0), (1, 0, 0, 1)), ((a, x1, -e, y0), (1, 0, 0, 0)), ((x1, e, -e, b), (1, 1, 0, 0)), ((x1, e, b, y1), (0, 1, 0, 0)),
+             ((c, e, y1, e), (0, 1, 1, 0)), ((x0, c, y1, e), (0, 0, 1, 0)), ((-e, x0, f, e), (0, 0, 1, 1)), ((-e, x0, y0, f), (0, 0, 0, 1))]
+    tops = [57, 62, 66, 69, 72, 75, 60, 76]
+    r.shuffle(tops)
+    with laid(k):
+        for (q, out), top in zip(piles, tops):
+            if k.far:
+                k.box(*q, 33, top, STONE, ROOF)
+                less(k, 0)
+                continue
+            stack(k, q, out, 33.5, top - 4, r, 6.5, which=r.choice(hues))
+        if not k.far:
+            # The low fronts, and what bears the trays over them.
+            for i, (q, out) in enumerate(piles):
+                cc = rect(*q)
+                for j in range(4):
+                    if out[j]:
+                        with k.wall(cc[j], cc[(j + 1) % 4]):
+                            l = math.dist(cc[j], cc[(j + 1) % 4])
+                            if k.near:
+                                balconies(k, l, 10, 33, r, .5, 4.6)
+                            struts(k, 0, l, 41, 3.0, k.by(3, 2, 0), 12)
+            for i, (x, y) in enumerate(((x0 - 1, y1 + 1), (x1 + 1, y0 - 1), (-48.5, r.uniform(-24, -8)), (r.uniform(8, 24), -48.5), (48.5, r.uniform(-8, 20)))):
+                pylon(k, x, y, 5.2 if i < 2 else 4.4, 6 if i < 2 else 0, r.uniform(74, 79) if i < 2 else r.uniform(60, 76), r, hues[i % 2] if i in (0, 3) else None, i < 2)
+            for i, z in enumerate((16, 27, 40, 52)):
+                u = r.uniform(.2, .8)
+                q = (x0 - 1, x1 + 1, lerp(y0, y1, u) - 1.6, lerp(y0, y1, u) + 1.6) if i % 2 else (lerp(x0, x1, u) - 1.6, lerp(x0, x1, u) + 1.6, y0 - 1, y1 + 1)
+                k.box(*q, z, z + 1.5, PLATES, ROOF)
+                if i % 2:
+                    tube(k, (q[0], q[2] - .15, z + .2), (q[1], q[2] - .15, z + .2), .13, hues[1])
+                else:
+                    tube(k, (q[0] - .15, q[2], z + .2), (q[0] - .15, q[3], z + .2), .13, hues[0])
+            cable(k, (x0 - 1, y1 + 1, 77), (x1 + 1, y0 - 1, 75), 7, .12)
+        o = rect(-49.6, 49.6, -49.6, 49.6)
+        hung(k, [(o[i], o[(i + 1) % 4]) for i in range(4)], 14, 72, r, hues, k.by(8, 6, 2), out=1.0)
+        if s % 2 == 0 or k.near:
+            i = s % 4
+            with k.wall(o[i], o[(i + 1) % 4]):
+                screen(k, 40, 56, 44, 66, 4.3, r.choice((0, 1, 2, 4)))
+
+
+def terrace(k, p, s):
+    """Racks in steps: from low yards on one side, storey upon storey back to a high corner, each roof a yard for
+    those over it."""
+    r = random.Random(s * 5 + 2)
+    hues, e, tall = HUES[(s + 1) % 5], 48.0, 100
+    with k.heap("body"):
+        o = rect(-e, e, -e, e)
+        k.loft([(o, -35), (o, 0), (o, 30)], [UNDER, PIERS], ROOF, TRIM)
+    cuts = [-e, -25, -4, 16, e]
+    tops = [(40, 48, 58, 68), (46, 56, 66, 79), (52, 63, 74, 82)]
+    rows = [-e, -17, 15, e]
+    with laid(k):
+        for j in range(3):
+            for i in range(4):
+                q = (cuts[i], cuts[i + 1], rows[j], rows[j + 1])
+                top = tops[j][i] + r.uniform(-3, 3)
+                if k.far:
+                    k.box(*q, 29, top, STONE, ROOF)
+                    less(k, 0)
+                    continue
+                out = (j == 0, i == 3, j == 2, i == 0)
+                q1, z = stack(k, q, out, 29.5, top, r, 5.0, which=r.choice(hues), floors=(2, 3, 4))
+                # What rises over the neighbour looks on its yard.
+                if k.near:
+                    c = rect(*q1)
+                    for side, there in ((3, i > 0 and tops[j][i - 1]), (0, j > 0 and tops[j - 1][i])):
+                        if there and z - there > 6:
+                            with k.wall(c[side], c[(side + 1) % 4]):
+                                balconies(k, math.dist(c[side], c[(side + 1) % 4]), there + 1, z - .5, r, .75)
+        if not k.far:
+            for i, (x, y) in enumerate(((49.4, 44), (-14, 49.4), (18, 14))):
+                pylon(k, x, y, 5.0, 0 if i < 2 else 30, (78, 72, 81)[i], r, hues[i % 2], i == 2)
+            for i in range(k.by(5, 2, 0)):
+                a, b = (r.uniform(-40, -10), r.uniform(-40, 30), 62), (r.uniform(10, 40), r.uniform(10, 40), 88)
+                cable(k, a, b, 5, .09)
+            if k.near:
+                # Stairs of iron from yard to yard.
+                for i in range(3):
+                    x, y = cuts[i + 1] - 2.0, r.uniform(-40, 0)
+                    k.bar((x - 7, y, tops[0][i] - 1), (x, y, tops[0][i + 1] - 2), 1.6, .4, TRIM)
+        o = rect(-49.6, 49.6, -49.6, 49.6)
+        hung(k, [(o[1], o[2]), (o[0], o[1]), (o[2], o[3])], 14, 84, r, hues, k.by(8, 5, 2), out=1.0)
+        with k.wall((-20, 14.6), (12, 14.6)):
+            screen(k, 6, 28, 68 if not k.far else 70, 82, 2.0, 1 + s % 4)
+
+
+def works(k, p, s):
+    """What feeds the racks: halls of plant under a roof of tanks and coolers, glass houses lit violet, mains thick as
+    a street, a tower of louvres that smokes."""
+    r = random.Random(s * 3 + 4)
+    hues, e = HUES[(s + 2) % 5], 48.5
+    with k.heap("body"):
+        o = rect(-e, e, -e, e)
+        k.loft([(o, -29.7), (o, 0), (o, 44)], [UNDER, PLATES], ROOF, TRIM)
+    halls = [(-e, -6, -e, 4, 58), (-2, e, -e, -14, 64), (2, e, -8, 20, 54), (-e, -14, 10, e, 66), (-8, e, 26, e, 60)]
+    with laid(k):
+        for i, (x0, x1, y0, y1, z) in enumerate(halls):
+            z += r.uniform(-2, 2)
+            k.box(x0, x1, y0, y1, 43.5, z, (PLATES, MACHINE, PIERS, STONE, PLATES)[i], ROOF)
+            less(k, 0)
+            if k.far:
+                continue
+            if i in (0, 3):
+                roof(k, (x0, x1, y0, y1), z, r, hues[0])
+            elif i == 1:
+                # Coolers in rows, their fans turned to the sky.
+                n = k.by(5, 3, 0)
+                for a in range(n):
+                    for b in range(2):
+                        x, y = lerp(x0 + 5, x1 - 5, a / max(1, n - 1)), lerp(y0 + 8, y1 - 8, b)
+                        stand(k, x - 4.2, x + 4.2, y - 6, y + 6, z, z + 5.5, MACHINE, TRIM)
+                        k.lathe([(3.6, z + 5.4), (3.2, z + 7.2), (0, z + 6.2)], k.by(12, 6, 3), [SHELL, TRIM], (x, y))
+                        less(k, -1)
+            elif i == 2:
+                # A glass house from end to end.
+                board(k, (x0 + 2, y0 + 2, z + 4.0), (x1 - x0 - 4, 0, 0), (0, y1 - y0 - 4, 0), TUBE, GROW, (x1 - x0 - 4, y1 - y0 - 4), 4, edge=BANDS)
+                for a in range(k.by(12, 5, 0)):
+                    x = lerp(x0 + 2, x1 - 2, a / k.by(11, 4, 1))
+                    k.box(x - .2, x + .2, y0 + 1.8, y1 - 1.8, z + 3.9, z + 4.4, TRIM)
+                for a in range(k.by(7, 3, 0)):
+                    y = lerp(y0 + 2, y1 - 2, a / k.by(6, 2, 1))
+                    k.box(x0 + 1.8, x1 - 1.8, y - .18, y + .18, z + 3.9, z + 4.35, TRIM)
+            else:
+                for a in range(3):
+                    x = lerp(x0 + 9, x1 - 9, a / 2)
+                    k.lathe([(7.5, z - .1), (7.5, z + 9), (5, z + 11.5), (0, z + 12)], k.by(16, 8, 5), [SHELL, TRIM, TRIM], (x, (y0 + y1) / 2))
+                    less(k, -1)
+        if k.far:
+            k.box(-13, -2, 6, 20, 43, 83, MACHINE, TRIM)
+            return
+        # The tower that breathes.
+        k.box(-13, -1, 6, 20, 43, 82, MACHINE, TRIM)
+        for z in (54, 66, 78):
+            k.box(-13.8, -.2, 5.2, 20.8, z, z + 1.4, TRIM)
+        for x in (-10, -4):
+            k.lathe([(2.0, 81), (2.0, 84.6)], k.by(10, 6, 3), TRIM, (x, 13))
+        with k.wall((-1, 6), (-1, 20)):
+            blade(k, 7, 52, 80, .6, 5, hues[0], .6)
+        # Mains, over the edge and down.
+        for i in range(k.by(5, 3, 0)):
+            x = -44 + 6.5 * i
+            k.pipe([(x, 2, 60 - i), (x, -50.6, 60 - i), (x, -50.6, -28)], 1.5, k.by(8, 5, 3), (SHELL, HULL, TRIM, SHELL, HULL)[i])
+            less(k, -1, -2)
+        for i in range(k.by(4, 2, 0)):
+            y = 30 + 5 * i
+            k.pipe([(12, y, 58 + i), (50.8, y, 58 + i), (50.8, y, -28)], 1.3, k.by(8, 5, 3), (HULL, TRIM, SHELL, HULL)[i])
+            less(k, -1, -2)
+        c = rect(-e, e, -e, e)
+        for i in range(4):
+            with k.wall(c[i], c[(i + 1) % 4]):
+                if k.near:
+                    balconies(k, 40, 12 + 5 * i, 32 + 5 * i, r, .55, 5)
+                    for j in range(4):
+                        panel(k, 46 + 12 * j, 54 + 12 * j, r.uniform(8, 14), r.uniform(24, 40), r.uniform(1, 2.4), r.choice((MACHINE, STONE, SHELL, PLATES)), TRIM)
+                tube(k, (1, 43.2, .4), (96, 43.2, .4), k.by(.14, .18, .2), hues[i % 2])
+        o = rect(-49, 49, -49, 49)
+        hung(k, [(o[i], o[(i + 1) % 4]) for i in (1, 2, 3)], 12, 58, r, hues, k.by(6, 4, 0), out=1.2)
+
+
+def vaults(k, p, s):
+    """Two bars of flats that lean apart from one another, a street of stalls slung between them storey over storey,
+    screens at its ends."""
+    r = random.Random(s * 9 + 5)
+    hues, e = HUES[(s + 3) % 5], 48.0
+    with k.heap("body"):
+        o = rect(-e, e, -e, e)
+        k.loft([(o, -33.2), (o, 0), (o, 26)], [UNDER, PIERS], ROOF, TRIM)
+    with laid(k):
+        for side, top in ((-1, 75), (1, 68)):
+            y0, y1 = (-e, -13) if side < 0 else (13, e)
+            for i, (x0, x1) in enumerate(((-e, -17), (-17, 14), (14, e))):
+                t = top + (0, 8, -7)[i] * side * -1
+                if k.far:
+                    k.box(x0, x1, y0 - (4 if side < 0 else 0), y1 + (4 if side > 0 else 0), 25, t, STONE, ROOF)
+                    less(k, 0)
+                    continue
+                stack(k, (x0, x1, y0, y1), (side < 0, i == 2, side > 0, i == 0), 25.5, t, r, 6.0, which=hues[i % 2], floors=(3, 4, 5))
+        if k.far:
+            k.box(-e, e, -13, 13, 25, 44, PLATES, ROOF)
+            return
+        # The street between: decks, stalls lit from end to end.
+        for j, z in enumerate((26, 38, 50)):
+            q = (-e + 3 * j, e - 4 * j, -13.2, 13.2)
+            if j:
+                k.box(q[0], q[1], -5, 5, z - 1, z, PLATES, DECK)
+            if k.near:
+                l = q[1] - q[0] - 2
+                for n, (a, b) in enumerate((((q[1], -12.98), (q[0], -12.98)), ((q[0], 12.98), (q[1], 12.98)))):
+                    with k.wall(a, b):
+                        for u in range(2):
+                            board(k, (1 + u * l / 2, z + .2, .1), (l / 2, 0, 0), (0, 3.4, 0), STALL, 3 * j + n + 7 * u, (l / 2, 3.4), .1)
+                            less(k, 1)
+            tube(k, (q[0], -5.1, z - .5), (q[1], -5.1, z - .5), .13, hues[0])
+            tube(k, (q[0], 5.1, z - .5), (q[1], 5.1, z - .5), .13, hues[1])
+        for i in range(k.by(7, 3, 0)):
+            x = lerp(-42, 40, i / k.by(6, 2, 1))
+            k.box(x - 1.3, x + 1.3, -14, 14, 58 + 3 * (i % 3), 59.4 + 3 * (i % 3), PLATES, ROOF)
+            if k.near:
+                lanterns(k, (x + 3, -13, 48), (x + 4, 13, 49), 2, 6, .35)
+        for side, hue in ((-1, 1), (1, 2)):
+            with k.wall((side * 49.6, -11 * side), (side * 49.6, 11 * side)):
+                screen(k, 2, 20, 30, 54, 1.6, hue)
+        for i, (x, y) in enumerate(((-30, -49.6), (22, 49.6), (49.6, -30))):
+            pylon(k, x, y, 4.6, 0, (72, 64, 66)[i], r, hues[i % 2] if i < 2 else None, False)
+        o = rect(-50, 50, -50, 50)
+        hung(k, [(o[0], o[1]), (o[2], o[3])], 14, 66, r, hues, k.by(8, 5, 0), out=1.0)
+
+
+# ---- Towers: from the floor of the streets up; the crust hides them to about 90 m ----
+
+def rooted(k, o, z1, tall, wall=PLATES, top=ROOF, apart=False):
+    """What stands in the crust, its foot buried; apart: away from the rest."""
+    with laid(k) if apart else k.heap("body"):
+        k.loft([(o, -0.35 * tall), (o, 0.0), (o, z1)], [UNDER, wall], top, TRIM)
+
+
+def pods(k, q, z0, z1, r, n):
+    """Rooms pushed out of the fronts of a tray, here and there; a ledge over and under it."""
+    c = rect(*q)
+    for i in range(4):
+        a, b = c[i], c[(i + 1) % 4]
+        l = math.dist(a, b)
+        with k.wall(a, b):
+            e = .04 * (i % 2)
+            k.box(-.8, l + .8, z0 - .5 + e, z0 + .5 + e, -SUNK, 1.0 - e, TRIM)
+            less(k, 0)
+            for _ in range(n):
+                w, f = r.uniform(4, 11), 4.0 * r.randrange(max(1, int((z1 - z0) / 4)))
+                u = r.uniform(0, max(.1, l - w))
+                k.box(u, u + w, z0 + f + r.uniform(.2, .5), z0 + f + 4 * r.choice((1, 1, 2)) - r.uniform(.2, .5), -SUNK, r.uniform(1.2, 3.2), r.choice((STONE, BANDS, SHELL, PIERS, HULL)), r.choice(PAINTS))
+                less(k, 0)
+
+
+def cluster(k, cx, cy, w, d, z, floors, r, hues, body=(STONE, PIERS, STONE, PLATES), roofs=True):
+    """Trays hung one over the other round a pylon, askew."""
+    q = None
+    for j in range(floors):
+        a, b = w * r.uniform(.86, 1.12), d * r.uniform(.86, 1.12)
+        u, v = cx + r.uniform(-3, 3), cy + r.uniform(-3, 3)
+        q, t = (u - a, u + a, v - b, v + b), 4.0 * r.choice((2, 3, 3, 4))
+        k.box(*q, z, z + t, body[j % len(body)] if r.random() < .8 else BANDS, ROOF)
+        if not k.far:
+            if k.near:
+                pods(k, q, z, z + t, r, 4)
+            if j in (0, floors - 1):
+                c = rect(*q)
+                for i in range(4):
+                    e = [(x + (.9 if x > u else -.9), y + (.9 if y > v else -.9)) for x, y in (c[i], c[(i + 1) % 4])]
+                    tube(k, (*e[0], z - .9), (*e[1], z - .9), k.by(.32, .40, .5), hues[j > 0])
+            k.box(q[0] + 3, q[1] - 3, q[2] + 3, q[3] - 3, z + t - .1, z + t + 2.4, TRIM)
+            less(k, 0, 1)
+        z += t + 2.3
+    if roofs and k.near:
+        roof(k, q, z - 2.3, r)
+    return z
+
+
+def shafts(k, pyl, tall, r, hues):
+    """Pylons side by side, tied; the first is what all the rest is one with."""
+    for i, (x, y, w, h) in enumerate(pyl):
+        o = facet(square(x, y, w), w * .2)[0] if not k.far else square(x, y, w)
+        rooted(k, o, h, tall, PLATES, ROOF, i > 0)
+        with laid(k):
+            if k.far:
+                continue
+            for a in range(4):
+                with k.at(x, y, 0, a * PI / 2):
+                    k.box(-w * .13, w * .13, -w / 2 - .8, -w / 2 + .2, 30, h - 4, TRIM)
+                    less(k, 0, 4)
+                    if a in (0, 2) and i < 2:
+                        tube(k, (0, -w / 2 - 1.1, 60), (0, -w / 2 - 1.1, h - 6), k.by(.35, .45, .6), hues[i])
+            if k.near:
+                z = 70
+                while z < h - 10:
+                    k.prism(square(x, y, w + 1.8), z, z + 2.2, TRIM, TRIM, TRIM)
+                    z += r.uniform(24, 46)
+
+
+def crown(k, x, y, w, h, r, hue):
+    """The head of a pylon: frames, hoops of light, masts."""
+    for i in range(3):
+        z = h + 3 + 7 * i
+        c = square(x, y, w + 4 - i)
+        for a in range(4):
+            tube(k, (*c[a], z), (*c[(a + 1) % 4], z), k.by(.3, .4, .6), hue)
+    for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        k.box(x + sx * w * .45 - .4, x + sx * w * .45 + .4, y + sy * w * .45 - .4, y + sy * w * .45 + .4, h - .2, h + 20, TRIM)
+        less(k, 0)
+    k.box(x - w * .3, x + w * .3, y - w * .3, y + w * .3, h - .1, h + 14, MACHINE, TRIM)
+    less(k, 0)
+
+
+def ads(k, spots, r, hues, wide, high):
+    """Great signs on a tower. spots: (x, y, turn, foot): each hung out from there."""
+    for i, (x, y, turn, z) in enumerate(spots):
+        w, h = r.uniform(*wide), r.uniform(*high)
+        with k.at(x, y, 0, turn), k.wall((0, -1), (0, 1)):
+            blade(k, 1, z, z + h, 0, w, hues[i % 2], max(.8, w * .12))
+
+
+def deco(k, p, s):
+    """The rack as a tower: three pylons of unequal height, clusters of trays hung on them turn by turn, sky between
+    the clusters; at the top a sign as high as a house."""
+    r, t = random.Random(s * 11 + 3), 900.0
+    hues = HUES[0]
+    pyl = [(-15, -11, 14, 815), (17, -8, 13, 740), (-1, 18, 13, 640)]
+    shafts(k, pyl, t, r, hues)
+    with laid(k):
+        k.box(-7, 8, -6, 9, 10, 650, BANDS, ROOF)
+        less(k, 0)
+        z, n, turn = 44.0, 0, r.uniform(0, TAU)
+        k.box(-46, 46, -40, 42, 20, 74, PIERS, ROOF)
+        k.box(-38, 40, -34, 36, 73, 98, STONE, ROOF)
+        if k.near:
+            pods(k, (-38, 40, -34, 36), 78, 98, r, 5)
+        z = 120.0
+        while z < 690:
+            f = z / 700
+            big = .72 + .50 * math.sin(PI * min(1, f * 1.1)) + r.uniform(-.10, .08)
+            cx, cy = 15 * math.cos(turn) * big, 15 * math.sin(turn) * big
+            if k.far:
+                k.box(cx - 30 * big, cx + 30 * big, cy - 26 * big, cy + 26 * big, z, z + 54, STONE, ROOF)
+                z1 = z + 54
+            else:
+                z1 = cluster(k, cx, cy, 30 * big, 26 * big, z, r.choice((3, 4, 4)), r, hues)
+                for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    k.bar((sx * 8, sy * 8, z - 26), (cx + sx * 22 * big, cy + sy * 19 * big, z + .5), 1.8, 1.8, TRIM)
+            a = r.choice((0, PI / 2, PI, -PI / 2))
+            ads(k, [(cx + math.cos(a) * 31 * big, cy + math.sin(a) * 27 * big, a, z - 6)], r, (hues[n % 2], ACID), (7, 9.5), (52, 70))
+            if n in (1, 3, 4) and not k.far:
+                a = (-PI / 2, 0, PI, PI / 2)[(n + s) % 4]
+                with k.at(cx + math.cos(a) * 34 * big, cy + math.sin(a) * 30 * big, 0, a), k.wall((0, -17), (0, 17)):
+                    screen(k, 2, 32, z + 2, z + 42, 2.5, n, frame=1.0)
+            z = z1 + r.uniform(26, 48)
+            turn += r.uniform(1.7, 2.5)
+            n += 1
+        ads(k, [(-9, -11, 0, 730), (-15, -5, PI / 2, 700)], r, hues, (12, 13), (100, 118))
+        crown(k, -15, -11, 14, 815, r, hues[0])
+        if not k.far:
+            crown(k, 17, -8, 13, 740, r, hues[1])
+            for i in range(k.by(8, 3, 0)):
+                z = r.uniform(180, 680)
+                a = r.uniform(0, TAU)
+                cable(k, (8 * math.cos(a), 8 * math.sin(a), z), (62 * math.cos(a), 62 * math.sin(a), 90), 8, .3)
+        k.mast(-15, -11, 828, 1.5, 68, 5)
+
+
+def twin(k, p, s):
+    """Those who own it: two black slabs without a sill or a seam, one slid along the other, each cut aslant;
+    between them, from the deep to the sky, the only light they show."""
+    r, t = random.Random(s), 700.0
+
+    def slab(x0, x1, y0, y1, h, cut, lean):
+        o, e = facet(rect(x0, x1, y0, y1), 3.2) if not k.far else (rect(x0, x1, y0, y1), None)
+        cx, cy, n = (x0 + x1) / 2, (y0 + y1) / 2, len(o)
+        at = lambda z, f: [(cx + (x - cx) * f, cy + (y - cy) * f + lean * z / t) for x, y in o]
+        k.loft([(at(-10, 1), -.35 * t), (at(0, 1), 0), (at(0, 1), 50), (at(h * .45, .97), h * .45), (at(h, .87), h)], [UNDER, PLATES, WATER, WATER], TRIM, TRIM, (0,), e)
+        top = at(h, .87)
+        lo, hi = min(q[0] for q in top), max(q[0] for q in top)
+        v = [(x, y, h - .5) for x, y in top] + [(x, y, h + ((x - lo) if cut > 0 else (hi - x)) / (hi - lo) * abs(cut) + .5) for x, y in top]
+        k.put(v, [(tuple(reversed(range(n))), TRIM, 0, None), (tuple(range(n, 2 * n)), WATER, 0, None)] + [((i, (i + 1) % n, n + (i + 1) % n, n + i), WATER, 0, None) for i in range(n)])
+        return at
+    with k.heap("body"):
+        a = slab(-56, 44, -29, -4, 610, 78, 6)
+        b = slab(-32, 62, 3, 28, 480, -46, -5)
+        k.box(-50, 40, -5, 4, -20, 455, TRIM, TRIM)
+    with laid(k):
+        for x in (-48, 40.4):
+            tube(k, (x, -1, 60), (x, -1, 478), k.by(.9, 1.0, 1.4), CYAN)
+        if k.far:
+            return
+        tube(k, (-46, -.5, 456), (40, -.5, 456), .8, CYAN)
+        for z, u in ((160, a), (330, a), (470, a), (238, b), (392, b)):
+            o = u(z, .985 if z < 300 else .94)
+            k.prism(grown(o, 1.0), z, z + 1.4, TRIM, TRIM, TRIM)
+            k.prism(grown(o, 1.0), z + 8, z + 9.4, TRIM, TRIM, TRIM)
+            k.prism(grown(o, .6), z + 1.2, z + 8.2, MACHINE, TRIM, TRIM)
+        # The lift that climbs outside, its cabins alight; a screen as narrow as a banner.
+        for x in (6, 16):
+            k.box(x, x + 1.2, -33, -26, 40, 560, TRIM)
+        for i in range(k.by(9, 4, 0)):
+            z = r.uniform(80, 540)
+            k.box(7.4, 15.8, -32.6, -27, z, z + 8, BANDS, TRIM)
+        with k.wall((-44, -30.2), (-14, -30.2)):
+            screen(k, 4, 26, 320, 440, 2.0, s % 5, frame=1.0)
+        # The foot: steps of black plate among the roofs.
+        for e, z in ((70, 74), (63, 90), (57, 104)):
+            o, ee = facet(rect(-e, e, -e * .62, e * .62), 5)
+            k.loft([(o, 0 if z == 74 else z - 18), (o, z)], PLATES if z == 74 else WATER, DECK, TRIM, edges=ee)
+            m = len(o)
+            for i in range(m):
+                g = grown(o, .3)
+                tube(k, (*g[i], z - 1.4), (*g[(i + 1) % m], z - 1.4), .22, CYAN)
+        k.mast(34, -22, 676, 1.2, 22, 5)
+
+
+def fin(k, p, s):
+    """A bar of flats as thin as a blade, eight hundred metres high: storeys in lengths slid one over another, a sign
+    from top to bottom of one edge."""
+    r, t = random.Random(s * 4 + 1), 800.0
+    hues = HUES[2]
+    o = rect(-34, 30, -9, 9)
+    rooted(k, facet(o, 2)[0] if not k.far else o, 700, t, PLATES)
+    with laid(k):
+        z, i = 40.0, 0
+        while z < 690:
+            h = 4.0 * r.choice((9, 11, 13, 16))
+            f = 1.0 - .30 * z / 700
+            a, b, d = -44 * f + r.uniform(-4, 4), 42 * f + r.uniform(-5, 5), 15 * f + r.uniform(-1.5, 2.5)
+            h = min(h, 712 - z)
+            k.box(a, b, -d, d, z, z + h, (PIERS, STONE)[i % 2], ROOF)
+            if not k.far:
+                if k.near:
+                    pods(k, (a, b, -d, d), z, z + h, r, 7)
+                    for y in range(12, int(h) - 7, 12):
+                        k.box(a - .4, b + .4, -d - .9, d + .9, z + y - .4, z + y + .5, TRIM)
+                for y in (-d - 1.1, d + 1.1):
+                    tube(k, (a, y, z - 1), (b, y, z - 1), k.by(.32, .4, .5), hues[i % 2])
+                k.box(-30 * f, 27 * f, -d + 2, d - 2, z + h - .1, z + h + 7, MACHINE, TRIM)
+                less(k, 0, 1)
+            z += h + 6.8
+            i += 1
+        # The edge: a spine, on it signs one above the other.
+        k.box(28, 35, -2.4, 2.4, 20, 752, TRIM)
+        for j in range(k.by(5, 5, 2)):
+            z0 = 110 + 122 * j if not k.far else 120 + 300 * j
+            with k.wall((34, -1), (34, 1)):
+                blade(k, 1, z0, z0 + (104 if not k.far else 270), .8, 11, (ACID, MAG, RED, CYAN, ACID)[j], 1.8)
+        for j in range(k.by(14, 6, 0)):
+            z = 100 + 45 * j
+            k.box(26, 34, -1, 1, z, z + 1.4, TRIM)
+        with k.wall((-24, -14), (4, -14)):
+            screen(k, 0, 28, 400, 440, 3.0, 2, frame=1.0)
+        k.mast(31, 0, 751, 1.2, 46, 5)
+
+
+def arch(k, p, s):
+    """A gate: two racks lean towards one another and share their last storeys; under them the wind, and the signs of
+    both sides."""
+    r, t = random.Random(s * 6 + 5), 450.0
+    hues = HUES[1]
+    with k.heap("body"):
+        for side in (-1, 1):
+            o = lambda z: rect(*sorted((side * lerp(38, 16, (z / 330) ** 1.3), side * lerp(19, 1, (z / 330) ** 1.3))), -15, 15)
+            zs = (0, 60, 120, 180, 240, 300, 330) if not k.far else (0, 330)
+            k.loft([(o(0), -.35 * t)] + [(o(z), z) for z in zs], [UNDER, PLATES], ROOF, TRIM)
+        k.box(-30, 30, -13, 13, 326, 400, PIERS, ROOF)
+    with laid(k):
+        for side in (-1, 1):
+            z, n = 44.0, 0
+            while z < 316:
+                f = (z / 330) ** 1.3
+                a, b = lerp(38.5, 23, f) + r.uniform(-1, 2), lerp(17, 0, f)
+                h = 4.0 * r.choice((3, 4, 5))
+                q = (*sorted((side * a, side * (b + 1.5))), -18 - r.uniform(0, 5), 18 + r.uniform(0, 5))
+                k.box(*q, z, z + h, (STONE, PIERS, PLATES)[n % 3], ROOF)
+                if k.near:
+                    pods(k, q, z, z + h, r, 2)
+                if n % 3 == 0 and not k.far:
+                    c = rect(*q)
+                    for i in range(4):
+                        tube(k, (*c[i], z - .3), (*c[(i + 1) % 4], z - .3), .3, hues[side > 0])
+                z += h + (3.4 if not k.far else 18)
+                n += 1
+        q = (-36, 36, -20, 20)
+        for j, z in enumerate((332, 352, 374)):
+            g = (-33 - 3 * (j == 1), 33 + 4 * (j == 0), -18 - 2 * (j == 1), 18 + 3 * (j == 2))
+            k.box(*g, z, z + 18, (STONE, PIERS, STONE)[j], ROOF)
+            if k.near:
+                pods(k, g, z, z + 18, r, 5)
+        if k.far:
+            return
+        roof(k, (-32, 32, -17, 19), 392, r)
+        for i in range(k.by(9, 4, 0)):
+            # What hangs under the arch: lines of light, down into the wind.
+            x = lerp(-14, 14, i / k.by(8, 3, 1))
+            tube(k, (x, 0, 330 - r.uniform(30, 90)), (x, 0, 331), .22, hues[i % 2])
+        for side, y in ((-1, -21), (1, 21)):
+            with k.wall((-11 * -side, y), (11 * -side, y)):
+                screen(k, 0, 22, 338, 372, 1.5, 0 if side < 0 else 4, frame=.8)
+        ads(k, [(38.6, -8, 0, 120), (-38.6, 6, PI, 170), (30, 19, PI / 2, 210), (-28, -19, -PI / 2, 110)], r, hues, (4.2, 5), (54, 80))
+        for side in (-1, 1):
+            pylon(k, side * 24, 8, 6, 390, 428, r, hues[side > 0])
+
+
+def needle(k, p, s):
+    """A single pylon, rings of cabins threaded on it, a ribbon of light round them all the way up."""
+    r, t = random.Random(s + 8), 900.0
+    prof = [(15, 0), (13, 60), (7.5, 130), (6.0, 560), (3.2, 800)]
+    n = k.by(16, 8, 4)
+    with k.heap("body"):
+        k.lathe([(15, -.35 * t)] + prof, n, [UNDER, PLATES], top=ROOF)
+    with laid(k):
+        z, i = 120.0, 0
+        while z < 760:
+            R = lerp(17.5, 7.5, z / 800) * r.uniform(.8, 1.05)
+            f = r.choice((2, 3, 4, 6)) * 4.0
+            k.lathe([(R * .6, z - 3.5), (R, z), (R, z + f), (R * .8, z + f + 2.5)], n, [TRIM, (STONE, BANDS, PIERS)[i % 3], TRIM], top=ROOF)
+            if not k.far:
+                k.lathe([(R + .5, z - .5), (R + .5, z + .1)], n, ENGINE)
+                paint(k, (CYAN, MAG, ACID)[i % 3])
+                if k.near:
+                    for j in range(6):
+                        a = r.uniform(0, TAU)
+                        with k.at(0, 0, z, a):
+                            k.box(R - 1, R + r.uniform(1, 2.2), -1.8, 1.8, r.uniform(.2, .5), f - r.uniform(.2, .5), r.choice((STONE, SHELL, HULL, BANDS)), r.choice(PAINTS))
+            z += f + (r.uniform(9, 60) if not k.far else 90)
+            i += 1
+        if not k.far:
+            m = k.by(120, 40, 0)
+            way = [(lerp(19, 7, (i / m) ** .8) * math.cos(i / m * TAU * 7), lerp(19, 7, (i / m) ** .8) * math.sin(i / m * TAU * 7), lerp(70, 800, i / m)) for i in range(m + 1)]
+            for a, b in zip(way, way[1:]):
+                tube(k, a, b, k.by(.32, .4, .5), CYAN)
+            for i in range(0, m, k.by(5, 10, 1)):
+                x, y, z = way[i]
+                k.bar((x * .2, y * .2, z), (x, y, z), .4, .4, TRIM)
+        with k.wall((5, -1), (5, 1)):
+            blade(k, 1, 610, 760, .3, 9, MAG, 1.4)
+        k.mast(0, 0, 799, 1.6, 98, 5)
+
+
+def paint(k, which):
+    """The last solid all of one light."""
+    x = k.heaps[k.into][-1]
+    uv = coded(TUBE * 17 + which, [(0, 0), (1, 0), (1, 1), (0, 1), (.5, .5), (.5, .4)])
+    x.f = [(c, ENGINE, 1, (uv * 8)[:len(c)]) for c, *_ in x.f]
+
+
+def lantern_tower(k, p, s):
+    """Drums of unlike width piled askew on one shaft, each ringed with balconies; a ribbon of light winds round the
+    whole."""
+    r, t = random.Random(s * 5 + 2), 550.0
+    n = k.by(24, 12, 6)
+    with k.heap("body"):
+        k.lathe([(26, -.35 * t), (26, 0), (26, 40), (19, 70), (17, 470)], n, [UNDER, PLATES, PLATES, BANDS], top=ROOF)
+    with laid(k):
+        z, way, i = 56.0, [], 0
+        while z < 452:
+            R = min(56, lerp(48, 25, z / 470) * r.uniform(.85, 1.15) + (12 if .55 < z / 470 < .72 else 0))
+            c, f = (r.uniform(-3, 3), r.uniform(-3, 3)), r.choice((4, 5, 6, 8)) if not k.far else 16
+            k.lathe([(R - 5, z - 4), (R, z), (R, z + 4 * f), (R - 2, z + 4 * f + 1.5)], n, [TRIM, (STONE, PIERS, STONE, PLATES)[i % 4], TRIM], c, top=ROOF)
+            if not k.far:
+                k.lathe([(R + .7, z - .8), (R + .7, z)], n, ENGINE, c)
+                paint(k, (MAG, CYAN, ACID, MAG)[i % 4])
+                if k.near:
+                    for j in range(1, f, 2):
+                        k.hoop([(R - .2, z + 4 * j - .2), (R + 1.8, z + 4 * j - .2), (R + 1.8, z + 4 * j + 1.1), (R - .2, z + 4 * j + .2)], n, [TRIM, r.choice(PAINTS), TRIM, TRIM], c)
+                    for j in range(16):
+                        with k.at(*c, z + 4 * r.randrange(f), r.uniform(0, TAU)):
+                            k.box(R - 1, R + r.uniform(1.5, 4), -3, 3, r.uniform(.2, .5), r.uniform(3.5, 3.8), r.choice((STONE, BANDS, HULL, SHELL)), r.choice(PAINTS))
+                    for j in range(5):
+                        a = r.uniform(0, TAU)
+                        tank(k, c[0] + math.cos(a) * R * .7, c[1] + math.sin(a) * R * .7, z + 4 * f + 1.5, 2.6, 4)
+            way.append((c, R + 3.0, z, z + 4 * f))
+            z += 4 * f + r.choice((5, 9, 16))
+            i += 1
+        if not k.far:
+            m = k.by(110, 44, 0)
+            path = []
+            for i in range(m + 1):
+                zz = lerp(60, 492, i / m)
+                q = min(way, key=lambda q: abs((q[2] + q[3]) / 2 - zz))
+                a = i / m * TAU * 4.5
+                R = min(58, q[1] + 1)
+                path.append((q[0][0] + math.cos(a) * R, q[0][1] + math.sin(a) * R, zz))
+            path = [tuple(sum(path[max(0, min(m, i + j))][q] for j in range(-2, 3)) / 5 for q in range(3)) for i in range(m + 1)]
+            for a, b in zip(path, path[1:]):
+                tube(k, a, b, k.by(.55, .65, .8), CYAN)
+            for i in range(0, m, k.by(6, 11, 1)):
+                x, y, z = path[i]
+                k.bar((x * .4, y * .4, z), (x, y, z), .7, .7, TRIM)
+        with k.at(0, 0, 0, .3), k.wall((12, -1), (12, 1)):
+            blade(k, 1, 420, 525, 0, 14, MAG, 2.2)
+        k.mast(0, 0, 469, 1.8, 78, 5)
+        for i in range(k.by(5, 2, 0)):
+            k.mast(r.uniform(-11, 11), r.uniform(-11, 11), 469, .5, r.uniform(18, 44))
+
+
+def strata(k, p, s):
+    """Long trays laid across one another like the logs of a pile, pylons at the crossings, yards on what sticks out."""
+    r, t = random.Random(s * 3 + 5), 320.0
+    hues = HUES[3]
+    o = rect(-40, 40, -36, 36)
+    rooted(k, o, 250, t, BANDS)
+    with laid(k):
+        z, i = 42.0, 0
+        while z < 286:
+            h = 4.0 * r.choice((5, 6, 7)) if not k.far else 34
+            h = min(h, 304 - z)
+            f = 1 - .22 * z / 300
+            for side in (-1, 1):
+                off = r.uniform(18, 26) * side * f
+                a, b, w = -92 * f + r.uniform(0, 12), 92 * f - r.uniform(0, 12), r.uniform(15, 20) * f
+                q = (a, b, off - w, off + w) if i % 2 == 0 else (off - w, off + w, a, b)
+                w = min(w, abs(off) - 1.3)
+                q = (a, b, off - w, off + w) if i % 2 == 0 else (off - w, off + w, a, b)
+                k.box(*q, z + .05 * side, z + h - 3 + .05 * side, (STONE, PIERS)[(i + (side > 0)) % 2], ROOF)
+                if k.near:
+                    pods(k, q, z, z + h - 3, r, 6)
+                    roofed = z + h - 3
+                    for j in (-1, 1):
+                        u = j * r.uniform(56, 72) * f
+                        x, y = (u, off) if i % 2 == 0 else (off, u)
+                        huts(k, (x - 6, x + 6, y - 5, y + 5), roofed, r, 2)
+                if not k.far:
+                    c = rect(*q)
+                    for j in range(4):
+                        if (j % 2 == 0) == (i % 2 == 0):
+                            tube(k, (*c[j], z - .3), (*c[(j + 1) % 4], z - .3), k.by(.3, .4, .5), hues[i % 2])
+            z += h
+            i += 1
+        if k.far:
+            return
+        for i, (x, y) in enumerate(((-43, -39), (43, -39), (43, 39), (-43, 39))):
+            pylon(k, x, y, 9, 0, 262 + 14 * (i % 3), r, hues[i % 2])
+        ads(k, [(62, -20, 0, 90), (-66, 22, PI, 130), (18, 66, PI / 2, 150), (-22, -66, -PI / 2, 70)], r, hues, (6, 8), (50, 80))
+        with k.wall((-22, -58), (22, -58)):
+            screen(k, 6, 38, 176, 220, 2.5, 0, frame=1.0)
+        with k.wall((58, -14), (58, 14)):
+            screen(k, 0, 24, 196, 228, 2.5, 1, frame=.8)
+
+
+def cascade(k, p, s):
+    """A hill of flats: terraces that come down on three sides, each with its yards, a wall of signs at the back where it
+    was cut off."""
+    r, t = random.Random(s * 2 + 9), 300.0
+    hues = HUES[4]
+    levels = 9 if not k.far else 4
+    with k.heap("body"):
+        o = rect(-106, 106, -104, 60)
+        k.loft([(o, -.35 * t), (o, 0), (o, 52)], [UNDER, PIERS], ROOF, TRIM)
+        for i in range(1, levels):
+            f = i / levels
+            a, b = 104 * (1 - .78 * f ** 1.1), -102 + 128 * f ** .9
+            k.box(-a, a * (1 - .10 * (i % 2)), b, 58, 48, 52 + 214 * f, (STONE, PIERS, STONE, PLATES)[i % 4], ROOF)
+    with laid(k):
+        k.box(-34, 30, 24, 62, 200, 292, PIERS, ROOF)
+        if k.far:
+            return
+        for i in range(levels):
+            f, g = i / levels, (i + 1) / levels
+            a, b, z = 104 * (1 - .78 * f ** 1.1) if i else 106, -102 + 128 * f ** .9 if i else -104, 52 + 214 * f
+            b1 = -102 + 128 * g ** .9
+            tube(k, (-a, b - .3, z - 1), (a * (1 - .10 * (i % 2)) if i else a, b - .3, z - 1), k.by(.3, .4, .5), hues[i % 2])
+            if not k.near:
+                continue
+            with k.wall((-a, b), (a * .9, b)):
+                for _ in range(9):
+                    w, u = r.uniform(5, 14), r.uniform(0, a * 1.9 - 15)
+                    panel(k, u, u + w, z - 4 * r.choice((2, 3, 4)), z - r.uniform(.5, 4), r.uniform(1.4, 3.4), r.choice((STONE, BANDS, SHELL, HULL)), r.choice(PAINTS))
+            x = -a + 6
+            while x < a * .86 - 10:
+                w = r.uniform(8, 15)
+                if r.random() < .72 and b1 - b > 9:
+                    huts(k, (x, x + w, b + 3, min(b1 - 1, b + 12)), z, r, r.choice((1, 2, 3)))
+                else:
+                    tank(k, x + 4, b + 6, z, 2.4, 4.5)
+                x += w + r.uniform(1.5, 5)
+        # The back: a cliff, its signs, its pylons.
+        with k.wall((104, 60), (-104, 60)):
+            for j in range(k.by(24, 8, 0)):
+                w, u = r.uniform(8, 24), r.uniform(60, 130)
+                panel(k, u, u + w, *(lambda q: (q, q + r.choice((8, 12, 20))))(r.uniform(40, 190)), r.uniform(1.5, 5), r.choice((STONE, BANDS, MACHINE, SHELL, PIERS)), TRIM)
+            screen(k, 84, 124, 150, 200, 6.5, 3, frame=1.2)
+            for j in range(4):
+                blade(k, 40 + 38 * j, 60, 60 + r.uniform(50, 90), 1.5, 8, (MAG, CYAN, RED, ACID)[j], 1.2)
+        for i, (x, y) in enumerate(((-38, 64), (36, 64), (-70, 60), (70, 60))):
+            pylon(k, x, y, 9, 0, (272, 262, 180, 160)[i], r, hues[i % 2])
+
+
+# ---- Landmarks ----
+
+def shell(k, p, s):
+    """The great market: a field of awnings on masts, a street of light between every two, round a floor that nothing
+    covers."""
+    r, t = random.Random(s + 21), 75.0
+    hues = HUES[0]
+    W, D = 204.0, 120.0
+    with k.heap("body"):
+        o = soft(0, 0, 2 * W, 2 * D, 44, k.by(4, 2, 1))
+        k.loft([(o, -.35 * t), (o, 0), (o, 24)], [UNDER, PIERS], DECK, TRIM)
+    with laid(k):
+        g = grown(o, .4)
+        if not k.far:
+            for i in range(len(g)):
+                tube(k, (*g[i], 23.2), (*g[(i + 1) % len(g)], 23.2), .25, hues[0])
+        nx, ny = k.by(12, 8, 5), k.by(6, 5, 3)
+        dx, dy = 2 * (W - 14) / nx, 2 * (D - 10) / ny
+        for i in range(nx):
+            for j in range(ny):
+                x, y = -W + 14 + (i + .5) * dx, -D + 10 + (j + .5) * dy
+                if abs(x) < 52 and abs(y) < 34 or abs(x) > W - 40 and abs(y) > D - 36:
+                    continue
+                z, h = 24, r.uniform(9, 17)
+                a, b = dx * .44, dy * .44
+                # A sheet on four posts, drawn up to a mast, or a shed of flats.
+                if r.random() < .70 or k.far:
+                    v = [(x - a, y - b, z + h), (x + a, y - b, z + h * .9), (x + a, y + b, z + h), (x - a, y + b, z + h * .85), (x + r.uniform(-3, 3), y + r.uniform(-3, 3), z + h + r.uniform(7, 14)), (x, y, z + h * .8)]
+                    k.put(v, [((n, (n + 1) % 4, 4), (SHELL, HULL, PLATES)[(i + j) % 3], 0, None) for n in range(4)] + [(((n + 1) % 4, n, 5), (SHELL, HULL, PLATES)[(i + j) % 3], 0, None) for n in range(4)])
+                    if k.far:
+                        continue
+                    for u, w in ((-a, -b), (a, -b), (a, b), (-a, b)):
+                        k.box(x + u * .96 - .3, x + u * .96 + .3, y + w * .96 - .3, y + w * .96 + .3, z - .1, z + h * .92, TRIM)
+                        less(k, 0, 1)
+                    for (q0, q1) in (((x - a * .8, y - b * .8), (x + a * .8, y - b * .8)), ((x + a * .8, y + b * .8), (x - a * .8, y + b * .8))):
+                        with k.wall(q0, q1):
+                            l = math.dist(q0, q1)
+                            board(k, (0, z, 0), (l, 0, 0), (0, r.uniform(4.2, 4.6), 0), STALL, r.randrange(17), (l, 3.4), 3)
+                            if k.near:
+                                board(k, (l * .1, z + 5.0, .4), (l * .8, 0, 0), (0, 2.2, 0), LETTERS, r.choice((MAG, CYAN, ACID, RED)), (round(l * .8 / 2.2), 1), .3)
+                else:
+                    q = (x - a, x + a, y - b, y + b)
+                    k.box(*q, z - .1, z + h + 6, r.choice((STONE, PIERS)), ROOF)
+                    if k.near:
+                        pods(k, q, z, z + h + 6, r, 3)
+                        huts(k, q, z + h + 6, r, 2)
+        # Masts, a hoop of screens over the middle.
+        for i in range(k.by(10, 6, 0)):
+            a = TAU * i / k.by(10, 6, 1)
+            x, y = 58 * math.cos(a), 40 * math.sin(a)
+            k.box(x - .8, x + .8, y - .8, y + .8, 23, 68, TRIM)
+            cable(k, (x, y, 67), (x * 2.2, y * 2.2, 40), 3, .2)
+        m = 12
+        for i in range(m if not k.far else 0):
+            a, b = [(46 * math.cos(TAU * (i + e) / m), 30 * math.sin(TAU * (i + e) / m)) for e in (0, 1)]
+            with k.wall(a, b):
+                board(k, (0, 50, 0), (math.dist(a, b), 0, 0), (0, 12, 0), SCREEN, 2 * (i % 2), (3, 2), .8, True)
+            tube(k, (*a, 49.6), (*b, 49.6), .3, hues[1])
+
+
+def assembly(k, p, s):
+    """A ring of racks round a hole a quarter of a mile across: from its rim one looks down into the light. Pylons all
+    round it, a great wheel of screens inside."""
+    r, t = random.Random(s + 31), 260.0
+    hues = HUES[1]
+    n = k.by(48, 24, 12)
+    with k.heap("body"):
+        k.hoop([(214, -.35 * t), (440, -.35 * t), (440, 0), (438, 74), (400, 96), (214, 96), (206, 0)], n, [UNDER, UNDER, PIERS, ROOF, DECK, PIERS, UNDER])
+    with laid(k):
+        m = k.by(36, 24, 12)
+        for i in range(m):
+            a = TAU * i / m
+            h = 26 + 88 * (.5 + .5 * math.sin(3 * a + .8)) * r.uniform(.75, 1.1) + r.uniform(0, 14)
+            w = math.pi * 300 / m * .92
+            with k.at(0, 0, 0, a):
+                z, j = 94.0 + .06 * (i % 5), 0
+                while z < 94 + h:
+                    f = 4.0 * r.choice((4, 5, 6)) if not k.far else h
+                    f = max(8, min(f, 96 + h - z))
+                    o = r.uniform(-5, 9) + .07 * (i % 3)
+                    q = (244 - o * .6, 340 + o + 26 * (j % 2), -w, w * r.uniform(.8, 1))
+                    k.box(*q, z, z + f - 2.6, (STONE, PIERS, STONE, PLATES)[(i + j) % 4], ROOF)
+                    if k.near and r.random() < .5:
+                        for (y0, x0, out) in ((-w, q[0], -1), (-w, q[1], 1)):
+                            with k.wall(*(((x0, q[3]), (x0, q[2])) if out < 0 else ((x0, q[2]), (x0, q[3])))):
+                                # (No two as deep or as high: they may stand in front of one another.)
+                                for n in range(3):
+                                    u, v = r.uniform(0, 1.2 * w), r.uniform(6, 14)
+                                    panel(k, u, min(u + v, 1.75 * w), z + 1 + .35 * n, z + r.choice((6, 10, 13)) + .35 * n, 1.5 + 1.25 * n + r.uniform(0, .9), r.choice((STONE, BANDS, SHELL, HULL)), r.choice(PAINTS))
+                    if not k.far:
+                        tube(k, (q[1] + .5, q[2], z - .5), (q[1] + .5, q[3], z - .5), .5, hues[(i + j) % 2])
+                    z, j = z + f, j + 1
+                if k.near:
+                    huts(k, (262, 318, -w * .7, w * .5), z - 2.6, r, 2)
+                if not k.far and i % 3 == 0:
+                    with k.wall((q[1] + 2, -1), (q[1] + 2, 1)):
+                        blade(k, 1, 80, min(250, z + 30), 0, 11, r.choice((MAG, CYAN, ACID, RED)), 1.8)
+                if not k.far and i % 4 == 1:
+                    with k.wall((q[0] - 1, 18), (q[0] - 1, -18)):
+                        screen(k, 2, 34, 104, 150, 5.6, i % 5, frame=1.2)
+                if not k.far and i % 3 == 2:
+                    pylon(k, 422.6, 0, 12.4, 0, r.uniform(150, 226), r, hues[i % 2])
+                # The rim, and storey under storey down the hole.
+                if not k.far:
+                    l = 214 * math.tan(PI / m)
+                    for d, z1 in enumerate((95, 70, 42, 12, -22)):
+                        if d < k.by(5, 2, 0):
+                            k.box(196 + 2 * d, 214, -l, l, z1 - 2.5, z1 - .6, PLATES, DECK)
+                            tube(k, (195.5 + 2 * d, -l, z1 - 1.6), (195.5 + 2 * d, l, z1 - 1.6), .45, hues[d % 2])
+        if k.far:
+            return
+        # The wheel: a hoop hung on cables over the hole.
+        q = k.by(24, 16, 0)
+        for i in range(q):
+            a, b = [(118 * math.cos(TAU * (i + e) / q), 118 * math.sin(TAU * (i + e) / q)) for e in (0, 1)]
+            with k.wall(a, b):
+                l = math.dist(a, b)
+                board(k, (.6, 128, 0), (l - 1.2, 0, 0), (0, 26, 0), SCREEN, (0, 4, 1)[i // 8 % 3], (4.5, 3.6), 2.0, True)
+            tube(k, (*a, 126), (*b, 126), .6, hues[0])
+            tube(k, (*a, 156), (*b, 156), .6, hues[1])
+            if i % 2 == 0:
+                cable(k, (*a, 156), (a[0] * 2.1, a[1] * 2.1, 176), 6, .5, 5)
+
+
+def nave(k, p, s):
+    """The house of the owners: three black prows set back to back, unlike in height, on a mount of flats that has grown
+    round their feet; one line of light down each edge."""
+    r, t = random.Random(s + 41), 420.0
+    hues = HUES[4]
+    with k.heap("body"):
+        o = [(-330, -190), (300, -230), (340, 60), (180, 220), (-240, 240), (-344, 60)]
+        k.loft([(o, -.35 * t), (o, 0), (o, 62)], [UNDER, PIERS], ROOF, TRIM)
+        prows = [((-60, 0), 118, 92, 405, .20), ((95, -40), 96, 76, 320, 1.9), ((-10, 105), 104, 70, 262, 3.6)]
+        for (x, y), a, b, h, turn in prows:
+            c, d = math.cos(turn), math.sin(turn)
+            f = lambda u, v: (x + u * c - v * d, y + u * d + v * c)
+            low = [f(-a, -b), f(a * .7, -b * .8), f(a * 1.5, 0), f(a * .7, b * .8), f(-a, b)]
+            top = [f(-a * .3, -b * .35), f(a * .25, -b * .24), f(a * .50, 0), f(a * .25, b * .24), f(-a * .3, b * .35)]
+            k.loft([(low, 40), (low, 66), (top, h)], [PLATES, WATER], WATER, TRIM)
+    with laid(k):
+        for i, ((x, y), a, b, h, turn) in enumerate(prows):
+            c, d = math.cos(turn), math.sin(turn)
+            f = lambda u, v, z: (x + u * c - v * d, y + u * d + v * c, z)
+            tube(k, f(a * 1.5 + .6, 0, 66), f(a * .50 + .6, 0, h + .5), k.by(1.1, 1.2, 1.8), CYAN)
+            for v in (-1, 1):
+                tube(k, f(-a - .6, v * (b + .4), 66), f(-a * .3 - .6, v * (b * .35 + .4), h + .5), k.by(.8, .9, 1.4), CYAN)
+            if k.far:
+                continue
+            for e in range(1, 5):
+                # Belts of plant, sunk in the skin: the only scale they give.
+                w, z = e / 5.2, lerp(66, h, e / 5.2)
+                ring_ = [f(lerp(p0, p1, w) * 1.012, lerp(q0, q1, w) * 1.012, 0)[:2] for (p0, q0), (p1, q1) in zip(((-a, -b), (a * .7, -b * .8), (a * 1.5, 0), (a * .7, b * .8), (-a, b)), ((-a * .3, -b * .35), (a * .25, -b * .24), (a * .5, 0), (a * .25, b * .24), (-a * .3, b * .35)))]
+                k.prism(ring_, z, z + 7, MACHINE, TRIM, TRIM)
+        # The mount: racks heaped against them.
+        for i in range(k.by(74, 46, 14)):
+            a = r.uniform(0, TAU)
+            R = r.uniform(.60, .95)
+            x, y = 316 * math.cos(a) * R, 212 * math.sin(a) * R
+            w, d, z = r.uniform(13, 26), r.uniform(12, 24), 61.0
+            h = r.uniform(12, 52) * (1.45 - R)
+            hues_ = HUES[i % 5]
+            for j in range(r.choice((1, 2, 3)) if not k.far else 1):
+                q = (x - w + r.uniform(-3, 3), x + w + r.uniform(-3, 3), y - d + r.uniform(-3, 3), y + d + r.uniform(-3, 3))
+                k.box(*q, z, z + h * .8, (STONE, PIERS, STONE, PLATES)[(i + j) % 4], ROOF)
+                less(k, 0)
+                if k.near and j == 0:
+                    pods(k, q, z, z + h * .8, r, 1)
+                if not k.far and i % 2 == 0:
+                    c = rect(*q)
+                    m = (i // 2) % 4
+                    tube(k, (*c[m], z + h * .8 + .3), (*c[(m + 1) % 4], z + h * .8 + .3), .35, hues_[j % 2])
+                z += h * .8
+            if k.near and i % 2:
+                huts(k, (x - w * .6, x + w * .6, y - d * .6, y + d * .6), z, r, 2)
+            if not k.far and i % 5 == 0:
+                with k.wall((x + w + 3, y - 1), (x + w + 3, y + 1)):
+                    blade(k, 1, 66, min(z + 24, 160), 0, 7, r.choice((MAG, CYAN, ACID, RED)), 1.2)
+        if not k.far:
+            with k.wall((-180, -214), (-60, -219)):
+                screen(k, 20, 92, 8, 54, 3, 4, frame=1.5)
+
+
+# ---- Small things ----
+
+def speeder(k, p, s):
+    """A flying car: a low wedge, a bubble, a line of light under each side."""
+    if k.far:
+        with k.heap("body"):
+            k.loft([(rect(-3.3, 3.3, -1.1, 1.1), .2), (rect(-2.4, 1.6, -.8, .8), 1.7)], HULL, HULL, HULL)
+        return
+    n = k.by(2, 1, 1)
+    with k.heap("body"):
+        k.loft([(soft(0, 0, 6.3, 2.2, .6, n), .15), (soft(-.05, 0, 6.8, 2.6, .8, n), .62), (soft(-.4, 0, 5.4, 2.2, .7, n), 1.05), (soft(-.7, 0, 2.6, 1.5, .5, n), 1.72)], [TRIM, HULL, WATER], HULL, TRIM, (1,) if k.near else (0,))
+    with laid(k):
+        k.box(3.02, 3.30, -.95, .95, .42, .58, LAMP)
+        k.box(-3.36, -3.10, -1.0, 1.0, .50, .72, ENGINE)
+        for y in (-1.36, 1.24):
+            k.box(-2.2, 2.0, y, y + .12, .36, .46, ENGINE if k.near else TRIM)
+        if k.near:
+            for x in (-1.9, 1.5):
+                for y in (-1.45, .95):
+                    k.box(x - .5, x + .5, y, y + .5, .02, .34, TRIM)
+            k.box(-2.9, -1.9, -.9, .9, 1.0, 1.35, MACHINE)
+            k.box(-3.2, -2.9, -1.2, 1.2, 1.28, 1.36, HULL)
+
+
+def barge(k, p, s):
+    """What brings the goods: a spine of boxes in all paints under a frame, a cabin ahead."""
+    if k.far:
+        with k.heap("body"):
+            k.box(-21, 21, -4, 4, 1.5, 8, HULL)
+        return
+    with k.heap("body"):
+        k.box(-21, 17, -1.6, 1.6, 1.4, 4.0, TRIM)
+        k.loft([(soft(18, 0, 7, 6.4, 1.2, 1), 1.0), (soft(18.4, 0, 7.6, 7, 1.4, 1), 3.4), (soft(17.4, 0, 5, 5, 1, 1), 6.2)], [SHELL, WATER], SHELL, TRIM)
+    with laid(k):
+        r = random.Random(5)
+        for i in range(5):
+            for y in (-4.0, .35):
+                k.box(-20.4 + 7.0 * i, -14.0 + 7.0 * i, y, y + 3.65, 2.4, r.choice((5.0, 7.6)), r.choice((HULL, SHELL, PLATES, HULL)))
+        k.box(-22, -20.8, -3.4, 3.4, 2.0, 6.0, ENGINE)
+        if k.near:
+            for i in range(6):
+                k.box(-21.0 + 7 * i, -20.6 + 7 * i, -4.6, 4.6, 1.2, 8.6, TRIM)
+            for y in (-4.7, 4.3):
+                k.box(-21, 15, y, y + .4, 8.2, 8.6, TRIM)
+            for x in (-16, -2, 12):
+                for y in (-5.6, 3.8):
+                    k.box(x - 1.6, x + 1.6, y, y + 1.8, .4, 2.2, MACHINE)
+
+
+def mast(k, p, s):
+    """A street lamp: a post, an arm of light, a box of letters no larger than a hand."""
+    with k.heap("body"):
+        k.loft([(square(0, 0, .30), 0), (square(0, 0, .16), 13.4)], TRIM, TRIM, TRIM)
+    with laid(k):
+        k.box(-.09, .09, -.09, .09, 13.2, 14.0, LAMP)
+        if k.far:
+            return
+        tube(k, (0, -.14, 3.2), (0, -.14, 12.6), .035, CYAN)
+        k.box(-.55, .55, -.07, .07, 12.3, 12.42, TRIM)
+        k.box(-.55, .55, -.06, .06, 12.18, 12.30, LAMP)
+        if k.near:
+            board(k, (.12, -.13, 6.2), (.42, 0, 0), (0, 0, 2.6), LETTERS, MAG + 8, (1, 6), .1, True)
+            k.box(-.26, .26, -.26, .26, 0, .5, PLATES)
+            for z in (1.2, 5.8, 9.2):
+                k.box(-.2, .2, -.2, .2, z, z + .1, TRIM)
+            k.box(-.45, -.12, -.12, .12, 2.6, 3.3, MACHINE)
+
+
+def bridge(k, p, s):
+    """From wall to wall: a covered way with its windows, pipes under it, a line of light."""
+    if k.far:
+        with k.heap("body"):
+            k.box(-19.97, 19.97, -2.4, 2.4, 1.5, 6, BANDS, ROOF)
+        return
+    with k.heap("body"):
+        k.box(-19.97, 19.97, -2.6, 2.6, 2.0, 6.2, STONE, ROOF)
+    with laid(k):
+        for y in (-2.9, 2.9):
+            tube(k, (-19.97, y, 1.8), (19.97, y, 1.8), .10, MAG if y < 0 else CYAN)
+        if k.near:
+            r = random.Random(3)
+            for i in range(9):
+                x = lerp(-19.6, 19.6, i / 8)
+                k.box(x - .2, x + .2, -3.1, 3.1, 1.5, 6.8, TRIM)
+            for i in range(4):
+                k.pipe([(-19.97, -1.8 + 1.2 * i, 1.2), (19.97, -1.8 + 1.2 * i, 1.2)], .42, 6, (SHELL, TRIM, HULL, SHELL)[i])
+                less(k, -1, -2)
+            for i in range(4):
+                x = -16 + 9 * i
+                stand(k, x, x + r.uniform(2, 5), -1.8, 1.4, 6.2, 6.2 + r.uniform(.8, 2.2), r.choice((MACHINE, STONE, SHELL)), ROOF)
+            with k.wall((-19.97, -3.0), (19.97, -3.0)):
+                board(k, (14, 2.6, .2), (12, 0, 0), (0, 2.4, 0), LETTERS, CYAN, (5, 1), .3)
+        else:
+            k.pipe([(-19.97, 0, 1.0), (19.97, 0, 1.0)], .6, 4, SHELL)
+
+
+def rail(k, p, s):
+    """Four metres and four of rail, a line of light at its foot."""
+    if k.far:
+        with k.heap("body"):
+            k.box(-4, 4, -.05, .05, 0, 1.1, TRIM)
+        return
+    with k.heap("body"):
+        k.box(-4, 4, -.14, .14, 0, .16, TRIM)
+    with laid(k):
+        k.box(-4, 4, -.05, .05, 1.06, 1.16, TRIM)
+        tube(k, (-4, .17, .10), (4, .17, .10), .03, CYAN)
+        for i in range(k.by(5, 3, 0)):
+            x = lerp(-3.9, 3.9, i / k.by(4, 2, 1))
+            k.box(x - .04, x + .04, -.04, .04, .1, 1.1, TRIM)
+        if k.near:
+            for z in (.42, .74):
+                k.box(-4, 4, -.02, .02, z, z + .04, TRIM)
+            k.box(.4, 3.4, -.09, -.05, .30, 1.0, SHELL)
+
+
+def statue(k, p, s):
+    """What they put up in place of a statue: a mast of screens and signs, a bench round its foot."""
+    if k.far:
+        with k.heap("body"):
+            k.box(-1, 1, -1, 1, 0, 15, PLATES)
+        return
+    with k.heap("body"):
+        k.box(-.6, .6, -.6, .6, 0, 15.2, TRIM)
+        k.box(-2.4, 2.4, -2.4, 2.4, 0, .5, PLATES, HULL)
+    with laid(k):
+        for i in range(4):
+            with k.at(turn=i * PI / 2), k.wall((-1.1, -.62), (1.1, -.62)):
+                board(k, (0, 5.2 + .9 * i, .5), (2.2, 0, 0), (0, 3.6, 0), (SCREEN, LETTERS, SCREEN, SHEET)[i], (MAG, CYAN, 4, RED)[i], ((3, 5), (2, 3), (3, 5), (2, 3))[i], .3)
+                if k.near:
+                    board(k, (.7, 10.4, .3), (.8, 0, 0), (0, 4.0, 0), LETTERS, (CYAN, MAG, ACID, CYAN)[i] + 8, (1, 5), .2)
+                    tube(k, (.0, .6, .1), (.0, 5.0, .1), .05, CYAN)
+                    k.box(-.6, 2.8, 4.9, 5.05, .1, .7, TRIM)
+
+
+def ledge(k, p, s):
+    """Hung on a wall over the deep: a street of stalls under an awning, flats over it. Its back at y = 23, its floor at
+    z = 6."""
+    r = random.Random(s + 6)
+    if k.far:
+        with k.heap("body"):
+            k.box(-22, 22, 12, 23, 4.4, 6, PLATES, DECK)
+            k.box(-22, 22, 19, 22.98, 6, 11.6, STONE, ROOF)
+        return
+    with k.heap("body"):
+        k.box(-22.6, 22.6, 11.6, 22.98, 4.6, 6, PLATES, DECK)
+    with laid(k):
+        stand(k, -22, 20, 18.6, 22.98, 6, 11.8, STONE, ROOF)
+        for i in range(k.by(6, 4, 0)):
+            x = lerp(-20.5, 20.5, i / k.by(5, 3, 1))
+            k.bar((x, 22.9, .3), (x, 12.6, 4.7), .5, .7, TRIM)
+        tube(k, (-22.6, 11.4, 5.0), (22.6, 11.4, 5.0), .10, MAG)
+        k.box(-22.6, 22.6, 11.7, 11.82, 7.0, 7.12, TRIM)
+        x, i = -21.8, 0
+        with k.wall((-22, 18.6), (20, 18.6)):
+            while x < 15:
+                w = r.uniform(5, 8)
+                u = x + 22
+                board(k, (u, 6.05, .12), (w - .5, 0, 0), (0, 3.0, 0), STALL, i * 3, (w - .5, 3.2), .1)
+                less(k, 1)
+                board(k, (u + .1, 9.3, 1.0), (w - .7, 0, 0), (0, 1.0, 0), LETTERS, (RED, CYAN, MAG, ACID)[i % 4], (max(3, round(w - .7)), 1), .2)
+                if k.near:
+                    awning(k, u, u + w - .5, 9.25, .6, r.uniform(1.6, 2.6), .5, r.choice((SHELL, HULL)))
+                    k.box(u + .3, u + w * .6, 5.95, 7.0, 1.0, 1.7, r.choice(PAINTS))
+                x, i = x + w, i + 1
+        if k.near:
+            for i in range(15):
+                x = lerp(-22.4, 22.4, i / 14)
+                k.box(x - .04, x + .04, 11.72, 11.80, 5.9, 7.1, TRIM)
+                less(k, 0, 1)
+            for i in range(8):
+                someone(k, r.uniform(-20, 20), r.uniform(12.8, 16), 6, r.uniform(0, TAU), r, i % 3 == 0)
+            for i in range(3):
+                k.pipe([(-22 + i * .7, 21.5, .2), (-22 + i * .7, 21.5, 11.6)], .22, 6, (SHELL, TRIM, HULL)[i])
+
+
+def steps(k, p, s):
+    """The way up to a square, from the front (y = -8, at the foot) to the back (y = 8, 4 m up): wet treads between
+    low walls, a line of light down each side."""
+    k.scale = .1
+    across_ = Matrix(((0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+    n, l, top = k.by(25, 6, 1), 19.8, 4.0
+    o = [(-8.0, 0.0), (8.0, 0.0), (8.0, top)]
+    if k.far:
+        o += [(4.0, top)]
+    else:
+        o += [q for i in reversed(range(n)) for q in ((lerp(-8, 4, i / n), top * (i + 1) / n), (lerp(-8, 4, i / n), top * i / n))][:-1]
+    with k.heap("body"), k.frame(across_):
+        k.plate(o, -l + .7, l - .7, PLATES, TRIM, None, DECK)
+    if k.far:
+        return
+    for x0, x1, e in ((-l, -l + .8, .6), (-.35, .35, .3), (l - .8, l, .6)):
+        with k.frame(across_):
+            k.plate([(-8.0, 0.01), (7.98, 0.01), (7.98, top + e), (4.2, top + e), (-7.6, e + .1), (-8.0, e + .1)], x0, x1, PLATES, PLATES)
+    with laid(k):
+        for x, which in ((-l + .86, CYAN), (-.41, MAG), (.41, MAG), (l - .86, CYAN)):
+            tube(k, (x, -7.6, .42), (x, 4.1, top + .30), .035, which)
+        if k.near:
+            for x in (-l + .4, 0, l - .4):
+                e = .3 if x == 0 else .6
+                for f in (0, .25, .5, .75, 1):
+                    y, z = lerp(-7.7, 4.1, f), lerp(e, top + e, f)
+                    k.box(x - .05, x + .05, y - .05, y + .05, z - .2, min(z + .5, 4.78), TRIM)
+                k.bar((x, -7.7, e + .5), (x, 4.1 if e < .5 else 1.9, top + .75 if e < .5 else 4.68), .08, .07, TRIM)

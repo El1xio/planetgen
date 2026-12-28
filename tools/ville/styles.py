@@ -24,5 +24,6 @@ STYLES = {
     "beton": style_beton.TABLE,
     "aile": style_aile.TABLE,
     "serre": style_serre.TABLE,
+    "neon": dict(numero=2, mur=PLATES, fonds=(BANDS, PIERS), caissons=(BANDS, PLATES), metal=TRIM, panneaux=("slots",), pilier=(2.5, 2.4), nervures=0, cannelure=(0.54, 0.26), crete=1.0, biseau=0.12, toits=(0.24, 0.42, 0.52, 0.68, 0.80, 0.90, 1.0), lampes=1.0, tons={30: (.20, .19, .185), 31: (.13, .16, .17), 32: (.30, .24, .19), 33: (.12, .12, .13), 34: (.11, .10, .11), 35: (.10, .10, .108), 36: (.36, .15, .07), 37: (.06, .062, .07), 40: (.08, .22, .23)}),  # recettes_neon.py says all its kinds itself
     "consortium": dict(numero=3, mur=STONE, fonds=(BANDS, PIERS), caissons=(BANDS, PLATES), metal=TRIM, panneaux=("slots",), pilier=(2.5, 2.4), nervures=0, cannelure=(0.54, 0.26), crete=1.0, biseau=0.12, toits=(0.24, 0.42, 0.52, 0.68, 0.80, 0.90, 1.0), lampes=1.0, tons={30: (.07, .066, .062), 31: (.135, .128, .122), 32: (.30, .285, .262), 33: (.12, .114, .108), 34: (.09, .085, .08), 35: (.42, .13, .07), 36: (.66, .31, .022), 37: (.07, .062, .055), 40: (.34, .33, .31)}),  # recettes_consortium.py says all its kinds itself
 }

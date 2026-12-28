@@ -13,7 +13,7 @@ use crate::flora_city::Style;
 
 use super::plan::{self, Number, Roof, Sketch, Stroke, Temper};
 
-const MAP: &str = include_str!("../shaders/city_map.wgsl");
+const MAP: &str = concat!(include_str!("../shaders/city_taste.wgsl"), include_str!("../shaders/city_map.wgsl"));
 /// Side of a sheet, texels, and their half-widths, metres: 17 metres a texel, then six times that.
 const SIDE: u32 = 4096;
 pub const HALF: [f64; 2] = [35_000.0, 210_000.0];

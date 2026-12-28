@@ -61,16 +61,30 @@ changer ou ajouter un style ne fait pas refaire les autres.
 Dans le programme, `Style` (`flora_city.rs`) dit quel monde bâtit comment et où sont ses fichiers ; ses couleurs et ses
 lampes sont dans `ground_city_styles.wgsl`. Une matière qu'il n'a pas vient de `matieres.bin`.
 
+Les toits de deux styles changent de quartier en quartier : ces couleurs-là sont dans `city_taste.wgsl`, que lisent le
+sol et la carte vue de haut, pour que l'un ne démente pas l'autre.
+
+Le style « neon » a des enseignes. Une face de matière `ENGINE` y est un signe : `board` et `tube`
+(`recettes_neon.py`) disent lequel (tube, lettres, caisson, écran, étal), son numéro et ses mesures ; `atelier.py`
+l'écrit à la place de la lumière du coin, et `neon_sign` (`ground_city_neon.wgsl`) le dessine. L'écriture est inventée,
+tirée au hasard : elle ne doit jamais se lire. Les flaques sont dans `city_wet.wgsl` : le sol y est mouillé, et
+`low_city.wgsl` y renvoie ce que montre l'image. Les lumières de la place sont dites deux fois, dans la recette et dans
+`ground_city_neon.wgsl` (`SOURCES`) : changer l'une, c'est changer l'autre.
+
 Une recette peut aussi poser des détails sans les souder à la masse : tout ce qu'elle met dans `k.laid` (voir `laid` et
 `less` dans `recettes_consortium.py`) garde ses seuls triangles, une boîte sans son dos en a dix. C'est ce qui permet
 treillis, coffrets et caisses par centaines. Au-delà du budget, les plus petits restent dehors.
 
 ## Des styles proposés, en images
 
-Trois autres villes, comme elles ont été proposées : `style_neon.py` (cyberpunk), `style_consortium.py` (chantier
-industriel, depuis dans le programme : `recettes_consortium.py`) et `style_orgue.py` (néo-gothique). Chacun a ses matières, ses lumières, ses recettes et ses vues ;
+Trois autres villes, comme elles ont été proposées : `style_neon.py` (cyberpunk, depuis dans le programme :
+`recettes_neon.py`), `style_consortium.py` (chantier industriel, de même : `recettes_consortium.py`) et `style_orgue.py` (néo-gothique). Chacun a ses matières, ses lumières, ses recettes et ses vues ;
 `vitrine.py` les photographie avec Cycles, sur la carte graphique :
 
     blender --background --factory-startup --python tools/ville/vitrine.py -- neon bloc,tour,couronne,jour,nuit sortie-%.png --large 1600 --grains 200
 
 Les solides y sont seulement posés les uns dans les autres : ni booléens, ni dépliage définitif, ni maillages de loin.
+
+Trois autres encore, de la même façon : `style_beton.py`, `style_aile.py` (coques et pétales) et `style_serre.py`
+(terrasses et serres), que met en scène `etalage.py` ; la commande est en tête du fichier. Le béton est depuis dans le
+programme : `recettes_beton.py`.

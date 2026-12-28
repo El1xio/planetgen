@@ -8,6 +8,7 @@ use planetgen_core::pipelines;
 const OCCLUSION: &str = include_str!("shaders/low_occlusion.wgsl");
 const BLOOM: &str = include_str!("shaders/low_bloom.wgsl");
 const CITY: &str = include_str!("shaders/low_city.wgsl");
+const WET: &str = include_str!("shaders/city_wet.wgsl");
 const PICTURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Sizes the distances are kept in, and those of the glare.
 const DEEP: u32 = 5;
@@ -25,8 +26,16 @@ pub struct Town<'a> {
     pub sun: Vec3,
     /// How much of the land is built, 0 to 1.
     pub built: f32,
+    /// The clock of what moves, seconds.
+    pub time: f32,
+    /// That of the weather, days.
+    pub weather: f32,
     /// How much dust the works of the town fill its air with, 0 to 1.
     pub dust: f32,
+    /// How much of a town of neon it is, wet and rose, 0 to 1.
+    pub neon: f32,
+    /// Radius of the sphere its streets are laid on, metres.
+    pub sphere: f64,
     /// The same view drawn as from orbit, how much of it there is, and how near the ground is without it.
     pub over: Option<(&'a wgpu::TextureView, f32, f32)>,
 }
@@ -96,7 +105,10 @@ pub struct City {
 
 /// The shader of its picture, after that of the other worlds.
 fn text(low: &str) -> String {
-    format!("{low}\n{CITY}")
+    // (What flies has its distance below nought.)
+    let (a, b) = ("c.a > 0.0 && c.a < 3.0", "c.a != 0.0 && abs(c.a) < 3.0");
+    debug_assert!(low.contains(a));
+    format!("{}\n{WET}\n{CITY}", low.replace(a, b))
 }
 
 type Buffers<'a> = &'a [wgpu::BindingResource<'a>];
@@ -152,7 +164,7 @@ impl City {
                 })
             })
         };
-        let numbers = || device.create_buffer(&wgpu::BufferDescriptor { label: Some("city picture"), size: 96, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let numbers = || device.create_buffer(&wgpu::BufferDescriptor { label: Some("city picture"), size: 160, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         Pipes {
             deepen: hollow("city-deepen", "deepen"),
             shrink: hollow("city-shrink", "shrink"),
@@ -257,13 +269,20 @@ impl City {
         let up = sees.eye.normalize();
         let (u, s) = (eye(up), eye(town.sun.as_dvec3()));
         let (w, h) = (size[0] as f32, size[1] as f32);
-        let numbers: [[f32; 4]; 6] = [
+        let axis = |v: DVec3| { let v = v.normalize().as_vec3(); [v.x, v.y, v.z, 0.0] };
+        // (As `lattice` in ground.wgsl.)
+        let here = (up * town.sphere).to_array().map(|v| v.rem_euclid(32768.0) as f32);
+        let numbers: [[f32; 4]; 10] = [
             [tx as f32, ty as f32, town.near, (tick % 64) as f32],
             [w, h, 1.0 / w, 1.0 / h],
             [u[0], u[1], u[2], town.above],
             [s[0], s[1], s[2], town.sun.as_dvec3().dot(up) as f32],
             [jitter[0], jitter[1], 0.35 + 0.65 * town.built, p.show],
-            [town.over.map_or(0.0, |o| o.1), town.over.map_or(0.0, |o| o.2), town.dust, 0.0],
+            [town.over.map_or(0.0, |o| o.1), town.over.map_or(0.0, |o| o.2), town.dust, town.neon],
+            [here[0], here[1], here[2], 0.0],
+            axis(sees.right),
+            axis(sees.up),
+            axis(sees.fore),
         ];
         queue.write_buffer(&p.uniform, 0, bytemuck::cast_slice(&numbers));
         let half = [size[0].div_ceil(2), size[1].div_ceil(2)];

@@ -33,7 +33,10 @@ const ABYSS: f32 = 4000.0;
 fn sunk(q: vec2f) -> f32 {
     let far = (1.0 - smoothstep(19000.0, 30000.0, distance(q, G.eye.xz)));
     if (far <= 0.0) { return 0.0; }
-    return ABYSS * far * smoothstep(0.55, 1.0, built_at(q, 0.5));
+    // (All at once behind the first row of houses, as a wall: a long slope would be neither town nor country.)
+    // (Less steep far off, where the mesh is too coarse for it: it would stand in teeth.)
+    let wide = smoothstep(1200.0, 7000.0, max(distance(q, G.eye.xz), G.eye.w));
+    return ABYSS * far * smoothstep(0.56, mix(0.68, 1.0, wide), built_at(q, 0.5));
 }
 
 // Cell under the point q of the tangent plane, counted from the face's own origin: whole, then the rest.
@@ -74,7 +77,7 @@ fn city_lawn(lp: vec3f) -> vec3f { return vec3f(0.1); }
 // A world built over from pole to pole has no sea: its lowest streets lie just above it.
 fn city_floor(h: f32) -> f32 { return select(h, max(h, 2.0 / G.up.w), G.lot_b.w > 0.5); }
 
-// How it is built (flora_city::Style): 0 the cleft, 3 the yards.
+// How it is built (flora_city::Style): 0 the cleft, 1 carried (raw concrete), 3 the yards.
 fn city_style() -> i32 { return i32(G.lot_c.w * 0.25); }
 
 // How high the town goes there, 0 to 1: a few hearts of towers in a sea of houses.
@@ -98,6 +101,8 @@ fn frost_world() -> f32 { return smoothstep(-0.45, -0.68, u.clim.y); }
 
 // What lights the depths: the ember of the lower city, redder and redder.
 fn ember_at(deep: f32) -> vec3f {
+    // (Rose, then violet, under the racks.)
+    if (city_style() == 2) { return mix(vec3f(0.58, 0.13, 0.30), vec3f(0.24, 0.11, 0.56), smoothstep(90.0, 1100.0, deep)); }
     // (Paler and cooler under the ice.)
     let warm = mix(mix(u.city.rgb, vec3f(1.0, 0.52, 0.20), 0.55), u.city2.rgb, 0.55 * frost_world());
     return mix(warm, warm * vec3f(1.0, 0.62, 0.42), smoothstep(200.0, 2600.0, deep));

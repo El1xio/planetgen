@@ -171,10 +171,11 @@ impl Default for City {
     }
 }
 
-/// City worlds are always generated at the finest detail: fields per cube face, and the
-/// side of the local detail patch when zoomed in.
-pub const CITY_RESOLUTION: u32 = 5120;
-pub const CITY_DETAIL: u32 = 8192;
+/// City worlds are always generated at least that fine: fields per cube face, and the side of the
+/// local detail patch when zoomed in. (Twice as much of each took six more gigabytes, and showed
+/// nothing more: closer, their streets are on a map of their own.)
+pub const CITY_RESOLUTION: u32 = 2560;
+pub const CITY_DETAIL: u32 = 4096;
 
 /// Names of the district plans, by `City::layout`.
 /// Names of the megastructure node shapes, by `City::mega_shape`.

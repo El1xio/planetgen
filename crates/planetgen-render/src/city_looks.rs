@@ -21,6 +21,8 @@ static CAST: &[u8] = include_bytes!("assets/matieres.bin");
 fn own(style: Style) -> Option<&'static [u8]> {
     match style {
         Style::Cleft => None,
+        Style::Carried => Some(include_bytes!("assets/matieres-beton.bin")),
+        Style::Racks => Some(include_bytes!("assets/matieres-neon.bin")),
         Style::Yards => Some(include_bytes!("assets/matieres-consortium.bin")),
     }
 }

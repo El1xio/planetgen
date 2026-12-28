@@ -61,7 +61,7 @@ const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
 const CASTS: &str = include_str!("shaders/ground_casts.wgsl");
 const TREES: &str = include_str!("shaders/ground_trees.wgsl");
-const CITY_PLAN: [&str; 4] = [include_str!("shaders/ground_city.wgsl"), include_str!("shaders/ground_city_land.wgsl"), concat!(include_str!("shaders/ground_city_styles.wgsl"), include_str!("shaders/ground_city_tones.wgsl")), include_str!("shaders/ground_city_sow.wgsl")];
+const CITY_PLAN: [&str; 4] = [include_str!("shaders/ground_city.wgsl"), include_str!("shaders/ground_city_land.wgsl"), concat!(include_str!("shaders/city_taste.wgsl"), include_str!("shaders/city_wet.wgsl"), include_str!("shaders/ground_city_styles.wgsl"), include_str!("shaders/ground_city_neon.wgsl"), include_str!("shaders/ground_city_tones.wgsl")), include_str!("shaders/ground_city_sow.wgsl")];
 pub(crate) const CITY_MAPPED: &str = include_str!("shaders/city_mapped.wgsl");
 const NO_CITY: [&str; 4] = [include_str!("shaders/ground_no_city.wgsl"), include_str!("shaders/ground_no_city_land.wgsl"), include_str!("shaders/ground_no_city_tones.wgsl"), include_str!("shaders/ground_no_city_sow.wgsl")];
 /// How much of the height of its relief a city keeps: it levels the ground it stands on.
@@ -86,6 +86,10 @@ const SMALL_FAR: f64 = 42.0;
 const GRASS_CELL: f64 = 0.36;
 const GRASS_FAR: f64 = 64.0;
 const LAYERS: usize = 7;
+/// Side of the patches of a city, texels.
+const CITY_PATCH: u32 = 1024;
+/// From how high its ground is got ready, metres: well above town::TOP.
+const CITY_HIGH: f64 = 100_000.0;
 /// Quads a side of each grid (GRID in ground.wgsl), and grids.
 const GRID: u32 = 512;
 const GRIDS: u32 = 13;
@@ -408,15 +412,9 @@ struct Pipes {
     /// and the first with its map.
     layouts: [wgpu::PipelineLayout; 5],
     streets: wgpu::BindGroupLayout,
-    shadow_views: [wgpu::TextureView; SHADOWS],
-    shadow_bg: wgpu::BindGroup,
-    plants_bg: wgpu::BindGroup,
-    plants: wgpu::Buffer,
-    args: wgpu::Buffer,
-    /// The same plants in fewer triangles, for the wider maps of the shadows.
-    lean: wgpu::Buffer,
-    /// The plants each map of the shadows can show (ground_casts.wgsl).
-    casts: Casts,
+    /// Of what is drawn (`Stock`): lit by the shadows, casting them, sown.
+    stock_layouts: [wgpu::BindGroupLayout; 3],
+    casts: CastPrograms,
     /// The caves around the camera: how many, then where (ground_caves.wgsl).
     caves: wgpu::Buffer,
     /// Index ranges of the meshes, by form x 2 + far.
@@ -452,10 +450,29 @@ struct Pipes {
     total: u32,
 }
 
+/// What is drawn over the ground, and its shadows: half a gigabyte, there only in the ground view.
+struct Stock {
+    shadow_views: [wgpu::TextureView; SHADOWS],
+    shadow_bg: wgpu::BindGroup,
+    plants_bg: wgpu::BindGroup,
+    plants: wgpu::Buffer,
+    args: wgpu::Buffer,
+    /// The same plants in fewer triangles, for the wider maps of the shadows.
+    lean: wgpu::Buffer,
+    /// The plants each map of the shadows can show (ground_casts.wgsl).
+    casts: Casts,
+}
+
 /// Sorts out the plants a map of the shadows can show, one map after the other.
-struct Casts {
+struct CastPrograms {
     measure: wgpu::ComputePipeline,
     choose: wgpu::ComputePipeline,
+    /// Of what is shown, of each map, of the groups.
+    layouts: [wgpu::BindGroupLayout; 3],
+}
+
+/// What they work on.
+struct Casts {
     bg: wgpu::BindGroup,
     /// A `Cast` for each map and list.
     each: wgpu::Buffer,
@@ -498,11 +515,14 @@ pub(crate) struct Ground {
     asked: Option<(usize, Option<Style>)>,
     under_way: Vec<std::thread::JoinHandle<()>>,
     arrays: Option<Arrays>,
+    stock: Option<Stock>,
     /// The plan of the city around, on the worlds that are one.
     streets: Option<Streets>,
     slots: [Option<Slot>; LAYERS],
     job: Option<(usize, PatchJob)>,
     serial: u64,
+    /// Drawn since the last `update`.
+    shown: bool,
     /// The maps of the shadows as last drawn.
     maps: [Option<Drawn>; SHADOWS],
     tick: u32,
@@ -531,7 +551,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, heard, tell }
+        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
     }
 
     /// Another planet: its patches go.
@@ -550,6 +570,7 @@ impl Ground {
     pub fn release(&mut self) {
         self.reset();
         self.arrays = None;
+        self.stock = None;
         self.streets = None;
     }
 
@@ -580,19 +601,29 @@ impl Ground {
     #[allow(clippy::too_many_arguments)]
     pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset, whole: [&wgpu::TextureView; 2], cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
         self.listen(device, dt);
+        let shown = std::mem::take(&mut self.shown);
         if self.seen == Some(*cam) {
             self.quiet = self.quiet.saturating_add(1);
         } else {
             self.seen = Some(*cam);
             self.quiet = 0;
         }
-        let size = size.clamp(256, 2048);
         let city = p.is_city_world().then(|| Style::of(p));
-        if self.arrays.as_ref().is_none_or(|a| a.size != size || a.city != city) {
-            self.reset();
+        // (Under a city the ground is only what lies in its gaps: `CITY_PATCH` is enough.)
+        let size = size.clamp(256, if city.is_some() { CITY_PATCH } else { 2048 });
+        // (So high over a city nothing of its ground is drawn, only its map: no room is taken for it yet.)
+        let high = city.is_some() && cam.altitude > CITY_HIGH;
+        if self.arrays.as_ref().is_some_and(|a| a.size != size || a.city != city) {
             self.arrays = None;
-            let pipes = self.pipes.get_or_init(|| Pipes::new(device, queue));
+        }
+        self.pipes.get_or_init(|| Pipes::new(device, queue));
+        if self.arrays.is_none() && !high {
+            self.reset();
+            let pipes = self.pipes.get().expect("pipelines");
             self.arrays = Some(Arrays::new(device, size, pipes, city.map(|s| pipes.town(device, queue, s)).as_deref()));
+        }
+        if self.stock.is_none() && !high {
+            self.stock = Some(Stock::new(device, self.pipes.get().expect("pipelines")));
         }
         let r = radius(p);
         let now = rows == u32::MAX;
@@ -605,6 +636,9 @@ impl Ground {
             planning = self.streets.as_mut().is_some_and(|s| s.update(device, queue, DVec3::from(cam.dir).normalize(), now));
         } else {
             self.streets = None;
+        }
+        if self.arrays.is_none() {
+            return planning;
         }
         loop {
             // New patches fade in; the ones they hide go once they are in full view.
@@ -646,7 +680,9 @@ impl Ground {
                 break;
             }
         }
-        planning || self.job.is_some() || self.slots.iter().flatten().any(|s| s.fade < 1.0) || !self.known || self.quiet < 6 || (self.heard_height - self.elevation).abs() > 0.3
+        planning || self.job.is_some() || self.slots.iter().flatten().any(|s| s.fade < 1.0)
+            // (Its height is found as it is drawn: not where the look from orbit has it all.)
+            || (city.is_none() || shown) && (!self.known || self.quiet < 6 || (self.heard_height - self.elevation).abs() > 0.3)
     }
 
     /// The height of the ground under the camera, as the GPU found it a frame or two ago.
@@ -936,9 +972,10 @@ impl Ground {
     /// Draws the ground into the HDR target; the distance (km) goes in its alpha.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, view: &View, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, aspect: f32, jitter: [f64; 2]) {
-        if self.pipes.get().is_none() || self.arrays.is_none() {
+        if self.pipes.get().is_none() || self.arrays.is_none() || self.stock.is_none() {
             return;
         }
+        self.shown = true;
         let mut u = self.uniforms(p, view, cam, aspect as f64, jitter);
         // The wide maps of the shadows change little from one frame to the next: each is drawn anew
         // every few frames, and in between used as it was, from where it was.
@@ -957,13 +994,13 @@ impl Ground {
             }
         }
         self.pipes.get().expect("pipelines").waves.lock().unwrap_or_else(|e| e.into_inner()).update(queue, encoder, Weather::of(p), view.time);
-        let (pipes, arrays) = (self.pipes.get().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
+        let (pipes, arrays, stock) = (self.pipes.get().expect("pipelines"), self.arrays.as_ref().expect("arrays"), self.stock.as_ref().expect("stock"));
         let programs = pipes.programs(device, variant(p));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
         let town = p.is_city_world().then(|| pipes.town(device, queue, Style::of(p)));
         let town = town.as_deref();
         let all = town.map_or_else(|| draws(&pipes.parts, &pipes.between, &pipes.distant, kin(p)), |t| t.draws(false));
-        queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&all));
+        queue.write_buffer(&stock.args, 0, bytemuck::cast_slice(&all));
         let kinds = forms(kin(p));
         let lists: Vec<[u32; 4]> = town.map_or_else(|| pipes.rooms.iter().zip(&kinds).map(|(l, &form)| [l[0], l[1], pipes.girth[form as usize].to_bits(), 0]).collect(), |t| t.rooms.clone());
         let count = lists.len();
@@ -979,7 +1016,7 @@ impl Ground {
                 lean.copy_within(k * 10..k * 10 + 5, (2 * KINDS + k) * 5);
             }
         }
-        queue.write_buffer(&pipes.lean, 0, bytemuck::cast_slice(&lean));
+        queue.write_buffer(&stock.lean, 0, bytemuck::cast_slice(&lean));
         encoder.clear_buffer(&pipes.caves, 0, None);
         let plants = u.beach[3] > 50.0;
         // What of the city is in view.
@@ -996,7 +1033,7 @@ impl Ground {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants"), timestamp_writes: crate::clock::worked("plants") });
             pass.set_bind_group(0, planet_bg, &[]);
             pass.set_bind_group(1, &arrays.bg, &[]);
-            pass.set_bind_group(2, &pipes.plants_bg, &[]);
+            pass.set_bind_group(2, &stock.plants_bg, &[]);
             if let (true, Some(dig)) = (plants, &programs.dig) {
                 let g = (u.cell[2] as u32 / 16 + 2).div_ceil(8);
                 for step in dig {
@@ -1059,15 +1096,15 @@ impl Ground {
                 each[at..at + size_of::<Cast>()].copy_from_slice(bytemuck::bytes_of(&c));
             }
         }
-        queue.write_buffer(&pipes.casts.each, 0, &each);
+        queue.write_buffer(&stock.casts.each, 0, &each);
         // The nearest first: they hide much of the others, which are then never coloured.
         let rank = |k: usize| if town.is_some() { k % town::LODS } else if k >= UNDERFOOT { 0 } else if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
         let ranked = |r| (0..count).filter(move |&k| rank(k) == r);
         if plants {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: crate::clock::worked("plants casting shadows") });
-            pass.set_bind_group(0, &pipes.casts.bg, &[]);
-            pass.set_bind_group(1, &pipes.casts.each_bg, &[0]);
-            pass.set_bind_group(2, &pipes.casts.groups_bg, &[]);
+            pass.set_bind_group(0, &stock.casts.bg, &[]);
+            pass.set_bind_group(1, &stock.casts.each_bg, &[0]);
+            pass.set_bind_group(2, &stock.casts.groups_bg, &[]);
             pass.set_pipeline(&pipes.casts.measure);
             pass.dispatch_workgroups(1, 1, 1);
         }
@@ -1075,15 +1112,15 @@ impl Ground {
             if kept[k] {
                 continue;
             }
-            let casts = &pipes.casts;
+            let casts = &stock.casts;
             if plants {
-                encoder.copy_buffer_to_buffer(if k == 0 { &pipes.args } else { &pipes.lean }, 0, &casts.draws, 0, count as u64 * 20);
+                encoder.copy_buffer_to_buffer(if k == 0 { &stock.args } else { &stock.lean }, 0, &casts.draws, 0, count as u64 * 20);
                 for list in 0..count as u64 {
                     encoder.clear_buffer(&casts.draws, list * 20 + 4, Some(4));
                 }
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: crate::clock::worked("plants casting shadows") });
                 pass.set_bind_group(0, &casts.bg, &[]);
-                pass.set_pipeline(&casts.choose);
+                pass.set_pipeline(&pipes.casts.choose);
                 for list in (0..count).filter(|&list| shows(k, list)) {
                     pass.set_bind_group(1, &casts.each_bg, &[((k * MOST_LISTS + list) * CAST_STRIDE) as u32]);
                     pass.dispatch_workgroups_indirect(&casts.groups, list as u64 * 12);
@@ -1092,7 +1129,7 @@ impl Ground {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("plant shadows"),
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &pipes.shadow_views[k],
+                    view: &stock.shadow_views[k],
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
@@ -1124,13 +1161,13 @@ impl Ground {
             });
             pass.set_bind_group(0, planet_bg, &[]);
             pass.set_bind_group(1, &arrays.bg, &[]);
-            pass.set_bind_group(2, &pipes.shadow_bg, &[]);
+            pass.set_bind_group(2, &stock.shadow_bg, &[]);
             pass.set_pipeline(stand);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             for list in (0..5).flat_map(ranked) {
-                pass.set_vertex_buffer(1, pipes.plants.slice(firsts[list] as u64 * 48..));
-                pass.draw_indexed_indirect(&pipes.args, list as u64 * 20);
+                pass.set_vertex_buffer(1, stock.plants.slice(firsts[list] as u64 * 48..));
+                pass.draw_indexed_indirect(&stock.args, list as u64 * 20);
             }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1150,21 +1187,21 @@ impl Ground {
         });
         pass.set_bind_group(0, planet_bg, &[]);
         pass.set_bind_group(1, &arrays.bg, &[]);
-        pass.set_bind_group(2, &pipes.shadow_bg, &[]);
+        pass.set_bind_group(2, &stock.shadow_bg, &[]);
         if plants {
             pass.set_pipeline(&programs.tree);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             let x = std::env::var("PGX").unwrap_or_default();
             for list in (0..5).flat_map(ranked).filter(|&l| !x.contains(&format!("r{}", rank(l)))) {
-                pass.set_vertex_buffer(1, pipes.plants.slice(firsts[list] as u64 * 48..));
-                pass.draw_indexed_indirect(&pipes.args, list as u64 * 20);
+                pass.set_vertex_buffer(1, stock.plants.slice(firsts[list] as u64 * 48..));
+                pass.draw_indexed_indirect(&stock.args, list as u64 * 20);
             }
         }
         if let (true, Some(fade), Some(t), Some((s, _))) = (plants, &programs.fade, town, &streets) {
             pass.set_pipeline(fade);
             for (list, room) in t.fades.iter().enumerate().filter(|(_, f)| f[1] > 0) {
-                pass.set_vertex_buffer(1, pipes.plants.slice(room[0] as u64 * 48..));
+                pass.set_vertex_buffer(1, stock.plants.slice(room[0] as u64 * 48..));
                 pass.draw_indexed_indirect(&s.fades, list as u64 * 20);
             }
         }
@@ -1301,6 +1338,7 @@ fn source(parts: &[&str], variant: usize) -> String {
             ("let sun_in = cs * mix(1.0, relief_shade(place(q, big.x + 4.0), fp), near) * tree_shade(p, up_l);", "let sun_in = town_sun(cs, q, p, up_l, big.x, fp, near);"),
             ("struct PlantOut {\n    @builtin(position) pos: vec4f,", "struct PlantOut {\n    @builtin(position) @invariant pos: vec4f,"),
             ("    o.normal = pn[1];\n", "    // (Those that pass from one mesh to the next only throw their shadow from here.)\n    if (i.look.w > 900.0) { o.pos = vec4f(0.0, 0.0, 0.0, 0.0); }\n    o.normal = pn[1];\n"),
+            ("        o.uv.y += o.model.y - built(i,", "        // (A sign has measures of its own: neon_sign in ground_city_neon.wgsl.)\n        if (abs(i.part.x - 42.0) < 0.5 && city_style() == 2) { o.uv = i.uv * 64.0; return o; }\n        o.uv.y += o.model.y - built(i,"),
             ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21)"),
             ("bad += 700.0 * city_shut(q);", "bad += 9000.0 * built_at(q, 0.5);"),
             ("probe[3] = to.y;", "probe[3] = to.y;\n    city_sound(top);"),
@@ -1466,8 +1504,64 @@ impl Arrays {
     }
 }
 
-impl Casts {
-    fn new(device: &wgpu::Device, plants: &wgpu::Buffer, args: &wgpu::Buffer, total: u32, for_shadows: &wgpu::BindGroupLayout) -> Self {
+impl Stock {
+    fn new(device: &wgpu::Device, pipes: &Pipes) -> Stock {
+        let [shadow_layout, cast_layout, plants_layout] = &pipes.stock_layouts;
+        use wgpu::BufferUsages as U;
+        let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
+        let plants = buffer("plants", pipes.total as u64 * 48, U::STORAGE | U::VERTEX);
+        let args = buffer("plant draws", (MOST_LISTS as u64 * 20).next_multiple_of(16), U::STORAGE | U::INDIRECT | U::COPY_DST | U::COPY_SRC);
+        let lean = buffer("plant shadow draws", MOST_LISTS as u64 * 20, U::COPY_SRC | U::COPY_DST);
+        let casts = Casts::new(device, &pipes.casts, &plants, &args, pipes.total, cast_layout);
+        let plants_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("plants"),
+            layout: plants_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: plants.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: args.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: pipes.lists.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: pipes.probe.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: pipes.caves.as_entire_binding() },
+            ],
+        });
+        let shadow = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("plant shadows"),
+            size: wgpu::Extent3d { width: SHADOW, height: SHADOW, depth_or_array_layers: SHADOWS as u32 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_views = [0, 1, 2, 3].map(|k| {
+            shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: k, array_layer_count: Some(1), ..Default::default() })
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("plant shadows"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("plant shadows"),
+            layout: shadow_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })),
+                },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: pipes.caves.as_entire_binding() },
+            ],
+        });
+        Stock { shadow_views, shadow_bg, plants_bg, plants, args, lean, casts }
+    }
+}
+
+impl CastPrograms {
+    fn new(device: &wgpu::Device) -> Self {
         let c = wgpu::ShaderStages::COMPUTE;
         let entry = |binding, ty, has_dynamic_offset| wgpu::BindGroupLayoutEntry {
             binding,
@@ -1487,6 +1581,13 @@ impl Casts {
         let (first, second) = (pl(&[Some(&layout), Some(&each_layout), Some(&groups_layout)]), pl(&[Some(&layout), Some(&each_layout)]));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("plants casting shadows"), source: wgpu::ShaderSource::Wgsl(CASTS.into()) });
         let pipeline = |entry: &str, layout: &wgpu::PipelineLayout| planetgen_core::pipelines::compute(device, &format!("casts-{entry}"), CASTS, &module, Some(layout), entry);
+        CastPrograms { measure: pipeline("measure", &first), choose: pipeline("choose", &second), layouts: [layout, each_layout, groups_layout] }
+    }
+}
+
+impl Casts {
+    fn new(device: &wgpu::Device, programs: &CastPrograms, plants: &wgpu::Buffer, args: &wgpu::Buffer, total: u32, for_shadows: &wgpu::BindGroupLayout) -> Self {
+        let [layout, each_layout, groups_layout] = &programs.layouts;
         use wgpu::BufferUsages as U;
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         let kept = buffer("plants casting shadows", total as u64 * 4, U::STORAGE | U::VERTEX);
@@ -1499,12 +1600,10 @@ impl Casts {
         };
         let one = wgpu::BufferBinding { buffer: &each, offset: 0, size: wgpu::BufferSize::new(size_of::<Cast>() as u64) };
         Casts {
-            measure: pipeline("measure", &first),
-            choose: pipeline("choose", &second),
             // (The draws, five words each, are read as vectors of four: rounded up to whole ones.)
-            bg: group(&layout, &[plants.as_entire_binding(), args.as_entire_binding(), kept.as_entire_binding(), draws.as_entire_binding()]),
-            groups_bg: group(&groups_layout, &[groups.as_entire_binding()]),
-            each_bg: group(&each_layout, &[wgpu::BindingResource::Buffer(one)]),
+            bg: group(layout, &[plants.as_entire_binding(), args.as_entire_binding(), kept.as_entire_binding(), draws.as_entire_binding()]),
+            groups_bg: group(groups_layout, &[groups.as_entire_binding()]),
+            each_bg: group(each_layout, &[wgpu::BindingResource::Buffer(one)]),
             plants_bg: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("plants casting shadows"),
                 layout: for_shadows,
@@ -1649,10 +1748,6 @@ impl Pipes {
         }
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         use wgpu::BufferUsages as U;
-        let plants = buffer("plants", total as u64 * 48, U::STORAGE | U::VERTEX);
-        let args = buffer("plant draws", (MOST_LISTS as u64 * 20).next_multiple_of(16), U::STORAGE | U::INDIRECT | U::COPY_DST | U::COPY_SRC);
-        let lean = buffer("plant shadow draws", MOST_LISTS as u64 * 20, U::COPY_SRC | U::COPY_DST);
-        let casts = Casts::new(device, &plants, &args, total, &cast_layout);
         let mut room = lists.clone();
         room.resize(MOST_LISTS, [0; 4]);
         let lists_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&room), usage: U::UNIFORM | U::COPY_DST });
@@ -1670,49 +1765,6 @@ impl Pipes {
         let probe = buffer("ground probe", 16, U::STORAGE | U::COPY_SRC);
         let probe_read = buffer("ground probe read", 16, U::MAP_READ | U::COPY_DST);
         let uniforms = buffer("ground uniforms", std::mem::size_of::<Uniforms>() as u64, U::UNIFORM | U::COPY_DST);
-        let plants_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("plants"),
-            layout: &plants_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: plants.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: args.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: lists_u.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: probe.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: caves.as_entire_binding() },
-            ],
-        });
-        let shadow = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("plant shadows"),
-            size: wgpu::Extent3d { width: SHADOW, height: SHADOW, depth_or_array_layers: SHADOWS as u32 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let shadow_views = [0, 1, 2, 3].map(|k| {
-            shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: k, array_layer_count: Some(1), ..Default::default() })
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("plant shadows"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            compare: Some(wgpu::CompareFunction::LessEqual),
-            ..Default::default()
-        });
-        let shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("plant shadows"),
-            layout: &shadow_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })),
-                },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: caves.as_entire_binding() },
-            ],
-        });
         // The grid of the ground, tile after tile (`tiles_in_view`), then the sheet of water.
         let [grid, flat] = [(GRID, TILE), (64, 64)].map(|(side, tile)| {
             let (n, across) = (side + 1, side / tile);
@@ -1727,13 +1779,8 @@ impl Pipes {
             programs: std::array::from_fn(|_| Default::default()),
             layouts: [lit, bare, compute, planned, mapped],
             streets,
-            shadow_views,
-            shadow_bg,
-            plants_bg,
-            plants,
-            args,
-            lean,
-            casts,
+            stock_layouts: [shadow_layout, cast_layout, plants_layout],
+            casts: CastPrograms::new(device),
             caves,
             parts: f.parts,
             between: f.between,

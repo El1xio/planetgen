@@ -56,7 +56,7 @@ fn colours(@builtin(global_invocation_id) id: vec3u) {
     for (var y = 0u; y < 4u; y++) { for (var x = 0u; x < 4u; x++) {
         let c = textureLoad(source, min(id.xy * 4u + vec2u(x, y), hi), 0);
         // (A spark is not a lamp.)
-        sum += select(vec3f(0.0), min(c.rgb, vec3f(60.0)), c.a > 0.0);
+        sum += select(vec3f(0.0), min(c.rgb, vec3f(60.0)), c.a != 0.0);
     } }
     textureStore(out_a, id.xy, vec4f(sum / 16.0, 1.0));
 }
