@@ -374,7 +374,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let own = vec2f(i.look.y, fract(i.tone.w));
     var id = i32(i.part.x + 0.5) - 30;
     // (Metres under the deck. The small things carry theirs, tens of metres, with their number.)
-    let small = kind >= 14 && kind <= 19 || kind > 21;
+    let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23;
     let deep = select(DECK_AT - i.model.y, floor(i.tone.w) * 10.0 + select(-1.0, 90.0, i.tone.w >= 1.0) - i.model.y, small);
     // How wide the gap is it stands on: streets, or the great wells.
     let gap = select(select(24.0, floor(i.tone.w) * 10.0, i.tone.w >= 1.0), 60.0, small);

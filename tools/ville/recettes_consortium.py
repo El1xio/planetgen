@@ -515,9 +515,11 @@ def vaults(k, p, s):
         m = (y0 + y1) / 2 + (3 if i % 2 else -3)
         # Seen from the canyon: a steep side, a long one.
         o = [(y0, 14), (y1, 14), (y1, t - 17), (m + 3, t), (m - 3, t), (y0, t - 13)]
-        v = [(x, y, z) for x in (x0, x1) for y, z in o]
-        walls = (TRIM, PLATES, STONE if i % 2 else ROOF, ROOF, ROOF if i % 2 else STONE, PLATES)
-        k.put(v, [(tuple(reversed(range(6))), PLATES, 0, None), (tuple(range(6, 12)), PLATES, 0, None)] + [((j, (j + 1) % 6, 6 + (j + 1) % 6, 6 + j), walls[j], 0, None) for j in range(6)])
+        walls = [TRIM, PLATES, STONE if i % 2 else ROOF, ROOF, ROOF if i % 2 else STONE, PLATES]
+        if k.far:  # A sharp ridge: what it saves pays for the gantry.
+            o[3:5], walls[3:4] = [(m, t)], []
+        v, n = [(x, y, z) for x in (x0, x1) for y, z in o], len(o)
+        k.put(v, [(tuple(reversed(range(n))), PLATES, 0, None), (tuple(range(n, 2 * n)), PLATES, 0, None)] + [((j, (j + 1) % n, n + (j + 1) % n, n + j), walls[j], 0, None) for j in range(n)])
         if k.far:
             continue
         with laid(k):
@@ -544,6 +546,9 @@ def vaults(k, p, s):
             gantry(k, 14, -48, 48.4, 56, 32, r, False)
             for i, y in enumerate((-40, 11)):
                 stand(k, 45, 52, y - 7, y + 7, 14, 50 + 6 * i, (PIERS, BANDS)[i], ROOF)
+        else:
+            # No room for its legs: the beam comes down to the ridges instead.
+            k.box(11.2, 16.8, -52, 52.4, 82, 90, SHELL)
 
 
 def plaza(k, p, s):
@@ -759,16 +764,24 @@ def twin(k, p, s):
     r = random.Random(s * 3 + 7)
     t = 560.0
     rooted(k, rect(8, 72, -32, 32), 74, 700)
-    pr = [(16, 30), (72, 30), (68, 130), (54, 350), (56, t - 40), (48, t), (14, t), (4, t - 30), (10, 350), (24, 130)]
     if k.far:
-        pr = [pr[i] for i in (0, 1, 3, 5, 6, 8)]
+        rooted(k, rect(-73, -29, -28, 28), 68, 700, apart=True)
+        with laid(k):
+            for y0, y1, z, m in ((-26, -7, 521, PLATES), (-7, 27, 560, STONE)):
+                tole(k, [(16, 60), (72, 60), (54, 350), (48, z), (14, z), (10, 350)], y0, y1, m)
+            for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                k.bar((-51 + sx * 16, sy * 21, 66), (-51 + sx * 9, sy * 14, 480), 4, 4, TRIM)
+            k.box(-73.6, 22, -18, 18, 336, 388, BANDS, DECK)
+            k.box(-54, -48, -3, 3, 480, 666, SHELL)
+            k.box(-74, 74, -2, 2, 626, 634, SHELL)
+            k.bar((66, 0, 628), (66, 0, 548), 3, 3, HULL)
+        return
+    pr = [(16, 30), (72, 30), (68, 130), (54, 350), (56, t - 40), (48, t), (14, t), (4, t - 30), (10, 350), (24, 130)]
     for y0, y1, d, m in ((-26, -10, 0, PLATES), (-7, 9, 1, STONE), (12, 27, -1, PLATES)):
         q = [(x + d * 2, z * (1 + .07 * d) if z > 340 else z) for x, z in pr]
         tole(k, q, y0, y1, m)
         z, a, b = head(q)
         brow(k, a + 1, b - 1, y0, y1, z, 5, r, 2, 44, 699)
-        if k.far:
-            continue
         with laid(k):
             band(k, q[8], q[7], y0, y1, SHELL, .5)
             band(k, q[7], q[6], y0, y1, SHELL, .5)
@@ -780,17 +793,16 @@ def twin(k, p, s):
                 flank(k, q, y0 if d == 0 else y1, -1 if d == 0 else 1, 78, z - 5, r, 18)
     with k.heap("body"):
         k.box(22, 46, -20, 20, 60, t - 60, TRIM, ROOF)
-    if not k.far:
-        with laid(k):
-            for y in (-8.5, 10.5):
-                k.box(20, 21, y - .4, y + .4, 120, t - 60, ENGINE)
+    with laid(k):
+        for y in (-8.5, 10.5):
+            k.box(20, 21, y - .4, y + .4, 120, t - 60, ENGINE)
     # The derrick: four legs drawn together, floors in it.
     rooted(k, rect(-73, -29, -28, 28), 68, 700, apart=True)
     h = 480.0
     with laid(k):
         for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
             lattice(k, (-51 + sx * 16, sy * 21, 66), (-51 + sx * 9, sy * 14, h), 5.4, 5.4, 34, TRIM, .6, False)
-        for i in range(k.by(7, 3, 0)):
+        for i in range(k.by(7, 3, 1)):
             f = (i + .6) / k.by(7, 3, 1)
             z, a, b = lerp(68, h, f), lerp(20, 13, f), lerp(24, 17, f)
             k.box(-51 - a, -51 + a, -b, b, z, z + 2, SHELL if i % 3 == 1 else TRIM, DECK)
@@ -802,28 +814,25 @@ def twin(k, p, s):
         k.box(-52, -50, -1, 1, 76, h - 4, ENGINE)
     # The hall through both.
     z = 336.0
-    if k.far:
-        k.box(-73.6, 22, -18, 18, z, z + 52, BANDS, DECK)
-    else:
-        tole(k, [(-74.6, z + 10), (-66, z), (28, z), (28, z + 52), (-60, z + 52), (-74.6, z + 38)], -18, 18, BANDS, PLATES, DECK)
-        with laid(k):
-            for a, b in (((-70, -18), (18, -18)), ((18, 18), (-70, 18))):
-                with k.wall(a, b):
-                    for i in range(k.by(11, 4, 0)):
-                        c = lerp(5, 80, i / k.by(10, 3, 1))
-                        panel(k, c - .8, c + .8, z + 3.2, z + 46, 2.2, TRIM)
-                    panel(k, 4, 84, z + 46, z + 51.6, 2.6, SHELL)
-                    panel(k, 4, 84, z + .2, z + 3.4, 2.6, SHELL)
-                    for i in range(k.by(3, 0, 0)):
-                        panel(k, 9 + 24 * i, 24 + 24 * i, z + 6, z + 14, .5, LAMP)
-            for x in (-64, -40, -20, 0):
-                k.box(x - 1.6, x + 1.6, -6, 6, z - .7, z + .1, ENGINE)
-            for x, d in ((-62, 70), (-14, 104), (2, 48)):
-                for y in (-3, 3):
-                    k.bar((x, y, z + .2), (x, y, z - d), .4, .4, TRIM)
-                k.box(x - 7, x + 7, -4.4, 4.4, z - d - 8, z - d, HULL)
-            berth(k, (-34, -4, -15, 15), z + 52, True)
-            freight(k, (-58, -36, -14, 14), z + 52, r, 3)
+    tole(k, [(-74.6, z + 10), (-66, z), (28, z), (28, z + 52), (-60, z + 52), (-74.6, z + 38)], -18, 18, BANDS, PLATES, DECK)
+    with laid(k):
+        for a, b in (((-70, -18), (18, -18)), ((18, 18), (-70, 18))):
+            with k.wall(a, b):
+                for i in range(k.by(11, 4, 0)):
+                    c = lerp(5, 80, i / k.by(10, 3, 1))
+                    panel(k, c - .8, c + .8, z + 3.2, z + 46, 2.2, TRIM)
+                panel(k, 4, 84, z + 46, z + 51.6, 2.6, SHELL)
+                panel(k, 4, 84, z + .2, z + 3.4, 2.6, SHELL)
+                for i in range(k.by(3, 0, 0)):
+                    panel(k, 9 + 24 * i, 24 + 24 * i, z + 6, z + 14, .5, LAMP)
+        for x in (-64, -40, -20, 0):
+            k.box(x - 1.6, x + 1.6, -6, 6, z - .7, z + .1, ENGINE)
+        for x, d in ((-62, 70), (-14, 104), (2, 48)):
+            for y in (-3, 3):
+                k.bar((x, y, z + .2), (x, y, z - d), .4, .4, TRIM)
+            k.box(x - 7, x + 7, -4.4, 4.4, z - d - 8, z - d, HULL)
+        berth(k, (-34, -4, -15, 15), z + 52, True)
+        freight(k, (-58, -36, -14, 14), z + 52, r, 3)
     # The boom over all.
     with laid(k):
         lattice(k, (-51, 0, h), (-51, 0, h + 60), 7, 7, 9, SHELL, .6)
@@ -833,9 +842,10 @@ def twin(k, p, s):
             for x in (-70, 10, 60):
                 k.bar((-51, 0, h + 186), (x, 0, h + 153), .6, .6, TRIM)
             k.bar((-51, 0, h + 152), (-51, 0, h + 188), 2.4, 2.4, SHELL)
-            for x, d in ((66, 74), (-68, 60)):
-                k.bar((x, 0, h + 148), (x, 0, h + 148 - d), .4, .4, TRIM)
-                k.box(x - 6, x + 6, -2.4, 2.4, h + 142 - d, h + 148 - d, HULL)
+        for x, d in ((66, 74), (-68, 60)):
+            k.bar((x, 0, h + 148), (x, 0, h + 148 - d), k.by(.4, .8, 1), k.by(.4, .8, 1), TRIM)
+            k.box(x - 6, x + 6, -2.4, 2.4, h + 142 - d, h + 148 - d, HULL)
+        if k.near:
             k.box(73.4, 74.6, -.8, .8, h + 153, h + 154.6, LAMP)
 
 
@@ -894,68 +904,96 @@ def fin(k, p, s):
 
 
 def arch(k, p, s):
-    """The hammerhead: a plate that leans, a boom as long as the block is wide poised on its head, its counterweight a
-    house, its load over the canyon."""
+    """The derrick: three plates as broad as the block at their foot, that rake back tier by tier to a narrow head; on it
+    the winch house, the boom of a crane stood nearly upright, its load hung down the face of the plates."""
     r = random.Random(s * 13)
-    rooted(k, rect(-22, 34, -26, 26), 72, 450)
-    pr = [(-12, 30), (30, 30), (28, 110), (14, 300), (12, 352), (-22, 352), (-26, 330), (-20, 290), (-4, 110)]
-    for y0, y1, d, m in ((-19, -8, 0, PLATES), (-5.5, 5.5, 1.5, STONE), (8, 19, 0, PLATES)):
-        q = [(x + d, z) for x, z in pr]
-        tole(k, [q[i] for i in (0, 1, 3, 4, 5, 7)] if k.far else q, y0, y1, m)
-        if k.far:
-            continue
+    rooted(k, rect(-43, 43, -40, 40), 68, 450)
+    # From y to y, what goes on up of the profile, its matter; in front (-x) a stair of decks, behind a long rake.
+    pr = [(-41, 30), (41, 30), (40, 96), (30, 214), (21, 330), (14, 352), (-11, 352), (-15, 300), (-19, 300), (-22, 222), (-28, 222), (-31, 146), (-38, 146), (-41, 74)]
+    plates = ((-34, -15, .72, PLATES), (-11.5, 11.5, 1.0, STONE), (15, 34, .54, PLATES))
+    if k.far:
         with laid(k):
-            band(k, q[7], q[6], y0, y1)
-            mains(k, [(q[2][0] + 1, (y0 + y1) / 2, 74), (q[2][0] + 1, (y0 + y1) / 2, 110), (q[3][0] + 1, (y0 + y1) / 2, 300)], 1.1)
+            for y0, y1, f, m in ((-33, -12, .72, PLATES), (-12, 12, 1.0, STONE), (12, 33, .54, PLATES)):
+                tole(k, [(-40, 60), (40, 60), (30, 214 * f), (14, 352 * f), (-11, 352 * f), (-31, 160 * f)], y0, y1, m)
+            k.box(-10, 13, -9, 9, 351, 371, PLATES, ROOF)
+            k.bar((6, 0, 368), (-15, 0, 440), 5, 5, SHELL)
+            k.bar((10, 0, 368), (13, 0, 402), 3, 3, SHELL)
+            k.mast(12, 0, 400, 1.2, 49)
+            k.bar((-17, 0, 440), (-19.6, 0, 288), 1.6, 1.6, TRIM)
+        return
+    made = []
+    for y0, y1, f, m in plates:
+        q = [(x, z if z < 60 else 60 + (z - 60) * f) for x, z in pr]
+        made.append(q)
+        tole(k, q, y0, y1, m)
+        t, a, b = head(q)
+        if f < 1:
+            brow(k, a, b, y0, y1, t, 5, r, 1, 24, 449)
+        with laid(k):
+            for u in (7, 9, 11):
+                # The decks of the front: a lip, a ship or freight; blades up the riser over each.
+                (x1, z), (x0, _) = q[u], q[u + 1]
+                k.bar((x0 - .3, (y0 + y1) / 2, z - .7), (x0 + .5, (y0 + y1) / 2, z - .7), y1 - y0 + .8, 1.7, SHELL)
+                if k.near:
+                    fins(k, q[u + 2], q[u + 1], y0, y1, 4, 1.3, thick=.7)
             if k.near:
-                fins(k, q[8], q[7], y0, y1, 3, 1.6, thick=.7)
-                raked(k, q[2], q[3], y0 + 1, y1 - 1, 36)
-    with k.heap("body"):
-        k.box(-3, 12, -12, 12, 60, 290, TRIM, ROOF)
-    if not k.far:
-        with laid(k):
-            flank(k, pr, -19, -1, 76, 346, r, 13)
-            flank(k, pr, 19, 1, 76, 346, r, 13)
-            for y in (-6.75, 6.75):
-                k.box(-3.6, -2.9, y - .3, y + .3, 130, 288, LAMP)
-    # The head: a ring it turns on, the machine house, the boom both ways.
-    k.lathe([(19, 351), (19, 356), (15, 360), (15, 366)], k.by(16, 8, 4), [SHELL, TRIM, PLATES], (-5, 0), top=TRIM)
-    tole(k, [(10, 364), (43, 368), (44.4, 374), (41, 386), (8, 390), (-14, 384), (-18, 364)][::k.by(1, 1, 1)], -12, 12, PLATES, BANDS, ROOF)
+                raked(k, q[2], q[3], y0 + 1.5, y1 - 1.5, 30)
+                raked(k, q[3], q[4], y0 + 1.5, y1 - 1.5, 30)
+                for y in (y0 + .4, y1 - .4):
+                    band(k, q[2], q[3], y - .7, y + .7, SHELL, .5, 0)
+                    band(k, q[3], q[4], y - .7, y + .7, SHELL, .5, 0)
     with laid(k):
-        if k.far:
-            k.box(-44, -14, -5, 5, 368, 377, SHELL)
-        else:
-            for y in (-8, 8):
-                lattice(k, (-44.4, y, 372), (-14, y, 372), 3.4, 9, 9, SHELL, .5)
-            for x in (-40, -28, -17):
-                k.box(x - .5, x + .5, -8, 8, 367, 368, SHELL)
-            k.box(-44.6, -43.4, -9.8, 9.8, 366, 378, SHELL)
-            lattice(k, (2, 0, 388), (2, 0, 430), 6, 6, 8, SHELL, .5)
-            for x in (-42, -24, 38):
-                for y in (-5, 5):
-                    k.bar((2, y * .3, 429), (x, y, 384 if x > 0 else 377), .5, .5, TRIM)
-            k.box(-36, -27, -7, 7, 362, 366, MACHINE)
-            for y in (-3, 3):
-                k.bar((-32, y, 362), (-32, y, 258), .3, .3, TRIM)
-            k.box(-39, -25, -4, 4, 249, 258, HULL)
-            k.box(-1, 5, -2, 2, 430, 434, LAMP)
-            k.box(-20, -14.2, -9, 9, 370, 380, BANDS)
-            for x0, x1, z in ((-31, -8, 168), (-34, -12, 232)):
-                k.box(x0, x1, -14, 14, z, z + 3, PLATES, DECK)
-                k.box(x0 - .4, x1, -14.4, 14.4, z + 1.4, z + 3.06, SHELL, DECK)
-                ship(k, x0 + 8, 0, z + 3, 1.57, .5)
+        for (y0, y1, *_), q, low in ((plates[0], made[0], 0), (plates[2], made[2], 0)):
+            flank(k, q, y0 if y0 < 0 else y1, -1 if y0 < 0 else 1, 72, head(q)[0] - 4, r, 14)
+        flank(k, made[1], -11.5, -1, head(made[0])[0] + 10, 346, r, 12, False)
+        flank(k, made[1], 11.5, 1, head(made[2])[0] + 10, 346, r, 12, False)
+        # The slots between the plates, lit.
+        for y, z in ((-13.25, 262), (13.25, 206)):
+            k.bar((-36, y, 72), (-20, y, z), .8, .8, ENGINE)
+            k.bar((36, y, 72), (24, y, z), .8, .8, LAMP)
+        # Decks thrown out of the front, ships on them.
+        for y, z, x in ((0, 188, -27), (-24.5, 122, -34), (24.5, 104, -35)):
+            tole(k, [(x - 12, z - 2.4), (x + 6, z - 5), (x + 6, z), (x - 12, z)], y - 9, y + 9, SHELL, SHELL, DECK) if x - 12 > -44.5 else tole(k, [(-44.4, z - 2.4), (x + 6, z - 5), (x + 6, z), (-44.4, z)], y - 9, y + 9, SHELL, SHELL, DECK)
+            for e in (-6, 6):
+                k.bar((x + 3, y + e, z - 22), (max(x - 9, -43), y + e, z - 3), 1.2, 1.2, TRIM)
+            ship(k, max(x - 5, -38), y, z, 1.57, .5)
+        for x0, y0 in ((-40, -39.5), (4, -39.5), (-40, 35.6), (4, 35.6)):
+            freight(k, (x0, x0 + 34, y0, y0 + 3.4), 68, r, 3, .8)
+    # The head: a ring it turns on, the winch house, the boom, its stays, its load.
+    with k.heap("add"):
+        k.lathe([(12.5, 351), (12.5, 355), (10, 358), (10, 361)], k.by(16, 8, 4), [SHELL, TRIM, PLATES], (1.5, 0), top=TRIM)
+        tole(k, [(-9.5, 360), (13, 360), (14.5, 364), (13, 374), (2, 376), (-7, 371)], -9, 9, PLATES, BANDS, ROOF)
+        if not k.near:
+            k.bar((4, 0, 370), (-15, 0, 440), 4.4, 4.4, SHELL)
+            k.bar((10, 0, 370), (13, 0, 402), 3, 3, SHELL)
     with laid(k):
-        k.mast(2, 0, 430, .7, 19.8, 5)
+        if not k.near:
+            k.bar((-17, 0, 440), (-19.6, 0, 292), 1.2, 1.2, TRIM)
+        k.box(-9.2, 13.6, -9.5, 9.5, 361.4, 364.4, SHELL, TRIM)
+        if k.near:
+            lattice(k, (4, 0, 372), (-15, 0, 440), 5, 4.4, 15, SHELL, .5)
+            for y in (-4, 4):
+                k.bar((8, y, 374), (13, y * .4, 403), 1.2, 1.2, SHELL)
+                k.bar((13, y * .4, 403), (-14.6, y * .4, 439), .5, .5, TRIM)
+                k.bar((13, y * .4, 403), (12, y, 375), .6, .6, TRIM)
+                k.bar((-17, y * .4, 440), (-19.6, y * .4, 292), .3, .3, TRIM)
+            k.box(-17.6, -14, -2, 2, 438.5, 442, TRIM)
+            k.box(5, 12, -6, 6, 375.5, 380, MACHINE, ROOF)
+            k.box(-16.4, -15, -.8, .8, 442, 443.6, LAMP)
+        k.box(-24, -15.6, -4, 4, 283, 292, HULL)
+        k.mast(13, 0, 402, .6, 46, 5)
 
 
 def needle(k, p, s):
     """The flare: one stack as high as a tower, in the sleeve of its lattice; platforms, and fire at the top."""
-    rooted(k, facet(square(0, 0, 38), 8)[0], 70, 900)
+    rooted(k, facet(square(0, 0, 39), 1.5)[0], 70, 900)
     if k.far:
         k.lathe([(9, 60), (4.4, 420), (3.6, 690), (3.4, 880)], 5, [STONE, PLATES, SHELL], top=LAMP)
         with laid(k):
-            for a in (PI / 4, PI * 1.25):
-                lattice(k, (24 * math.cos(a), 24 * math.sin(a), 69), (6 * math.cos(a), 6 * math.sin(a), 760), 3.4, 3.4, 1)
+            for i in range(4):
+                c, q = math.cos(PI / 4 + i * PI / 2), math.sin(PI / 4 + i * PI / 2)
+                k.bar((24 * c, 24 * q, 69), (9.6 * c, 9.6 * q, 520), 2.6, 2.6, TRIM)
+                k.bar((9.6 * c, 9.6 * q, 519), (6 * c, 6 * q, 806), 2.0, 2.0, TRIM)
             k.mast(4.4, 0, 700, .5, 199, 5)
         return
     k.lathe([(9, 60), (6.4, 150), (4.4, 420), (3.6, 640), (3.6, 690), (3.0, 860), (4.0, 868), (4.0, 880), (2.6, 880), (2.4, 876)], k.by(14, 8, 5), [STONE, PLATES, STONE, SHELL, PLATES, TRIM, TRIM, TRIM, TRIM], top=LAMP)
@@ -1021,38 +1059,60 @@ def lantern_tower(k, p, s):
 
 
 def strata(k, p, s):
-    """Landing decks, thrown out one over another from a core of two plates and a lattice; ships on them."""
+    """Landing decks, thrown out one over another from a core of two plates that rake back, wide at their foot; each deck
+    is smaller than that under it and nearer to the core; ships on them."""
     r = random.Random(s * 3)
-    rooted(k, facet(rect(-46, 46, -40, 40), 7)[0] if not k.far else rect(-46, 46, -40, 40), 60, 320)
-    pr = [(-20, 30), (22, 30), (18, 200), (14, 290), (-8, 290), (-20, 266), (-14, 160)]
-    for y0, y1, f, m in ((-17, -2, .94, PLATES), (2, 16, 1.0, STONE)):
-        q = [(x, z * f if z > 30 else z) for x, z in (pr[:2] + pr[3:6] if k.far else pr)]
+    o = rect(-92, 92, -72, 72)
+    rooted(k, o if k.far else facet(o, 22)[0], 60, 320)
+    pr = [(-72, 30), (74, 30), (70, 84), (50, 140), (44, 140), (28, 214), (23, 214), (15, 296), (-10, 296), (-20, 250), (-26, 250), (-42, 172), (-48, 172), (-68, 84)]
+    for y0, y1, f, m in ((-26, -4, .90, PLATES), (4, 25, 1.0, STONE)):
+        q = [(x, z if z < 60 else 60 + (z - 60) * f) for x, z in pr]
+        if k.far:
+            with laid(k):
+                tole(k, [(-70, 58), (72, 58), (70, 84), (15, 60 + 236 * f), (-10, 60 + 236 * f), (-68, 84)], y0, y1, m)
+            continue
         tole(k, q, y0, y1, m)
         t, a, b = head(q)
         brow(k, a, b, y0, y1, t, 4, r, 2, 20, 319.8)
-        if not k.far:
-            with laid(k):
-                band(k, q[4], q[5], y0, y1)
-                flank(k, q, y0 if y0 < 0 else y1, -1 if y0 < 0 else 1, 64, t - 4, r, 12, False)
-    decks = ((92, -64, 12, 30, .15), (128, 30, -58, 34, 1.7), (162, -44, -56, 27, 2.3), (198, 56, 40, 36, .9), (232, -56, 46, 31, 2.6), (258, 38, -46, 24, .4))
+        with laid(k):
+            for u, v in ((3, 4), (5, 6), (9, 10), (11, 12)):
+                x0, x1 = sorted((q[u][0], q[v][0]))
+                k.box(x0 - .4, x1 + .4, y0 - .4, y1 + .4, q[u][1] - 1.7, q[u][1] + .12, SHELL, DECK)
+            if k.near:
+                for u, v in ((2, 3), (4, 5), (6, 7)):
+                    raked(k, q[u], q[v], y0 + 2, y1 - 2, 26)
+                for u, v in ((13, 12), (11, 10), (9, 8)):
+                    fins(k, q[u], q[v], y0, y1, 5, 1.6, thick=.8)
+            flank(k, q, y0 if y0 < 0 else y1, -1 if y0 < 0 else 1, 62, t - 4, r, 15)
+    if not k.far:
+        # What ties the plates: a wall of lifts in the slot, lit.
+        with k.heap("body"):
+            k.box(-34, 34, -5, 5, 50, 180, TRIM, ROOF)
+        with laid(k):
+            k.box(-64, -62.8, -.8, .8, 62, 92, ENGINE)
+            k.box(-15, -13.8, -.8, .8, 182, 246, ENGINE)
+            k.box(17, 18.2, -.8, .8, 182, 246, LAMP)
+    # Height, middle, half width, which way the ship lies.
+    decks = ((90, -50, -56, 36, .15), (112, 54, 52, 34, 1.7), (144, -34, 50, 31, 2.3), (176, 36, -42, 28, .9), (208, -22, -36, 23, 2.6), (238, 16, 32, 18, .4))
     for i, (z, cx, cy, q, a) in enumerate(decks):
         # A deck: an octagon of plates, an arm back to the core, raked struts under it.
         l = math.hypot(cx, cy)
         ux, uy = cx / l, cy / l
         if k.far:
-            k.prism(square(cx, cy, q * 1.86), z - 4, z + 1, SHELL, DECK, TRIM)
-            with k.at(turn=math.atan2(cy, cx)):
-                k.box(0, l, -6, 6, z - 3.4, z + .4, PLATES, DECK)
+            with laid(k):
+                k.prism(square(cx, cy, q * 1.8), z - 6, z + 1, SHELL, DECK, TRIM)
             continue
         o = [(cx + x, cy + y) for x, y in facet(square(0, 0, q * 2), q * .5)[0]]
         k.loft([([(cx + (x - cx) * .62, cy + (y - cy) * .62) for x, y in o], z - 9), (grown(o, -1.0), z - 3), (o, z - 2.4), (o, z + 1)], [PLATES, SHELL, SHELL], DECK, TRIM)
         with k.at(turn=math.atan2(cy, cx)):
             k.box(0, l - q * .4, -7, 7, z - 4, z + .6, PLATES, DECK)
             with laid(k):
-                for y in (-5, 5):
-                    k.bar((8, y, z - 34), (l + q * .1, y * 2, z - 4), 2.2, 2.2, TRIM)
+                for y in (-7, 7):
+                    k.bar((l - q * .85, y, z - 32), (l + q * .25, y * 1.6, z - 5), 2.2, 2.2, TRIM)
         with laid(k):
             berth(k, (cx - q * .52, cx + q * .52, cy - q * .52, cy + q * .52), z + 1, i != 2, a)
+            if i == 2:
+                freight(k, (cx - 13, cx + 13, cy - 12, cy + 12), z + 1, r, 3)
             if k.near:
                 for x, y in o[::3]:
                     x, y = x * .97 + cx * .03, y * .97 + cy * .03
@@ -1062,7 +1122,10 @@ def strata(k, p, s):
                 stand(k, x - 5, x + 5, y - 4, y + 4, z + 1, z + 7, BANDS, ROOF)
                 flood(k, cx + uy * q * .8, cy - ux * q * .8, z + 1, 9)
     with laid(k):
-        lattice(k, (-2, 31, 59), (-2, 24, 266), 6, 6, 24, TRIM, .55)
+        if not k.far:
+            for x0, y0 in ((8, -68), (50, -58), (-84, 30), (-40, 60)):
+                freight(k, (x0, x0 + 26, y0, y0 + 9), 60, r, 3)
+            lattice(k, (6, 29, 59), (4, 27.4, 262), 5, 5, 26, TRIM, .5)
 
 
 def cascade(k, p, s):
@@ -1253,10 +1316,20 @@ def nave(k, p, s):
         o = facet(rect(-342, 342, -150, 150), 30)[0]
         k.loft([(o, -147), (o, 0), (o, 46)], [UNDER, PLATES], DECK, TRIM)
         k.box(-300, 300, -112, 112, 45, 70, PIERS, DECK)
+    if k.far:
+        # (The same in few solids: a hull, three pairs of frames, the tower.)
+        with laid(k):
+            tole(k, [(-250, 92), (150, 128), (346, 246), (240, 236), (-190, 176), (-268, 130)], -48, 48, STONE, STONE, STONE, PLATES)
+            for x, z in ((-235, 214), (13, 262), (262, 330)):
+                for g in (-92, 92):
+                    k.box(x - 7, x + 7, g - 7, g + 7, 60, z, STONE, ROOF)
+                k.box(x - 5, x + 5, -118, 118, z - 2, z + 11, SHELL)
+            k.box(254, 270, -14, 14, 341, 350, MACHINE)
+            for y0, y1, z, m in ((104, 122, 338, PLATES), (125, 143, 390, STONE)):
+                tole(k, [(-324, 40), (-262, 40), (-282, z), (-322, z), (-336, z * .92)], y0, y1, m)
+        return
     # The hull, nose up: a keel plate, a broader one round it.
     hull = [(-250, 92), (150, 128), (300, 196), (346, 246), (330, 262), (240, 236), (150, 232), (120, 214), (-190, 176), (-262, 150), (-272, 112)]
-    if k.far:
-        hull = [hull[i] for i in (0, 1, 3, 5, 8, 9)]
     tole(k, hull, -34, 34, STONE, STONE, STONE, PLATES)
     tole(k, [(x * .9 - 6, z - 3 if z < 170 or x > 280 else z - 9) for x, z in hull], -58, 58, STONE, PLATES, STONE, PLATES)
     k.box(-200, -120, -20, 20, 69, 110, TRIM, TRIM)
@@ -1278,6 +1351,8 @@ def nave(k, p, s):
                 tole(k, [(x - 9, 60), (x + 9, 60), (x + 6, t), (x - 6, t)], g - 7, g + 7, STONE if i % 4 else PLATES, SHELL, ROOF)
         with laid(k):
             lattice(k, (x, -118, t + 5), (x, 118, t + 5), 9, 12, 14, SHELL, 1.1)
+            y = r.uniform(-40, 40)
+            k.box(x - 8, x + 8, y - 12, y + 12, t + k.by(11, 8, 8), t + 20, MACHINE, ROOF)
             if not k.near:
                 continue
             for g in (-1, 1):
@@ -1286,8 +1361,6 @@ def nave(k, p, s):
                 k.bar((x, g * 92, lerp(92, 190, f)), (x, g * 56, lerp(108, 196, f)), 4, 4, TRIM)
                 k.box(x - 9.6, x + 9.6, g * 92 - 10, g * 92 + 10, t * .55, t * .55 + 5, SHELL, DECK)
                 k.box(x - 5, x + 5, g * 27 - 3, g * 27 + 3, t - 2, t - .4, ENGINE)
-            y = r.uniform(-40, 40)
-            k.box(x - 8, x + 8, y - 12, y + 12, t + 11, t + 20, MACHINE, ROOF)
             if i % 3 == 1:
                 for d in (-6, 6):
                     k.bar((x + d, y, t), (x + d, y, t - 32), .9, .9, TRIM)

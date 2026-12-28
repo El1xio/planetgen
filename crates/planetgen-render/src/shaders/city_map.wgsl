@@ -95,13 +95,13 @@ fn vs_roof(@builtin(vertex_index) k: u32, @location(0) at: vec2f, @location(1) s
     let c = vec2f(cos(turn), sin(turn));
     // (Wider by half a texel: its edge fades out over one.)
     let p = CORNER[k] * (half + 0.5 * Q.a.w);
-    let kind = own_ >> 27u;
-    let r = dice(own_ & 0x1fffffu);
+    let kind = own_ >> 26u;
+    let r = dice(own_ & 0xfffffu);
     var o: Out;
     o.pos = on_sheet(at + c * p.x + vec2f(-c.y, c.x) * p.y);
     o.p = p;
     // (Towers narrow towards their top.)
-    o.half = half * select(1.0, 0.72, kind > 3u && kind != 20u && kind != 11u && kind != 12u && kind != 13u);
+    o.half = half * select(1.0, 0.72, kind > 3u && kind != 20u && kind != 11u && kind != 12u && kind != 13u && (kind < 24u || kind > 35u));
     o.colour = roof_of(tone_of(zone, r), r.zw);
     if (kind == 20u) { o.colour = mix(o.colour, vec3f(0.30, 0.255, 0.20), 0.45) * 0.62; }
     o.high = height_code(tall);

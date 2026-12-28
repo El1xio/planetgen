@@ -39,9 +39,19 @@ const PLAZA: u8 = 20;
 const CASCADE: u8 = 21;
 const LEDGE: u8 = 22;
 const STEPS: u8 = 23;
+/// Towers as wide as three or four blocks.
+const MASSES: [u8; 4] = [46, 47, 48, 49];
 
 fn natural(kind: u8) -> [f32; 2] {
     crate::flora_city::natural(crate::flora_city::CITY_FORMS[kind as usize])
+}
+/// A megablock of the crust (the squares are not of them).
+fn is_block(kind: u8) -> bool {
+    kind != PLAZA && crate::flora_city::is_block(kind as usize)
+}
+/// Those that may stand for a kind: itself, then its cousins.
+fn cousins(kind: u8) -> impl Iterator<Item = u8> {
+    (0..crate::flora_city::CITY_KINDS as u8).filter(move |&k| crate::flora_city::cousin(k as usize) == kind as usize)
 }
 
 /// What a world asks of its city.
@@ -356,7 +366,7 @@ impl Quarter {
                 let half = (s[1] & 0xffff) as f32 * 0.05;
                 let a = (s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0;
                 let q = Square { c, half, way: Vec2::from_angle(a) };
-                let kind = (s[3] >> 27) as u8;
+                let kind = (s[3] >> 26) as u8;
                 (!matches!(kind, BRIDGE | LEDGE | STEPS) && q.away(p) <= reach).then_some((q, (s[1] >> 16) as f32 * 0.1, kind))
             })
         })
@@ -506,11 +516,18 @@ impl Maker {
         self.rounds.iter().any(|r| { let d = r.c.distance(c); (d - r.r).abs() < reach || r.well > 0.0 && d < r.r })
     }
 
+    /// A kind, or one of those that may stand for it.
+    fn cousin(&mut self, kind: u8) -> u8 {
+        let n = self.d.below(cousins(kind).count());
+        cousins(kind).nth(n).unwrap_or(kind)
+    }
+
     /// Puts a tower up near a point if there is room for it, clear of the avenues.
     fn tower(&mut self, near: Vec2, loose: f32, kind: u8, tall: f32, way: Vec2) -> Option<Square> {
+        let kind = self.cousin(kind);
         let [w, h] = natural(kind);
-        // (Some are stout.)
-        let girth = self.d.pick(&[(1.0, 1.0), (1.25, 0.5), (0.85, 0.4), (1.55, 0.25)]);
+        // (Some are stout; the widest are wide enough.)
+        let girth = if MASSES.contains(&kind) { self.d.range(0.88, 1.12) } else { self.d.pick(&[(1.0, 1.0), (1.25, 0.5), (0.85, 0.4), (1.55, 0.25)]) };
         let wide = w * (tall / h).powf(0.7).clamp(0.62, 1.9) * if kind == NEEDLE { 1.0 } else { girth };
         for k in 0..14 {
             let c = near + Vec2::from_angle(self.d.unit() * 6.283) * loose * (k as f32 / 6.0) * self.d.unit().sqrt();
@@ -638,10 +655,10 @@ impl Maker {
         cut |= !self.free(&b.s, 0.0, None);
         if !cut {
             let mut b = b;
-            if b.kind > 3 && (self.low.iter().any(|(c, r)| c.distance(b.s.c) < r + b.s.half) || self.sights.iter().any(|&(p, q)| { let t = ((b.s.c - p).dot(q - p) / (q - p).length_squared()).clamp(0.0, 1.0); (p + (q - p) * t).distance(b.s.c) < b.s.half + 70.0 + 60.0 * t })) {
+            if !is_block(b.kind) && (self.low.iter().any(|(c, r)| c.distance(b.s.c) < r + b.s.half) || self.sights.iter().any(|&(p, q)| { let t = ((b.s.c - p).dot(q - p) / (q - p).length_squared()).clamp(0.0, 1.0); (p + (q - p) * t).distance(b.s.c) < b.s.half + 70.0 + 60.0 * t })) {
                 (b.kind, b.tall) = (TERRACE, 84.0);
             }
-            for (c, r) in self.low.iter().filter(|_| b.kind < 4) {
+            for (c, r) in self.low.iter().filter(|_| is_block(b.kind)) {
                 let away = (c.distance(b.s.c) - b.s.half) / r;
                 if away < 1.0 {
                     b.tall = b.tall.min(80.0 + 22.0 * away.max(0.0)) * (0.90 + 0.10 * away.max(0.0));
@@ -662,6 +679,40 @@ impl Maker {
             let tall = b.tall * self.d.range(0.62, 1.0);
             let seed = self.d.next() as u32;
             self.lay(Built { s, tall, kind, seed, ..b }, within, round);
+        }
+    }
+
+    /// Gives each block of the crust its face: that of its kind or of a cousin, by the taste of its district, and
+    /// never one that stands next to it already.
+    fn vary(&mut self) {
+        let mut near: std::collections::HashMap<(i32, i32), Vec<(Vec2, u8)>> = Default::default();
+        let cell = |c: Vec2| ((c.x / 256.0).floor() as i32, (c.y / 256.0).floor() as i32);
+        for k in 0..self.crust.len() {
+            let Built { s, kind, zone, .. } = self.crust[k];
+            if kind > VAULTS {
+                continue;
+            }
+            // (Two of the four are more to its taste; now and then one of another trade slips in.)
+            let taste = |n: usize| if (n + zone as usize * 7 + zone as usize / 3 + kind as usize) % 4 < 2 { 1.0 } else { 0.45 };
+            let mut left: Vec<(u8, f32)> = cousins(kind).enumerate().map(|(n, k)| (k, taste(n))).collect();
+            left.extend((0..=VAULTS).filter(|&o| o != kind).flat_map(cousins).map(|k| (k, 0.11)));
+            let (x, y) = cell(s.c);
+            let around: Vec<(Vec2, u8)> = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (x + i, y + j))).filter_map(|c| near.get(&c)).flatten().copied().collect();
+            // The furthest from its like among a few draws.
+            let away = |kind: u8| around.iter().filter(|o| o.1 == kind).map(|o| o.0.distance(s.c)).fold(f32::MAX, f32::min);
+            let mut best = (kind, -1.0);
+            for _ in 0..8 {
+                let one = self.d.pick(&left);
+                left.retain(|l| l.0 != one);
+                if away(one) > best.1 {
+                    best = (one, away(one));
+                }
+                if best.1 > s.half * 5.5 {
+                    break;
+                }
+            }
+            self.crust[k].kind = best.0;
+            near.entry((x, y)).or_default().push((s.c, best.0));
         }
     }
 
@@ -813,6 +864,7 @@ impl Maker {
                 }
                 if odd > 0.981 && *side > 62.0 {
                     let kind = self.d.pick(&[(ARCH, 1.0), (CASCADE, 1.4), (LANTERN, 0.8), (STRATA, 0.7), (TWIN, 0.8), (DECO, 0.6)]);
+                    let kind = self.cousin(kind);
                     let s = Square { c, half: side * 0.5 - 3.0, way: turned(way, self.d.below(4)) };
                     let seed = self.d.next() as u32;
                     let tall = if self.d.chance(0.62) { self.d.range(130.0, 215.0) } else { self.d.range(215.0, 400.0) };
@@ -897,6 +949,14 @@ impl Maker {
         let first = if high > 1000.0 && first == LANTERN { FIN } else { first };
         let main = self.tower(c, 260.0, first, high, way)?;
         let turn = self.d.unit() * 6.283;
+        // At its foot, now and then, whole quarters piled up: as wide as three or four blocks.
+        for _ in 0..self.d.pick(&[(0, 0.8), (1, 1.0), (2, if high > 1000.0 { 0.8 } else { 0.2 })]) {
+            let a = turn + self.d.range(-2.2, 2.2);
+            let tall = (high * self.d.range(0.34, 0.62)).clamp(300.0, 1250.0);
+            let kind = MASSES[self.d.below(4)];
+            let far = main.half * 1.42 + self.d.range(260.0, 420.0);
+            self.tower(main.c + Vec2::from_angle(a) * far, 170.0, kind, tall, way);
+        }
         for k in 0..size {
             // Mostly drawn out one way: a cluster has a front.
             let far = main.half * 1.3 + 95.0 + 190.0 * (k as f32).sqrt() * self.d.range(0.6, 1.3);
@@ -1212,6 +1272,7 @@ fn reach(kind: u8) -> [f32; 2] {
         NEEDLE => [520.0, 2100.0],
         LANTERN => [330.0, 900.0],
         STRATA => [210.0, 470.0],
+        46..=49 => [300.0, 1250.0],
         _ => [200.0, 440.0],
     }
 }
@@ -1613,7 +1674,8 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         } else {
             vec2(m.d.range(lo.x, hi.x), m.d.range(lo.y, hi.y))
         };
-        let kind = m.d.pick(&[(ARCH, 1.2), (CASCADE, 1.6), (STRATA, 0.8), (LANTERN, 0.8), (TWIN, 0.4), (DECO, 0.35)]);
+        let mass = MASSES[m.d.below(4)];
+        let kind = m.d.pick(&[(ARCH, 1.2), (CASCADE, 1.6), (STRATA, 0.8), (LANTERN, 0.8), (TWIN, 0.4), (DECO, 0.35), (mass, 1.7)]);
         let [a, b] = reach(kind);
         let u = m.d.unit();
         let tall = a + (b - a) * 0.40 * u * u * u;
@@ -1719,6 +1781,7 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             }
         }
     }
+    m.vary();
     m.bridges();
 
     // The skylanes.
@@ -1805,9 +1868,9 @@ fn pack(mut m: Maker, at: DVec3, x: DVec3, z: DVec3, places: Vec<Place>) -> Quar
                 let p = b.s.c - c;
                 let turn = (b.s.way.to_angle().rem_euclid(std::f32::consts::TAU) * 65536.0 / std::f32::consts::TAU).round() as u32 & 0xffff;
                 if b.lift == 0.0 {
-                    roofs.push(Roof { at: b.s.c.to_array(), size: r(b.s.half * 2.0) | turn << 16, own: (b.kind as u32) << 27 | b.seed >> 11, tone, tall: b.tall });
+                    roofs.push(Roof { at: b.s.c.to_array(), size: r(b.s.half * 2.0) | turn << 16, own: (b.kind as u32) << 26 | b.seed >> 12, tone, tall: b.tall });
                 }
-                sites.push([q(p.x) | q(p.y) << 16, r(b.s.half * 2.0) | r(b.tall) << 16, turn | deep << 16, (b.kind as u32) << 27 | ((b.rim / 20.0) as u32).min(63) << 21 | b.seed >> 11]);
+                sites.push([q(p.x) | q(p.y) << 16, r(b.s.half * 2.0) | r(b.tall) << 16, turn | deep << 16, (b.kind as u32) << 26 | ((b.rim / 20.0) as u32).min(63) << 20 | b.seed >> 12]);
             }
             k += n;
         }
@@ -1882,7 +1945,7 @@ mod tests {
         for q in some() {
             let all: Vec<_> = q.batches.iter().filter(|b| b.what[2] == 0).flat_map(|b| q.round(vec2(b.at[0], b.at[1]), 0.0).take(0).chain({
                 let o = vec2(b.at[0], b.at[1]);
-                q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().map(move |s| (Square { c: o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1, half: (s[1] & 0xffff) as f32 * 0.05, way: Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0) }, (s[1] >> 16) as f32 * 0.1, (s[3] >> 27) as u8)).collect::<Vec<_>>()
+                q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().map(move |s| (Square { c: o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1, half: (s[1] & 0xffff) as f32 * 0.05, way: Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0) }, (s[1] >> 16) as f32 * 0.1, (s[3] >> 26) as u8)).collect::<Vec<_>>()
             })).filter(|b| !matches!(b.2, BRIDGE | LEDGE | STEPS)).collect();
             let mut cells: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
             for (k, b) in all.iter().enumerate() {
@@ -1897,7 +1960,9 @@ mod tests {
                     }
                 }
             }
-            println!("{} bridges of {} sites, {} batches, {} places, {} towers, {wrong} meet", q.sites.len() - all.len(), q.sites.len(), q.batches.len(), q.places.len(), all.iter().filter(|b| (4..14).contains(&b.2) || b.2 == 21).count());
+            println!("{} bridges of {} sites, {} batches, {} places, {} towers, {wrong} meet", q.sites.len() - all.len(), q.sites.len(), q.batches.len(), q.places.len(), all.iter().filter(|b| !is_block(b.2) && b.2 != PLAZA).count());
+            let count = |k: u8| all.iter().filter(|b| b.2 == k).count();
+            println!("of each kind: {:?}", (0..crate::flora_city::CITY_KINDS as u8).map(count).collect::<Vec<_>>());
             assert_eq!(wrong, 0);
             // One lands on a square.
             for p in &q.places {
@@ -1923,7 +1988,7 @@ mod tests {
             }
             // Where to stand to look at some steps, from below, and which way that is.
             for b in q.batches.iter().filter(|b| b.what[2] == 0) {
-                for s in q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().filter(|s| (s[3] >> 27) as u8 == STEPS) {
+                for s in q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().filter(|s| (s[3] >> 26) as u8 == STEPS) {
                     let c = vec2(b.at[0], b.at[1]) + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1;
                     let up = -Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0).perp();
                     let (from, to) = (q.dir(c - up * 17.0 + up.perp() * 5.0, r), q.dir(c, r));

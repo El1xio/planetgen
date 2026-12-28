@@ -599,7 +599,7 @@ def fin(k, p, s):
 
 def arch(k, p, s):
     """A slab carried by ribs that rise from one side, pass over it and come down hanging on the other."""
-    rooted(k, facet(rect(-40, 42, -26, 24), 6)[0], 56, 450)
+    rooted(k, facet(rect(-40, 42, -26, 24), 6)[0] if not k.far else rect(-40, 42, -26, 24), 56, 450)
     if not k.far:
         flute(k, rect(-38, 36, -22, 21), 52, 88, 11, head=5, crest=0, round_=True)
     flute(k, rect(-30, 1, -14, 12), 50, 372, 6.2, beams=(150, 220, 300), oriels=3, seed=s, crest=3)
@@ -614,9 +614,9 @@ def arch(k, p, s):
     for i, (y, f, end) in enumerate(ribs):
         pts = [(40.2, 0), (40.0, 120), (38.2, 232), (33.5, 322), (24, 388), (10, 430), (-7, 444), (-23, 432), (-35, 398), (-41.5, 346)]
         pts = [(x, z if z < 60 else 60 + (z - 60) * f) for x, z in pts] + [(-43, max(end, 40))]
-        pts = curve(pts, k.by(20, 9, 5))
+        pts = curve(pts, 20) if k.near else pts if not k.far else [pts[j] for j in (0, 2, 4, 6, 8, 10)]
         n = len(pts)
-        k.beam([(x, y, z) for x, z in pts], k.by(3.6, 3.6, 5), [lerp(8.5, 2.6, (j / (n - 1)) ** 1.3) for j in range(n)], TRIM if i != 1 else STONE, (0, 1, 0))
+        k.beam([(x, y, z) for x, z in pts], k.by(3.6, 3.6, 6), [lerp(8.5, k.by(2.6, 2.6, 4), (j / (n - 1)) ** 1.3) for j in range(n)], TRIM if i != 1 else STONE, (0, 1, 0))
         with k.heap("body"):
             k.box(35, 44.6, y - 2.6, y + 2.6, -157, 6, STONE)
         if k.near:
@@ -655,7 +655,11 @@ def needle(k, p, s):
         for j, f in enumerate(cuts):
             z1 = lerp(30, top, f)
             o = [(x * (1 - 0.2 * j) + q * math.cos(a + g), y * (1 - 0.2 * j) + q * 0.74 * math.sin(a + g)) for g in (0.3, 1.5, 2.6, 3.7, 5.2)]
-            flute(k, o, z0 - 3, z1, 5.0 - 0.4 * j, (BANDS, PIERS)[(i + j) % 2], head=5, crest=1.6, beams=tuple(range(int(z0) + 50, int(z1) - 30, 70)))
+            if k.near:
+                flute(k, o, z0 - 3, z1, 5.0 - 0.4 * j, (BANDS, PIERS)[(i + j) % 2], head=5, crest=1.6, beams=tuple(range(int(z0) + 50, int(z1) - 30, 70)))
+            else:
+                with k.part(), k.heap("body"):
+                    k.prism(o, z0 - 3, z1, PIERS)
             z0, q = z1, q * 0.80
     # Legs that leave the crust, collars, pods hung on them.
     for i, a in enumerate((0.5, 2.4, 4.4)):
@@ -668,8 +672,9 @@ def needle(k, p, s):
     for i, (z, r, t) in enumerate(collars[:: k.by(1, 1, 3)]):
         c = (1.2 - 0.006 * z + 1.4 * math.sin(i * 2.3), 1.0 * math.cos(i * 1.7))
         o = [(c[0] + r * f * math.cos(a), c[1] + r * f * math.sin(a)) for a, f in ((0.2 + i, 1.0), (1.4 + i, 0.86), (2.5 + i, 1.0), (3.8 + i, 0.8), (5.1 + i, 0.95))]
-        if k.far:
-            k.loft([(o, z), (o, z + t * 1.6)], SHELL, ROOF, TRIM)
+        if not k.near:
+            # (All of them, or it would be thinner from afar.)
+            k.loft([(o, z), (o, z + t * 1.6)] if k.far else [(grown(o, -r * 0.28), z - t * 0.7), (o, z), (o, z + t)], [SHELL, BANDS] if not k.far else SHELL, ROOF, TRIM)
             continue
         k.loft([(grown(o, -r * 0.28), z - t * 0.7), (o, z), (o, z + t * 0.3), (grown(o, -0.5), z + t * 0.3 + 0.01 * t), (grown(o, -0.5), z + t * 0.8), (o, z + t * 0.8 + 0.01 * t), (o, z + t)], [SHELL, TRIM, TRIM, BANDS, TRIM, TRIM], DECK, TRIM)
         if k.near and t > 5:
@@ -730,60 +735,102 @@ def lantern_tower(k, p, s):
 
 
 def strata(k, p, s):
-    """Broad polygons of terraces slid far off the axis of a slender core that the cleft splits."""
+    """Broad polygons of terraces heaped on one another, each smaller than the one under it and slid off it, round
+    two slabs that come out at the top; the cleft splits the heap from the front."""
     r = random.Random(s)
-    rooted(k, facet([(-52, -40), (44, -52), (60, 20), (10, 54), (-56, 34)], 5)[0], 40, 320, BANDS)
-    flute(k, rect(-20, -4, -22, 20), 36, 306, 7.4, crest=3, beams=(110, 200))
-    flute(k, rect(4, 19, -14, 25), 36, 282, 7.6, BANDS, crest=3, beams=(150, 230))
-    cleft(k, (-3.9, 3.9, -40, 40), 48, 340, 30, top=280, deep=15)
-    plates = ((62, 13, 74, (6, -10), 0.2), (98, 8, 56, (-22, 10), 1.0), (122, 20, 82, (14, 12), 0.5), (166, 10, 62, (24, -22), 1.5), (190, 22, 84, (-12, -8), 0.9), (232, 9, 56, (-30, 16), 0.1), (252, 16, 66, (14, 4), 1.9))
+    rooted(k, facet([(-72, -84), (62, -92), (94, -8), (52, 86), (-60, 82), (-94, 6)], 8)[0] if not k.far else [(-70, -84), (62, -88), (92, 0), (50, 84), (-88, 60)], 40, 320, BANDS)
+    # Its height, its thickness, its radius, where its middle is, its turn.
+    plates = ((42, 24, 95, (0, 0), 0.2), (75, 20, 86, (6, -8), 1.0), (103, 26, 76, (-9, 5), 0.5), (137, 16, 66, (9, 7), 1.5), (161, 26, 56, (-6, -7), 0.9), (195, 15, 46, (5, 5), 0.1), (217, 22, 37, (-4, 0), 1.9))
+    outlines = []
     for i, (z, t, rad, c, a) in enumerate(plates):
-        if k.far and i % 2:
-            continue
-        n = 5 + i % 3
+        n = 6 - i % 2
         o = []
         for j in range(n):
-            f = rad * (0.86 + 0.2 * r.random())
+            f = rad * (0.95 + 0.13 * r.random())
             g = a + TAU * (j + 0.3 * r.random()) / n
             o.append((min(max(c[0] + f * math.cos(g), -98.5), 98.5), min(max(c[1] + f * math.sin(g), -98.5), 98.5)))
+        outlines.append(o)
+
+    def reach(o, g):
+        """How far an outline goes from the axis, that way."""
+        x, y, best = math.cos(g), math.sin(g), 0.0
+        for (ax, ay), (bx, by) in zip(o, o[1:] + o[:1]):
+            d = x * (by - ay) - y * (bx - ax)
+            if abs(d) > 1e-6 and (ay * x - ax * y) * (by * x - bx * y) <= 0:
+                best = max(best, (ax * (by - ay) - ay * (bx - ax)) / d)
+        return best
+    for i, ((z, t, rad, c, a), o) in enumerate(zip(plates, outlines)):
+        below = plates[i - 1][0] + plates[i - 1][1] if i else 36
         inner = lambda f: [(c[0] + (x - c[0]) * f, c[1] + (y - c[1]) * f) for x, y in o]
         if k.far:
-            k.prism(o[: 6], z, z + t, BANDS, DECK, TRIM)
+            # (One in two of them, down to the last.)
+            if i % 2 == 0:
+                with k.heap("body"):
+                    k.prism([(reach(o, a + TAU * j / 5) * math.cos(a + TAU * j / 5), reach(o, a + TAU * j / 5) * math.sin(a + TAU * j / 5)) for j in range(5)], (below if i < 2 else plates[i - 2][0] + plates[i - 2][1]) - 2, z + t, BANDS, DECK, TRIM)
             continue
-        # A keel, a storey or three of glass between two lips, the terrace.
+        # A dark storey set back, a keel, a storey or three of glass between two lips, the terrace.
         lip = 2.2
-        k.loft([(inner(0.50), z - t * 0.35), (inner(0.86), z), (inner(0.97), z + lip * 0.6), (o, z + lip * 0.6 + 0.1), (o, z + lip)], [SHELL, SHELL, TRIM, STONE], STONE, TRIM)
+        if not k.near:
+            k.loft([(inner(0.80), below - 0.6), (inner(0.80), z - 4), (inner(0.92), z), (o, z + lip * 0.6), (o, z + t)], [BANDS, SHELL, TRIM, BANDS], DECK, TRIM)
+            continue
+        k.loft([(inner(0.80), below - 0.6), (inner(0.80), z - 1)], BANDS)
+        k.loft([(inner(0.78), z - 5), (inner(0.90), z), (inner(0.98), z + lip * 0.6), (o, z + lip * 0.6 + 0.1), (o, z + lip)], [SHELL, SHELL, TRIM, STONE], STONE, TRIM)
         k.loft([(inner(0.955), z + lip - 0.4), (inner(0.955), z + t - lip + 0.4)], BANDS)
         q, e = facet(o, 1.6)
         k.prism(q, z + t - lip, z + t, STONE, DECK, TRIM, bevel=0.4, edges=e)
         parapet(k, grown(o, -0.8), z + t, 1.2, 0.5)
-        if not k.near:
-            continue
         for (x0, y0), (x1, y1) in zip(o, o[1:] + o[:1]):
-            # Blades before the glass, a frame now and then.
+            # Blades before the glass, a frame now and then, a belt where it is high.
             l = math.dist((x0, y0), (x1, y1))
             with k.wall((x0, y0), (x1, y1)):
-                m = max(2, int(l / 9))
+                m = max(2, int(l / 11.5))
                 for j in range(m):
                     x = l * (j + 0.5) / m
                     k.box(x - 0.45, x + 0.45, z + lip - 0.3, z + t - lip + 0.3, -3.6, 0.5 if j % 3 == 1 else -0.6, TRIM if j % 3 == 1 else STONE)
-        for j in range(4):
-            g = r.uniform(0, TAU)
-            f = rad * r.uniform(0.42, 0.62)
-            x, y = c[0] + f * math.cos(g), c[1] + f * math.sin(g)
-            w, d = r.uniform(8, 14), r.uniform(6, 11)
-            if abs(x) < 24 + w / 2 and abs(y) < 28 + d / 2:
-                continue
-            [lambda: tray(k, (x - w / 2, x + w / 2, y - d / 2, y + d / 2), z + t, r), lambda: basin(k, square(x, y, w, d), z + t), lambda: rib_hall(k, (x - w * 0.8, x + w * 0.8, y - d / 2, y + d / 2), z + t, 4.6, 4.0)][(i + j) % 3]()
-        for j in range(3):
-            # Ribs under it, back to the core.
-            g = a + TAU * j / 3 + 0.4
-            x, y = math.cos(g), math.sin(g)
-            k.beam([(13 * x, 13 * y, z - 24), (c[0] * 0.5 + rad * 0.35 * x, c[1] * 0.5 + rad * 0.35 * y, z - 8), (c[0] + rad * 0.66 * x, c[1] + rad * 0.66 * y, z + 0.6)], 1.6, [3.4, 3, 1.6], TRIM)
+                if t > 18:
+                    k.box(3, l - 3, z + t * 0.52, z + t * 0.52 + 1.2, -6, -0.2, STONE, DECK)
+                if t > 18 and i % 2 == 0:
+                    x = l * r.uniform(0.25, 0.6)
+                    k.box(x, x + 10, z + lip + 1, z + t * 0.52 - 1, -6, 2.6, PLATES, ROOF)
+        # Gardens, water and halls on what the next leaves free, set along its edge.
+        if i + 1 < len(plates):
+            for j in range(8):
+                g = a + TAU * (j + 0.35 * r.random()) / 8
+                u, v = reach(outlines[i + 1], g) + 2.5, reach(o, g) - 3.4
+                if v - u < 4.4 or abs(math.cos(g) * (u + v) / 2) < 14 and math.sin(g) < 0:
+                    continue
+                v = min(v, u + 13)
+                w = min(r.uniform(9, 17), 0.42 * u)
+                with k.at(turn=g):
+                    q = (u + 0.6, v, -w / 2, w / 2)
+                    [lambda: k.box(*q, z + t - SINK, z + t + 0.8, STONE, DECK, bevel=0.1), lambda: basin(k, rect(*q), z + t), lambda: rib_hall(k, q, z + t, min(6.0, (v - u) * 0.6), 4.5)][(0, 1, 0, 2)[(i + j) % 4]]()
+                    if (i + j) % 2 == 0:
+                        k.box(q[0] + 0.7, q[1] - 0.7, -w * 0.4, w * r.uniform(0.05, 0.4), z + t + 0.5, z + t + 2.4, SHELL)
+    # The two slabs it is heaped round.
+    flute(k, rect(-21, -4, -18, 19), k.by(228, 228, 238), 304, 6.4, crest=3, beams=(270,), oriels=1, seed=s + 1)
+    flute(k, rect(4, 19, -13, 22), k.by(228, 228, 238), 276, 6.4, BANDS, crest=3, oriels=1, seed=s + 2)
+    with k.heap("carve"):
+        # (After the terraces are there.)
+        k.box(-3.9, 3.9, -112, -14 if not k.far else -20, 48, 236, TRIM)
     if not k.far:
-        glass_house(k, 9, 8, 9, 281, 308, 6, 0.2, 0.3)
-        rib_hall(k, (-19, -5, -20, 18), 306, 6.5, 6)
-    k.mast(-12, -21, 300, 0.8, 20, 5)
+        with k.heap("last"):
+            k.box(-0.4, 0.4, -14.5, -13.5, 50, 236, LAMP)
+            for i, (y, z) in enumerate(((-66, 82), (-52, 118), (-40, 150), (-34, 184), (-25, 214))):
+                k.box(-6, 6, y, y + (9, 6)[i % 2], z, z + 2.2, TRIM, DECK)
+    if k.far:
+        return
+    # Ribs that leave the ground, touch the lip of every terrace and close on the slabs.
+    for i, g in enumerate((0.45, 1.75, 2.75, 3.7, 5.6)[:: k.by(1, 2, 1)]):
+        c, q, end = math.cos(g), math.sin(g), (262, 292, 300, 288, 258)[i * k.by(1, 2, 1)]
+        path = [(min(reach(outlines[0], g) + 2.0, 97.5 / max(abs(c), abs(q))), 30)]
+        for (z, t, *_), o in zip(plates, outlines):
+            path.append((min(min(reach(o, g) + 2.2, path[0][0]), path[-1][0] - 0.5), z + t - 1))
+        path.append((16.0, end))
+        path = curve(path, 16) if k.near else path
+        k.beam([(x * c, x * q, z) for x, z in path], 2.0, [lerp(4.6, 1.8, j / (len(path) - 1)) for j in range(len(path))], TRIM, (-q, c, 0))
+    glass_house(k, 11, 6, 5.6, 275, 296, 6, 0.2, 0.3)
+    rib_hall(k, (-20, -5, -17, 12), 304, 6.0, 6)
+    k.mast(-12, 16, 302, 0.8, 17.6, 5)
 
 
 def cascade(k, p, s):
@@ -1037,6 +1084,21 @@ def nave(k, p, s):
     """A long stepped hall, its tiers slid to one side, under a crest of arches that grow toward one tall
     split blade at its end."""
     o = [(-346, -170), (250, -196), (346, -120), (346, 118), (262, 176), (-346, 150)]
+    if k.far:
+        # (Said again in a few solids: its tiers, four of the arches, which stand on them, the two halves of the blade.)
+        with k.heap("body"):
+            k.box(-330, 300, -330, 320, -147, 10, UNDER, DECK)
+            k.box(-346, 346, -184, 160, -147, 34, PIERS, ROOF)
+            k.box(-338, 262, -150, 132, 30, 70, PIERS, ROOF)
+            k.box(-322, 246, -114, 102, 68, 112, BANDS, ROOF)
+            k.box(-292, 224, -58, 34, 110, 178, PIERS, ROOF)
+            for t in (0, 0.58, 1):
+                x, top = lerp(-268, 206, t ** 0.92), lerp(202, 338, t ** 1.6)
+                q = lerp(182, top, 0.9)
+                k.beam([(x, -96, 106), (x, -62, q), (x, 10, q), (x, 58, 106)], 10, 9, TRIM, (1, 0, 0))
+            for q, high in ((rect(264, 328, -68, -10), 370), (rect(264, 326, 6, 60), 284)):
+                k.prism(q, 30, high, PIERS, ROOF)
+        return k.mast(296, -40, 358, 6, 60, 4)
     rooted(k, facet(o, 14)[0], 36, 420)
     tiers = ((rect(-338, 262, -150, 132), 32, 72, 26), (rect(-322, 246, -116, 104), 68, 112, 22), (rect(-300, 232, -88, 64), 108, 150, 20), (rect(-282, 214, -52, 34), 146, 182, 18))
     for i, (q, z0, z1, pitch) in enumerate(tiers):
@@ -1068,7 +1130,7 @@ def nave(k, p, s):
     # The blade at its end: two halves, the cleft between them, slid apart.
     flute(k, [(262, -62), (318, -70), (330, -40), (330, -9), (262, -9)], 32, 404 - 24, 13.5, beams=(150, 250), oriels=2, seed=s + 9, shear=(PI, 0.5))
     flute(k, [(250, 5), (326, 5), (326, 34), (306, 62), (250, 52)], 32, 292, 13.5, BANDS, beams=(170,), oriels=2, seed=s + 10, shear=(PI / 2, 0.35))
-    cleft(k, (232, 346, -9.4, 5.4), 60, 420, 50, top=290, deep=34)
+    cleft(k, (232, 346, -12.7, 5.4), 60, 420, 50, top=290, deep=34)
     if not k.far:
         flute(k, rect(238, 262, -48, 40), 32, 216, 14, crest=4, seed=s + 11)
         for y, z in ((-2, 236), (-2, 190)):

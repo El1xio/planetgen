@@ -1,6 +1,7 @@
 """The recipes of béton, for the program (the pictures it was chosen on: style_beton.py). Same names, sizes and
-levels as recettes.py. A city that is carried: thin blades come up from the abyss, masses widen upward on coffered
-corbels, rooms are boxes thrown out, stairs and pipes stand apart in ribbed round shafts split by a line of light;
+levels as recettes.py. A city that is carried: thin blades come up from the abyss, coffered corbels bear its blocks,
+its towers sit down heavily and thin out as they climb, rooms are boxes thrown out, stairs and pipes stand apart in
+ribbed round shafts split by a line of light;
 cannons of light on the roofs. PIERS: hammered ribs; PLATES: coffers; BANDS: cells of windows; STONE: boards."""
 import math
 import random
@@ -113,14 +114,14 @@ def halves(w, d, gap, n):
 
 
 def shaft(k, x, y, w, d, z0, z1, turn=0.0, head=True, heap="add"):
-    """Stairs and pipes: blind, ribbed, round-ended, split by a line of light, the plant overhead."""
+    """Stairs and pipes: blind, ribbed, round-ended, split by a line of light; its head draws in by two steps."""
     h = w * 0.62
     with k.at(x, y, 0, turn):
         if not k.near:
             with k.heap(heap):
                 k.prism(rect(-w / 2, w / 2, -d / 2, d / 2) if k.far else soft(0, 0, w, d, min(w, d) * 0.3, 1), z0, z1 + h * k.far, PIERS, ROOF)
             if head and not k.far:
-                k.box(-w * 0.62, w * 0.75, -d * 0.72, d * 0.72, z1 - 0.1, z1 + h, STONE, ROOF)
+                k.box(-w * 0.4, w * 0.4, -d * 0.4, d * 0.4, z1 - 0.1, z1 + h * 0.7, STONE, ROOF)
             return
         with k.heap(heap):
             for o, up in zip(halves(w, d, w * 0.14, 4), (0.0, -w * 0.45)):
@@ -129,11 +130,12 @@ def shaft(k, x, y, w, d, z0, z1, turn=0.0, head=True, heap="add"):
         for g in (-1, 1):
             k.box(-w * 0.03, w * 0.03, *sorted((g * d * 0.33, g * d * 0.36)), max(z0 + 10, z1 - 70), z1 - w * 0.8, LAMP)
         if head:
-            top = rect(-w * 0.62, w * 0.75, -d * 0.72, d * 0.72)
-            k.loft([(rect(-w * 0.42, w * 0.5, -d * 0.45, d * 0.45), z1 - h * 0.35), (top, z1 + h * 0.15), (top, z1 + h)], [PLATES, STONE], ROOF, PLATES)
+            top = rect(-w * 0.4, w * 0.4, -d * 0.4, d * 0.4)
+            k.loft([(top, z1 - w * 0.5), (top, z1 + h * 0.7)], PLATES, ROOF)
             for g in (-1, 1):
-                k.box(-w * 0.4, w * 0.55, *sorted((g * d * 0.66, g * (d * 0.72 + 0.3))), z1 + h * 0.36, z1 + h * 0.78, MACHINE)
-            k.box(-w * 0.1, w * 0.45, -d * 0.24, d * 0.24, z1 + h - 0.2, z1 + h * 1.4, STONE, ROOF)
+                k.box(-w * 0.28, w * 0.28, *sorted((g * d * 0.36, g * (d * 0.4 + 0.3))), z1 + h * 0.2, z1 + h * 0.5, MACHINE)
+            k.box(-w * 0.22, w * 0.22, -d * 0.24, d * 0.24, z1 + h * 0.7 - 0.2, z1 + h * 1.2, STONE, ROOF)
+            k.box(-w * 0.1, w * 0.1, -d * 0.12, d * 0.12, z1 + h * 1.2 - 0.2, z1 + h * 1.5, MACHINE, ROOF)
 
 
 def cannon(k, x, y, r, z, h, turn, n=None):
@@ -537,7 +539,11 @@ def vaults(k, p, s):
         for i in range(3):
             h = 46 - 12 * i
             k.box(-h + 5 * i, h - 2 * i, -h, h - 4 * i, z + 13.3 * i - 0.4, z + 13.3 * (i + 1), BANDS, DECK)
-        return k.box(0, 8, 0, 11, z, 92, PIERS, ROOF)
+        with k.heap("body"):
+            # (Its three shafts.)
+            k.box(46, 53, -33.7, -26.3, z - 6, 78.3, PIERS, ROOF)
+            k.box(-33.7, -26.3, 46, 53, z - 6, 84.6, PIERS, ROOF)
+            return k.box(0, 8, 0, 11, z, 92, PIERS, ROOF)
     for j in range(7):
         h = z + j * 5.7
         d = 5.1 * j - (3.0 if j % 3 == 1 else 0)
@@ -558,7 +564,7 @@ def vaults(k, p, s):
                         thrown(k, x - w / 2, x + w / 2, h + 0.25, h + 5.35, (1.4, 3.6, 5.4, 2.4)[(i * 2 + j + n) % 4], deep=1.5, lip=0.55)
     t = z + 39.9
     roofs(k, (-13, 26, -14, 20), t, 7, s + 4, 3.5)
-    shaft(k, 4, 6, 8, 11, z, 87.8, PI / 4)
+    shaft(k, 4, 6, 8, 11, z, 87.0, PI / 4)
     shaft(k, 49.5, -30, 7, 7.4, 5, 74)
     shaft(k, -30, 49.5, 7.4, 7, 5, 80)
 
@@ -619,37 +625,59 @@ def pilotis(k, p, z0, z1, every=13.0):
     k.box(*p, z0 - 1.2, z0 + 0.6, STONE, DECK)
 
 
-def deco(k, p, s):
-    """The hammer: four bodies, each hung out further than the one that carries it, a free storey of gardens under
-    each; the lifts climb apart."""
-    crust(k, 900, s, 80, 60, 46)
-    q, z = (-34, 22, -26, 26), 74.0
-    pilotis(k, q, 60, z)
-    parts = ((192, (1.0, 6.0, 2.0, 3.0)), (192, (1.0, 6.6, 6.0, 1.4)), (174, (2.0, 7.0, 3.0, 6.0)), (88, None))
-    for i, (h, out) in enumerate(parts):
-        body(k, q, z, z + h, (11, 12, 13, 15)[i], (16, 16, 17, 21)[i], (3.6, 4.2, 4.8, 6.0)[i], s * 3 + 7 * i, 7)
-        top = z + h + (6 if out else 5)
-        k.box(q[0] - 0.6, q[1] + 0.6, q[2] - 0.6, q[3] + 0.6, z + h - 1, top, STONE, DECK if out else ROOF)
-        z = top
-        if out:
-            pilotis(k, q, z, z + 15)
-            q = corbel(k, q, z + 15, z + 35, out, 10.0, "add", 2.0)
-            z += 35
-    # The head's roof.
+def lifts(k, x, y, w, d, z0, z1, turn=0.0):
+    """A shaft without a hat, for the towers: its head is two steps back."""
+    shaft(k, x, y, w, d, z0, z1, turn, False, "body" if k.far else "add")
     if not k.far:
-        rim(k, q, z, 2.0, 1.2)
-        plant(k, q[0] + 18, q[3] - 14, z, 9.0)
-        roofs(k, (q[0] + 4, q[0] + 34, q[2] + 4, q[2] + 40), z, 12, s + 3, 6)
-        cannons(k, [(q[1] - 12 - 11 * a, q[2] + 12 + 11 * b, 4.0) for a in range(3) for b in range(2)], z, 12.0, 0.8)
-    shaft(k, -56, -8, 14, 19, 40, z + 14)
-    k.mast(-60, -10, z + 20, 1.0 if not k.far else 1.6, 899 - z - 20, 5)
+        with laid(k), k.at(x, y, 0, turn):
+            k.box(w * 0.1, w * 0.42, -d * 0.26, d * 0.26, z1 - 0.3, z1 + w * 0.5, STONE, ROOF)
+            k.box(w * 0.18, w * 0.34, -d * 0.15, d * 0.15, z1 + w * 0.5 - 0.3, z1 + w * 0.85, MACHINE, ROOF)
+
+
+def deco(k, p, s):
+    """The stack: four bodies, each drawn in from the one that carries it and set down on its roof, over a free storey
+    of gardens; the lifts climb apart, and end beside the last."""
+    crust(k, 900, s, 80, 60, 46)
+    parts = (((-40, 34, -35, 35), 192), ((-37, 25, -28, 27), 184), ((-33, 15, -20, 19), 172), ((-28, 5, -13, 11), 118))
     if k.far:
-        return
-    shaft(k, -52, 19, 11, 14, 40, 470)
-    for h in range(118, int(z) - 40, k.by(56, 170, 1)):
-        tie(k, (-51, -8), (-31, -8), h, 5.0, 5.6)
-        if h < 420 and k.near:
-            tie(k, (-48, 19), (-31, 18), h + 24, 4.2, 5.0)
+        z = 59.0
+        with k.heap("body"):
+            for q, h in parts:
+                k.box(*q, z, z + h + 20, BANDS, ROOF)
+                z += h + 20
+            k.box(-20, -3, -7, 5, z - 1, z + 32, STONE, ROOF)
+        lifts(k, -55, -4, 14, 19, 40, 780)
+        return k.mast(-12, -1, z + 31, 1.6, 899 - z - 31, 5)
+    z = 74.0
+    pilotis(k, parts[0][0], 60, z)
+    for i, (q, h) in enumerate(parts):
+        body(k, q, z, z + h, (12, 11, 10, 8.5)[i], (16, 16, 15, 14)[i], (5.0, 4.4, 3.8, 3.0)[i], s * 3 + 7 * i, 7)
+        k.box(q[0] - 0.6, q[1] + 0.6, q[2] - 0.6, q[3] + 0.6, z + h - 1, z + h + 5, STONE, DECK if i < 3 else ROOF)
+        z += h + 5
+        rim(k, q, z, 1.8, 1.0)
+        if i == 3:
+            break
+        # The garden: beds round the feet of the next, cannons at one corner.
+        n = parts[i + 1][0]
+        for j, o in enumerate(((q[0] + 3, n[1], q[2] + 2, n[2] - 2), (n[1] + 2, q[1] - 2, q[2] + 14, q[3] - 3), (q[0] + 3, n[1], n[3] + 2, q[3] - 2))):
+            if k.near and min(o[1] - o[0], o[3] - o[2]) > 3:
+                roofs(k, o, z, 9, s + 3 * i + j, 4)
+        pilotis(k, n, z, z + 14, 11)
+        z += 14
+    # Its head: a hall, light over it.
+    k.box(-22, -1, -9, 7, z - 0.5, z + 26, BANDS, ROOF)
+    for a, b in sides((-22, -1, -9, 7)):
+        cells(k, a, b, z + 1, z + 24, 2.0, 7, 11.5, 1, s + 41, heads=2.0, w=1.4, most=2.6)
+    k.box(-23.5, 0.5, -10.5, 8.5, z + 24, z + 27, STONE, ROOF)
+    cannons(k, [(-17 + 10 * a, -5 + 8 * b, 2.6) for a in range(2) for b in range(2)], z + 27, 8.0, 0.8)
+    k.mast(-12, -1, z + 26.5, 1.0, 899 - z - 26.5, 5)
+    lifts(k, -55, -4, 14, 19, 40, 780)
+    lifts(k, -52, 21, 11, 13, 40, 430)
+    for h in range(118, 760, k.by(56, 170, 1)):
+        e = next(q[0] for (q, _), top in zip(parts, (266, 470, 662, 900)) if h < top)
+        tie(k, (-50, -4), (e + 4, -4), h, 5.0, 5.6)
+        if h < 400 and k.near:
+            tie(k, (-48, 21), (e + 4, 19), h + 24, 4.2, 5.0)
 
 
 def slab(k, p, z, h, s, deep=3.0):
@@ -664,28 +692,37 @@ def slab(k, p, z, h, s, deep=3.0):
 
 
 def twin(k, p, s):
-    """Two slabs of unequal height slid past each other, a bundle of shafts between them that goes over both;
-    bridges at each free storey."""
+    """Two slabs of unequal height slid past each other, each drawn in half way up; a bundle of shafts between them
+    goes over both; bridges at each free storey."""
     crust(k, 700, s, 68, 58, 40)
-    a, b = (-54, 10, -31.6, -10.1), (-14, 55, 10.1, 31.6)
+    a, b = ((-57, 12, -33.6, -10.1), (-50, 6, -29.4, -10.1)), ((-16, 58, 10.1, 33.6), (-10, 51, 10.1, 29.2))
     if k.far:
-        k.box(*a, 57, 520, BANDS, ROOF)
-        k.box(*b, 57, 408, BANDS, ROOF)
-        return shaft(k, -3, 0, 16, 18, 50, 640)
-    slab(k, a, 58, 520, s)
-    slab(k, b, 58, 408, s + 40)
-    shaft(k, -3, 0, 16, 18.4, 40, 645)
-    shaft(k, 17, -1, 9, 15, 40, 560)
-    shaft(k, -20, 1, 8, 15, 40, 470)
-    for i, z in enumerate((174, 290, 404)[:: k.by(1, 2, 1)]):
+        with k.heap("body"):
+            for (q, w), h0, h1 in ((a, 292, 520), (b, 224, 408)):
+                k.box(*q, 57, h0, BANDS, ROOF)
+                k.box(*w, h0 - 1, h1, BANDS, ROOF)
+        return lifts(k, -3, 0, 16, 18, 50, 640)
+    for (q, w), h0, h1, e in ((a, 290, 520, 0), (b, 222, 408, 40)):
+        slab(k, q, 58, h0, s + e, 3.4)
+        slab(k, w, h0, h1, s + e + 20, 2.8)
+        if k.near:
+            # The ledge where it draws in.
+            g = -1 if e == 0 else 1
+            for x0, x1 in ((q[0], w[0]), (w[1], q[1])):
+                bed(k, (x0 + 1.4, x1 - 1.6, w[2] + 1, w[3] - 1), h0, 1.4)
+            bed(k, (w[0] + 3, w[1] - 3, *sorted((g * 32.6, g * 30.4))), h0, 1.4)
+    lifts(k, -3, 0, 16, 18.4, 40, 642)
+    lifts(k, 17, -1, 9, 15, 40, 560)
+    lifts(k, -20, 1, 8, 15, 40, 470)
+    for z in (174, 292, 404)[:: k.by(1, 2, 1)]:
         tie(k, (-34, -10), (-34, 3), z, 8, 6)
         tie(k, (-34, 1), (-18, 1), z, 5, 5.4)
-        if z < 400:
-            tie(k, (32, 10), (32, -4), z + 2, 8, 6)
-            tie(k, (32, -2), (18, -2), z + 2, 5, 5.4)
-    roofs(k, (-51, 7, -28, -12), 520, k.by(11, 20, 0), s + 1, 7)
-    roofs(k, (-11, 52, 12, 28), 408, k.by(11, 20, 0), s + 2, 7)
-    k.mast(-3, 0, 654, 0.9, 45, 5)
+    for z in (224, 317)[:: k.by(1, 2, 1)]:
+        tie(k, (32, 10), (32, -4), z, 8, 6)
+        tie(k, (32, -2), (18, -2), z, 5, 5.4)
+    roofs(k, (-47, 3, -28, -12), 520, k.by(11, 20, 0), s + 1, 7)
+    roofs(k, (-7, 48, 12, 28), 408, k.by(11, 20, 0), s + 2, 7)
+    k.mast(-3, 0, 631, 0.9, 68, 5)
 
 
 def cane(k, x, y, r, z0, z1, knots, n=None, crown=True, heap="add"):
@@ -713,14 +750,18 @@ def fin(k, p, s):
     canes = ((-3, 4, 12.5, 690), (15, -9, 11, 545), (-19, -10, 11.5, 430), (12, 20, 10, 330), (-22, 17, 9, 250), (30, 8, 7.5, 200), (0, -26, 9, 285))
     for i, (x, y, q, h) in enumerate(canes[: k.by(7, 7, 4)]):
         z, knots = 82 + 9 * i, []
-        while z < h - 30:
-            m = r.choice((3, 4, 6))
-            knots.append((z, m, 3.0 if h - z > 110 else 4.6))
-            z += 5.6 * m + r.uniform(44, 92)
-        cane(k, x, y, q, 50, h, knots if k.near else knots[::2], n=k.by(16, 7, 4))
-    k.mast(-3, 4, 706 if not k.far else 688, 2.2, 93 if not k.far else 111, 6)
+        while z < h - 60:
+            # (Broad drums low down; higher up a ledge, no more.)
+            m = 4 if z < 220 else 3 if z < 420 else 2
+            knots.append((z, m, max(1.2, 3.8 - 0.006 * z)))
+            z += 5.6 * m + r.uniform(90, 150)
+        cane(k, x, y, q, 50, h, knots if k.near else knots[::2], n=k.by(16, 7, 4), crown=False, heap="body" if k.far else "add")
+        if not k.far:
+            # Its head: two drums, each let into the one below.
+            k.lathe([(0, h - 1), (q * 0.78, h - 1), (q * 0.74, h + q * 0.7), (q * 0.46, h + q * 0.7), (q * 0.42, h + q * 1.3), (0, h + q * 1.3)], k.by(14, 6, 4), [STONE, BANDS, STONE, PIERS, ROOF], (x, y), flags=(0, 1, 0, 1, 0))
+    k.mast(-3, 4, 705 if not k.far else 688, 2.2, 94 if not k.far else 111, 6)
     if not k.far:
-        k.mast(15, -9, 559, 0.9, 40, 5)
+        k.mast(15, -9, 558, 0.9, 40, 5)
         for z in range(120, 420, k.by(66, 150, 1)):
             tie(k, (-19, -10), (15, -9), z, 5, 6)
             if k.near and z < 300:
@@ -730,162 +771,249 @@ def fin(k, p, s):
 
 
 def arch(k, p, s):
-    """A gate: two towers of unequal width that carry a whole street of rooms across their heads; the sky between
-    them."""
+    """A gate: two towers of unequal width, a street of rooms from one to the other half way up, the sky under it; over
+    the street each goes its own way, the one ends soon, the other climbs on, drawn in twice."""
     crust(k, 450, s, 42, 54, 60)
+    left = ((-43, -13, -20, 19, 66, 134), (-40.5, -15, -16.6, 15.6, 134, 226), (-38, -17, -13.4, 12.6, 236, 316), (-35.4, -19, -10.4, 9.6, 316, 396))
+    right = ((14, 42, -17.5, 17.5, 66, 122), (16, 39.5, -14, 14, 122, 226), (19, 36.5, -10.6, 10.6, 236, 278))
+    o = (-37, 36, -12, 11)
     if k.far:
-        k.box(-41, -17, -15, 15, 53, 300, BANDS, ROOF)
-        k.box(18, 38, -13, 13, 53, 300, BANDS, ROOF)
-        a, b = rect(-41, 38, -14, 14), rect(-44, 44, -26, 24)
-        k.loft([(a, 296), (b, 322), (b, 420)], [PLATES, BANDS], ROOF, PLATES)
-        return k.mast(-28, 0, 419, 1.0, 30, 3)
-    left, right = (-41, -17, -15.3, 14.7), (18, 38, -13, 13)
-    for i, (q, n) in enumerate(((left, 3), (right, 5))):
-        pilotis(k, q, 55, 66, 12)
-        z = 66
-        for j in range(2):
-            h = (118, 112)[j] if i == 0 else (112, 118)[j]
-            body(k, q, z, z + h - 5, 8.6, 11, 2.6, s + n * 7 + j * 3, 4)
-            k.box(q[0] - 0.5, q[1] + 0.5, q[2] - 0.5, q[3] + 0.5, z + h - 6, z + h, STONE, ROOF)
-            z += h
-    # The lintel: corbels from both towers, the street on them.
-    z = 296
-    for q, out in ((left, (2.0, 13, 8.5, 7.5)), (right, (13, 5.0, 10.5, 9.5))):
-        corbel(k, (q[0] - 0.4, q[1] + 0.4, q[2] - 0.4, q[3] + 0.4), z, z + 24, out, 8, "add", 2.0)
-    o = (-43.6, 43.6, -24.4, 23)
-    k.box(*o, z + 23, z + 28, STONE, DECK)
-    pilotis(k, o, z + 28.6, z + 38, 12)
-    body(k, o, z + 38, z + 92, 9.8, 10.8, 3.4, s + 9, 6)
-    k.box(o[0] - 0.8, o[1] + 0.8, o[2] - 0.8, o[3] + 0.8, z + 91, z + 97, STONE, ROOF)
-    t = z + 97
-    hill(k, -40, 6, -18, t, 4, 7.5, 5.0, 3.0, 11, 8)
-    roofs(k, (10, 41, -21, 20), t, k.by(9, 16, 0), s + 12, 6)
-    shaft(k, -43.0 + 6, 18.5, 8, 7, 40, 432, 0)
-    for z in (118, 232):
-        tie(k, (-22, 2), (23, -2), z, 7, 7)
-    k.mast(-37, 18.5, 435, 0.5, 14, 4)
+        with k.heap("body"):
+            for q in (*left, *right):
+                k.box(*q[:4], q[4] - 14, q[5], BANDS, ROOF)
+            k.box(*o, 190, 224, BANDS, ROOF)
+        return k.mast(-27, 0, 395, 1.0, 54, 3)
+    for n, goes in enumerate((left, right)):
+        pilotis(k, goes[0][:4], 55, 66, 12)
+        for i, (*q, z, h) in enumerate(goes):
+            if i == 2:
+                pilotis(k, q, z - 10, z, 9)
+            body(k, q, z, h - 5, (9, 8.4, 7.4, 6.6)[i], 11.5, (3.6, 3.0, 2.5, 2.2)[i], s + 7 * n + 3 * i, 5)
+            k.box(q[0] - 0.5, q[1] + 0.5, q[2] - 0.5, q[3] + 0.5, h - 6, h, STONE, DECK)
+            rim(k, q, h, 1.3, 0.8)
+        # Blades that come up its two sides and die under the street.
+        q, w, h = goes[0], goes[1], goes[0][5]
+        for x in (lerp(q[0], q[1], 0.16), lerp(q[0], q[1], 0.84)) if k.near else ():
+            for g, c in ((-1, 2), (1, 3)):
+                a, b = abs(q[c]), abs(w[c])
+                with laid(k), section(k):
+                    k.plate([(g * (b - 2), 54.4), (g * (a + 9), 54.4), (g * (a + 2.4), h - 14), (g * (b + 1.6), h + 40), (g * (b - 2), h + 40)], x - 1.1, x + 1.1, STONE, STONE)
+    # The street, let in between them: a tray, two floors of rooms, a garden.
+    k.box(-16, 17, o[2] - 0.8, o[3] + 0.8, 188, 192, STONE, DECK)
+    k.box(-16, 17, o[2] + 2, o[3] - 2, 191, 218, BANDS, ROOF)
+    for a, b in (((-15, o[2] + 2), (16, o[2] + 2)), ((16, o[3] - 2), (-15, o[3] - 2))):
+        cells(k, a, b, 192, 217, 2.6, 7.8, 12.5, 3, s + 9, heads=0.2, most=4.0)
+    k.box(-16, 17, o[2] - 0.4, o[3] + 0.4, 216, 221, STONE, DECK)
+    if k.near:
+        with laid(k):
+            for i in range(5):
+                k.box(-11 + 5.6 * i, -9.6 + 5.6 * i, -11.4, 10.4, 185.6, 188.4, STONE)
+            k.box(-14, 15, -0.6, 0.6, 186.4, 188.3, LAMP)
+        rim(k, (-14, 15, o[2], o[3]), 221, 1.6, 0.9)
+        bed(k, (-11, 13, -10, -5), 221, 1.2)
+        bed(k, (-11, 13, 4, 9), 221, 1.2)
+        roofs(k, (20, 35.5, -9.4, 9.4), 278, 8, s + 12, 5)
+    cannons(k, [(-31 + 7 * i, 4, 2.4) for i in range(2)], 396, 8, 0.8)
+    lifts(k, -28, 18.5, 9, 9, 40, 352)
+    tie(k, (-16, 2), (18, -2), 112, 7, 7)
+    k.mast(-25, -4, 395.5, 0.7, 54, 4)
 
 
 def needle(k, p, s):
-    """The mast of the quarter: one shaft that thins in three goes, drums thrown out of it, the largest high up."""
-    n = k.by(18, 8, 5)
+    """The mast of the quarter: a six-sided shaft that thins without a step from its foot to its tip; two strands of
+    rooms wind about it, smaller and smaller; six blades hold it."""
     o = ring(0, 0, 19, k.by(12, 8, 6))
+    way = ((40, 16.4), (236, 12.4), (470, 8.6), (672, 5.0), (792, 2.4))
+    wide = lambda z: next(lerp(a[1], b[1], (z - a[0]) / (b[0] - a[0])) for a, b in zip(way, way[1:]) if z <= b[0])
     with k.heap("body"):
         k.loft([(o, -315), (o, 0), (o, 46)], [UNDER, STONE], ROOF, TRIM)
-        if k.far:
-            k.lathe([(0, 30), (10.5, 30), (6.4, 420), (6.4, 650), (0, 651)], n, [STONE, PIERS, PIERS, STONE], flags=(0,))
-        else:
-            k.lathe([(0, 30), (10.5, 30), (8.2, 200), (6.4, 420), (6.4, 650), (3.0, 652), (2.4, 780), (0, 781)], n, [STONE, PIERS, PIERS, PIERS, STONE, STONE, STONE], flags=(0, 1, 1, 1, 0, 1, 0))
-    k.mast(0, 0, 780 if not k.far else 645, 1.4 if not k.far else 2.6, 119 if not k.far else 254, 5)
-    # Four blades that hold its foot.
-    for i in range(k.by(6, 3, 0)):
-        with k.at(turn=TAU * i / k.by(6, 3, 1)), section(k):
-            k.plate([(4, 44), (18.4, 44), (17.6, 60), (9.4, 190), (4, 190)], -1.1, 1.1, STONE, STONE)
-    drums = ((226, 14.0, 12), (316, 11.0, 6), (404, 12.5, 6), (560, 19.4, 30), (612, 15.0, 11), (700, 7.5, 6))
-    for z, r, t in drums if not k.far else drums[3:4]:
-        i = 7.5 if z < 640 else 2.6
-        k.lathe([(0, z - r * 0.7), (i - 1.2, z - r * 0.7), (r, z), (r, z + t), (r - 1.4, z + t), (0, z + t + 0.4)], n, [STONE, PLATES, BANDS, STONE, ROOF], flags=(0, 1, 1, 0, 0))
-        if k.near:
-            for h in [z + 0.2] + [z + 5.6 * j for j in range(1, round(t / 5.6) + 1)]:
-                k.hoop([(r - 1.5, h - 0.8), (r + 0.3, h - 0.8), (r + 0.58, h + 0.7), (r - 1.5, h + 0.7)], n, STONE)
-            for j in range(9):
-                with k.at(turn=TAU * j / 9), section(k):
-                    k.plate([(i - 1.4, z - r * 0.7 - 1.5), (i + 0.2, z - r * 0.7 - 1.5), (r + 0.4, z - 0.6), (r + 0.4, z + 0.6), (i - 1.4, z + 0.6)], -0.45, 0.45, STONE, STONE)
-    for i in range(k.by(3, 0, 0)):
-        with k.at(turn=TAU * i / 3 + 0.4):
-            k.box(6.0, 9.8, -0.8, 0.8, 214, 552, STONE)
-
-
-def tray(k, r0, r1, z0, z1, h, turn, seed):
-    """A storey of great cells on eight sides: its under side widens from r0 to r1 between z0 and z1, its walls go
-    up to h."""
-    a, b = ring(0, 0, r0, 8, turn), ring(0, 0, r1 - 2.6, 8, turn)
-    k.loft([(a, z0 - 1), (a, z0), (b, z1), (b, h)], [STONE, PLATES, BANDS], ROOF, PLATES)
-    k.loft([(ring(0, 0, r1, 8, turn), h - 1), (ring(0, 0, r1, 8, turn), h + 3)], STONE, ROOF, STONE)
-    if k.far:
-        return
-    k.loft([(ring(0, 0, r1 - 0.6, 8, turn), z1 - 2.4), (ring(0, 0, r1, 8, turn), z1 + 1.4)], STONE, DECK, PLATES)
-    for n, (u, v) in enumerate(zip(b, b[1:] + b[:1]) if k.near else ()):
-        cells(k, u, v, z1 + 1, h - 1, 2.3, max(8.5, r1 * 0.26), 13.5, 1 + n % 2, seed + 3 * n, heads=0.2, w=2.0, most=3.4)
+        k.loft([(ring(0, 0, r, 6), z) for z, r in (way if not k.far else way[::2])], BANDS, ROOF, STONE, sides={1: PIERS, 4: PIERS})
+    k.mast(0, 0, 790, 1.5 if not k.far else 2.0, 109, 5)
+    for i in range(k.by(6, 6, 0)):
+        with k.at(turn=TAU * i / 6), section(k), laid(k):
+            # (A blade at each corner, some let go sooner.)
+            k.plate([(6, 44), (18.8, 44), (17.8, 70), (14.4, 196), (13.0, 236 + 22 * (i % 3)), (6, 236 + 22 * (i % 3))], -1.2, 1.2, STONE, STONE)
+    with laid(k):
+        for i in range(6) if k.near else ():
+            c, d = math.cos(TAU * i / 6), math.sin(TAU * i / 6)
+            for (z, a), (h, b) in zip(way[1:], way[2:]):
+                k.bar((c * a, d * a, z), (c * b, d * b, h), 0.10 * a + 0.5, 0.10 * a + 0.5, STONE)
+        z, i = 74.0, 0
+        while z < 770 and not k.far:
+            # Its floors, every fourth a ledge.
+            q, e = wide(z), 1.5 if i % 4 == 0 else 0.7
+            if k.near or i % 4 == 0:
+                k.loft([(ring(0, 0, q + e * 0.4, 6), z - 0.5 * e), (ring(0, 0, q + e, 6), z + 0.8)], STONE, DECK, STONE)
+            z, i = z + (12.0 if z < 470 else 9.0), i + 1
+        for strand in (0, 3) if k.near else ():
+            z, i = 58.0 + 5 * (strand > 0), strand
+            while z < 730:
+                q = wide(z)
+                h, w = min(9.4, 3 + 0.5 * q), 0.62 * q
+                t = TAU * (i % 6 + 0.5) / 6
+                a = q * 0.866
+                x, y = a * math.cos(t), a * math.sin(t)
+                u = (-math.sin(t) * w / 2, math.cos(t) * w / 2)
+                with k.wall((x - u[0], y - u[1]), (x + u[0], y + u[1])):
+                    thrown(k, 0, w, z, z + h, 0.9 + 0.11 * q, lip=0.05 * q, deep=0.9, root=-1.2)
+                z, i = z + h + (3.0 if strand else 5.0), i + 1
+        for t in (0.0, PI) if k.near else ():
+            # Between the blades, a line of light to the tip.
+            c, d = math.cos(t + PI / 2), math.sin(t + PI / 2)
+            for (z, a), (h, b) in zip(way[1:], way[2:]):
+                k.bar((c * a * 0.866, d * a * 0.866, z), (c * b * 0.866, d * b * 0.866, h), 0.5, 0.9, LAMP)
 
 
 def lantern_tower(k, p, s):
-    """Four blades hold up a stack of eight-sided trays, each wider than the one under it and turned on it; light
-    between them: the lamp of the quarter."""
+    """A stack of eight-sided trays, each smaller than the one under it and turned on it, light between them; four
+    blades lean on it from the crust: the lamp of the quarter."""
     crust(k, 550, s, 56, 54, 42)
-    k.box(-8.5, 8.5, -8.5, 8.5, 50, 420, BANDS)
-    for i in range(4):
-        with k.at(turn=i * PI / 2 + 0.2), section(k):
-            k.plate([(6, 53), (34, 53), (31, 72), (19.5, 190), (16, 300), (19, 318), (6, 318)], -2.0, 2.0, STONE, STONE)
-    for i, z in enumerate((128, 206) if not k.far else ()):
-        tray(k, 14, (30, 25)[i], z, z + 10, z + 24, 0.2 + 0.39 * i, s + i)
-    r0 = 15.0
-    for i, (r1, z, h) in enumerate(((31, 306, 356), (43, 366, 422), (54.5, 432, 497))):
+    # (Foot of its walls, their head, how wide, how much finer at the head.)
+    trays = ((66, 128, 43.0, 39.8), (140, 200, 37.0, 34.2), (212, 268, 31.2, 28.8), (280, 332, 25.8, 23.8), (344, 390, 20.8, 19.0), (402, 440, 16.2, 14.8), (451, 480, 12.0, 11.0))
+    if k.far:
+        with k.heap("body"):
+            k.loft([(ring(0, 0, r, 6, 0.2), z) for r, z in ((44, 53), (40, 134), (35, 206), (26, 332), (16, 440), (8, 492))], BANDS, ROOF)
+        return k.mast(0, 0, 491, 1.4, 58, 5)
+    with k.heap("add"):
+        k.box(-8.5, 8.5, -8.5, 8.5, 50, 452, BANDS)
+    for i, (z, h, r, e) in enumerate(trays):
         turn = 0.2 + PI / 8 * i
-        tray(k, r0, r1, z, z + (12, 13, 14)[i], h, turn, s + 5 * i + 9)
-        if i < 2:
-            # The gap: a lit drum, short blades.
-            r0 = r1 * 0.70
-            k.loft([(ring(0, 0, r0 - 2, 8, turn), h - 1), (ring(0, 0, r0 - 2, 8, turn), h + 12)], BANDS)
-            for j in range(k.by(8, 4, 0)):
-                with k.at(turn=turn + TAU * j / k.by(8, 4, 1)), section(k):
-                    k.plate([(r0 - 6, h + 2), (r0 + 2.4, h + 2), (r0 + 2.4, h + 12), (r0 - 6, h + 12)], -1.0, 1.0, STONE, STONE)
-    # Its roof: a well of light, cannons round it.
-    n = k.by(16, 8, 6)
-    k.lathe([(0, 499), (21, 499), (21, 511), (17, 511), (17, 503), (0, 503)] if k.near else [(0, 499), (21, 499), (21, 511), (0, 511)], n, [STONE, STONE, STONE, STONE, BANDS], flags=(0, 1, 0, 1, 0))
-    for i in range(k.by(8, 0, 0)):
-        a = TAU * i / 8 + 0.2
-        cannon(k, 36 * math.cos(a), 36 * math.sin(a), 4.2, 500, 12, a, 10)
-    shaft(k, -43, 9, 9, 12, 50, 222)
-    tie(k, (-41, 9), (-16, 4), 212, 5, 6)
-    k.mast(0, 0, 502, 1.2, 47, 5)
+        a, b = ring(0, 0, r - 2.4, 8, turn), ring(0, 0, e - 2.4, 8, turn)
+        with k.heap("add"):
+            # The gap under it: a lit drum; then the tray, its floor and its head standing out.
+            low = 53 if i == 0 else trays[i - 1][1]
+            k.loft([(ring(0, 0, r * 0.66, 8, turn), low - 1), (ring(0, 0, r * 0.66, 8, turn), z + 1)], BANDS)
+            k.loft([(a, z), (b, h)], BANDS, ROOF, PLATES)
+            k.loft([(ring(0, 0, r, 8, turn), z - 0.6), (ring(0, 0, r - 0.2, 8, turn), z + 2.4)], STONE, DECK, PLATES)
+            k.loft([(ring(0, 0, e, 8, turn), h - 1.4), (ring(0, 0, e, 8, turn), h + 2)], STONE, ROOF, STONE)
+        if not k.near:
+            continue
+        m = max(1, round(r * 0.766 / 11))
+        for j in range(8):
+            # Leaning walls: uprights, a floor, a room thrown out here and there.
+            u, v, u1, v1 = a[j], a[(j + 1) % 8], b[j], b[(j + 1) % 8]
+            with laid(k):
+                for q in range(m + 1):
+                    t = lerp(0.03, 0.97, q / m)
+                    with k.at(turn=turn + (j + 0.5) * TAU / 8):
+                        w = (t - 0.5) * math.dist(u, v)
+                        w1 = (t - 0.5) * math.dist(u1, v1)
+                        g, g1 = (r - 2.4) * 0.9239, (e - 2.4) * 0.9239
+                        k.loft([(rect(g - 0.6, g + 1.9, w - 0.75, w + 0.75), z + 1), (rect(g1 - 0.6, g1 + 1.9, w1 - 0.7, w1 + 0.7), h - 1)], STONE)
+                with k.at(turn=turn + (j + 0.5) * TAU / 8):
+                    n = max(1, round((h - z) / 14))
+                    for q in range(1, n):
+                        g, w = lerp(r - 2.4, e - 2.4, q / n) * 0.9239, lerp(r - 2.4, e - 2.4, q / n) * 0.37
+                        k.box(g - 0.8, g + 1.5, -w, w, lerp(z, h, q / n) - 0.5, lerp(z, h, q / n) + 0.5, STONE)
+            if (i + j) % 2 == 0:
+                l, q = math.dist(u, v) / m, (i + j) // 2 % m
+                y = lerp(z, h, ((i + j) % 3) / 3) + 3.4
+                with laid(k), k.wall(u, v):
+                    thrown(k, l * q + 1.6, l * (q + 1) - 1.6, y, y + min(9.5, (h - z) / 3 - 3), 2.7, root=-3.0)
+        with laid(k):
+            # Blades in the gap, a line of light behind them; what stands on the ledge.
+            for j in range(8):
+                with k.at(turn=turn + (j + 0.5) * TAU / 8):
+                    k.box(r * 0.60, r * 0.86, -0.9, 0.9, low - 0.4, z + 0.3, STONE)
+                    k.box(r * 0.61, r * 0.61 + 0.5, -r * 0.2, r * 0.2, z - 3.6, z - 2.6, LAMP)
+        if i < 5:
+            for j in range(i % 2, 8, 2):
+                t = turn + j * TAU / 8
+                cannon(k, (e - 3.4) * math.cos(t), (e - 3.4) * math.sin(t), 2.3, h + 2, 8, t, 9)
+    # Four blades that lean on it, two high, two low.
+    for i in range(4):
+        top = (344, 212, 280, 140)[i]
+        e = (24.6, 33.6, 29.4, 39.0)[i]
+        with k.at(turn=i * PI / 2 + PI / 4), section(k), laid(k):
+            k.plate([(12, 53.6), (66, 53.6), (61, 70), (lerp(61, e, 0.62), lerp(70, top, 0.5)), (e, top - 8), (e, top + 5), (12, top + 5)], -1.8, 1.8, STONE, STONE)
+    k.lathe([(0, 479), (7.5, 479), (6.8, 492), (5.4, 492), (5.4, 484), (0, 484)] if k.near else [(0, 479), (7.5, 479), (6.8, 492), (0, 492)], k.by(14, 6, 6), [STONE, STONE, STONE, STONE, LAMP if k.near else ROOF], flags=(0, 1, 0, 1, 0))
+    lifts(k, -45, 4, 9, 11, 50, 236, 0.1)
+    for z in (118, 192) if k.near else ():
+        tie(k, (-43, 4), (-24, 3), z, 5, 6)
+    k.mast(0, 0, 483, 1.2, 66, 5)
 
 
 def strata(k, p, s):
-    """A round hall as wide as a quarter, flaring storey over storey from a ring of blades, open in its middle to
-    a wood."""
-    n = k.by(48, 20, 10)
-    foot = ring(0, 0, 62, k.by(24, 12, 8))
+    """A round hill of flats as wide as a quarter: ring on ring, each set back on the one below, held by blades that
+    lean in; open in its middle to a wood, far down."""
+    n = k.by(40, 18, 10)
+    foot = ring(0, 0, 97, k.by(24, 12, 8))
     with k.heap("body"):
-        k.loft([(foot, -112), (foot, 0), (foot, 42)], [UNDER, BANDS], DECK, TRIM)
-    prof = ((34, 40), (38, 110), (52, 150), (70, 190), (84, 226), (88, 262), (88, 300))
-    k.lathe([(0, 40)] + [(r, z) for r, z in prof] + [(50, 300), (46, 286), (0, 286)], n, [STONE, PIERS, BANDS, BANDS, BANDS, BANDS, BANDS, ROOF, STONE, DECK], flags=(0, 1, 1, 1, 1, 1, 1, 0, 1, 0))
+        k.loft([(foot, -112), (foot, 0), (ring(0, 0, 94, k.by(24, 12, 8)), 42)], [UNDER, BANDS], DECK, TRIM)
+    # (How wide at its foot, at its head, how high its foot, its head.)
+    rings = ((88, 85.5, 42, 76), (77.5, 75, 76, 112), (67.5, 65, 112, 150), (58, 56, 150, 190), (49, 47, 190, 230), (41, 39.6, 230, 268))
+    z1 = rings[-1][3]
     if k.far:
-        return
-    at = lambda z: next(lerp(a[0], b[0], (z - a[1]) / (b[1] - a[1])) for a, b in zip(prof, prof[1:]) if z <= b[1] + 1e-6)
-    for i, z in enumerate((118, 134, 150, 166, 182, 198, 214, 230, 246, 262, 278) if k.near else (150, 214, 262)):
-        r = at(z)
-        k.hoop([(r - 8, z - 1.6), (r + 4.2, z - 1.6), (r + 5.0, z + 1.8), (r + 4.2, z + 1.8), (r + 3.6, z + 0.5), (r - 8, z + 0.5)], n, [STONE] * 4 + [DECK, STONE], (0, 0))
-    m = k.by(24, 8, 0)
-    for i in range(m):
-        # Blades: out of the foot, up under every floor, over the rim.
-        with k.at(turn=TAU * (i + 0.5) / m), section(k):
-            k.plate([(30, 41), (56, 41), (50, 70), (43, 108), (57, 150), (75, 190), (90, 226), (95.5, 262), (95.5, 304), (86, 304), (80, 226), (48, 150), (30, 104)], -1.3, 1.3, STONE, STONE)
-    k.hoop([(84, 298), (97.5, 298), (98.6, 309), (84, 309)], n, STONE)
-    k.hoop([(47, 298), (52, 298), (52, 304), (47, 304)], n, STONE)
-    for i in range(k.by(18, 6, 0)):
-        a = TAU * i / k.by(18, 6, 1)
-        x, y = 69 * math.cos(a), 69 * math.sin(a)
-        if i % 3:
-            cannon(k, x, y, 4.2, 300, 13, a)
-        elif k.near:
-            with k.at(x, y, 0, a):
-                k.box(-7, 7, -5, 5, 299.6, 306, BANDS, ROOF)
-                k.box(-8, 8, -6, 6, 305.6, 307, STONE, ROOF)
-    # In the middle: beds, a tall blade.
-    for i in range(k.by(9, 0, 0)):
-        a = TAU * i / 9 + 0.3
-        with k.at(27 * math.cos(a), 27 * math.sin(a), 0, a):
-            k.box(-7, 7, -3.4, 3.4, 285.6, 287.4, STONE, DECK)
-    shaft(k, 0, 0, 13, 17, 280, 306, 0.6, False)
-    shaft(k, -51, -30, 11, 15, 30, 248, 0.5)
-    for z in (118, 182, 236)[:: k.by(1, 2, 1)]:
-        tie(k, (-49, -28), (-0.62 * at(z), -0.42 * at(z)), z, 5, 7)
+        with k.heap("body"):
+            k.lathe([(0, 41), (89, 41), (77, 112), (68.5, 112.5), (57.5, 190), (50, 190.5), (41, 275), (0, 275)], 8, [STONE, BANDS, DECK, BANDS, DECK, BANDS, ROOF], flags=(0,))
+            k.box(-5, 5, -6.5, 6.5, 267, 300, PIERS, ROOF)
+        return shaft(k, -62, -40, 11, 15, 30, 255, 0.5, False, "body")
+    prof = [(0, 40)]
+    for a, b, z, h in rings:
+        prof += [(a, z), (b, h)]
+    prof += [(27, z1), (24.5, 150), (0, 150)]
+    with k.heap("body"):
+        k.lathe(prof, n, [STONE] + [BANDS, DECK] * 5 + [BANDS, ROOF, BANDS, DECK], flags=(0,) + (1, 0) * 5 + (1, 0, 1, 0))
+    m = k.by(20, 8, 0)
+    for i, (a, b, z, h) in enumerate(rings):
+        with laid(k):
+            # The kerb of its roof, its floors.
+            k.hoop([(b - 1.6, h - 2.4), (b + 1.7, h - 2.4), (b + 2.2, h + 1.5), (b - 1.6, h + 1.5)], n, STONE)
+            for q in (1, 2) if k.near else ():
+                e, y = lerp(a, b, q / 3), lerp(z, h, q / 3)
+                k.hoop([(e - 0.7, y - 0.6), (e + 1.5, y - 0.6), (e + 1.5, y + 0.6), (e - 0.7, y + 0.6)], n, STONE)
+            # Between the great blades, small ones, and on every other bay rooms thrown out.
+            for j in range(m if k.near else 0):
+                t = TAU * j / m
+                with k.at(turn=t), section(k):
+                    k.plate([(a - 1, z + 0.2), (a + 2.0, z + 0.2), (b + 1.8, h - 2.2), (b - 1, h - 2.2)], -0.7, 0.7, STONE, STONE)
+        if k.near:
+            for j in range(m):
+                t = TAU * (j + 0.25) / m
+                w = a * TAU / m * 0.32
+                if (j + i) % 4 == 0:
+                    c = TAU * (j + 0.27) / m
+                    d = (-math.sin(c), math.cos(c))
+                    e = lerp(a, b, 0.4)
+                    x, y = e * math.cos(c), e * math.sin(c)
+                    with laid(k), k.wall((x - d[0] * w / 2, y - d[1] * w / 2), (x + d[0] * w / 2, y + d[1] * w / 2)):
+                        q = z + (h - z) * (0.36 if j % 8 else 0.69)
+                        thrown(k, 0, w, q, q + (h - z) * 0.27, 3.6, root=-3.2, lip=0.7)
+                elif (j + i) % 4 == 2 and i < 5:
+                    c = (rings[i + 1][0] + b) / 2 - 0.6
+                    with k.at(turn=t):
+                        bed(k, (c - 2.2, c + 1.6, -w * 0.62, w * 0.62), h, 1.5)
+    for i in range(m // 2):
+        # The great blades: out of the abyss, leaning on every ring; every other one stops half way.
+        with k.at(turn=TAU * (i + 0.25) / (m // 2)), section(k), laid(k):
+            top = i % 2 == 0
+            o = [(80, -111.5), (99.3, -111.5), (99.3, 6), (94, 58), (79.4, 112), (60, 190)] + ([(42.6, 268), (41.2, 276), (34, 276)] if top else [(58.4, 197), (51, 197)])
+            k.plate(o, -1.5, 1.5, STONE, STONE)
+    # The rim of the well: cannons, two huts, the lifts; in the well the wood.
+    k.hoop([(25, z1 - 1), (28.2, z1 - 1), (28.2, z1 + 4), (26.4, z1 + 4)], k.by(24, 10, 6), STONE)
+    for i in range(k.by(15, 5, 0)):
+        t = TAU * i / k.by(15, 5, 1)
+        x, y = 33.6 * math.cos(t), 33.6 * math.sin(t)
+        if i % 3 or not k.near:
+            cannon(k, x, y, 2.8, z1, 11, t)
+        else:
+            with k.at(x, y, 0, t):
+                k.box(-3.6, 3.6, -4, 4, z1 - 0.4, z1 + 6, BANDS, ROOF)
+                k.box(-4.4, 4.4, -4.8, 4.8, z1 + 5.6, z1 + 7, STONE, ROOF)
+    for i in range(k.by(7, 0, 0)):
+        t = TAU * i / 7 + 0.3
+        with k.at(16 * math.cos(t), 16 * math.sin(t), 0, t):
+            k.box(-5, 5, -3, 3, 149.6, 151.4, STONE, DECK)
+    lifts(k, 0, 0, 11, 14, 140, 300, 0.6)
+    k.mast(0, 0, 293, 0.8, 26, 4)
+    lifts(k, -62, -40, 11, 15, 30, 262, 0.5)
+    for z in (124, 204, 246)[:: k.by(1, 2, 1)]:
+        tie(k, (-60, -38), (-32, -20), z, 5, 7)
 
 
 def cascade(k, p, s):
-    """A mountain of flats: three hills side by side that never step together, their backs hung out over a void,
-    tied to a wall of shafts."""
+    """A mountain of flats: three hills side by side that never step together, their backs battered, a canyon
+    behind them, bridges over it to a wall of slabs and shafts."""
     o = rect(-107, 104, -104, 104)
     with k.heap("body"):
         k.loft([(o, -105), (o, 0), (o, 22)], [UNDER, BANDS], DECK, TRIM)
@@ -898,8 +1026,8 @@ def cascade(k, p, s):
     for i, (x0, x1, n, tread, y0) in enumerate(((-103, -37, 27, 4.2, -88), (-35, 29, 34, 3.4, -102), (31, 101, 20, 5.6, -94))):
         # (They step toward -x of the kind, where the city expects its terraces.)
         with k.at(turn=-PI / 2):
-            y, top = hill(k, x0, x1, y0, 22, n, 7.4, tread, 16.0, 23.0, 18.0)
-            roofs(k, (x0 + 3, x1 - 3, y - 28, y - 4), top - 0.2, k.by(14, 24, 0), s + i, 8)
+            y, top = hill(k, x0, x1, y0, 22, n, 7.4, tread, -7.0, 23.0, 30.0)
+            roofs(k, (x0 + 3, x1 - 3, y - 20, y - 3), top - 0.2, k.by(14, 24, 0), s + i, 8)
             for u, v in (((x0, y), (x0, y0)), ((x1, y0), (x1, y))) if k.near else ():
                 # In its blind ends rooms, along the slope.
                 with laid(k), k.wall(u, v):
@@ -909,12 +1037,16 @@ def cascade(k, p, s):
                         x = x if u[1] == y else y - y0 - x - 18
                         thrown(k, x, x + 18, h, h + 15, 2.0, lip=1.5, deep=3.2)
     if k.far:
-        return k.box(60, 92, -90, 60, 20, 240, BANDS, ROOF)
+        with k.heap("body"):
+            k.box(62, 92, -98, 60, 20, 186, BANDS, ROOF)
+            return k.box(64, 86, -94, -34, 185, 246, BANDS, ROOF)
     # The wall behind: shafts and slabs, bridges into the hills.
-    slab(k, (62, 88, -98, -30), 22, 246, s + 5, 3.4)
-    slab(k, (66, 92, -10, 60), 22, 190, s + 9, 3.4)
+    slab(k, (60, 91, -100, -28), 22, 140, s + 5, 4.0)
+    slab(k, (64, 86, -95, -34), 140, 246, s + 6, 3.0)
+    slab(k, (62, 94, -11, 62), 22, 122, s + 9, 4.0)
+    slab(k, (67, 89, -6, 54), 122, 190, s + 10, 3.0)
     for y, h in ((-22, 281), (72, 262), (96, 214)):
-        shaft(k, 74, y, 12, 14, 20, h)
+        lifts(k, 76, y, 12, 14, 20, h)
 
 
 # ---- Landmarks: rare, as wide as a district ----
@@ -1086,28 +1218,32 @@ def nave(k, p, s):
         with k.at(turn=PI):
             y, top = hill(k, -x1, -x0, -168, 34, n, 9.6, 92.0 / n, 14.0, 28.0, 26.0)
             roofs(k, (-x1 + 5, -x0 - 5, y - 28, y - 5), top - 0.2, k.by(24, 40, 0), s + 5 + i, 12)
-    for i, (x, h) in enumerate(((-157, 226), (-90, 206), (43, 312), (-24, 252), (130, 286))[: k.by(5, 5, 2)]):
-        shaft(k, x, 2, 20, 26, 30, h)
+    for i, (x, h) in enumerate(((43, 312), (130, 286), (-157, 226), (-90, 206), (-24, 252))[: k.by(5, 5, 2)]):
+        lifts(k, x, 2, 20, 26, 30, h)
     for x, z, y in ((-157, 74, -112), (43, 88, -118), (43, 140, -84), (-157, 118, -84)) if not k.far else ():
         tie(k, (x - 15, y), (x + 15, y), z, 12, 12)
-    # The head: it stands apart on its blades, wider and wider.
-    q = (248, 300, -62, 44)
+    # The head: it stands apart, sits down on its blades and is drawn in twice as it climbs.
+    goes = ((228, 342, -92, 66, 34, 176), (234, 322, -78, 46, 176, 290), (238, 302, -62, 26, 290, 376))
     if k.far:
-        k.loft([(rect(*q), 30), (rect(*q), 250), (rect(228, 340, -90, 66), 290), (rect(228, 340, -90, 66), 396)], [BANDS, PLATES, BANDS], ROOF)
+        with k.heap("body"):
+            for q in goes:
+                k.box(*q[:4], q[4] - 1, q[5], BANDS, ROOF)
         return
-    pilotis(k, q, 34, 56, 26)
-    body(k, q, 56, 216, 17, 19, 6, s + 3, 6)
-    k.box(q[0] - 1, q[1] + 1, q[2] - 1, q[3] + 1, 215, 224, STONE, DECK)
-    pilotis(k, q, 224, 246, 26)
-    q = corbel(k, q, 246, 284, (20, 38, 28, 22), 18, "add", 4)
-    body(k, q, 284, 372, 20, 21, 8, s + 4, 6)
-    k.box(q[0] - 1.5, q[1] + 1.5, q[2] - 1.5, q[3] + 1.5, 370, 380, STONE, ROOF)
-    roofs(k, (q[0] + 5, q[1] - 5, q[2] + 5, q[3] - 60), 380, k.by(24, 40, 0), s + 6, 14)
-    cannons(k, [(q[0] + 20 + 21 * i, q[3] - 18 - 21 * j, 7.6) for i in range(4) for j in range(2)], 380, 24, 2.2)
-    shaft(k, 231, -20, 22, 28, 30, 394, 0, True)
-    k.mast(231, -28, 406, 1.4, 13, 4)
+    for i, (*q, z, h) in enumerate(goes):
+        pilotis(k, q, z, z + 20, 26)
+        body(k, q, z + 20, h - 8, (20, 18, 16)[i], (21, 20, 18)[i], (8, 7, 6)[i], s + 3 + i, 6)
+        k.box(q[0] - 1.2, q[1] + 1.2, q[2] - 1.2, q[3] + 1.2, h - 9, h, STONE, DECK if i < 2 else ROOF)
+        rim(k, q, h, 3.0, 1.6)
+        if i < 2:
+            n = goes[i + 1]
+            roofs(k, (n[1] + 3, q[1] - 3, q[2] + 4, q[3] - 4), h, k.by(20, 40, 0), s + 6 + i, 10)
+            roofs(k, (q[0] + 4, n[1], n[3] + 3, q[3] - 4), h, k.by(20, 40, 0), s + 8 + i, 10)
+    roofs(k, (242, 298, -58, -22), 376, k.by(22, 40, 0), s + 12, 12)
+    cannons(k, [(252 + 18 * i, 12 - 18 * j, 6.4) for i in range(3) for j in range(2)], 376, 20, 2.2)
+    lifts(k, 222, -20, 20, 28, 30, 396)
+    k.mast(222, -20, 384, 1.4, 35, 4)
     for z in (128, 238) if k.near else (238,):
-        tie(k, (222, -20), (252, -20), z, 14, 14)
+        tie(k, (214, -20), (242, -20), z, 14, 14)
     # The water, its walks; machines and low roofs behind.
     basin(k, rect(-300, 190, -312, -236), 10, 1.4, 2.4, 0.5)
     for i, x in enumerate((-250, -130, -10, 110)):

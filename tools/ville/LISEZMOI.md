@@ -9,13 +9,14 @@ Il modèle dans Blender (sans fenêtre) les bâtiments des mondes-villes et les 
     python tools/ville/generer.py court --graine 7   un autre tirage : la même graine rend le même bâtiment
     python tools/ville/generer.py court --force      refaire même sans changement
     python tools/ville/generer.py tout --style faille   le style d'architecture (celui de la ville par défaut)
+    python tools/ville/generer.py --verifier         les tours des paquets : larges en bas, fines en haut, les mêmes de loin ?
 
 Il faut Blender 5.3 (trouvé dans « Program Files », sinon donner son chemin dans `BLENDER_EXE`) et Python 3.9 ou plus ;
 rien d'autre à installer. Résultats, planches et journaux : `target/ville`.
 
 ## Il n'étouffe pas le PC
 
-Un bâtiment à la fois, chacun dans son propre Blender, qui rend sa mémoire en partant : 6 fils, 3 Go au plus,
+Un bâtiment à la fois (plusieurs générateurs lancés ensemble se partagent deux places, `VILLE_PLACES`), chacun dans son propre Blender, qui rend sa mémoire en partant : 6 fils, 3 Go au plus,
 derrière les autres programmes, sans la carte graphique. Il attend tant que la mémoire du PC est au-dessus de 85 %, et
 s'arrête à 95 % pour recommencer plus tard (`VILLE_LIBRE` et `VILLE_PLEIN` changent ces seuils). Interrompu, il
 reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blender.
@@ -28,12 +29,27 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `styles.py` | comment on construit : proportions, remplissages, matières, lampes |
 | `recettes.py` | une fonction par sorte : la recette |
 | `recettes_<style>.py` | les recettes à lui d'un style : `ville-<style>.bin` |
+| `recettes_<style>_blocs.py`, `recettes_<style>_tours.py` | ses douze mégablocs, ses dix tours et ses quatre grandes tours de plus |
+| `silhouette.py` | la règle des tours : du plus large, en bas, au plus fin, en haut |
 | `grammaire.py` | les mots des recettes : façades, toits, édicules, morceaux de tours |
 | `kit.py` | les outils du maçon : solides fermés, matières, uv |
 | `finish.py` | booléens, dépliage, normales, coupes là où l'ombre change vite, occlusion par Cycles |
 | `atelier.py` | ce qui tourne dans Blender pour un bâtiment |
 | `menage.py` | attendre, passer après les autres, arrêter |
 | `essais.py` | les essais du générateur |
+
+## La règle des tours
+
+Une tour part du plus large, en bas, et va vers le plus fin, en haut, quel que soit son style ou sa sorte. Le générateur
+mesure la largeur de ce qu'il a fait, tranche par tranche, et refuse la tour qui s'élargit de plus de 12 % au-dessus de ce
+qu'elle a eu de plus fin (une corniche, un balcon, un collier passent ; une tête, non). Il refuse de même le bâtiment dont
+les maillages de loin ont perdu une partie du corps. Une sorte de tour ajoutée dans `sortes.py` y est soumise d'office.
+
+## Des cousins
+
+Les sortes `bloc1` à `bloc12`, `tour1` à `tour10` prennent dans le plan la place d'une ancienne (`cousin` dans `sortes.py` et
+dans `flora_city.rs`) : le plan choisit une ancienne sorte, puis tire l'une de celles qui peuvent la remplacer, jamais la même que
+sa voisine. `large1` à `large4` couvrent trois ou quatre blocs, au pied des groupes de tours et semées dans la croûte.
 
 ## Ajouter une sorte
 

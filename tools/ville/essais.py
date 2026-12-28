@@ -12,6 +12,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 import generer
 import menage
+import silhouette
 
 BATTEMENT = "import time,sys\nfor i in range(12):\n    open(sys.argv[1],'a').write(f'{time.time()}\\n'); time.sleep(0.25)"
 
@@ -121,6 +122,23 @@ class Essais(unittest.TestCase):
         time.sleep(0.8)
         with open(self.chemin("t")) as f:
             self.assertEqual(len(f.readlines()), avant)
+
+
+    def test_large_en_bas_fine_en_haut(self):
+        """Une tour qui s'évase est refusée ; une qui s'affine, avec corniche et collier, est gardée."""
+        def tour(*etages):
+            p, t = [], []
+            for w, z0, z1 in etages:
+                n = len(p)
+                p += [(x * w / 2, y * w / 2, z) for z in (z0, z1) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+                t += [q for i in range(4) for q in ((n + i, n + (i + 1) % 4, n + 4 + i), (n + (i + 1) % 4, n + 4 + (i + 1) % 4, n + 4 + i))]
+            return silhouette.largeurs(p, t, 100.0)
+        bonne, evasee = tour((40, -30, 30), (30, 30, 70), (44, 50, 51), (18, 70, 100)), tour((30, -30, 50), (44, 50, 100))
+        self.assertEqual(silhouette.reproches(True, [bonne] * 3), [])
+        self.assertEqual(len(silhouette.reproches(True, [evasee] * 3)), 1)
+        self.assertEqual(silhouette.reproches(False, [evasee] * 3), [])
+        # (De loin il n'en reste qu'un bâton.)
+        self.assertEqual(len(silhouette.reproches(True, [bonne, bonne, tour((8, -30, 100))])), 1)
 
 
 if __name__ == "__main__":

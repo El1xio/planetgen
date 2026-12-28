@@ -4,15 +4,19 @@
 
 struct Batch { at: vec4f, what: vec4u, tone: vec4f, lane: vec4f }
 struct Quarter { a: vec4f, b: vec4f, c: vec4f }
-struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 96> }
+struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 200> }
 
 @group(3) @binding(0) var<storage, read> sites: array<vec4u>;
 @group(3) @binding(1) var<storage, read> batches: array<Batch>;
 @group(3) @binding(2) var<storage, read> seen: array<u32>;
 @group(3) @binding(3) var<uniform> P: Plan;
-@group(3) @binding(4) var<storage, read_write> fades: array<Args, 96>;
+@group(3) @binding(4) var<storage, read_write> fades: array<Args, 200>;
 
 const BATCHES: u32 = 6000u;
+
+// (As flora_city::is_block, without the squares, and is_small.)
+fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36); }
+fn is_small(kind: i32) -> bool { return (kind > 13 && kind < 20) || kind == 22 || kind == 23; }
 
 // From the plane of a quarter to the tangent plane.
 fn to_plane(k: u32, p: vec2f) -> vec2f {
@@ -55,10 +59,10 @@ fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: ve
     // By how large it looks. (A little apart from one to the next: no line where they change.)
     let away = length(rel + vec3f(0.0, min(tall, max(-rel.y, 0.0)), 0.0));
     var part = max(wide, 0.35 * tall);
-    if (kind >= 14 && kind != 20 && kind != 21) { part = max(size * select(2.2, 3.2, kind == 14), 4.0); }
+    if (is_small(kind)) { part = max(size * select(2.2, 3.2, kind == 14), 4.0); }
     let k = away * P.count.z / (part * (0.88 + 0.24 * r.x));
     var lod = select(select(select(3u, 2u, k < 62.0), 1u, k < 18.0), 0u, k < 3.6);
-    if (kind >= 14 && kind != 20 && kind != 21) { lod = min(lod, 2u); }
+    if (is_small(kind)) { lod = min(lod, 2u); }
     let list = u32(kind) * 4u + lod;
     let lit = cloud_shade(q);
     // (The mesh is turned by the whole of it, kind and all.)
@@ -116,13 +120,13 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     let at = b.at.xy + vec2f(f32(bitcast<i32>(s.x << 16u) >> 16u), f32(bitcast<i32>(s.x) >> 16u)) * 0.1;
     let q = to_plane(quarter, at);
     let away = distance(q, G.eye.xz);
-    let kind = i32(s.w >> 27u);
-    let r = dice(s.w & 0x1fffffu);
-    let crust = kind < 4 || kind == 20 || kind == 17;
+    let kind = i32(s.w >> 26u);
+    let r = dice(s.w & 0xfffffu);
+    let crust = is_block(kind) || kind == 20 || kind == 17;
     // The crust sinks into its map far off.
     var stay = 1.0;
     if (crust) { stay = smoothstep(1.0, 0.86, away / P.count.y + 0.10 * r.z); }
-    if (stay <= 0.0 || ((kind == 17 || kind > 21) && away > 9000.0)) { return; }
+    if (stay <= 0.0 || (is_small(kind) && away > 9000.0)) { return; }
     let wide = f32(s.y & 0xffffu) * 0.1;
     let tall = f32(s.y >> 16u) * 0.1 * stay;
     let lift = f32(bitcast<i32>(s.z) >> 16u) * 0.2;
@@ -132,10 +136,10 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     let h = floor_at(q);
     if (h < 1.0 || built_at(q, r.x) < 0.5) { return; }
     // (One the camera would be in draws aside.)
-    if (kind > 3 && kind != 20 && kind < 22 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
+    if (!is_block(kind) && !is_small(kind) && kind != 20 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
     // Told to the shading (tone.w): how far down it hangs, or how wide the well it stands on, in tens
     // of metres.
-    let own = select(f32((s.w >> 21u) & 63u) * 2.0, floor(max(-lift, 0.0) / 10.0), kind == 17 || kind > 21);
+    let own = select(f32((s.w >> 20u) & 63u) * 2.0, floor(max(-lift, 0.0) / 10.0), is_small(kind));
     let yaw = f32(s.z & 0xffffu) * 6.2831853 / 65536.0 + P.quarters[quarter].a.w;
     put_up(q, h + lift, yaw, kind, tall, wide, tone_of(b.tone.xy, r), vec2f(r.z, r.w + own));
 }

@@ -14,7 +14,7 @@ use planetgen_core::Preset;
 
 use crate::city_looks::CityLooks;
 use crate::flora::Vertex;
-use crate::flora_city::{self, CITY_KINDS, CityMesh, Style};
+use crate::flora_city::{self, CITY_KINDS, CityMesh, Style, is_block, is_small};
 pub use plan::DECK;
 use plan::{BATCHES, Batch, Number, Quarter, SITES, Temper};
 
@@ -29,7 +29,11 @@ pub const LISTS: usize = CITY_KINDS * LODS;
 /// Room for each kind: near, middle, far, horizon.
 fn room(kind: usize) -> [u32; LODS] {
     match kind {
-        0..=3 | 20 => [1_000, 8_000, 120_000, 260_000],
+        // (Four look alike in the place of one, unevenly: together they hold more than all there are.)
+        0..=3 | 24..=35 => [500, 3_500, 42_000, 90_000],
+        20 => [1_000, 8_000, 60_000, 60_000],
+        36..=45 => [300, 2_000, 10_000, 20_000],
+        46..=49 => [200, 1_000, 4_000, 8_000],
         4..=10 | 21 => [500, 4_000, 20_000, 40_000],
         11..=13 => [100, 400, 2_000, 4_000],
         14 => [3_000, 20_000, 200_000, 1],
@@ -44,7 +48,9 @@ fn room(kind: usize) -> [u32; LODS] {
 /// the other.
 fn passing(kind: usize) -> [u32; LODS] {
     match kind {
-        0..=3 | 20 => [300, 2_500, 30_000, 30_000],
+        0..=3 | 24..=35 => [150, 1_100, 11_000, 11_000],
+        20 => [300, 2_500, 10_000, 10_000],
+        36..=49 => [100, 500, 2_500, 2_500],
         4..=13 | 21 => [150, 1_000, 5_000, 5_000],
         _ => [0; LODS],
     }
@@ -136,7 +142,7 @@ impl Town {
         let (mut v, mut i, mut parts) = (Vec::<Vertex>::new(), Vec::<u32>::new(), Vec::new());
         for (kind, forms) in flora_city::all(style).into_iter().enumerate() {
             // (Towers and ships keep the same mesh up to the horizon.)
-            let far = (kind < 4 || kind == 20).then(|| outline(&forms[2]));
+            let far = is_block(kind).then(|| outline(&forms[2]));
             for m in forms.iter().chain(&far) {
                 parts.push((i.len() as u32, m.i.len() as u32, v.len() as i32));
                 v.extend(&m.v);
@@ -391,7 +397,7 @@ impl Streets {
             let p = q.local(l.dir, r);
             let spare = (l.altitude as f32 - 6.0).max(0.0);
             for (s, tall, kind) in q.round(p, (l.altitude * 0.5).clamp(0.8, 30.0) as f32) {
-                if tall > 160.0 || kind >= 14 && kind != 20 {
+                if tall > 160.0 || is_small(kind as usize) {
                     continue;
                 }
                 // (Squares a few metres lower or higher than the deck are walked on as they are.)

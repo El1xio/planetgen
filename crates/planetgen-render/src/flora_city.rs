@@ -49,20 +49,71 @@ pub enum CityForm {
     Cascade,
     Ledge,
     Steps,
+    // More megablocks, three to stand for each of the first four; more towers, for one or another of the
+    // old ones (`cousin`); towers as wide as three or four blocks.
+    Block1,
+    Block2,
+    Block3,
+    Block4,
+    Block5,
+    Block6,
+    Block7,
+    Block8,
+    Block9,
+    Block10,
+    Block11,
+    Block12,
+    Tower1,
+    Tower2,
+    Tower3,
+    Tower4,
+    Tower5,
+    Tower6,
+    Tower7,
+    Tower8,
+    Tower9,
+    Tower10,
+    Mass1,
+    Mass2,
+    Mass3,
+    Mass4,
 }
 
-pub const CITY_KINDS: usize = 24;
+pub const CITY_KINDS: usize = 50;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
     [
         Court, Terrace, Works, Vaults, Deco, Twin, Fin, Arch, Needle, Lantern, Strata, Shell, Assembly, Nave, Speeder, Barge, Mast, Bridge, Rail, Statue,
-        Plaza, Cascade, Ledge, Steps,
+        Plaza, Cascade, Ledge, Steps, Block1, Block2, Block3, Block4, Block5, Block6, Block7, Block8, Block9, Block10, Block11, Block12, Tower1, Tower2, Tower3,
+        Tower4, Tower5, Tower6, Tower7, Tower8, Tower9, Tower10, Mass1, Mass2, Mass3, Mass4,
     ]
 };
 
 impl CityForm {
     pub const ALL: [CityForm; CITY_KINDS] = CITY_FORMS;
+}
+
+/// (By number, as the plan and the lists have them; the same in ground_city_sow.wgsl.)
+/// Whether it is a megablock of the crust, or a square.
+pub fn is_block(kind: usize) -> bool {
+    matches!(kind, 0..=3 | 20 | 24..=35)
+}
+/// Whether it is small: ships, bridges, what hangs on walls or stands on the squares.
+pub fn is_small(kind: usize) -> bool {
+    matches!(kind, 14..=19 | 22 | 23)
+}
+/// Whether it is as wide as several blocks.
+pub fn is_mass(kind: usize) -> bool {
+    matches!(kind, 46..=49)
+}
+/// The old one whose place it takes.
+pub fn cousin(kind: usize) -> usize {
+    match kind {
+        24..=35 => (kind - 24) / 3,
+        36..=45 => [4, 4, 5, 5, 6, 6, 7, 9, 10, 21][kind - 36],
+        _ => kind,
+    }
 }
 
 /// How wide and tall each stands, metres (tools/ville/sortes.py).
@@ -94,6 +145,24 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Ledge => [46.0, 12.0],
         // (Up toward -z: its foot at z = 0.2, its head, at 1, at z = -0.2.)
         CityForm::Steps => [40.0, 4.0],
+        CityForm::Block1 | CityForm::Block2 | CityForm::Block3 => natural(CityForm::Court),
+        CityForm::Block4 | CityForm::Block5 | CityForm::Block6 => natural(CityForm::Terrace),
+        CityForm::Block7 | CityForm::Block8 | CityForm::Block9 => natural(CityForm::Works),
+        CityForm::Block10 | CityForm::Block11 | CityForm::Block12 => natural(CityForm::Vaults),
+        CityForm::Tower1 => [160.0, 860.0],
+        CityForm::Tower2 => [190.0, 720.0],
+        CityForm::Tower3 => [160.0, 760.0],
+        CityForm::Tower4 => [140.0, 600.0],
+        CityForm::Tower5 => [120.0, 900.0],
+        CityForm::Tower6 => [100.0, 700.0],
+        CityForm::Tower7 => [110.0, 480.0],
+        CityForm::Tower8 => [130.0, 520.0],
+        CityForm::Tower9 => [180.0, 360.0],
+        CityForm::Tower10 => [200.0, 320.0],
+        CityForm::Mass1 => [260.0, 620.0],
+        CityForm::Mass2 => [300.0, 460.0],
+        CityForm::Mass3 => [280.0, 820.0],
+        CityForm::Mass4 => [240.0, 1000.0],
     }
 }
 
@@ -170,9 +239,11 @@ fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
     None
 }
 
-/// The meshes of a form: near, middle, far. Those of the first style where this one has none.
+/// The meshes of a form: near, middle, far. Where a style has none, those of the old form it stands for,
+/// then those of the first style.
 pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
-    [0, 1, 2].map(|lod| packed(kind, lod, style).or_else(|| packed(kind, lod, Style::Cleft)).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")))
+    let elder = if is_mass(kind as usize) { CityForm::Cascade } else { CITY_FORMS[cousin(kind as usize)] };
+    [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")))
 }
 
 /// All of them.
@@ -204,10 +275,11 @@ mod tests {
     /// Most triangles of its three meshes.
     fn budget(kind: CityForm) -> [usize; 3] {
         match kind as u32 {
-            0..=3 => [16000, 2000, 220],
+            0..=3 | 24..=35 => [16000, 2000, 220],
             20 => [19000, 2000, 220],
             22 => [3000, 260, 44],
-            4..=10 | 21 => [14000, 2000, 220],
+            4..=10 | 21 | 36..=45 => [14000, 2000, 220],
+            46..=49 => [18000, 2400, 260],
             11..=13 => [26000, 3000, 300],
             _ => [1600, 230, 24],
         }
@@ -228,7 +300,7 @@ mod tests {
     #[test]
     fn sound() {
         for style in Style::ALL {
-            assert!(style.pack().len() < 8 << 20, "{style:?}: {} bytes", style.pack().len());
+            assert!(style.pack().len() < 24 << 20, "{style:?}: {} bytes", style.pack().len());
         }
         for (style, kind, forms) in every() {
             // (People stand on these, at 1; what they bear is above.)
@@ -242,8 +314,8 @@ mod tests {
                     assert!(v.uv.iter().all(|x| x.is_finite() && x.abs() < 60.0), "{what}: uv {:?}", v.uv);
                     assert!((30.0..=43.0).contains(&v.part[0]) && (0.0..=1.0).contains(&v.part[1]), "{what}: part {:?}", v.part);
                     // (The packing would have flattened what leaves the box.)
-                    assert!(v.pos[0].abs() < 0.49998 || kind as u32 > 13, "{what}: out of its box {:?}", v.pos);
-                    assert!(v.pos[2].abs() < 0.49998 || kind as u32 > 13, "{what}: out of its box {:?}", v.pos);
+                    assert!(v.pos[0].abs() < 0.49998 || is_small(kind as usize) || kind == CityForm::Plaza, "{what}: out of its box {:?}", v.pos);
+                    assert!(v.pos[2].abs() < 0.49998 || is_small(kind as usize) || kind == CityForm::Plaza, "{what}: out of its box {:?}", v.pos);
                     assert!((-0.351..=top).contains(&v.pos[1]), "{what}: too high or low {:?}", v.pos);
                 }
                 // (But for those no wider than the grid their corners are packed on.)

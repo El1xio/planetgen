@@ -19,15 +19,15 @@ struct Cast {
 @group(0) @binding(1) var<storage, read> sown: array<vec4u>;
 // The plants kept, list by list, by their number in it, and the draws made of them.
 @group(0) @binding(2) var<storage, read_write> kept: array<u32>;
-@group(0) @binding(3) var<storage, read_write> draws: array<Args, 96>;
-@group(2) @binding(0) var<storage, read_write> groups: array<u32, 288>;
+@group(0) @binding(3) var<storage, read_write> draws: array<Args, 200>;
+@group(2) @binding(0) var<storage, read_write> groups: array<u32, 600>;
 @group(1) @binding(0) var<uniform> c: Cast;
 
 // (Five words to a draw, read four by four.)
 fn count_of(list: u32) -> u32 { let k = list * 5u + 1u; return sown[k / 4u][k % 4u]; }
 
 // Groups of `choose` for each list.
-@compute @workgroup_size(96)
+@compute @workgroup_size(200)
 fn measure(@builtin(global_invocation_id) id: vec3u) {
     groups[id.x * 3u] = (count_of(id.x) + 63u) / 64u;
     groups[id.x * 3u + 1u] = 1u;

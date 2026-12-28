@@ -587,6 +587,59 @@ def struts(k, a, b, z, out, n, down=8.0):
         k.bar((u, z - down, -.1), (u, z, out), .5, .5, TRIM)
 
 
+def coped(k, p, z, r, which=None, sheet=0.0):
+    """A roof whose kerb stands just outside its edge: over its corners it leaves the whole of it in the dark. sheet:
+    how far inside it a second skin begins, where the neighbours come over its corners."""
+    heap = k.heaps[k.into]
+    n = len(heap)
+    roof(k, p, z, r, which)
+    if not k.near:
+        return
+    del heap[n:n + 4]
+    hairs, o = k.slack.getstate(), rect(*p)
+    out, in_ = grown(o, .32), grown(o, -.03)
+    v = [(x, y, q) for q in (z - .4, z + 1.0) for e in (out, in_) for x, y in e]
+    f = []
+    for a in range(4):
+        b = (a + 1) % 4
+        f += [((a, b, 8 + b, 8 + a), PLATES, 0, None), ((4 + b, 4 + a, 12 + a, 12 + b), PLATES, 0, None), ((8 + a, 8 + b, 12 + b, 12 + a), TRIM, 0, None), ((b, a, 4 + a, 4 + b), PLATES, 0, None)]
+    k.put(v, f)
+    if sheet:
+        stand(k, p[0] + sheet, p[1] - sheet, p[2] + sheet, p[3] - sheet, z, z + .12, TRIM, ROOF)
+    k.slack.setstate(hairs)
+
+
+def room(k, p, z0, z1, wall=STONE, mast=0.0):
+    """Middle and far: what stands on a roof, as one plain room towards its outer corner, perhaps a mast."""
+    if k.near:
+        return
+    a, b = [(u, v) if abs(u) > abs(v) else (v, u) for u, v in (p[:2], p[2:])]
+    q = sorted((lerp(*a, .08), lerp(*a, .80))) + sorted((lerp(*b, .08), lerp(*b, .52)))
+    stand(k, *q, z0, z1, wall, ROOF)
+    if mast:
+        k.mast(lerp(*a, .15), lerp(*b, .6), z0 - .1, .45, mast - z0)
+
+
+def skin(k, o, z, mat):
+    """The top alone of something, for what is seen from far above. z: one height, or one to each corner."""
+    n, zs = len(o), z if isinstance(z, (list, tuple)) else [z] * len(o)
+    v = [(x, y, h - 1.0) for (x, y), h in zip(o, zs)] + [(x, y, h) for (x, y), h in zip(o, zs)]
+    k.put(v, [(tuple(range(n, 2 * n)), mat, 0, None), (tuple(reversed(range(n))), mat, 0, None)] + [((i, (i + 1) % n, n + (i + 1) % n, n + i), mat, 0, None) for i in range(n)])
+    s = k.heaps[k.into][-1]
+    s.f = s.f[:1]
+
+
+def quilt(k, q, z, n, r, tones=(PLATES, SHELL, MACHINE, HULL, DECK, PLATES, SHELL, HULL, MACHINE, STONE)):
+    """What people have put on a roof, from afar: patches of all colours in a row, two triangles each."""
+    x0, x1, y0, y1 = q
+    last = None
+    for i in range(n):
+        a, b, c, d = (i + r.uniform(.03, .14)) / n, (i + 1 - r.uniform(.03, .14)) / n, r.uniform(.05, .32), r.uniform(.68, .95)
+        last = r.choice([m for m in tones if m != last])
+        a, b, c, d = (a, b, c, d) if x1 - x0 > y1 - y0 else (c, d, a, b)
+        skin(k, rect(lerp(x0, x1, a), lerp(x0, x1, b), lerp(y0, y1, c), lerp(y0, y1, d)), z + r.uniform(.6, 1.6), last)
+
+
 HUES = ((MAG, CYAN), (CYAN, MAG), (ACID, RED), (MAG, ACID), (CYAN, RED))
 
 
@@ -619,10 +672,21 @@ def court(k, p, s):
     with laid(k):
         for (q, out), top in zip(piles, tops):
             if k.far:
-                k.box(*q, 33, top, STONE, ROOF)
+                k.box(*q, 33, top, STONE, r.choice((ROOF, PLATES, ROOF, MACHINE, DECK)))
                 less(k, 0)
+                if top < 68:
+                    quilt(k, (lerp(*q[:2], .1), lerp(*q[:2], .75), lerp(*q[2:], .15), lerp(*q[2:], .7)), top, 1, r)
+                if top > 71:
+                    room(k, q, top, top + 4.5, PLATES, 84 if top > 75 else 0)
                 continue
-            stack(k, q, out, 33.5, top - 4, r, 6.5, which=r.choice(hues))
+            hue = r.choice(hues)
+            q1, z = stack(k, q, out, 33.5, top - 4, r, 6.5, False, hue)
+            coped(k, q1, z, r, hue)
+            if top > 71:
+                room(k, q, z, top + 4.5, PLATES, 84 if top > 75 else 0)
+        for x, y in ((x0 - 1, y1 + 1), (x1 + 1, y0 - 1)) if not k.near else ():
+            # The heads of the two pylons of the well.
+            stand(k, x - 3.2, x + 3.2, y - 3.2, y + 3.2, k.by(0, 73, 56), 82, PLATES, ROOF)
         if not k.far:
             # The low fronts, and what bears the trays over them.
             for i, (q, out) in enumerate(piles):
@@ -670,11 +734,15 @@ def terrace(k, p, s):
                 q = (cuts[i], cuts[i + 1], rows[j], rows[j + 1])
                 top = tops[j][i] + r.uniform(-3, 3)
                 if k.far:
-                    k.box(*q, 29, top, STONE, ROOF)
+                    k.box(*q, 29, top, STONE, (ROOF, PLATES, MACHINE, ROOF, DECK)[(3 * i + 2 * j + s) % 5])
                     less(k, 0)
+                    if tops[j][i] > 73:
+                        room(k, q, top, tops[j][i] + 5, PLATES)
                     continue
                 out = (j == 0, i == 3, j == 2, i == 0)
-                q1, z = stack(k, q, out, 29.5, top, r, 5.0, which=r.choice(hues), floors=(2, 3, 4))
+                hue = r.choice(hues)
+                q1, z = stack(k, q, out, 29.5, top, r, 5.0, False, hue, floors=(2, 3, 4))
+                coped(k, q1, z, r, hue, 1.3)
                 # What rises over the neighbour looks on its yard.
                 if k.near:
                     c = rect(*q1)
@@ -682,7 +750,10 @@ def terrace(k, p, s):
                         if there and z - there > 6:
                             with k.wall(c[side], c[(side + 1) % 4]):
                                 balconies(k, math.dist(c[side], c[(side + 1) % 4]), there + 1, z - .5, r, .75)
-        if not k.far:
+        if k.far:
+            # (The pylon in the middle, with its head.)
+            stand(k, 14.8, 21.2, 10.8, 17.2, 62, 86.7, PLATES, ROOF)
+        else:
             for i, (x, y) in enumerate(((49.4, 44), (-14, 49.4), (18, 14))):
                 pylon(k, x, y, 5.0, 0 if i < 2 else 30, (78, 72, 81)[i], r, hues[i % 2], i == 2)
             for i in range(k.by(5, 2, 0)):
@@ -694,7 +765,7 @@ def terrace(k, p, s):
                     x, y = cuts[i + 1] - 2.0, r.uniform(-40, 0)
                     k.bar((x - 7, y, tops[0][i] - 1), (x, y, tops[0][i + 1] - 2), 1.6, .4, TRIM)
         o = rect(-49.6, 49.6, -49.6, 49.6)
-        hung(k, [(o[1], o[2]), (o[0], o[1]), (o[2], o[3])], 14, 84, r, hues, k.by(8, 5, 2), out=1.0)
+        hung(k, [(o[1], o[2]), (o[0], o[1]), (o[2], o[3])], 14, 84, r, hues, k.by(8, 5, 1), out=1.0)
         with k.wall((-20, 14.6), (12, 14.6)):
             screen(k, 6, 28, 68 if not k.far else 70, 82, 2.0, 1 + s % 4)
 
@@ -710,13 +781,23 @@ def works(k, p, s):
     halls = [(-e, -6, -e, 4, 58), (-2, e, -e, -14, 64), (2, e, -8, 20, 54), (-e, -14, 10, e, 66), (-8, e, 26, e, 60)]
     with laid(k):
         for i, (x0, x1, y0, y1, z) in enumerate(halls):
-            z += r.uniform(-2, 2)
-            k.box(x0, x1, y0, y1, 43.5, z, (PLATES, MACHINE, PIERS, STONE, PLATES)[i], ROOF)
+            z += r.uniform(-2, 2) if k.near else 2
+            k.box(x0, x1, y0, y1, 43.5, z, (PLATES, MACHINE, PIERS, STONE, PLATES)[i], ROOF if not k.far else (ROOF, TRIM, DECK, PLATES, ROOF)[i])
             less(k, 0)
-            if k.far:
+            if i == 3:
+                room(k, (x0, x1, y0, y1), z, z + 7, PLATES)
+            if k.far and i < 4:
+                if i == 1:
+                    stand(k, x0 + 1, x1 - 1, y0 + 2, y1 - 2, z, z + 6, MACHINE, DECK)
+                    quilt(k, (x0 + 1, x1 - 1, y0 + 2, y1 - 2), z + 6, 5, r, (MACHINE, SHELL, TRIM, PLATES))
+                elif i == 2:
+                    board(k, (x0 + 2, y0 + 2, z + 4.0), (x1 - x0 - 4, 0, 0), (0, y1 - y0 - 4, 0), TUBE, GROW, (x1 - x0 - 4, y1 - y0 - 4), .2)
+                    less(k, 1, 2, 3, 4, 5)
+                else:
+                    quilt(k, (x0, x1, y0, y1), z, 5 if i == 0 else 2, r)
                 continue
             if i in (0, 3):
-                roof(k, (x0, x1, y0, y1), z, r, hues[0])
+                coped(k, (x0, x1, y0, y1), z, r, hues[0])
             elif i == 1:
                 # Coolers in rows, their fans turned to the sky.
                 n = k.by(5, 3, 0)
@@ -785,13 +866,19 @@ def vaults(k, p, s):
             y0, y1 = (-e, -13) if side < 0 else (13, e)
             for i, (x0, x1) in enumerate(((-e, -17), (-17, 14), (14, e))):
                 t = top + (0, 8, -7)[i] * side * -1
+                if t > 74:
+                    room(k, (x0, x1, y0, y1), t - (1.4 if not k.far else 0), t + 3.5, PLATES, t + 10 if t < 80 else 0)
                 if k.far:
-                    k.box(x0, x1, y0 - (4 if side < 0 else 0), y1 + (4 if side > 0 else 0), 25, t, STONE, ROOF)
+                    k.box(x0, x1, y0 - (4 if side < 0 else 0), y1 + (4 if side > 0 else 0), 25, t, STONE, (ROOF, PLATES, MACHINE, DECK, ROOF, PLATES)[i + 3 * (side > 0)])
                     less(k, 0)
+                    quilt(k, (x0, x1, y0, (y0 + y1) / 2), t, 2, r)
+                    quilt(k, (x0, x1, (y0 + y1) / 2, y1), t, 2, r)
                     continue
-                stack(k, (x0, x1, y0, y1), (side < 0, i == 2, side > 0, i == 0), 25.5, t, r, 6.0, which=hues[i % 2], floors=(3, 4, 5))
+                q, z = stack(k, (x0, x1, y0, y1), (side < 0, i == 2, side > 0, i == 0), 25.5, t, r, 6.0, False, hues[i % 2], floors=(3, 4, 5))
+                coped(k, q, z, r, hues[i % 2])
         if k.far:
-            k.box(-e, e, -13, 13, 25, 44, PLATES, ROOF)
+            k.box(-e, e, -13, 13, 25, 50, PLATES, ROOF)
+            quilt(k, (-e, e, -13, 13), 50, 7, r)
             return
         # The street between: decks, stalls lit from end to end.
         for j, z in enumerate((26, 38, 50)):
@@ -914,46 +1001,57 @@ def ads(k, spots, r, hues, wide, high):
 
 
 def deco(k, p, s):
-    """The rack as a tower: three pylons of unequal height, clusters of trays hung on them turn by turn, sky between
-    the clusters; at the top a sign as high as a house."""
+    """The rack as a tower: three pylons of unequal height on a broad foot, clusters of trays hung on them turn by turn,
+    each smaller than the last; at the top a sign as high as a house."""
     r, t = random.Random(s * 11 + 3), 900.0
     hues = HUES[0]
     pyl = [(-15, -11, 14, 815), (17, -8, 13, 740), (-1, 18, 13, 640)]
+    foot = facet(rect(-78, 78, -70, 70), 16)[0] if not k.far else rect(-78, 78, -70, 70)
+    rooted(k, foot, 60, t, PIERS)
     shafts(k, pyl, t, r, hues)
     with laid(k):
         k.box(-7, 8, -6, 9, 10, 650, BANDS, ROOF)
         less(k, 0)
-        z, n, turn = 44.0, 0, r.uniform(0, TAU)
-        k.box(-46, 46, -40, 42, 20, 74, PIERS, ROOF)
-        k.box(-38, 40, -34, 36, 73, 98, STONE, ROOF)
-        if k.near:
-            pods(k, (-38, 40, -34, 36), 78, 98, r, 5)
-        z = 120.0
+        for i, (q, z0, z1) in enumerate((((-68, 66, -60, 61), 59.5, 78), ((-57, 58, -52, 49), 77.5, 98))):
+            k.box(*q, z0, z1, (STONE, PIERS)[i], ROOF)
+            if k.near:
+                pods(k, q, z0, z1, r, 6)
+                x0, x1, y0, y1 = q
+                for a in range(4):
+                    huts(k, (x0 + 5 + 29 * a, x0 + 23 + 29 * a, y0 + .8, y0 + 8), z1, r, 1 + a % 2)
+        z, n, turn = 104.0, 0, r.uniform(0, TAU)
         while z < 690:
-            f = z / 700
-            big = .72 + .50 * math.sin(PI * min(1, f * 1.1)) + r.uniform(-.10, .08)
-            cx, cy = 15 * math.cos(turn) * big, 15 * math.sin(turn) * big
+            f = (z - 104) / 600
+            big = (1.52 - .98 * f ** .85) * k.by(1, 1.05, 1)
+            cx, cy = 9 * math.cos(turn) * big, 9 * math.sin(turn) * big
             if k.far:
-                k.box(cx - 30 * big, cx + 30 * big, cy - 26 * big, cy + 26 * big, z, z + 54, STONE, ROOF)
-                z1 = z + 54
-            else:
-                z1 = cluster(k, cx, cy, 30 * big, 26 * big, z, r.choice((3, 4, 4)), r, hues)
-                for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                    k.bar((sx * 8, sy * 8, z - 26), (cx + sx * 22 * big, cy + sy * 19 * big, z + .5), 1.8, 1.8, TRIM)
+                k.box(cx - 30 * big, cx + 30 * big, cy - 26 * big, cy + 26 * big, z, z + 84, (STONE, PIERS, PLATES)[n % 3], ROOF)
+                z, turn, n = z + 96, turn + 2.1, n + 1
+                continue
+            z1 = cluster(k, cx, cy, 30 * big, 26 * big, z, r.choice((3, 3, 4)) if k.near else 4, r, hues, roofs=n % 3 == 0)
+            if n % 3 and k.near:
+                # (The lid of those that have no yard, a hut or two on it.)
+                k.box(cx - 27 * big, cx + 27 * big, cy - 23 * big, cy + 23 * big, z1 - .4, z1 + .5, PLATES, ROOF)
+                huts(k, (cx + 13 * big, cx + 26 * big, cy - 22 * big, cy - 4 * big), z1 + .5, r, 2)
+                huts(k, (cx - 26 * big, cx - 12 * big, cy + 5 * big, cy + 22 * big), z1 + .5, r, 2)
+            for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)) if k.near else ():
+                k.bar((sx * 8, sy * 8, z - 17), (cx + sx * 22 * big, cy + sy * 19 * big, z + .5), 1.8, 1.8, TRIM)
             a = r.choice((0, PI / 2, PI, -PI / 2))
-            ads(k, [(cx + math.cos(a) * 31 * big, cy + math.sin(a) * 27 * big, a, z - 6)], r, (hues[n % 2], ACID), (7, 9.5), (52, 70))
-            if n in (1, 3, 4) and not k.far:
+            if k.near or n % 2:
+                ads(k, [(cx + math.cos(a) * 31 * big, cy + math.sin(a) * 27 * big, a, z - 6)], r, (hues[n % 2], ACID), (6, 8), (46, 58))
+            if n in (1, 3, 4)[:k.by(3, 2, 0)] and big > .8:
                 a = (-PI / 2, 0, PI, PI / 2)[(n + s) % 4]
                 with k.at(cx + math.cos(a) * 34 * big, cy + math.sin(a) * 30 * big, 0, a), k.wall((0, -17), (0, 17)):
-                    screen(k, 2, 32, z + 2, z + 42, 2.5, n, frame=1.0)
-            z = z1 + r.uniform(26, 48)
+                    screen(k, 4, 30, z + 2, z + 36, 2.5, n, frame=1.0)
+            z = z1 + r.uniform(12, 20)
             turn += r.uniform(1.7, 2.5)
             n += 1
-        ads(k, [(-9, -11, 0, 730), (-15, -5, PI / 2, 700)], r, hues, (12, 13), (100, 118))
-        crown(k, -15, -11, 14, 815, r, hues[0])
-        if not k.far:
-            crown(k, 17, -8, 13, 740, r, hues[1])
-            for i in range(k.by(8, 3, 0)):
+        ads(k, [(-9, -11, 0, 730), (-15, -5, PI / 2, 700)][:k.by(2, 2, 1)], r, hues, (9, 10), (84, 100))
+        if k.far:
+            return
+        if k.near:
+            crown(k, -15, -11, 14, 815, r, hues[0])
+            for i in range(4):
                 z = r.uniform(180, 680)
                 a = r.uniform(0, TAU)
                 cable(k, (8 * math.cos(a), 8 * math.sin(a), z), (62 * math.cos(a), 62 * math.sin(a), 90), 8, .3)
@@ -1010,127 +1108,185 @@ def twin(k, p, s):
 
 
 def fin(k, p, s):
-    """A bar of flats as thin as a blade, eight hundred metres high: storeys in lengths slid one over another, a sign
-    from top to bottom of one edge."""
+    """A bar of flats as thin as a blade, eight hundred metres high: storeys in lengths slid one over another, each a
+    little shorter, on a foot that fills its block; a sign from top to bottom of one edge."""
     r, t = random.Random(s * 4 + 1), 800.0
     hues = HUES[2]
-    o = rect(-34, 30, -9, 9)
-    rooted(k, facet(o, 2)[0] if not k.far else o, 700, t, PLATES)
+    f = lambda z: 1.0 - .56 * max(0, z - 60) / 660
+    foot = facet(rect(-53, 53, -34, 34), 8)[0] if not k.far else rect(-53, 53, -34, 34)
+    rooted(k, foot, 56, t, PIERS)
+    with k.heap("body"):
+        k.loft([(rect(-44 * f(z) + 2, 34, -13 * f(z), 13 * f(z)), z) for z in (40, 700)], PLATES, ROOF, TRIM)
     with laid(k):
-        z, i = 40.0, 0
+        for i, (q, z0, z1) in enumerate((((-51, 50, -29, 30), 55.5, 68), ((-49, 47, -23, 24), 67.5, 82))):
+            k.box(*q, z0, z1, (STONE, PIERS)[i], ROOF)
+            if k.near:
+                pods(k, q, z0, z1, r, 5)
+                for a in range(6):
+                    x = q[0] + 4 + 16 * a
+                    huts(k, (x, x + 11, q[2] + .6, q[2] + 5.6), z1, r, 1 + a % 2)
+                    if a % 2:
+                        tank(k, x, q[3] - 3, z1, 1.9, 3.5)
+        z, i = 84.0, 0
         while z < 690:
-            h = 4.0 * r.choice((9, 11, 13, 16))
-            f = 1.0 - .30 * z / 700
-            a, b, d = -44 * f + r.uniform(-4, 4), 42 * f + r.uniform(-5, 5), 15 * f + r.uniform(-1.5, 2.5)
-            h = min(h, 712 - z)
-            k.box(a, b, -d, d, z, z + h, (PIERS, STONE)[i % 2], ROOF)
+            h = 4.0 * r.choice((9, 11, 13, 16)) if not k.far else 100
+            h = min(h, 706 - z)
+            g = f(z)
+            a, b, d = -48 * g + r.uniform(0, 5), 45 * g + 4 * (1 - g) - r.uniform(0, 5), 19 * g - r.uniform(0, 2)
+            q = (a, max(b, 26), -d, d)
+            k.box(*q, z, z + h, (PIERS, STONE, PLATES, STONE)[i % 4], ROOF)
+            if k.near:
+                pods(k, q, z, z + h, r, 11)
+                if i % 3 != 1:
+                    # Balconies all along, in lengths.
+                    for y in range(3, int(h) - 5, 4):
+                        for u, v in ((lerp(a, q[1], .02), lerp(a, q[1], r.uniform(.3, .55))), (lerp(a, q[1], r.uniform(.58, .7)), lerp(a, q[1], .97))):
+                            o = r.uniform(1.1, 1.8)
+                            if r.random() < .75:
+                                k.box(u, v, -d - o, -d + SUNK, z + y, z + y + 1.2, r.choice((SHELL, PLATES, HULL, MACHINE)), TRIM)
+                                less(k, 4)
+                            if r.random() < .75:
+                                k.box(u, v, d - SUNK, d + o, z + y, z + y + 1.2, r.choice((SHELL, PLATES, HULL, MACHINE)), TRIM)
+                                less(k, 2)
+                for y in range(12, int(h) - 7, 12):
+                    k.box(a - .4, q[1] + .4, -d - .9, d + .9, z + y - .4, z + y + .5, TRIM)
+                k.box(a + 5, q[1] - 5, -d + 2, d - 2, z + h - .1, z + h + 7, MACHINE, TRIM)
+                less(k, 0)
             if not k.far:
-                if k.near:
-                    pods(k, (a, b, -d, d), z, z + h, r, 7)
-                    for y in range(12, int(h) - 7, 12):
-                        k.box(a - .4, b + .4, -d - .9, d + .9, z + y - .4, z + y + .5, TRIM)
                 for y in (-d - 1.1, d + 1.1):
-                    tube(k, (a, y, z - 1), (b, y, z - 1), k.by(.32, .4, .5), hues[i % 2])
-                k.box(-30 * f, 27 * f, -d + 2, d - 2, z + h - .1, z + h + 7, MACHINE, TRIM)
-                less(k, 0, 1)
-            z += h + 6.8
+                    tube(k, (a, y, z - 1), (q[1], y, z - 1), k.by(.32, .4, .5), hues[i % 2])
+            z += h + (6.8 if not k.far else 1)
             i += 1
         # The edge: a spine, on it signs one above the other.
         k.box(28, 35, -2.4, 2.4, 20, 752, TRIM)
         for j in range(k.by(5, 5, 2)):
             z0 = 110 + 122 * j if not k.far else 120 + 300 * j
-            with k.wall((34, -1), (34, 1)):
-                blade(k, 1, z0, z0 + (104 if not k.far else 270), .8, 11, (ACID, MAG, RED, CYAN, ACID)[j], 1.8)
+            x = max(34.5, 45 * f(z0) + 4 * (1 - f(z0)) + 1)
+            with k.wall((x, -1), (x, 1)):
+                blade(k, 1, z0, z0 + (104 if not k.far else 270), .8, 9 - j, (ACID, MAG, RED, CYAN, ACID)[j], 1.8)
+        if k.far:
+            return
         for j in range(k.by(14, 6, 0)):
             z = 100 + 45 * j
-            k.box(26, 34, -1, 1, z, z + 1.4, TRIM)
-        with k.wall((-24, -14), (4, -14)):
+            k.box(26, 36, -3, 3, z, z + 1.4, TRIM)
+        d = 19 * f(400) + 1
+        with k.wall((-24, -d), (4, -d)):
             screen(k, 0, 28, 400, 440, 3.0, 2, frame=1.0)
         k.mast(31, 0, 751, 1.2, 46, 5)
 
 
 def arch(k, p, s):
-    """A gate: two racks lean towards one another and share their last storeys; under them the wind, and the signs of
-    both sides."""
+    """A gate: two racks, broad at the foot, lean towards one another and share their last storeys, each of these smaller
+    than the one below; under them the wind, and the signs of both sides."""
     r, t = random.Random(s * 6 + 5), 450.0
     hues = HUES[1]
+    lean = lambda z: (max(0, min(z, 330)) / 330) ** 1.2
+    outer = lambda z: lerp(41, 25, lean(z))
+    inner = lambda z: lerp(17, 1, lean(z))
+    deep = lambda z: lerp(27, 17, lean(z))
     with k.heap("body"):
+        k.loft([(rect(-43, 43, -35, 35), -.35 * t), (rect(-43, 43, -35, 35), 0), (rect(-43, 43, -35, 35), 52)], [UNDER, PIERS], ROOF, TRIM)
         for side in (-1, 1):
-            o = lambda z: rect(*sorted((side * lerp(38, 16, (z / 330) ** 1.3), side * lerp(19, 1, (z / 330) ** 1.3))), -15, 15)
-            zs = (0, 60, 120, 180, 240, 300, 330) if not k.far else (0, 330)
-            k.loft([(o(0), -.35 * t)] + [(o(z), z) for z in zs], [UNDER, PLATES], ROOF, TRIM)
-        k.box(-30, 30, -13, 13, 326, 400, PIERS, ROOF)
+            o = lambda z: rect(*sorted((side * (outer(z) - 2), side * inner(z))), 2 - deep(z), deep(z) - 2)
+            zs = (44, 120, 180, 240, 300, 330) if not k.far else (44, 180, 330)
+            k.loft([(o(z), z) for z in zs], PLATES, ROOF, TRIM)
+        k.box(-16, 16, -11, 11, 326, 402, PIERS, ROOF)
     with laid(k):
         for side in (-1, 1):
-            z, n = 44.0, 0
-            while z < 316:
-                f = (z / 330) ** 1.3
-                a, b = lerp(38.5, 23, f) + r.uniform(-1, 2), lerp(17, 0, f)
-                h = 4.0 * r.choice((3, 4, 5))
-                q = (*sorted((side * a, side * (b + 1.5))), -18 - r.uniform(0, 5), 18 + r.uniform(0, 5))
-                k.box(*q, z, z + h, (STONE, PIERS, PLATES)[n % 3], ROOF)
+            z, n = 51.5, 0
+            while z < 322 and not k.far:
+                h = min(4.0 * r.choice((4, 5, 6)), 332 - z)
+                a, b, d = outer(z) - r.uniform(0, 2), inner(z) + .6, deep(z) - r.uniform(0, 2)
+                q = (*sorted((side * a, side * b)), -d, d)
+                k.box(*q, z, z + h - 3, (STONE, PIERS, PLATES)[n % 3], ROOF)
                 if k.near:
-                    pods(k, q, z, z + h, r, 2)
-                if n % 3 == 0 and not k.far:
+                    pods(k, q, z, z + h - 3, r, 4)
+                    with k.wall((q[0], -d), (q[1], -d)) if n % 2 else k.wall((q[1], d), (q[0], d)):
+                        for y in range(4, int(h) - 6, 4):
+                            panel(k, r.uniform(.3, 4), q[1] - q[0] - r.uniform(.3, 5), z + y - .1, z + y + 1.1, r.uniform(1.0, 1.7), r.choice((SHELL, PLATES, HULL, MACHINE)), TRIM)
+                if n % 3 == 0:
                     c = rect(*q)
                     for i in range(4):
-                        tube(k, (*c[i], z - .3), (*c[(i + 1) % 4], z - .3), .3, hues[side > 0])
-                z += h + (3.4 if not k.far else 18)
+                        tube(k, (*c[i], z - .3), (*c[(i + 1) % 4], z - .3), k.by(.3, .4, .5), hues[side > 0])
+                z += h
                 n += 1
-        q = (-36, 36, -20, 20)
-        for j, z in enumerate((332, 352, 374)):
-            g = (-33 - 3 * (j == 1), 33 + 4 * (j == 0), -18 - 2 * (j == 1), 18 + 3 * (j == 2))
-            k.box(*g, z, z + 18, (STONE, PIERS, STONE)[j], ROOF)
+        if k.near:
+            # The street that goes through: stalls, lamps, bridges from one side to the other.
+            for i, z in enumerate((104, 152, 196, 236)):
+                b = inner(z) + 1.6
+                k.box(-b, b, -9 + 5 * i, -5 + 5 * i, z, z + 3.8, (BANDS, STONE)[i % 2], ROOF)
+                lanterns(k, (-b, 12 - 5 * i, z - 12), (b, 12 - 5 * i, z - 11), 2, 6, .35)
+            for i in range(7):
+                huts(k, (-40 + 11.6 * i, -31 + 11.6 * i, -34.4, -28), 52, r, 1 + i % 2)
+                huts(k, (-40 + 11.6 * i, -31 + 11.6 * i, 28, 34.4), 52, r, 1 + (i + 1) % 2)
+            for side in (-1, 1):
+                with k.wall((side * 15.6, 14 * side), (side * 15.6, -14 * side)):
+                    for i in range(4):
+                        board(k, (1 + 7 * i, 52.4, .4), (6, 0, 0), (0, 3.4, 0), STALL, i + 5, (6, 3.4), .1)
+                        board(k, (1.4 + 7 * i, 56.4, 1), (5.2, 0, 0), (0, 1.3, 0), LETTERS, hues[i % 2], (4, 1), .2)
+        for j, (z, h) in enumerate(((332, 18), (352, 20), (374, 20), (396, 17))):
+            g = (-21.5 + 3.7 * j, 22 - 4.0 * j, -14.8 + 1.9 * j, 15 - 1.8 * j)
+            k.box(*g, z, z + h, (STONE, PIERS, STONE, PLATES)[j], ROOF)
             if k.near:
-                pods(k, g, z, z + 18, r, 5)
+                pods(k, g, z, z + h, r, 4)
         if k.far:
             return
-        roof(k, (-32, 32, -17, 19), 392, r)
+        with k.at(0, 0):
+            pylon(k, -4, 2, 6, 410, 428, r, hues[1])
+            if k.near:
+                stand(k, 2, 9, -8, 6, 413, 418, MACHINE, TRIM)
+                tank(k, 5, 8, 413, 2, 4)
         for i in range(k.by(9, 4, 0)):
             # What hangs under the arch: lines of light, down into the wind.
-            x = lerp(-14, 14, i / k.by(8, 3, 1))
-            tube(k, (x, 0, 330 - r.uniform(30, 90)), (x, 0, 331), .22, hues[i % 2])
-        for side, y in ((-1, -21), (1, 21)):
-            with k.wall((-11 * -side, y), (11 * -side, y)):
-                screen(k, 0, 22, 338, 372, 1.5, 0 if side < 0 else 4, frame=.8)
-        ads(k, [(38.6, -8, 0, 120), (-38.6, 6, PI, 170), (30, 19, PI / 2, 210), (-28, -19, -PI / 2, 110)], r, hues, (4.2, 5), (54, 80))
+            x = lerp(-11, 11, i / k.by(8, 3, 1))
+            tube(k, (x, 0, 330 - (r.uniform(24, 60) if abs(x) < 7 else 14)), (x, 0, 331), .22, hues[i % 2])
         for side in (-1, 1):
-            pylon(k, side * 24, 8, 6, 390, 428, r, hues[side > 0])
+            with k.wall((11 * side, 17.8 * side), (-11 * side, 17.8 * side)):
+                screen(k, 0, 22, 336, 368, 1.5, 0 if side < 0 else 4, frame=.8)
+        ads(k, [(outer(100) - .5, -8, 0, 92), (-outer(170) + .5, 6, PI, 160), (30, deep(190), PI / 2, 180), (-28, -deep(100), -PI / 2, 84)], r, hues, (3.2, 3.8), (50, 70))
 
 
 def needle(k, p, s):
-    """A single pylon, rings of cabins threaded on it, a ribbon of light round them all the way up."""
+    """A single pylon out of a root of cabins; rings of them threaded on it, each finer than the last, a ribbon of light
+    round them all the way up."""
     r, t = random.Random(s + 8), 900.0
-    prof = [(15, 0), (13, 60), (7.5, 130), (6.0, 560), (3.2, 800)]
     n = k.by(16, 8, 4)
+    wide = lambda z: lerp(17.2, 6.0, max(0, z - 60) / 740)
+    prof = [(18.6, 0), (18.4, 60), (wide(66) * .84, 62), (wide(300) * .8, 300), (wide(560) * .78, 560), (6, 690), (3.6, 800)]
     with k.heap("body"):
-        k.lathe([(15, -.35 * t)] + prof, n, [UNDER, PLATES], top=ROOF)
+        if k.far:
+            prof = [(19, 0), (19, 70), (wide(200) * 1.2, 200), (wide(520) * 1.15, 520), (8.4, 670), (5.5, 800)]
+        k.lathe([(prof[0][0], -.35 * t)] + prof, n, [UNDER, PIERS, ROOF, PLATES, STONE, PIERS] if not k.far else [UNDER, PLATES, PLATES, STONE, PIERS], top=ROOF)
     with laid(k):
-        z, i = 120.0, 0
-        while z < 760:
-            R = lerp(17.5, 7.5, z / 800) * r.uniform(.8, 1.05)
-            f = r.choice((2, 3, 4, 6)) * 4.0
-            k.lathe([(R * .6, z - 3.5), (R, z), (R, z + f), (R * .8, z + f + 2.5)], n, [TRIM, (STONE, BANDS, PIERS)[i % 3], TRIM], top=ROOF)
-            if not k.far:
-                k.lathe([(R + .5, z - .5), (R + .5, z + .1)], n, ENGINE)
+        z, i = 62.0, 0
+        while z < 770 and not k.far:
+            R = wide(z) - r.uniform(0, 1.2)
+            f = r.choice((3, 4, 6, 8)) * 4.0
+            if not k.near:
+                f = 32
+                k.lathe([(R, z), (R, z + f)], n, (STONE, BANDS, PIERS)[i % 3], top=ROOF)
+            else:
+                k.lathe([(R * .6, z - 3.5), (R, z), (R, z + f), (R * .8, z + f + 2.5)], n, [TRIM, (STONE, BANDS, PIERS)[i % 3], TRIM], top=ROOF)
+                k.lathe([(R + .4, z - .5), (R + .4, z + .1)], n, ENGINE)
                 paint(k, (CYAN, MAG, ACID)[i % 3])
-                if k.near:
-                    for j in range(6):
-                        a = r.uniform(0, TAU)
-                        with k.at(0, 0, z, a):
-                            k.box(R - 1, R + r.uniform(1, 2.2), -1.8, 1.8, r.uniform(.2, .5), f - r.uniform(.2, .5), r.choice((STONE, SHELL, HULL, BANDS)), r.choice(PAINTS))
-            z += f + (r.uniform(9, 60) if not k.far else 90)
+            if k.near:
+                for j in range(15):
+                    a, u = r.uniform(0, TAU), 4 * r.randrange(int(f / 4))
+                    with k.at(0, 0, z + u, a):
+                        k.box(R - 1, R + r.uniform(.8, 1.9), -1.8, 1.8, r.uniform(.2, .5), 4 - r.uniform(.2, .5), r.choice((STONE, SHELL, HULL, BANDS)), r.choice(PAINTS))
+                        less(k, 5)
+            z += f + r.choice((5, 7, 11, 16))
             i += 1
         if not k.far:
-            m = k.by(120, 40, 0)
-            way = [(lerp(19, 7, (i / m) ** .8) * math.cos(i / m * TAU * 7), lerp(19, 7, (i / m) ** .8) * math.sin(i / m * TAU * 7), lerp(70, 800, i / m)) for i in range(m + 1)]
+            m = k.by(130, 40, 0)
+            way = [((wide(z) + 1.7) * math.cos(a), (wide(z) + 1.7) * math.sin(a), z) for z, a in ((lerp(70, 800, i / m), i / m * TAU * 7) for i in range(m + 1))]
             for a, b in zip(way, way[1:]):
-                tube(k, a, b, k.by(.32, .4, .5), CYAN)
+                tube(k, a, b, k.by(.28, .4, .5), CYAN)
             for i in range(0, m, k.by(5, 10, 1)):
                 x, y, z = way[i]
                 k.bar((x * .2, y * .2, z), (x, y, z), .4, .4, TRIM)
-        with k.wall((5, -1), (5, 1)):
-            blade(k, 1, 610, 760, .3, 9, MAG, 1.4)
+        with k.wall((1.0, -1), (1.0, 1)):
+            blade(k, 1, 803, 852, .1, 3.6, MAG, 1.0)
         k.mast(0, 0, 799, 1.6, 98, 5)
 
 
@@ -1142,97 +1298,107 @@ def paint(k, which):
 
 
 def lantern_tower(k, p, s):
-    """Drums of unlike width piled askew on one shaft, each ringed with balconies; a ribbon of light winds round the
-    whole."""
+    """Drums of unlike width piled askew on one shaft, broad below and narrow above, each ringed with balconies; a ribbon
+    of light winds round the whole."""
     r, t = random.Random(s * 5 + 2), 550.0
-    n = k.by(24, 12, 6)
+    n = k.by(18, 10, 6)
+    wide = lambda z: lerp(53, 15, (max(0, z - 56) / 420) ** .85)
     with k.heap("body"):
-        k.lathe([(26, -.35 * t), (26, 0), (26, 40), (19, 70), (17, 470)], n, [UNDER, PLATES, PLATES, BANDS], top=ROOF)
+        k.lathe([(55, -.35 * t), (55, 0), (55, 54)] + ([(48, 54.5), (wide(180) - 9, 180), (wide(320) - 7, 320), (17, 400), (11, 470)] if not k.far else []), n, [UNDER, PIERS, ROOF, PLATES, PLATES, PLATES, BANDS], top=ROOF)
     with laid(k):
         z, way, i = 56.0, [], 0
-        while z < 452:
-            R = min(56, lerp(48, 25, z / 470) * r.uniform(.85, 1.15) + (12 if .55 < z / 470 < .72 else 0))
-            c, f = (r.uniform(-3, 3), r.uniform(-3, 3)), r.choice((4, 5, 6, 8)) if not k.far else 16
-            k.lathe([(R - 5, z - 4), (R, z), (R, z + 4 * f), (R - 2, z + 4 * f + 1.5)], n, [TRIM, (STONE, PIERS, STONE, PLATES)[i % 4], TRIM], c, top=ROOF)
-            if not k.far:
+        while z < 460:
+            R = wide(z) - r.uniform(0, 2.5)
+            c, f = (r.uniform(-2.5, 2.5), r.uniform(-2.5, 2.5)), r.choice((4, 5, 6, 8)) if not k.far else 19
+            k.lathe([(R - 5, z - 4), (R, z), (R, z + 4 * f), (R - 2, z + 4 * f + 1.5)] if k.near else [(R, z - 1), (R * (.92 if k.far else .99), z + 4 * f + 1.5)], n, [TRIM, (STONE, PIERS, STONE, PLATES)[i % 4], TRIM] if k.near else (STONE, PIERS, STONE, PLATES)[i % 4], c, top=ROOF)
+            if k.near or not k.far and i % 2:
                 k.lathe([(R + .7, z - .8), (R + .7, z)], n, ENGINE, c)
                 paint(k, (MAG, CYAN, ACID, MAG)[i % 4])
                 if k.near:
-                    for j in range(1, f, 2):
+                    for j in range(1, f, 3):
                         k.hoop([(R - .2, z + 4 * j - .2), (R + 1.8, z + 4 * j - .2), (R + 1.8, z + 4 * j + 1.1), (R - .2, z + 4 * j + .2)], n, [TRIM, r.choice(PAINTS), TRIM, TRIM], c)
-                    for j in range(16):
+                    for j in range(13):
                         with k.at(*c, z + 4 * r.randrange(f), r.uniform(0, TAU)):
-                            k.box(R - 1, R + r.uniform(1.5, 4), -3, 3, r.uniform(.2, .5), r.uniform(3.5, 3.8), r.choice((STONE, BANDS, HULL, SHELL)), r.choice(PAINTS))
-                    for j in range(5):
+                            k.box(R - 1, R + r.uniform(1.5, 3.6), -3, 3, r.uniform(.2, .5), r.uniform(3.5, 3.8), r.choice((STONE, BANDS, HULL, SHELL)), r.choice(PAINTS))
+                            less(k, 5)
+                    for j in range(2):
                         a = r.uniform(0, TAU)
-                        tank(k, c[0] + math.cos(a) * R * .7, c[1] + math.sin(a) * R * .7, z + 4 * f + 1.5, 2.6, 4)
+                        tank(k, c[0] + math.cos(a) * R * .82, c[1] + math.sin(a) * R * .82, z + 4 * f + 1.5, min(2.2, R * .1), 3)
             way.append((c, R + 3.0, z, z + 4 * f))
-            z += 4 * f + r.choice((5, 9, 16))
+            z += 4 * f + (r.choice((5, 7, 10)) if not k.far else 2)
             i += 1
-        if not k.far:
-            m = k.by(110, 44, 0)
-            path = []
-            for i in range(m + 1):
-                zz = lerp(60, 492, i / m)
-                q = min(way, key=lambda q: abs((q[2] + q[3]) / 2 - zz))
-                a = i / m * TAU * 4.5
-                R = min(58, q[1] + 1)
-                path.append((q[0][0] + math.cos(a) * R, q[0][1] + math.sin(a) * R, zz))
-            path = [tuple(sum(path[max(0, min(m, i + j))][q] for j in range(-2, 3)) / 5 for q in range(3)) for i in range(m + 1)]
-            for a, b in zip(path, path[1:]):
-                tube(k, a, b, k.by(.55, .65, .8), CYAN)
-            for i in range(0, m, k.by(6, 11, 1)):
-                x, y, z = path[i]
-                k.bar((x * .4, y * .4, z), (x, y, z), .7, .7, TRIM)
-        with k.at(0, 0, 0, .3), k.wall((12, -1), (12, 1)):
-            blade(k, 1, 420, 525, 0, 14, MAG, 2.2)
+        if k.far:
+            k.lathe([(8, z - 3), (0, 548)], 4, TRIM)
+            return
+        m = k.by(100, 32, 0)
+        path = []
+        for i in range(m + 1):
+            zz = lerp(60, 458, i / m)
+            q = min(way, key=lambda q: abs((q[2] + q[3]) / 2 - zz))
+            a = i / m * TAU * 4.5
+            R = min(58, q[1] + 1)
+            path.append((q[0][0] + math.cos(a) * R, q[0][1] + math.sin(a) * R, zz))
+        path = [tuple(sum(path[max(0, min(m, i + j))][q] for j in range(-2, 3)) / 5 for q in range(3)) for i in range(m + 1)]
+        for a, b in zip(path, path[1:]):
+            tube(k, a, b, k.by(.55, .65, .8), CYAN)
+        for i in range(0, m, k.by(6, 11, 1)):
+            x, y, z = path[i]
+            k.bar((x * .4, y * .4, z), (x, y, z), .7, .7, TRIM)
+        with k.at(0, 0, 0, .3), k.wall((1.2, -1), (1.2, 1)):
+            blade(k, 1, 476, 516, 0, 5, MAG, 1.4)
         k.mast(0, 0, 469, 1.8, 78, 5)
         for i in range(k.by(5, 2, 0)):
-            k.mast(r.uniform(-11, 11), r.uniform(-11, 11), 469, .5, r.uniform(18, 44))
+            k.mast(r.uniform(-6, 6), r.uniform(-6, 6), 469, .5, r.uniform(18, 44))
 
 
 def strata(k, p, s):
-    """Long trays laid across one another like the logs of a pile, pylons at the crossings, yards on what sticks out."""
+    """Long trays laid across one another like the logs of a pile that narrows as it goes up, pylons at the crossings,
+    yards on what sticks out."""
     r, t = random.Random(s * 3 + 5), 320.0
     hues = HUES[3]
-    o = rect(-40, 40, -36, 36)
-    rooted(k, o, 250, t, BANDS)
+    foot = facet(rect(-95, 95, -92, 92), 14)[0] if not k.far else rect(-95, 95, -92, 92)
+    rooted(k, foot, 44, t, PIERS)
+    with k.heap("body"):
+        k.loft([(rect(-46, 46, -44, 44), 40), (rect(-19, 19, -18, 18), 288)], BANDS, ROOF, TRIM)
     with laid(k):
-        z, i = 42.0, 0
+        z, i = 43.2, 0
         while z < 286:
-            h = 4.0 * r.choice((5, 6, 7)) if not k.far else 34
+            h = 4.0 * r.choice((4, 5, 6)) if not k.far else 33
             h = min(h, 304 - z)
-            f = 1 - .22 * z / 300
+            f = 1 - .66 * (z - 43) / 250
             for side in (-1, 1):
-                off = r.uniform(18, 26) * side * f
-                a, b, w = -92 * f + r.uniform(0, 12), 92 * f - r.uniform(0, 12), r.uniform(15, 20) * f
-                q = (a, b, off - w, off + w) if i % 2 == 0 else (off - w, off + w, a, b)
+                off = r.uniform(27, 31) * side * f
+                a, b, w = -92 * f + r.uniform(0, 7) * f, 92 * f - r.uniform(0, 7) * f, r.uniform(19, 23) * f
                 w = min(w, abs(off) - 1.3)
                 q = (a, b, off - w, off + w) if i % 2 == 0 else (off - w, off + w, a, b)
-                k.box(*q, z + .05 * side, z + h - 3 + .05 * side, (STONE, PIERS)[(i + (side > 0)) % 2], ROOF)
+                k.box(*q, z + .05 * side, z + h - 3 + .05 * side, (STONE, PIERS, PLATES)[(i + (side > 0)) % 3], ROOF)
                 if k.near:
-                    pods(k, q, z, z + h - 3, r, 6)
+                    pods(k, q, z, z + h - 3, r, 4)
                     roofed = z + h - 3
                     for j in (-1, 1):
-                        u = j * r.uniform(56, 72) * f
+                        u = j * r.uniform(68, 76) * f
                         x, y = (u, off) if i % 2 == 0 else (off, u)
-                        huts(k, (x - 6, x + 6, y - 5, y + 5), roofed, r, 2)
+                        huts(k, (x - 9 * f, x + 9 * f, y - 8 * f, y + 8 * f), roofed, r, 2)
+                        u = j * r.uniform(50, 58) * f
+                        x, y = (u, off) if i % 2 == 0 else (off, u)
+                        tank(k, x, y, roofed, 2.4 * f ** .5, 4)
                 if not k.far:
                     c = rect(*q)
                     for j in range(4):
-                        if (j % 2 == 0) == (i % 2 == 0):
+                        if (j % 2 == 0) == (i % 2 == 0) and (k.near or (j < 2) == (side < 0)):
                             tube(k, (*c[j], z - .3), (*c[(j + 1) % 4], z - .3), k.by(.3, .4, .5), hues[i % 2])
             z += h
             i += 1
         if k.far:
             return
-        for i, (x, y) in enumerate(((-43, -39), (43, -39), (43, 39), (-43, 39))):
-            pylon(k, x, y, 9, 0, 262 + 14 * (i % 3), r, hues[i % 2])
-        ads(k, [(62, -20, 0, 90), (-66, 22, PI, 130), (18, 66, PI / 2, 150), (-22, -66, -PI / 2, 70)], r, hues, (6, 8), (50, 80))
+        for i, (x, y) in enumerate(((-60, -56), (60, -56), (60, 56), (-60, 56))):
+            pylon(k, x, y, 9, 0, 122 + 16 * (i % 3), r, hues[i % 2])
+        pylon(k, 0, 0, 10, 286, 306, r, hues[0])
+        ads(k, [(70, -20, 0, 70), (-64, 22, PI, 96), (18, 70, PI / 2, 80), (-22, -64, -PI / 2, 92)], r, hues, (6, 8), (46, 66))
         with k.wall((-22, -58), (22, -58)):
-            screen(k, 6, 38, 176, 220, 2.5, 0, frame=1.0)
-        with k.wall((58, -14), (58, 14)):
-            screen(k, 0, 24, 196, 228, 2.5, 1, frame=.8)
+            screen(k, 6, 38, 176, 212, 1.5, 0, frame=1.0)
+        with k.wall((56, -14), (56, 14)):
+            screen(k, 2, 26, 196, 226, 1.5, 1, frame=.8)
 
 
 def cascade(k, p, s):

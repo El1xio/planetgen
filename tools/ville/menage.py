@@ -57,7 +57,31 @@ def attendre_la_place():
         time.sleep(5)
 
 
+def une_place(dossier):
+    """Une des places du PC (VILLE_PLACES, 2) : plusieurs générateurs lancés à la fois attendent leur tour. À
+    refermer après ; un programme qui finit rend la sienne."""
+    if os.name != "nt":
+        return open(os.devnull)
+    import msvcrt
+    while True:
+        for n in range(int(os.environ.get("VILLE_PLACES", 2))):
+            f = open(os.path.join(dossier, f"place-{n}.lock"), "a+")
+            try:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                return f
+            except OSError:
+                f.close()
+        time.sleep(1)
+
+
 def lancer(cmd, journal):
+    """Une commande, quand une place est libre."""
+    with une_place(os.path.dirname(journal)):
+        return lancer_(cmd, journal)
+
+
+def lancer_(cmd, journal):
     """Lance une commande, derrière les autres programmes ; rend (code, secondes, pic de mémoire en Mo), ou
     un code None s'il a fallu l'arrêter faute de mémoire : à refaire."""
     seul, debut = not deja_bride(), time.time()

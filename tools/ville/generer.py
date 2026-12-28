@@ -14,7 +14,8 @@ sys.dont_write_bytecode = True
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 import menage
-from sortes import SORTES
+import silhouette
+from sortes import SORTES, TOURS
 
 RACINE = os.path.dirname(os.path.dirname(ICI))
 RESERVE = os.path.join(RACINE, "target", "ville")
@@ -43,13 +44,23 @@ def noms_des_styles():
 
 
 def recettes_de(style, nom):
-    """Le texte où est la recette : recettes_<style>.py si elle y est, sinon celles de la ville."""
-    propre = f"recettes_{style}.py"
-    if os.path.exists(os.path.join(ICI, propre)):
-        texte = lire(propre)
-        if any(isinstance(n, ast.FunctionDef) and n.name == nom for n in ast.parse(texte).body):
-            return texte
+    """Le texte où est la recette : recettes_<style>.py si elle y est, ou _blocs.py, _tours.py, sinon celles de la ville."""
+    for propre in (f"recettes_{style}.py", f"recettes_{style}_blocs.py", f"recettes_{style}_tours.py"):
+        if os.path.exists(os.path.join(ICI, propre)):
+            texte = lire(propre)
+            if any(isinstance(n, ast.FunctionDef) and n.name == nom for n in ast.parse(texte).body):
+                return texte
     return lire("recettes.py")
+
+
+def mots_empruntes(texte, recette):
+    """Ce que la recette prend aux autres fichiers de recettes, par « from recettes... import »."""
+    dits, out = {m.id for m in ast.walk(ast.parse(recette)) if isinstance(m, ast.Name)}, []
+    for n in ast.parse(texte).body:
+        if isinstance(n, ast.ImportFrom) and n.module.startswith("recettes"):
+            source = lire(n.module + ".py")
+            out += [recettes_et_mots(source, a.name) for a in sorted(n.names, key=lambda a: a.name) if (a.asname or a.name) in dits]
+    return "\n".join(out)
 
 
 def commande(travail):
@@ -93,7 +104,9 @@ def empreinte(nom, graine, style):
     texte = recettes_de(style, nom)
     recette = recettes_et_mots(texte, nom)
     if not recette:
-        sys.exit(f"Pas de recette « {nom} » dans recettes.py.")
+        sys.exit(f"Pas de recette « {nom} » pour le style {style}.")
+    empruntes = mots_empruntes(texte, recette)
+    recette += "\n" + empruntes if empruntes else ""
     if style != DEFAUT:
         # (Et les constantes de son fichier.)
         recette += "\n" + "\n".join(ast.get_source_segment(texte, n) for n in ast.parse(texte).body if isinstance(n, ast.Assign))
@@ -108,24 +121,61 @@ def fichier(nom, graine, style):
     return os.path.join(RESERVE, f"{nom}-{style}-{graine}-{empreinte(nom, graine, style)}.mesh")
 
 
+def paquet_de(style):
+    return os.path.join(PAQUETS, "ville.bin" if style == DEFAUT else f"ville-{style}.bin")
+
+
+def a_une_recette(style, nom):
+    return any(isinstance(n, ast.FunctionDef) and n.name == nom for n in ast.parse(recettes_de(style, nom)).body)
+
+
+def verifier():
+    """Les tours de tous les paquets vont-elles du plus large au plus fin, et sont-elles les mêmes de loin ?"""
+    mal = 0
+    for style in noms_des_styles():
+        if not os.path.exists(paquet_de(style)):
+            continue
+        with open(paquet_de(style), "rb") as f:
+            faits = {(n, l): m for n, l, _, m in silhouette.maillages(f.read())}
+        for nom, s in SORTES.items():
+            if nom not in TOURS or (s["numero"], 0) not in faits:
+                continue
+            for r in silhouette.reproches(True, [silhouette.profil(faits[s["numero"], l], s["large"], s["haut"]) for l in range(3)]):
+                print(f"{style} {nom} : {r}")
+                mal += 1
+    print("Tout est en ordre." if not mal else f"{mal} reproches.")
+    return mal
+
+
 def paquet(graine, style):
     """Réunit les bâtiments déjà faits d'un style en un fichier que le programme embarque."""
-    corps, noms = [], []
-    for nom in SORTES:
-        f = fichier(nom, graine, style)
+    corps, noms, refaits = [], [], []
+    os.makedirs(PAQUETS, exist_ok=True)
+    ou = paquet_de(style)
+    # (Ce qui n'est plus dans la réserve reste comme il était dans le paquet.)
+    avant = {}
+    if os.path.exists(ou):
+        with open(ou, "rb") as g:
+            for numero, _, _, octets in silhouette.maillages(g.read()):
+                avant[numero] = avant.get(numero, b"") + octets
+    for nom, sorte in SORTES.items():
+        f = fichier(nom, graine, style) if a_une_recette(style, nom) else ""
         if os.path.exists(f):
             with open(f, "rb") as g:
                 corps.append(g.read())
-            noms.append(nom)
-    if not corps:
+            refaits.append(nom)
+        elif sorte["numero"] in avant:
+            corps.append(avant[sorte["numero"]])
+        else:
+            continue
+        noms.append(nom)
+    if not refaits:
         return
-    os.makedirs(PAQUETS, exist_ok=True)
-    nom = "ville.bin" if style == DEFAUT else f"ville-{style}.bin"
-    ou = os.path.join(PAQUETS, nom)
+    nom = os.path.basename(ou)
     with open(ou + ".tmp", "wb") as g:
         g.write(b"VIL1" + struct.pack("<I", 3 * len(noms)) + b"".join(corps))
     os.replace(ou + ".tmp", ou)
-    print(f"{nom} : {len(noms)} sortes ({', '.join(noms)}), {os.path.getsize(ou) / 2**20:.2f} Mo")
+    print(f"{nom} : {len(noms)} sortes, dont {len(refaits)} de la réserve ({', '.join(refaits)}), {os.path.getsize(ou) / 2**20:.2f} Mo")
 
 
 def main():
@@ -139,11 +189,14 @@ def main():
     a.add_argument("--force", action="store_true", help="refaire même ce qui n'a pas changé")
     a.add_argument("--blend", action="store_true", help="garder aussi le fichier Blender, dans target/ville")
     a.add_argument("--sans-paquet", action="store_true", help="ne pas toucher à ville.bin (ville-<style>.bin pour un autre style)")
+    a.add_argument("--verifier", action="store_true", help="les tours des paquets : larges en bas, fines en haut, les mêmes de loin ?")
     o = a.parse_args()
+    if o.verifier:
+        sys.exit(1 if verifier() else 0)
     if not o.sortes:
         print("Sortes :", ", ".join(f"{n} ({s['large']} x {s['haut']} m)" for n, s in SORTES.items()))
         return
-    noms = list(SORTES) if "tout" in o.sortes else o.sortes
+    noms = [n for n in SORTES if a_une_recette(o.style, n)] if "tout" in o.sortes else o.sortes
     for n in noms:
         if n not in SORTES:
             sys.exit(f"Sorte inconnue : {n}. Il y a : {', '.join(SORTES)}.")

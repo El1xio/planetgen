@@ -14,8 +14,9 @@ import numpy as np
 from mathutils import Matrix, Vector
 import finish
 import recettes
+import silhouette
 from kit import ENGINE, LAMP, STOREYS, WATER, Mason
-from sortes import SORTES
+from sortes import SORTES, TOURS
 from styles import STYLES
 
 
@@ -328,9 +329,11 @@ def whole(ob, most, fine, wide, crust):
 
 
 def recipe(style, name):
-    """That of the style's own (recettes_<style>.py), or else the city's said with its table."""
-    own = importlib.import_module(f"recettes_{style}") if importlib.util.find_spec(f"recettes_{style}") else recettes
-    return getattr(own, name, None) or getattr(recettes, name)
+    """That of the style's own (recettes_<style>.py, _blocs.py, _tours.py), or else the city's said with its table."""
+    for m in (f"recettes_{style}", f"recettes_{style}_blocs", f"recettes_{style}_tours"):
+        if importlib.util.find_spec(m) and hasattr(importlib.import_module(m), name):
+            return getattr(importlib.import_module(m), name)
+    return getattr(recettes, name)
 
 
 def main():
@@ -380,12 +383,20 @@ def main():
         blobs.append(blob)
         counts.append(tris)
         print("mesh", lod, "bare", bare, "triangles", tris, "of", most, "corners", corners, "| s:", *(f"{b - a:.1f}" for a, b in zip(t, t[1:])), flush=True)
+    # The rule of all towers, whatever their style: widest at the foot, finest at the head; and as wide from afar.
+    wide = [silhouette.largeurs(a["p"].tolist(), np.arange(len(a["p"])).reshape(-1, 3).tolist(), sort["haut"]) for a in made]
+    print("  width by twentieth of the height:", *(round(x) for x in wide[0][1::3]), flush=True)
+    wrong = silhouette.reproches(job["nom"] in TOURS, wide) if job["nom"] in TOURS or sort["toits"] else []
+    for r in wrong:
+        print("REFUSED:", r, flush=True)
     if job.get("blend"):
         bpy.ops.wm.save_as_mainfile(filepath=job["blend"], copy=True)
     if job.get("apercu"):
         for ob in list(bpy.data.objects):
             ob.hide_render = True
         pictures(made, sort, job["apercu"])
+    if wrong:
+        raise RuntimeError("refused: " + " ; ".join(wrong))
     # (Written last and in one go: a file that is there is whole.)
     with open(job["sortie"] + ".tmp", "wb") as f:
         f.write(b"".join(blobs))
