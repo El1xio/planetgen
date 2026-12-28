@@ -1,0 +1,118 @@
+"""Essais du générateur, sans Blender et sans remplir la mémoire : python tools/ville/essais.py
+La mesure de la mémoire est jouée d'avance ; un petit programme tient la place de Blender."""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+sys.dont_write_bytecode = True
+ICI = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ICI)
+import generer
+import menage
+
+BATTEMENT = "import time,sys\nfor i in range(12):\n    open(sys.argv[1],'a').write(f'{time.time()}\\n'); time.sleep(0.25)"
+
+
+def jouer(suite):
+    """Rend l'une après l'autre les charges d'une liste, puis toujours la dernière."""
+    reste = list(suite)
+    return lambda *_: (time.sleep(0.05), reste.pop(0) if len(reste) > 1 else reste[0])[1]
+
+
+class Essais(unittest.TestCase):
+    def setUp(self):
+        self.dossier = tempfile.mkdtemp()
+        self.garde = {n: getattr(menage, n) for n in ("memoire", "deja_bride")}
+        menage.deja_bride = lambda: False
+        menage.memoire = lambda: 10.0
+
+    def tearDown(self):
+        for n, v in self.garde.items():
+            setattr(menage, n, v)
+
+    def chemin(self, nom):
+        return os.path.join(self.dossier, nom)
+
+    def test_seuils_de_l_environnement(self):
+        """95 et 85, sauf si l'environnement en dit d'autres."""
+        code = "import menage; print(menage.PLEIN, menage.LIBRE)"
+        base = {n: v for n, v in os.environ.items() if not n.startswith("VILLE_")}
+        lire = lambda env: subprocess.run([sys.executable, "-B", "-c", code], cwd=ICI, env=env, capture_output=True, text=True).stdout.split()
+        self.assertEqual(lire(base), ["95.0", "85.0"])
+        self.assertEqual(lire({**base, "VILLE_PLEIN": "42", "VILLE_LIBRE": "31"}), ["42.0", "31.0"])
+
+    def test_attend_la_place(self):
+        """Au-dessus de 85 % on attend, même sous 95."""
+        menage.memoire = jouer([90.0, 80.0])
+        dodo, menage.time.sleep = menage.time.sleep, lambda s, d=time.sleep: d(min(s, 0.1))
+        try:
+            debut = time.time()
+            menage.attendre_la_place()
+        finally:
+            menage.time.sleep = dodo
+        self.assertGreater(time.time() - debut, 0.1)
+
+    def test_continue_sous_95(self):
+        """À 90 % ce qui est commencé va au bout."""
+        menage.memoire = lambda: 90.0
+        code, _, _ = menage.lancer([sys.executable, "-c", BATTEMENT, self.chemin("t")], self.chemin("journal"))
+        self.assertEqual(code, 0)
+
+    def test_memoire_pleine_arrete(self):
+        """À 95 % : arrêté tout de suite, à refaire."""
+        menage.memoire = jouer([10.0, 10.0, 95.0])
+        code, secondes, _ = menage.lancer([sys.executable, "-c", BATTEMENT, self.chemin("t")], self.chemin("journal"))
+        self.assertIsNone(code)
+        self.assertLess(secondes, 2.5)
+
+    def faux_blender(self, corps):
+        """Un programme qui reçoit la tâche comme Blender, et n'en fait que des fichiers."""
+        with open(self.chemin("faux.py"), "w", encoding="utf-8") as f:
+            f.write("import json,os,sys,time\nj=json.loads(sys.argv[sys.argv.index('--')+1])\n" + corps)
+        generer.commande = lambda travail: [sys.executable, self.chemin("faux.py"), "--", generer.json.dumps(travail)]
+        generer.RESERVE, generer.PAQUET = self.chemin("reserve"), self.chemin("ville.bin")
+
+    def lancer_tout(self, *options):
+        sys.argv = ["generer.py", *options]
+        generer.main()
+
+    FAIT = "open(j['sortie']+'.tmp','wb').write(b'x'*8); os.replace(j['sortie']+'.tmp',j['sortie']); open(os.path.dirname(j['sortie'])+'/../faits','a').write(j['nom']+' ')\n"
+
+    def test_refait_apres_memoire_pleine(self):
+        """Arrêté faute de mémoire, il attend, recommence le même bâtiment et le finit."""
+        self.faux_blender("time.sleep(1.6)\n" + self.FAIT)
+        menage.memoire = jouer([10.0, 10.0, 96.0, 90.0, 10.0])
+        self.lancer_tout("mast")
+        with open(self.chemin("faits")) as f:
+            self.assertEqual(f.read().split(), ["mast"])
+
+    def test_reprend_apres_interruption(self):
+        """Interrompu au deuxième, il ne refait pas le premier ; ce qui était à moitié écrit ne compte pas."""
+        self.faux_blender("if j['nom']=='rail' and not os.path.exists(j['sortie']+'.tmp'):\n    open(j['sortie']+'.tmp','wb').write(b'x'); sys.exit(3)\n" + self.FAIT)
+        with self.assertRaises(SystemExit):
+            self.lancer_tout("mast", "rail")
+        self.lancer_tout("mast", "rail", "bridge")
+        with open(self.chemin("faits")) as f:
+            self.assertEqual(f.read().split(), ["mast", "rail", "bridge"])
+
+    def test_tue_avec_son_parent(self):
+        """Le générateur tué, son Blender ne lui survit pas."""
+        code = f"import sys; sys.dont_write_bytecode=True; sys.path.insert(0, {ICI!r}); import menage; menage.lancer([sys.executable, '-c', {BATTEMENT!r}, {self.chemin('t')!r}], {self.chemin('journal')!r})"
+        p = subprocess.Popen([sys.executable, "-c", code])
+        while not os.path.exists(self.chemin("t")):
+            time.sleep(0.05)
+        p.kill()
+        p.wait()
+        time.sleep(0.5)
+        with open(self.chemin("t")) as f:
+            avant = len(f.readlines())
+        time.sleep(0.8)
+        with open(self.chemin("t")) as f:
+            self.assertEqual(len(f.readlines()), avant)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

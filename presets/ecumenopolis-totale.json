@@ -14,15 +14,16 @@
     "biomes": 0.4
   },
   "atmosphere": {
-    "haze": 1.1,
+    "haze": 0.5,
     "scattering": [
-      0.3,
-      0.42,
-      1.0
+      0.22,
+      0.4,
+      0.85
     ]
   },
   "clouds": {
-    "coverage": 0.3
+    "coverage": 0.12,
+    "opacity": 0.65
   },
   "city": {
     "coverage": 1.0,
@@ -31,11 +32,11 @@
     "density": 0.9,
     "greenery": 0.0,
     "monuments": 1.0,
-    "color": "#a8705a",
-    "color2": "#4e2a1e",
-    "accent": "#d8a050",
-    "light_warm": "#ff6a14",
-    "light_cool": "#ffb070",
-    "light_monument": "#ffc860"
+    "color": "#b8ab98",
+    "color2": "#4b4742",
+    "accent": "#a98a5c",
+    "light_warm": "#ff8226",
+    "light_cool": "#ffe2c0",
+    "light_monument": "#ff9a40"
   }
 }

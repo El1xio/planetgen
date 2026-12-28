@@ -1,0 +1,71 @@
+// The map of a city seen from above (town/map.rs), read by the look from orbit and by the ground far
+// from a low flight.
+
+struct Chart { middle: vec4f, x: vec4f, y: vec4f, more: vec4f }
+@group(CHART) @binding(0) var<uniform> chart: Chart;
+@group(CHART) @binding(1) var chart_colours: texture_2d_array<f32>;
+@group(CHART) @binding(2) var chart_heights: texture_2d_array<f32>;
+@group(CHART) @binding(3) var chart_soft: sampler;
+
+struct Mapped { colour: vec3f, high: f32, there: f32 }
+
+fn chart_place(d: vec3f) -> vec2f { return vec2f(dot(d, chart.x.xyz), dot(d, chart.y.xyz)) / max(dot(d, chart.middle.xyz), 1e-3); }
+fn chart_uv(q: vec2f) -> vec2f { return vec2f(0.5 + 0.5 * q.x, 0.5 - 0.5 * q.y); }
+
+// What it shows at a direction, over `fp` metres.
+fn mapped(d: vec3f, fp: f32) -> Mapped {
+    if (chart.middle.w < 0.5 || dot(d, chart.middle.xyz) < 0.5) { return Mapped(vec3f(0.0), 0.0, 0.0); }
+    let q = chart_place(d);
+    let far = q / chart.more.x;
+    let near_ = smoothstep(0.98, 0.86, max(abs(q.x), abs(q.y)));
+    let there = smoothstep(0.98, 0.80, length(far));
+    if (there <= 0.0) { return Mapped(vec3f(0.0), 0.0, 0.0); }
+    let lod = max(log2(fp / chart.more.y) + 0.10, 0.0);
+    var c = vec4f(0.0);
+    if (near_ < 1.0) {
+        let l = max(lod - log2(chart.more.x), 0.0);
+        c = vec4f(textureSampleLevel(chart_colours, chart_soft, chart_uv(far), 1, l).rgb, textureSampleLevel(chart_heights, chart_soft, chart_uv(far), 1, l).r);
+    }
+    if (near_ > 0.0) {
+        c = mix(c, vec4f(textureSampleLevel(chart_colours, chart_soft, chart_uv(q), 0, lod).rgb, textureSampleLevel(chart_heights, chart_soft, chart_uv(q), 0, lod).r), near_);
+    }
+    return Mapped(c.rgb, c.a, there);
+}
+
+// Metres over the floor of the streets, about.
+fn chart_high(q: vec2f, lod: f32) -> f32 {
+    let h = textureSampleLevel(chart_heights, chart_soft, chart_uv(q), 0, lod).r;
+    return h * h * 2600.0;
+}
+
+// Whether the sun reaches it past what stands around: `l`, planet-fixed.
+fn chart_lit(d: vec3f, l: vec3f, fp: f32) -> f32 {
+    let q = chart_place(d);
+    let c = dot(l, d);
+    if (max(abs(q.x), abs(q.y)) > 0.94 || c < 0.0) { return 1.0; }
+    let side = l - d * c;
+    let s = max(length(side), 1e-3);
+    let rise = c / s;
+    let way = vec2f(dot(side, chart.x.xyz), dot(side, chart.y.xyz)) / (s * chart.more.z);
+    let lod0 = max(log2(fp / chart.more.y), 0.0);
+    let h0 = chart_high(q, lod0);
+    var shade = 0.0;
+    var t = max(fp, chart.more.y) * 1.3;
+    for (var i = 0; i < 11; i++) {
+        let up = chart_high(q + way * t, max(log2(t * 0.22 / chart.more.y), lod0)) - h0;
+        shade = max(shade, smoothstep(0.0, 0.25 * rise * t + 12.0, up - rise * t));
+        t *= 1.62;
+        if (rise * t > 2600.0) { break; }
+    }
+    // (As small as a pixel, shadows are but a share of it.)
+    return 1.0 - shade * mix(1.0, 0.5, smoothstep(40.0, 200.0, fp));
+}
+
+// The colour of the province a place lies in, over that of the land around: what the fields from
+// orbit still tell of a city one is close to.
+fn province(d: vec3f) -> vec3f {
+    let texel = 1.5708 / f32(textureDimensions(albedo_tex).x) * chart.more.z;
+    let near_ = textureSampleLevel(albedo_tex, lin, d, max(log2(12000.0 / texel), 0.0)).rgb;
+    let wide = textureSampleLevel(albedo_tex, lin, d, max(log2(160000.0 / texel), 0.0)).rgb;
+    return clamp((near_ + 0.02) / (wide + 0.02), vec3f(0.72), vec3f(1.35));
+}

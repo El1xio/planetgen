@@ -8,6 +8,7 @@ use glam::{DMat4, DVec3, DVec4};
 use planetgen_core::NOISE_WGSL;
 use planetgen_core::pipelines::with_cache;
 
+use crate::finish_city::{City, Town};
 use crate::looks::Looks;
 use crate::{COMMON_WGSL, COMPOSITE_WGSL};
 
@@ -42,6 +43,9 @@ impl Sees {
 struct Pipes {
     composite: wgpu::RenderPipeline,
     settle: wgpu::RenderPipeline,
+    /// The same for a city, all small windows and edges: slower to change its mind.
+    settle_city: wgpu::RenderPipeline,
+    show_city: wgpu::RenderPipeline,
     show: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     settle_layout: wgpu::BindGroupLayout,
@@ -59,6 +63,7 @@ struct Targets {
 #[derive(Default)]
 pub struct Finish {
     pipes: OnceLock<Pipes>,
+    city: City,
     targets: Option<Targets>,
     /// The frame before: what it saw, and all else it was drawn from.
     before: Option<(Sees, Vec<u8>)>,
@@ -70,11 +75,29 @@ pub struct Finish {
 }
 
 /// The shader of the low picture: that of the view from orbit is part of it, its first stage too.
-fn low_text() -> String {
+pub(crate) fn low_text() -> String {
     let entry = "@vertex\nfn vs_fullscreen(@builtin(vertex_index) i: u32)";
     let above = COMPOSITE_WGSL.replace("\r\n", "\n");
     debug_assert!(above.contains(entry));
     format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{}\n{CLOUDS}\n{LOW}", above.replace(entry, "fn vs_fullscreen(i: u32)"))
+}
+
+/// The settling of the pictures of a city: more of the past in each, and what the past may be is told
+/// less narrowly far off, where a pixel holds more than one can tell.
+fn settle_city() -> String {
+    let mut text = SETTLE.replace("\r\n", "\n");
+    for (a, b) in [
+        ("select(0.06 + 0.06 * smoothstep(0.0, 8.0, moved), 0.05, sky)", "select(0.038 + 0.080 * smoothstep(0.3, 8.0, moved), 0.045, sky)"),
+        (" * -0.145;", " * -0.145 * (1.0 - S.right.w);"),
+        ("let fresh = max(back(mid / sum), vec3f(0.0));", "let fresh = mix(max(back(mid / sum), vec3f(0.0)), c, S.right.w);"),
+        ("- mean * mean, vec3f(0.0))) * 1.25;", "- mean * mean, vec3f(0.0))) * mix(1.25, 2.1, smoothstep(500.0, 5000.0, d));"),
+        ("select(max(lo, mean - dev)", "select(max(lo - 0.25 * dev, mean - dev)"),
+        ("select(min(up_, mean + dev)", "select(min(up_ + 0.25 * dev, mean + dev)"),
+    ] {
+        debug_assert!(text.contains(a));
+        text = text.replace(a, b);
+    }
+    text
 }
 
 /// Evenly spread points, -0.5 to 0.5.
@@ -98,6 +121,11 @@ impl Finish {
     /// Whether a still view has not yet all its frames.
     pub fn settling(&self) -> bool {
         self.before.is_some() && self.still < STILL
+    }
+
+    /// Where a city world is drawn as from orbit, to be laid over the ground.
+    pub fn over(&mut self, device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
+        self.city.over(device, size)
     }
 
     pub fn reset(&mut self) {
@@ -139,11 +167,15 @@ impl Finish {
             })
         };
         let (low_m, settle_m) = (module("low picture", &text), module("settle", SETTLE));
+        let calm = settle_city();
+        let calm_m = module("settle city", &calm);
         let on = format!("low-show-{output:?}").to_lowercase();
         let buffer = |label, size| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         Pipes {
             composite: make("low-composite", &text, &low_m, &[Some(layout0), Some(&layout)], "vs_low", "fs_low", PICTURE),
             settle: make("low-settle", SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_settle", PICTURE),
+            settle_city: make("low-settle-city", &calm, &calm_m, &[Some(&settle_layout)], "vs_settle", "fs_settle", PICTURE),
+            show_city: make(&format!("{on}-city"), &calm, &calm_m, &[Some(&settle_layout)], "vs_settle", "fs_show", output),
             show: make(&on, SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_show", output),
             low: buffer("low picture", 32),
             settle_u: buffer("settle", 128),
@@ -181,10 +213,13 @@ impl Finish {
     }
 
     /// Draws the picture into `target`. `frame`: everything it is drawn from besides the camera
-    /// (`busy`: and more that changes by itself).
+    /// (`busy`: and more that changes by itself). `town`: on a city world.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat, size: [u32; 2], layout0: &wgpu::BindGroupLayout, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, looks: &Looks, sees: Sees, clouds: f32, foot: f32, near: f32, frame: &[u8], busy: bool) {
+    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat, size: [u32; 2], layout0: &wgpu::BindGroupLayout, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, looks: &Looks, sees: Sees, clouds: f32, foot: f32, near: f32, frame: &[u8], busy: bool, town: Option<Town>) {
         self.prepare(device, layout0, output);
+        if town.is_some() {
+            self.city.prepare(device, layout0, low_text);
+        }
         self.targets(device, size);
         let jitter = self.jitter();
         let pipes = self.pipes.get().expect("compiled");
@@ -197,8 +232,14 @@ impl Finish {
         };
         queue.write_buffer(&pipes.low, 0, bytemuck::cast_slice(&[jitter[0], jitter[1], (self.tick % 64) as f32, under, clouds, foot, 0.0, 0.0]));
         // (All the frames of a still count the same, what was seen on the way there for a few.)
-        self.worth = (self.worth + 1).min(if same { STILL * 2 } else { 12 });
-        let share = 1.0 / self.worth as f32;
+        self.worth = (self.worth + 1).min(if same { STILL * 2 } else if town.is_some() { 26 } else { 12 });
+        // (On the way to the view from orbit, which has no past, less and less is kept of it: as far as
+        // the picture moves, or it would tremble.)
+        let up = town.as_ref().and_then(|t| t.over.as_ref().map(|o| (o.1, t.above))).zip(self.before.as_ref()).map_or(0.0, |((o, above), (b, _))| {
+            let moved = (b.eye.distance(sees.eye) / above.max(1.0) as f64 + b.fore.distance(sees.fore)) as f32 * size[0] as f32;
+            ((o - 0.3) / 0.7).max(0.0) * (moved / 3.0).min(1.0)
+        });
+        let share = (1.0 / self.worth as f32).max(up);
         let v = |v: DVec3, w: f32| [v.x as f32, v.y as f32, v.z as f32, w];
         let before = self.before.as_ref().map(|b| b.0);
         let m = before.unwrap_or(sees).clip(sees.eye).as_mat4().to_cols_array();
@@ -220,11 +261,15 @@ impl Finish {
         let low_bg = bind(&pipes.layout, &[view(hdr), view(&looks.puffs), wgpu::BindingResource::Sampler(&looks.sampler), pipes.low.as_entire_binding()]);
         let settle_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth.clone(), view(&t.now)]);
         let show_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth, view(into)]);
+        // (The city worlds have more to it.)
+        if let Some(town) = &town {
+            self.city.draw(device, queue, encoder, &t.now, size, planet_bg, hdr, &looks.puffs, &looks.sampler, &pipes.low, &sees, jitter, self.tick, town);
+        }
         let mut pass = |label, to: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline, groups: &[&wgpu::BindGroup]| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
-                ..Default::default()
+                timestamp_writes: crate::clock::drawn(label), ..Default::default()
             });
             pass.set_pipeline(pipeline);
             for (k, g) in groups.iter().enumerate() {
@@ -232,9 +277,11 @@ impl Finish {
             }
             pass.draw(0..3, 0..1);
         };
-        pass("low picture", &t.now, &pipes.composite, &[planet_bg, &low_bg]);
-        pass("settle", into, &pipes.settle, &[&settle_bg]);
-        pass("show", target, &pipes.show, &[&show_bg]);
+        if town.is_none() {
+            pass("low picture", &t.now, &pipes.composite, &[planet_bg, &low_bg]);
+        }
+        pass("settle", into, if town.is_some() { &pipes.settle_city } else { &pipes.settle }, &[&settle_bg]);
+        pass("show", target, if town.is_some() { &pipes.show_city } else { &pipes.show }, &[&show_bg]);
         self.before = Some((sees, frame.to_vec()));
         self.tick = self.tick.wrapping_add(1);
     }
@@ -247,7 +294,7 @@ mod tests {
     #[test]
     fn shaders_are_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for text in [SETTLE.to_string(), low_text()] {
+        for text in [SETTLE.to_string(), settle_city(), low_text()] {
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
                 panic!("{}", e.emit_to_string(&text));

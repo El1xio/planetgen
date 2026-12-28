@@ -1,0 +1,467 @@
+//! What the ground view of the city worlds has of its own: the meshes of the buildings and the
+//! ships (flora_city.rs), the textures of their walls and roofs (city_looks.rs), the lists their
+//! instances go to, and the quarters of the city round the camera (town/plan.rs). The meshes and the
+//! textures are made when a city is first flown over: no other world needs them.
+
+pub mod map;
+mod plan;
+
+use std::collections::HashMap;
+use std::sync::mpsc;
+
+use glam::{DVec2, DVec3, Vec2};
+use planetgen_core::Preset;
+
+use crate::city_looks::CityLooks;
+use crate::flora::Vertex;
+use crate::flora_city::{self, CITY_KINDS, CityMesh};
+pub use plan::DECK;
+use plan::{BATCHES, Batch, Number, Quarter, SITES, Temper};
+
+/// How far down the buildings go under their foot, metres (as in ground_city.wgsl).
+pub const ABYSS: f64 = 4000.0;
+
+/// Meshes a form is drawn with: near, middle, far, and far again up to the horizon (without shadow
+/// from the finest maps).
+pub const LODS: usize = 4;
+pub const LISTS: usize = CITY_KINDS * LODS;
+
+/// Room for each kind: near, middle, far, horizon.
+fn room(kind: usize) -> [u32; LODS] {
+    match kind {
+        0..=3 | 20 => [1_000, 8_000, 120_000, 260_000],
+        4..=10 | 21 => [500, 4_000, 20_000, 40_000],
+        11..=13 => [100, 400, 2_000, 4_000],
+        14 => [3_000, 20_000, 200_000, 1],
+        15 => [500, 4_000, 20_000, 1],
+        22 => [3_000, 30_000, 60_000, 1],
+        23 => [100, 400, 2_000, 1],
+        _ => [6_000, 24_000, 40_000, 1],
+    }
+}
+
+/// Room for those that pass from one mesh to the next: each is then drawn with both, one dissolving into
+/// the other.
+fn passing(kind: usize) -> [u32; LODS] {
+    match kind {
+        0..=3 | 20 => [300, 2_500, 30_000, 30_000],
+        4..=13 | 21 => [150, 1_000, 5_000, 5_000],
+        _ => [0; LODS],
+    }
+}
+
+/// A megablock kilometres away: a box as high as most of its roofs, and the masses that stand out of
+/// them, of the matter most of it is made of. There are a hundred thousand up to the horizon.
+fn outline(m: &CityMesh) -> CityMesh {
+    const N: usize = 24;
+    // Heights of its roofs from above; the matter and the light of roofs and walls, by area.
+    let mut high = [[0.0f32; N]; N];
+    let mut matters = [[0.0f32; 16]; 2];
+    let mut light = [[0.0f32; 2]; 3];
+    for c in m.i.chunks_exact(3) {
+        let v = [0, 1, 2].map(|k| m.v[c[k] as usize]);
+        let p = v.map(|v| glam::Vec3::from(v.pos));
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        let roof = v[0].normal[1] > 0.5;
+        let area = n.length();
+        if v[0].part[0] < 40.5 && p.iter().any(|p| p.y > 0.1) {
+            matters[roof as usize][(v[0].part[0] as usize).saturating_sub(30).min(15)] += area;
+        }
+        for v in v {
+            let k = if roof { 2 } else if v.pos[1] > 0.0 { 1 } else { 0 };
+            light[k][0] += v.part[1] * area;
+            light[k][1] += area;
+        }
+        for a in 0..=20 {
+            for b in 0..=20 - a {
+                let q = p[0] + (p[1] - p[0]) * (a as f32 / 20.0) + (p[2] - p[0]) * (b as f32 / 20.0);
+                let at = |x: f32| (((x + 0.5) * N as f32) as usize).min(N - 1);
+                let h = &mut high[at(q.z)][at(q.x)];
+                *h = h.max(q.y);
+            }
+        }
+    }
+    let most = |w: &[f32; 16]| 30.0 + (0..16).max_by(|&a, &b| w[a].total_cmp(&w[b])).unwrap_or(0) as f32;
+    let (wall, roof) = (most(&matters[0]), most(&matters[1]));
+    let open = light.map(|l| if l[1] > 0.0 { l[0] / l[1] } else { 0.7 });
+    // Four by four cells: the base, then the highest cells.
+    let mut cells: Vec<(f32, usize)> = (0..16).map(|c| {
+        let k = N / 4;
+        let sum: f32 = (0..k * k).map(|i| high[c / 4 * k + i / k][c % 4 * k + i % k]).sum();
+        (sum / (k * k) as f32, c)
+    }).collect();
+    cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let base = cells[5].0;
+    let mut out = CityMesh::default();
+    let mut block = |x0: f32, x1: f32, z0: f32, z1: f32, low: f32, top: f32| {
+        let mut quad = |p: [[f32; 3]; 4], normal: [f32; 3], matter: f32, open: [f32; 2], uv: [[f32; 2]; 4]| {
+            let first = out.v.len() as u32;
+            for k in 0..4 {
+                out.v.push(Vertex { pos: p[k], normal, part: [matter, open[(k > 1) as usize]], uv: uv[k] });
+            }
+            out.i.extend([0, 1, 2, 0, 2, 3].map(|k| k + first));
+        };
+        for (a, b, n) in [([x1, z0], [x0, z0], [0.0, 0.0, -1.0]), ([x0, z1], [x1, z1], [0.0, 0.0, 1.0]), ([x0, z0], [x0, z1], [-1.0, 0.0, 0.0]), ([x1, z1], [x1, z0], [1.0, 0.0, 0.0])] {
+            let long = (a[0] - b[0]).abs() + (a[1] - b[1]).abs();
+            quad([[a[0], low, a[1]], [b[0], low, b[1]], [b[0], top, b[1]], [a[0], top, a[1]]], n, wall, [if low < 0.0 { open[0] } else { open[1] }, open[1]], [[0.0, low], [long, low], [long, top], [0.0, top]]);
+        }
+        quad([[x0, top, z1], [x1, top, z1], [x1, top, z0], [x0, top, z0]], [0.0, 1.0, 0.0], roof, [open[2]; 2], [[x0, z1], [x1, z1], [x1, z0], [x0, z0]]);
+    };
+    block(-0.5, 0.5, -0.5, 0.5, -0.35, base);
+    for &(h, c) in cells.iter().rev().take(4).filter(|c| c.0 > base + 0.04) {
+        let (x, z) = ((c % 4) as f32 * 0.25 - 0.5, (c / 4) as f32 * 0.25 - 0.5);
+        block(x + 0.01, x + 0.24, z + 0.01, z + 0.24, base - 0.01, h);
+    }
+    out
+}
+
+pub struct Town {
+    pub vertices: wgpu::Buffer,
+    pub indices: wgpu::Buffer,
+    pub looks: CityLooks,
+    /// First index, count and base vertex, by kind x LODS + mesh.
+    parts: Vec<(u32, u32, i32)>,
+    /// First instance and room of each list: kind x LODS + lod.
+    pub firsts: Vec<u32>,
+    pub rooms: Vec<[u32; 4]>,
+    /// The same of those that pass from a mesh to the next, after all the others.
+    pub fades: Vec<[u32; 4]>,
+}
+
+impl Town {
+    /// `most`: instances the buffer they share with the plants has room for.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, most: u32) -> Town {
+        use wgpu::util::DeviceExt;
+        let (mut v, mut i, mut parts) = (Vec::<Vertex>::new(), Vec::<u32>::new(), Vec::new());
+        for (kind, forms) in flora_city::all().into_iter().enumerate() {
+            // (Towers and ships keep the same mesh up to the horizon.)
+            let far = (kind < 4 || kind == 20).then(|| outline(&forms[2]));
+            for m in forms.iter().chain(&far) {
+                parts.push((i.len() as u32, m.i.len() as u32, v.len() as i32));
+                v.extend(&m.v);
+                i.extend(&m.i);
+            }
+            if far.is_none() {
+                parts.push(parts[parts.len() - 1]);
+            }
+        }
+        let wanted: u64 = (0..CITY_KINDS).flat_map(|k| room(k).into_iter().chain(passing(k))).map(|n| n as u64).sum();
+        let fit = |n: u32| if wanted <= most as u64 { n } else { ((n as u64 * most as u64 / wanted) as u32).max(n.min(1)) };
+        let (mut firsts, mut rooms, mut total) = (Vec::new(), Vec::new(), 0);
+        for n in (0..CITY_KINDS).flat_map(room).map(fit) {
+            firsts.push(total);
+            rooms.push([total, n, 0, 0]);
+            total += n;
+        }
+        let fades = (0..CITY_KINDS).flat_map(passing).map(fit).map(|n| { total += n; [total - n, n, 0, 0] }).collect();
+        let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+        Town {
+            vertices: buffer("city vertices", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX),
+            indices: buffer("city indices", bytemuck::cast_slice(&i), wgpu::BufferUsages::INDEX),
+            looks: CityLooks::new(device, queue),
+            parts,
+            firsts,
+            rooms,
+            fades,
+        }
+    }
+
+    /// The draws of the lists, nothing in them yet. `lean`: for the wider maps of the shadows, what
+    /// is near drawn with fewer triangles.
+    pub fn draws(&self, lean: bool) -> Vec<u32> {
+        (0..LISTS)
+            .flat_map(|k| {
+                let lod = (k % LODS).max(lean as usize);
+                let (first, count, base) = self.parts[k / LODS * LODS + lod];
+                [count, 0, first, base as u32, 0]
+            })
+            .collect()
+    }
+}
+
+// ---------------------------------------------------------------- the quarters round the camera
+
+/// Quarters there is room for, and how far they are kept, metres from their middle.
+const SLOTS: usize = 72;
+const KEPT: f64 = 62_000.0;
+/// Quarters worked out at a time.
+const HANDS: usize = 3;
+/// Squares told to the shader that looks for one to land on.
+const SPOTS: usize = 64;
+/// Above this height the look from orbit has taken over (finish_city::from_orbit), metres.
+pub const TOP: f64 = 29_500.0;
+/// How far the crust is drawn building by building; further off its map is all there is, metres.
+const CRUST: f32 = 34_000.0;
+
+/// As `Plan` in ground_city_sow.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct PlanU {
+    /// From the plane of a quarter to the tangent plane, (a . (1, x, z)) / (c . (1, x, z)); w of the
+    /// first: the angle of its axis.
+    quarters: [[[f32; 4]; 3]; SLOTS],
+    /// Where the height is taken under the eye (tangent plane), and how much over it one must be.
+    foot: [f32; 4],
+    /// How many squares follow; how far the crust goes, metres; how much sooner than usual the meshes
+    /// grow coarse (tests: PGLOD).
+    count: [f32; 4],
+    /// Squares: where to stand (tangent plane), and how much is wrong with them, metres.
+    spots: [[f32; 4]; SPOTS],
+    /// Where those that pass from one mesh to the next go (Town::fades).
+    fades: [[u32; 4]; LISTS],
+}
+
+struct Held {
+    slot: usize,
+    quarter: Quarter,
+    roofs: map::Roofs,
+}
+
+/// The camera as `see` needs it: all in the frame of the anchor.
+pub struct Look {
+    pub anchor: DVec3,
+    /// The frame's axes, planet-fixed.
+    pub t1: DVec3,
+    pub t2: DVec3,
+    /// The direction under the camera, planet-fixed, and its place in the frame.
+    pub dir: DVec3,
+    pub eye: DVec3,
+    pub right: DVec3,
+    pub up: DVec3,
+    pub fore: DVec3,
+    /// Tangents of the half-angles.
+    pub open: DVec2,
+    pub sun: DVec3,
+    pub altitude: f64,
+    pub elevation: f64,
+}
+
+impl Look {
+    /// The view's axes, given planet-fixed, in the frame.
+    pub fn framed(mut self) -> Look {
+        let local = |v: DVec3| DVec3::new(v.dot(self.t1), v.dot(self.anchor), v.dot(self.t2));
+        (self.right, self.up, self.fore) = (local(self.right), local(self.up), local(self.fore));
+        self
+    }
+}
+
+pub struct Streets {
+    temper: Temper,
+    radius: f64,
+    held: HashMap<Number, Held>,
+    free: Vec<usize>,
+    asked: Vec<Number>,
+    done: mpsc::Receiver<(Number, Quarter)>,
+    tell: mpsc::Sender<(Number, Quarter)>,
+    sites: wgpu::Buffer,
+    batches: wgpu::Buffer,
+    seen: wgpu::Buffer,
+    plan: wgpu::Buffer,
+    /// The draws of those that pass from one mesh to the next.
+    pub fades: wgpu::Buffer,
+    pub bg: wgpu::BindGroup,
+    pub map: map::Map,
+}
+
+impl Streets {
+    pub fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None };
+        let read = wgpu::BufferBindingType::Storage { read_only: true };
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("streets"), entries: &[entry(0, read), entry(1, read), entry(2, read), entry(3, wgpu::BufferBindingType::Uniform), entry(4, wgpu::BufferBindingType::Storage { read_only: false })] })
+    }
+
+    pub fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, p: &Preset, radius: f64) -> Streets {
+        use wgpu::BufferUsages as U;
+        let buffer = |label, size: usize, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size as u64, usage: usage | U::COPY_DST, mapped_at_creation: false });
+        let sites = buffer("city sites", SLOTS * SITES * 16, U::STORAGE);
+        let batches = buffer("city batches", SLOTS * BATCHES * size_of::<Batch>(), U::STORAGE);
+        let seen = buffer("city batches in view", 65_536 * 4, U::STORAGE);
+        let plan = buffer("city plan", size_of::<PlanU>(), U::UNIFORM);
+        let fades = buffer("city draws in passing", LISTS * 20, U::STORAGE | U::INDIRECT);
+        let entries: Vec<_> = [&sites, &batches, &seen, &plan, &fades].into_iter().enumerate().map(|(k, b)| wgpu::BindGroupEntry { binding: k as u32, resource: b.as_entire_binding() }).collect();
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("streets"), layout, entries: &entries });
+        let (tell, done) = mpsc::channel();
+        Streets { temper: Temper::of(p), radius, held: HashMap::new(), free: (0..SLOTS).rev().collect(), asked: Vec::new(), done, tell, sites, batches, seen, plan, fades, bg, map: map::Map::new(device) }
+    }
+
+    /// Whether these are the streets of that world.
+    pub fn serves(&self, p: &Preset, radius: f64) -> bool {
+        self.temper == Temper::of(p) && self.radius == radius
+    }
+
+    fn keep(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, n: Number, mut quarter: Quarter) {
+        self.asked.retain(|a| *a != n);
+        if self.held.contains_key(&n) {
+            return;
+        }
+        // (Full: the furthest from it goes.)
+        if self.free.is_empty() {
+            let far = self.held.iter().min_by(|a, b| a.1.quarter.at.dot(quarter.at).total_cmp(&b.1.quarter.at.dot(quarter.at))).map(|(n, _)| *n);
+            self.free.extend(far.and_then(|n| self.held.remove(&n)).map(|h| h.slot));
+        }
+        let Some(slot) = self.free.pop() else { return };
+        // (Its batches count from its own first site.)
+        let batches: Vec<Batch> = quarter.batches.iter().map(|b| { let mut b = *b; if b.what[2] == 0 { b.what[0] += (slot * SITES) as u32; } b }).collect();
+        queue.write_buffer(&self.sites, (slot * SITES * 16) as u64, bytemuck::cast_slice(&quarter.sites));
+        queue.write_buffer(&self.batches, (slot * BATCHES * size_of::<Batch>()) as u64, bytemuck::cast_slice(&batches));
+        use wgpu::util::DeviceExt;
+        let roofs = std::mem::take(&mut quarter.roofs);
+        let roofs = map::Roofs { count: roofs.len() as u32, buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("city roofs"), contents: bytemuck::cast_slice(&roofs), usage: wgpu::BufferUsages::VERTEX }) };
+        self.held.insert(n, Held { slot, quarter, roofs });
+    }
+
+    /// Keeps the quarters round a point; `now`: all of them at once. True while there is work left.
+    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, dir: DVec3, now: bool) -> bool {
+        let sketching = self.map.update(queue, &self.temper, self.radius, dir, now);
+        let mut wanted: Vec<Number> = plan::near(&self.temper, self.radius, dir, KEPT).into_iter().map(|n| n.1).collect();
+        wanted.truncate(SLOTS - 6);
+        // (One at a time: a quarter is most of a megabyte.)
+        if let Ok((n, q)) = self.done.try_recv() {
+            self.asked.retain(|a| *a != n);
+            if wanted.contains(&n) { self.keep(device, queue, n, q); }
+        }
+        let gone: Vec<Number> = self.held.iter().filter(|(_, h)| h.quarter.at.distance(dir) * self.radius > KEPT * 1.12).map(|(n, _)| *n).collect();
+        for n in gone {
+            self.free.extend(self.held.remove(&n).map(|h| h.slot));
+        }
+        let missing: Vec<Number> = wanted.into_iter().filter(|n| !self.held.contains_key(n)).collect();
+        if now {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let (missing, t, r) = (&missing, &self.temper, self.radius);
+            let made: Vec<(Number, Quarter)> = std::thread::scope(|s| {
+                let hands: Vec<_> = (0..6).map(|_| s.spawn(|| {
+                    let mut made = Vec::new();
+                    while let Some(&n) = missing.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        made.push((n, plan::plan(t, r, n)));
+                    }
+                    made
+                })).collect();
+                hands.into_iter().flat_map(|h| h.join().expect("quarter")).collect()
+            });
+            for (n, q) in made {
+                self.keep(device, queue, n, q);
+            }
+            return false;
+        }
+        for &n in missing.iter().filter(|n| !self.asked.contains(n)).take(HANDS.saturating_sub(self.asked.len())).collect::<Vec<_>>() {
+            self.asked.push(n);
+            let (t, r, tell) = (self.temper, self.radius, self.tell.clone());
+            std::thread::spawn(move || {
+                let _ = tell.send((n, plan::plan(&t, r, n)));
+            });
+        }
+        !missing.is_empty() || sketching
+    }
+
+    /// Keeps the map of the city around in step.
+    pub fn chart(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, dir: DVec3) {
+        let held: Vec<_> = self.held.iter().map(|(n, h)| (*n, h.quarter.at, h.quarter.x, h.quarter.z, &h.roofs)).collect();
+        self.map.draw(device, queue, encoder, p, self.radius, dir, &held);
+    }
+
+    /// The quarter a direction lies in.
+    fn at(&self, dir: DVec3) -> Option<&Quarter> {
+        self.held.values().map(|h| &h.quarter).max_by(|a, b| a.at.dot(dir).total_cmp(&b.at.dot(dir)))
+    }
+
+    /// Where the finest view is from the square at a direction: planet-fixed point to look at, not far
+    /// off straight out of its gate.
+    pub fn outlook(&self, dir: DVec3) -> Option<DVec3> {
+        let q = self.at(dir)?;
+        let p = q.local(dir, self.radius);
+        q.places.iter().filter(|l| l.s.away(p) < 3.0).map(|l| {
+            let out = [l.s.way, l.s.way.perp(), -l.s.way, -l.s.way.perp()].into_iter().max_by(|a, b| a.dot(l.stand - l.s.c).total_cmp(&b.dot(l.stand - l.s.c))).unwrap_or(l.s.way);
+            let to = (l.view - l.stand).normalize_or(out);
+            let turn = out.angle_to(to).clamp(-0.42, 0.42);
+            q.dir(l.stand + Vec2::from_angle(turn).rotate(out) * 1000.0, self.radius)
+        }).next()
+    }
+
+    /// Finds which batches are in view and tells the GPU; how many.
+    pub fn see(&self, queue: &wgpu::Queue, town: &Town, l: &Look, landing: bool) -> u32 {
+        let r = self.radius;
+        let mut u: PlanU = bytemuck::Zeroable::zeroed();
+        let tangent = |d: DVec3| { let k = r / d.dot(l.anchor); [(d.dot(l.t1) * k) as f32, (d.dot(l.t2) * k) as f32] };
+        // What is under the eye: a square, or roofs to clear.
+        let [x, z] = tangent(l.dir);
+        let mut foot = [x, z, DECK, 0.0];
+        if let Some(q) = self.at(l.dir) {
+            let p = q.local(l.dir, r);
+            let spare = (l.altitude as f32 - 6.0).max(0.0);
+            for (s, tall, kind) in q.round(p, (l.altitude * 0.5).clamp(0.8, 30.0) as f32) {
+                if tall > 160.0 || kind >= 14 && kind != 20 {
+                    continue;
+                }
+                // (Squares a few metres lower or higher than the deck are walked on as they are.)
+                let own = kind == 20 && s.away(p) <= 0.0;
+                let over = if own { tall + (DECK - tall) * (spare / 30.0).min(1.0) } else { (tall - spare).max(DECK) };
+                if own { foot[2] = foot[2].min(over); }
+                if over > foot[2] || (kind == 20 && s.away(p) <= 0.0 && foot[2] <= DECK) {
+                    let [x, z] = tangent(q.dir(s.c, r));
+                    foot = [x, z, over, 0.0];
+                }
+            }
+        }
+        u.foot = foot;
+        // The squares to land on.
+        let mut spots: Vec<[f32; 4]> = Vec::new();
+        if landing {
+            for h in self.held.values().filter(|h| h.quarter.at.distance(l.dir) * r < 24_000.0) {
+                for s in &h.quarter.places {
+                    let d = h.quarter.dir(s.stand, r);
+                    let away = d.distance(l.dir) * r;
+                    if away < 9_000.0 {
+                        let [x, z] = tangent(d);
+                        spots.push([x, z, (away * 0.35) as f32 + 9_000.0 * (1.15 - s.fine), 0.0]);
+                    }
+                }
+            }
+            spots.sort_by(|a, b| a[2].total_cmp(&b[2]));
+            spots.truncate(SPOTS);
+        }
+        u.count = [spots.len() as f32, CRUST, std::env::var("PGLOD").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0), 0.0];
+        u.spots[..spots.len()].copy_from_slice(&spots);
+        u.fades.copy_from_slice(&town.fades);
+        queue.write_buffer(&self.fades, 0, bytemuck::cast_slice(&town.draws(false)));
+        // The batches: each a ball, and the shadow it throws.
+        let mut seen: Vec<(f32, u32)> = Vec::new();
+        let local = |v: DVec3| DVec3::new(v.dot(l.t1), v.dot(l.anchor), v.dot(l.t2));
+        let planes = [l.fore * l.open.x + l.right, l.fore * l.open.x - l.right, l.fore * l.open.y + l.up, l.fore * l.open.y - l.up].map(|n| n.normalize().as_vec3());
+        let sun = l.sun.as_vec3();
+        let throw = if l.sun.y > 0.03 { (1.0 / l.sun.y as f32).min(14.0) } else { 0.0 };
+        for h in self.held.values() {
+            let q = &h.quarter;
+            let (x, z) = (local(q.x), local(q.z));
+            let line = |t: DVec3| [(q.at.dot(t) * r) as f32, q.x.dot(t) as f32, q.z.dot(t) as f32, 0.0];
+            let c = [q.at.dot(l.anchor) as f32, (q.x.dot(l.anchor) / r) as f32, (q.z.dot(l.anchor) / r) as f32, 0.0];
+            u.quarters[h.slot] = [line(l.t1), line(l.t2), c];
+            u.quarters[h.slot][0][3] = x.z.atan2(x.x) as f32;
+            let middle = local(q.at - l.anchor) * r + local(q.at) * l.elevation - l.eye;
+            let hidden = |o: glam::Vec3, reach: f32, tall: f32| {
+                let far = o - sun * (tall * throw);
+                planes.iter().any(|n| n.dot(o) < -reach && n.dot(far) < -reach)
+            };
+            let (o, x, z) = (middle.as_vec3(), x.as_vec3(), z.as_vec3());
+            if hidden(o, 15_000.0, 2_500.0) {
+                continue;
+            }
+            for (k, b) in q.batches.iter().enumerate() {
+                let p = o + x * b.at[0] + z * b.at[1];
+                let away = Vec2::new(p.x, p.z).length() - b.at[2];
+                if away > (b.what[3] & 0xffff) as f32 * 2.0 || hidden(p, b.at[2] + b.at[3] + 40.0, b.at[3]) {
+                    continue;
+                }
+                seen.push((away, (h.slot * BATCHES + k) as u32));
+            }
+        }
+        // (The nearest first: the lists are short of room for the last, if for any.)
+        seen.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        seen.truncate(65_535);
+        let list: Vec<u32> = seen.iter().map(|s| s.1).collect();
+        queue.write_buffer(&self.plan, 0, bytemuck::bytes_of(&u));
+        if !list.is_empty() {
+            queue.write_buffer(&self.seen, 0, bytemuck::cast_slice(&list));
+        }
+        list.len() as u32
+    }
+}

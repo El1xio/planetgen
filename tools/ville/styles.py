@@ -1,0 +1,27 @@
+"""The styles of the city worlds: what the words of grammaire.py are to be said with. A kind (sortes.py) says
+what is built, a style says how. The first is the city's own: great masses split by a bronze cleft, slabs slid
+over one another, ribs that leave the wall. Its number goes with each mesh into ville.bin."""
+from kit import BANDS, PIERS, PLATES, STONE, TRIM
+import style_aile, style_beton, style_serre  # proposals, with their own recipes; pictures: etalage.py
+
+STYLES = {
+    "faille": dict(
+        numero=0,
+        mur=STONE,  # the great masses
+        fonds=(BANDS, PIERS),  # what is behind their hollows: low, high
+        caissons=(BANDS, BANDS, PLATES),  # boxes hung on them
+        metal=TRIM,  # ribs, spans, linings
+        panneaux=("slots", "loft", "grid", "oriel", "screen", "cleft"),  # fillings of the sides of blocks
+        pilier=(2.5, 2.4),  # between them: width, how far it stands out
+        nervures=2,  # to a side, those that go on over the roof
+        cannelure=(0.54, 0.26),  # grooves of towers: share of their pitch, depth in pitches
+        crete=1.0,  # how high piers rise over the roofs
+        biseau=0.12,  # planed corners, in pitches
+        # What stands on roofs, up to which share of the lots: slabs, sheds, fans, louvres, halls, ducts, tanks.
+        toits=(0.24, 0.42, 0.52, 0.68, 0.80, 0.90, 1.0),
+        lampes=1.0,  # share of the clefts that are lit
+    ),
+    "beton": style_beton.TABLE,
+    "aile": style_aile.TABLE,
+    "serre": style_serre.TABLE,
+}

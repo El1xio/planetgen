@@ -9,6 +9,7 @@ use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchText
 pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_close};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
+const PLANET_CITY_WGSL: &str = include_str!("shaders/planet_city.wgsl");
 const RANGES_WGSL: &str = include_str!("shaders/ranges.wgsl");
 const COMPOSITE_WGSL: &str = include_str!("shaders/composite.wgsl");
 const COMMON_WGSL: &str = include_str!("shaders/common.wgsl");
@@ -20,9 +21,14 @@ const SIM_VIEW_WGSL: &str = include_str!("shaders/sim_view.wgsl");
 const SIM_GRID_WGSL: &str = include_str!("shaders/sim_grid.wgsl");
 const SIM_LAG_WGSL: &str = include_str!("shaders/sim_lag.wgsl");
 
+mod city_looks;
+mod clock;
 mod flora;
 mod finish;
+mod finish_city;
 mod ground;
+pub mod flora_city;
+mod town;
 mod looks;
 mod waves;
 mod sim;
@@ -724,12 +730,73 @@ struct Targets {
     composite_bg: wgpu::BindGroup,
 }
 
+/// How much of a night it is under a low camera, 0 to 1.
+fn night_at(p: &Preset, view: &View, g: &GroundCam) -> f64 {
+    let sun = yrot(tilt_inv(p, Vec3::from(p.star.direction).normalize_or(Vec3::Z)), -spin_angle(p, view)).as_dvec3();
+    let mu = glam::DVec3::from(g.dir).normalize().dot(sun);
+    let t = ((0.02 - mu) / 0.17).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The pass that draws the globe.
+fn planet_layer(device: &wgpu::Device, name: &str, text: &str, module: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout) -> wgpu::RenderPipeline {
+    planetgen_core::pipelines::with_cache(device, name, text, |cache| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("planet layer"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 12,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+            })],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(HDR_FORMAT.into())],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache,
+    }))
+}
+
+/// The shader of that pass for a city world one comes close to: its map is written in
+/// (planet_city.wgsl), and the other worlds keep theirs to the letter.
+fn planet_city_text() -> String {
+    let mut text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{RANGES_WGSL}\n{PLANET_WGSL}").replace("\r\n", "\n");
+    for (a, b) in [
+        ("        crust = crust_shade(d, footprint, to_planet(l));\n", "        crust = crust_shade(d, footprint, to_planet(l));\n        let seen = on_chart(d, footprint, m.r);\n        charted = seen.there;\n        if (charted > 0.0) {\n            albedo = mix(albedo, seen.colour * province(d), charted);\n            crust = mix(crust, vec2f(1.0, chart_lit(d, to_planet(l), footprint * chart.more.z)), charted);\n            n = normalize(mix(n, d, charted));\n            m.g = mix(m.g, town_light(d, footprint).x, charted);\n        }\n"),
+        ("            let wide = light_at(d, footprint * 9.0);\n            let far = light_at(d, footprint * 40.0);", "            let wide = halo_at(d, footprint * 9.0);\n            let far = halo_at(d, footprint * 40.0);"),
+        ("        let g = light_at(d, s * 0.45);", "        let g = town_light(d, s * 0.45);"),
+        ("    return vec4f(col, 1.0);\n}", "    return vec4f(city_shown(col, dot(dw, l)), 1.0);\n}"),
+    ] {
+        debug_assert!(text.contains(a));
+        text = text.replace(a, b);
+    }
+    format!("{text}\n{}\n{PLANET_CITY_WGSL}", ground::CITY_MAPPED.replace("@group(CHART)", "@group(1)"))
+}
+
 /// Everything a [`Renderer`] compiles: the slow part, which several can share.
 #[derive(Clone)]
 pub struct Programs {
     /// Format of the pictures.
     output: wgpu::TextureFormat,
     planet_pipeline: wgpu::RenderPipeline,
+    /// The same for a city world one is close to, compiled when needed.
+    planet_city: std::sync::OnceLock<wgpu::RenderPipeline>,
     composite_pipeline: wgpu::RenderPipeline,
     layout0: wgpu::BindGroupLayout,
     /// The same for the ground view.
@@ -801,6 +868,15 @@ pub struct Renderer {
 }
 
 impl Programs {
+    fn planet_city(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        self.planet_city.get_or_init(|| {
+            let text = planet_city_text();
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("planet layer"), source: wgpu::ShaderSource::Wgsl(text.as_str().into()) });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("planet layer"), bind_group_layouts: &[Some(&self.layout0), Some(&town::map::Map::layout(device))], ..Default::default() });
+            planet_layer(device, "planet-city", &text, &module, &layout)
+        })
+    }
+
     /// `output_format` is the format of the views passed to [`Renderer::render`].
     pub fn new(device: &wgpu::Device, output_format: wgpu::TextureFormat) -> Self {
         use planetgen_core::pipelines::{self, with_cache};
@@ -844,37 +920,7 @@ impl Programs {
             ..Default::default()
         });
 
-        let planet_pipeline = || with_cache(device, "planet", &planet_text, |cache| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("planet layer"),
-            layout: Some(&planet_layout),
-            vertex: wgpu::VertexState {
-                module: &planet_module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 12,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &planet_module,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(HDR_FORMAT.into())],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache,
-        }));
+        let planet_pipeline = || planet_layer(device, "planet", &planet_text, &planet_module, &planet_layout);
         let composite_pipeline = || with_cache(device, &format!("composite{on}"), &composite_text, |cache| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("composite layer"),
             layout: Some(&composite_layout),
@@ -976,6 +1022,7 @@ impl Programs {
             Programs {
                 output: output_format,
                 planet_pipeline: planet_pipeline.join().expect(done),
+                planet_city: Default::default(),
                 composite_pipeline: composite_pipeline.join().expect(done),
                 calibrate: calibrate.join().expect(done),
                 bake_cube,
@@ -1213,6 +1260,11 @@ impl Renderer {
         self.ground.standing()
     }
 
+    /// Which way to look from a place to stand on, where there is a finest one (radians from north).
+    pub fn ground_outlook(&self, dir: [f64; 3]) -> Option<f64> {
+        self.ground.outlook(dir)
+    }
+
     /// Height of the ground under the low flight, metres above the sea.
     pub fn ground_elevation(&self) -> f64 {
         self.ground.elevation
@@ -1366,7 +1418,7 @@ impl Renderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                ..Default::default()
+                timestamp_writes: crate::clock::drawn("weather bake"), ..Default::default()
             });
             pass.set_pipeline(&self.programs.bake_cube);
             pass.set_bind_group(0, bg, &[]);
@@ -1602,7 +1654,7 @@ impl Renderer {
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("cloud calibration") });
         {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("cloud calibration"), timestamp_writes: None });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("cloud calibration"), timestamp_writes: crate::clock::worked("cloud calibration") });
             pass.set_pipeline(&self.programs.calibrate);
             pass.set_bind_group(0, &bg, &[]);
             pass.set_bind_group(1, &calib_bg, &[]);
@@ -1693,7 +1745,7 @@ impl Renderer {
             HDR_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
-        let depth_view = tex("depth", DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let depth_view = tex("depth", DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
         let composite_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("hdr input"),
             layout: &self.programs.layout1,
@@ -1718,16 +1770,28 @@ impl Renderer {
         if self.planet_bg.is_none() {
             return;
         }
+        clock::frame(device, queue);
         self.ensure_targets(device, width, height);
         let mut low = *view;
         low.camera = self.camera(preset, view);
         let view = &low;
         let mut frame = Frame::new(preset, view, width, height);
-        if view.ground.is_some() {
+        // A city world is drawn as from orbit once it is far enough below: its towers melt into that.
+        let orbit = view.ground.as_ref().map_or(0.0, |g| finish_city::from_orbit(preset, g.altitude, night_at(preset, view, g)));
+        if view.ground.is_some() && orbit < 1.0 {
             // The distances of the ground come with the picture, in kilometres (composite.wgsl).
             frame.occl_n[2] = ground::radius(preset) as f32;
             // Near the ground the picture is finished with more care (fs_composite).
             frame.occl_n[3] = view.ground.as_ref().map_or(0.0, |g| ground::nearness(preset, g));
+            if orbit > 0.0 {
+                frame.occl_n[3] = (frame.occl_n[3] * (1.0 - orbit)).max(0.002);
+            }
+        }
+        // (By night the globe is drawn from closer than its near plane usually lies.)
+        if let (true, Some([eye, forward, up])) = (orbit > 0.0, view.camera.gaze) {
+            let near = ((eye.length() - 1.0) * 0.3).min(0.002);
+            let m = Mat4::perspective_rh(view.camera.fov_y, width as f32 / height.max(1) as f32, near, (-eye.dot(forward)).max(0.0) + 2.0) * Mat4::look_to_rh(eye, forward, up);
+            (frame.view_proj, frame.inv_view_proj) = (m.to_cols_array_2d(), m.inverse().to_cols_array_2d());
         }
         if let Some((_, sp)) = &self.patch_views {
             let (t1, t2) = sp.axes();
@@ -1776,26 +1840,13 @@ impl Renderer {
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         let planet_bg = self.planet_bg.clone().expect("planet bind group");
         let t = self.targets.as_ref().expect("targets");
-
-        if let Some(cam) = &view.ground {
-            let low_bg = self.low_bg.as_ref().expect("planet bind group");
-            let aspect = width as f32 / height.max(1) as f32;
-            // (High up, the picture is that of the view from orbit.)
-            let near = frame.occl_n[3];
-            if let Some(looks) = self.ground.looks().filter(|_| near > 0.001).cloned() {
-                let j = self.finish.jitter();
-                self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, aspect, [2.0 * j[0] as f64 / width as f64, -2.0 * j[1] as f64 / height as f64]);
-                let sees = self.ground.sees(preset, cam, aspect as f64);
-                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy);
-                return;
-            }
-            self.finish.reset();
-            self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, aspect, [0.0; 2]);
-        } else {
+        // The map of the city below, for as long as the ground view has one.
+        let chart = view.ground.as_ref().filter(|_| preset.is_city_world()).and_then(|cam| self.ground.chart(device, queue, encoder, preset, cam)).cloned();
+        let planet_layer = |encoder: &mut wgpu::CommandEncoder, hdr: &wgpu::TextureView| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("planet layer"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.hdr_view,
+                    view: hdr,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
@@ -1805,15 +1856,56 @@ impl Renderer {
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
                     stencil_ops: None,
                 }),
-                ..Default::default()
+                timestamp_writes: crate::clock::drawn("planet layer"), ..Default::default()
             });
-            pass.set_pipeline(&self.programs.planet_pipeline);
+            match &chart {
+                Some(map) => {
+                    pass.set_pipeline(self.programs.planet_city(device));
+                    pass.set_bind_group(1, map, &[]);
+                }
+                None => pass.set_pipeline(&self.programs.planet_pipeline),
+            }
             pass.set_bind_group(0, &planet_bg, &[]);
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             if view.part != Part::Space {
                 pass.draw_indexed(0..self.index_count, 0, 0..1);
             }
+        };
+
+        if let Some(cam) = view.ground.as_ref().filter(|_| orbit < 1.0) {
+            let low_bg = self.low_bg.as_ref().expect("planet bind group");
+            let aspect = width as f32 / height.max(1) as f32;
+            // (High up, the picture is that of the view from orbit.)
+            let near = frame.occl_n[3];
+            if let Some(looks) = self.ground.looks().filter(|_| near > 0.001).cloned() {
+                let over = (orbit > 0.0).then(|| self.finish.over(device, [width, height]));
+                if let Some(over) = &over {
+                    planet_layer(encoder, over);
+                }
+                let j = self.finish.jitter();
+                self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, aspect, [2.0 * j[0] as f64 / width as f64, -2.0 * j[1] as f64 / height as f64]);
+                let sees = self.ground.sees(preset, cam, aspect as f64);
+                let town = preset.is_city_world().then(|| finish_city::Town {
+                    depth: &t.depth_view,
+                    // (As `Ground::uniforms` sets it.)
+                    near: (cam.altitude * 0.04).clamp(0.06, 4.0) as f32,
+                    above: cam.altitude as f32,
+                    sun: yrot(tilt_inv(preset, Vec3::from(preset.star.direction).normalize_or(Vec3::Z)), -spin_angle(preset, view)),
+                    built: preset.city.coverage.clamp(0.0, 1.0),
+                    over: over.as_ref().map(|o| (o, orbit, ground::nearness(preset, cam))),
+                });
+                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, town);
+                clock::stop(encoder);
+                return;
+            }
+            self.finish.reset();
+            self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, aspect, [0.0; 2]);
+        } else {
+            if view.ground.is_some() {
+                self.finish.reset();
+            }
+            planet_layer(encoder, &t.hdr_view);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1824,13 +1916,14 @@ impl Renderer {
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                 })],
-                ..Default::default()
+                timestamp_writes: crate::clock::drawn("composite layer"), ..Default::default()
             });
             pass.set_pipeline(&self.programs.composite_pipeline);
             pass.set_bind_group(0, &planet_bg, &[]);
             pass.set_bind_group(1, &t.composite_bg, &[]);
             pass.draw(0..3, 0..1);
         }
+        clock::stop(encoder);
     }
 }
 
@@ -1937,7 +2030,7 @@ fn fill_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, view: &wgpu::TextureView
             resolve_target: None,
             ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
         })],
-        ..Default::default()
+        timestamp_writes: crate::clock::drawn("weather bakes"), ..Default::default()
     })
 }
 
@@ -2060,6 +2153,15 @@ mod tests {
     fn frame_uniforms_match_wgsl_layout() {
         // 2 mat4 + 43 vec4
         assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 49 * 16);
+    }
+
+    #[test]
+    fn the_globe_of_a_city_is_valid() {
+        use wgpu::naga::{front::wgsl, valid};
+        let text = planet_city_text();
+        assert!(text.contains("on_chart(d, footprint, m.r)") && text.contains("let g = town_light"));
+        let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+        valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
     }
 
     #[test]

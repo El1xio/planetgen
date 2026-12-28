@@ -5,7 +5,36 @@
 
 fn urban() -> bool { return true; }
 
+// Whether there is a city there, 0 to 1: everywhere on a world built over, on dry land on the others,
+// and where the fields have their lights on those with countries left between the towns. `own`: a
+// number of what stands there, the outskirts fray out.
+fn built_at(q: vec2f, own: f32) -> f32 {
+    if (G.lot_b.w > 0.5) { return 1.0; }
+    let soil = soil_at(q, 500.0);
+    let dry_ = 1.0 - smoothstep(0.12, 0.40, soil.mat.x);
+    if (G.lot_b.w > -0.5) { return dry_; }
+    return dry_ * smoothstep(0.010, 0.030, soil.mat.y * (0.6 + 0.8 * own));
+}
+
+// Walls and roofs (city_looks.rs): tone, shade, roughness, glass; then slope, metal, which window.
+@group(1) @binding(10) var walls: texture_2d_array<f32>;
+@group(1) @binding(11) var slopes: texture_2d_array<f32>;
+// Their grain from a step away, 2 m a side (stone, concrete, metal): slope, tone, roughness, about a half.
+@group(1) @binding(12) var grain: texture_2d_array<f32>;
+
 const BLOCK: i32 = 16;
+
+// How far under their foot the buildings of a city go down, metres (town.rs), and the ground with them:
+// no street shows its floor.
+const ABYSS: f32 = 4000.0;
+
+// How far the ground is let down there: not by the edge of a town, nor where its streets are too
+// small to look into (from high up it is back before the last blocks go, or their walls would show).
+fn sunk(q: vec2f) -> f32 {
+    let far = (1.0 - smoothstep(19000.0, 30000.0, distance(q, G.eye.xz)));
+    if (far <= 0.0) { return 0.0; }
+    return ABYSS * far * smoothstep(0.55, 1.0, built_at(q, 0.5));
+}
 
 // Cell under the point q of the tangent plane, counted from the face's own origin: whole, then the rest.
 struct At { cell: vec2<i32>, f: vec2f }
@@ -27,14 +56,8 @@ fn lot_hash(c: vec2<i32>, salt: u32) -> vec4f {
     return vec4f(v >> vec4u(8u)) / 16777216.0;
 }
 
-// What a block is: 0 built, 1 park, 2 square.
-fn block_kind(b: vec2<i32>) -> i32 {
-    let h = lot_hash(b, 501u);
-    let green = 0.05 + 0.50 * G.lot_a.w;
-    if (h.x < green) { return 1; }
-    if (h.x < green + 0.05) { return 2; }
-    return 0;
-}
+// What a block is: 0 built, 1 a square.
+fn block_kind(b: vec2<i32>) -> i32 { return select(0, 1, lot_hash(b, 501u).x < 0.035); }
 
 // Where in its block a point is: distance to the middle of the nearest street along each axis, cells.
 fn to_street(a: At) -> vec2f {
@@ -44,15 +67,9 @@ fn to_street(a: At) -> vec2f {
 
 fn block_of(c: vec2<i32>) -> vec2<i32> { return vec2<i32>(floor(vec2f(c) / f32(BLOCK))); }
 
-// Share of the ground with grass on it (the third place of the make-up is the woods').
-fn city_make(q: vec2f) -> vec4f {
-    let a = cell_at(q);
-    let s = to_street(a);
-    if (min(s.x, s.y) < 2.1 || block_kind(block_of(a.cell)) != 1) { return vec4f(0.0); }
-    // (Paths across.)
-    let d = abs(s.x - s.y);
-    return vec4f(0.0, 0.85 * smoothstep(0.30, 0.45, d) * smoothstep(0.35, 0.5, abs(min(s.x, s.y) - 5.0)), 0.0, 0.0);
-}
+// No grass here.
+fn city_make(q: vec2f) -> vec4f { return vec4f(0.0); }
+fn city_lawn(lp: vec3f) -> vec3f { return vec3f(0.1); }
 
 // A world built over from pole to pole has no sea: its lowest streets lie just above it.
 fn city_floor(h: f32) -> f32 { return select(h, max(h, 2.0 / G.up.w), G.lot_b.w > 0.5); }
@@ -65,17 +82,126 @@ fn heart(p: vec3f) -> f32 {
 
 fn city_night() -> f32 { return u.city.w * max(1.0 - smoothstep(-0.10, 0.16, G.sun.y), u.city2.w) * u.sun.w; }
 
-// Lawns and leaves: kept green, whatever stands around.
-fn city_lawn(lp: vec3f) -> vec3f {
-    let c = mix(mix(G.wood.rgb, G.dry.rgb, 0.25), vec3f(0.105, 0.150, 0.045), 0.45);
-    return c * (1.0 + 0.35 * wave_at(lp, 64.0).x + 0.25 * wave_at(lp + 5.0, 16.0).x);
-}
-
-// 0 where one can stand in a street or a park, 1 on the roadway or where a building may be.
+// 0 where one can stand: on a square, away from its edge. 1 in a canyon or a building.
 fn city_shut(q: vec2f) -> f32 {
     let a = cell_at(q);
     let s = to_street(a);
-    let d = min(s.x, s.y);
-    if (d > 2.1 && block_kind(block_of(a.cell)) != 0) { return 0.0; }
-    return select(1.0, 0.0, d > 1.45 && d < 1.95);
+    return select(1.0, 0.0, block_kind(block_of(a.cell)) == 1 && min(s.x, s.y) > 2.0);
+}
+
+// ---------------------------------------------------------------- the abyss
+
+fn frost_world() -> f32 { return smoothstep(-0.45, -0.68, u.clim.y); }
+
+// What lights the depths: the ember of the lower city, redder and redder.
+fn ember_at(deep: f32) -> vec3f {
+    // (Paler and cooler under the ice.)
+    let warm = mix(mix(u.city.rgb, vec3f(1.0, 0.52, 0.20), 0.55), u.city2.rgb, 0.55 * frost_world());
+    return mix(warm, warm * vec3f(1.0, 0.62, 0.42), smoothstep(200.0, 2600.0, deep));
+}
+// How strong the lamps down there are to the eye: it is never day.
+fn lower_lights() -> f32 { return u.city.w * u.sun.w * mix(0.75, 1.0, smoothstep(0.16, -0.10, G.sun.y)); }
+
+// Where along its step each pixel looks into the mist (set from `turned`, ground_shade.wgsl).
+var<private> mist_at: f32 = 0.5;
+
+// Mist from the deck down to a depth, on a plumb line: next to none at first, then thicker and thicker.
+fn mist_to(d: f32) -> f32 { return d * (0.00016 + 4.6e-10 * d * d); }
+fn mist_in(d: f32) -> f32 { return 0.00016 + 1.38e-9 * d * d; }
+
+// Nets of beams and platforms across the void, one under the other, for as long as the mist lets
+// them be seen: x how much is there, y lamps on it. `q`: metres on the plane, `f`: of a pixel.
+fn net_at(q0: vec2f, j: i32, f: f32) -> vec2f {
+    let turn = 0.55 + 1.9 * f32(j);
+    let c = vec2f(cos(turn), sin(turn));
+    let q = vec2f(c.x * q0.x + c.y * q0.y, c.x * q0.y - c.y * q0.x);
+    let cell = 150.0 + 40.0 * f32(j);
+    var out = vec2f(0.0);
+    for (var k = 0; k < 2; k++) {
+        let p = select(q, q.yx, k == 1);
+        let i = floor(p / cell);
+        // A beam to each lane, now here, now not, each of its own width.
+        let h = lot_hash(vec2<i32>(i32(i.y), i32(floor(p.x / (cell * 3.0))) + 71 * k), 811u + u32(j));
+        if (h.x > 0.42) { continue; }
+        let w = 3.0 + 9.0 * h.y * h.y;
+        let e = abs(p.y - (i.y + 0.25 + 0.5 * h.z) * cell);
+        out.x = max(out.x, clamp((w - e) / max(f, 0.6) + 0.5, 0.0, 1.0) * min(2.0 * w / max(f, 0.1), 1.0));
+        // Lamps along it: as bright a point, however small it gets.
+        let s = p.x / 26.0 + h.w;
+        let g = lot_hash(vec2<i32>(i32(floor(s)), i32(i.y)), 823u + u32(j + 7 * k));
+        let r = max(f * 0.75, 0.9);
+        let to = vec2f((fract(s) - 0.5) * 26.0, e - w * 0.7) / r;
+        out.y += step(g.x, 0.42) * (0.3 + 1.7 * g.y * g.y) * exp(-dot(to, to)) / (r * r);
+    }
+    return out;
+}
+
+// What lies between the eye and a point `deep` metres under the deck, `rel` from the eye: a mist
+// without a floor. Dim and brown-blue where some day is left; lower down lit from place to place,
+// in pools and in shafts, by quarters one never sees; whole districts dark. What crosses it grows
+// fainter level by level.
+fn abyss_air(col: vec3f, rel: vec3f, dist: f32, deep: f32, L: Light) -> vec3f {
+    let eye = -G.eye.w;
+    if (max(deep, eye) <= 0.0) { return col; }
+    let fall = deep - eye;
+    // The part of the way that lies under the deck; past 3400 metres nothing gets through.
+    var t0 = 0.0;
+    var t1 = 1.0;
+    if (abs(fall) > 1.0) {
+        let up_ = clamp(-eye / fall, 0.0, 1.0);
+        let end_ = clamp((3400.0 - eye) / fall, 0.0, 1.0);
+        if (fall > 0.0) { t0 = up_; t1 = end_; } else { t1 = up_; }
+    }
+    let lamps = lower_lights();
+    let sky = (L.sky + L.sun * 0.05 * max(G.sun.y, 0.0)) * vec3f(0.92, 0.98, 1.05);
+    // (Seen with day in one's eyes, ember is but a warm brown.)
+    let pale = mix(vec3f(1.0), vec3f(0.70, 0.95, 1.5), 0.6 * smoothstep(-0.10, 0.20, G.sun.y));
+    var nets = array<f32, 6>(760.0, 1060.0, 1400.0, 1780.0, 2200.0, 2660.0);
+    let steps = select(3, 8, deep > 420.0);
+    let on = G.base.xyz + to_fixed(vec3f(G.eye.x, 0.0, G.eye.z));
+    var left = 1.0;
+    var out = vec3f(0.0);
+    var net = 0;
+    var from_ = t0;
+    for (var i = 0; i < steps; i++) {
+        let to = mix(t0, t1, f32(i + 1) / f32(steps));
+        let a = eye + fall * from_;
+        let b = eye + fall * to;
+        var tau = 0.0;
+        if (abs(fall) > 20.0) { tau = abs(mist_to(b) - mist_to(a)) * dist / abs(fall); } else { tau = mist_in(max(a, 0.0)) * dist * (to - from_); }
+        // The nets it goes through on the way.
+        if (fall > 0.0 && dist < 9000.0) {
+            for (; net < 6; net++) {
+                let z = nets[net];
+                if (z > b) { break; }
+                if (z < a) { continue; }
+                let t = (z - eye) / fall;
+                let q = G.eye.xz + rel.xz * t;
+                let p = G.base.xyz + to_fixed(vec3f(q.x, 0.0, q.y));
+                let w = abs(G.up.xyz);
+                let n = net_at(select(select(p.xy, p.yz, w.x > w.z), p.xz, w.y > max(w.x, w.z)), net, dist * t * u.screen.z);
+                let here = left * exp(-abs(mist_to(z) - mist_to(a)) * dist / abs(fall));
+                let dark = sky * 0.010 * exp(-z / 420.0) + ember_at(z) * pale * lamps * 0.00030;
+                out += here * (n.x * dark + min(n.y, 1.6) * ember_at(z) * lamps * 0.35 * exp(-z / 1500.0));
+                left *= 1.0 - 0.9 * n.x;
+            }
+        }
+        let through = exp(-tau);
+        if (tau > 0.0005) {
+            let t = mix(from_, to, mist_at);
+            let d = max(eye + fall * t, 0.0);
+            let at = on + to_fixed(vec3f(rel.x, 0.0, rel.z) * t);
+            // Pools, the size of a quarter; and drawn out upwards, shafts between the walls.
+            let big = textureSampleLevel(fluff, soft, (at - G.up.xyz * d) / 8192.0, 0.0).r;
+            let spot = textureSampleLevel(fluff, soft, (at - G.up.xyz * d * 0.45) / 4096.0 + 0.31 + vec3f(0.00012 * u.cam.w), 0.0).g;
+            let pool = smoothstep(0.50, 0.86, spot) * smoothstep(0.40, 0.62, big);
+            let glow = (0.00016 + 0.034 * pool * pool) * smoothstep(120.0, 700.0, d) * exp(-d / 2100.0);
+            let source = sky * vec3f(1.05, 0.98, 0.92) * 0.070 * exp(-d / 230.0) + ember_at(d) * pale * lamps * glow;
+            out += left * (1.0 - through) * source;
+        }
+        left *= through;
+        from_ = to;
+    }
+    // (What the light of the last metres would show is a floor: none is shown.)
+    return out + col * left * smoothstep(3900.0, 3000.0, deep);
 }

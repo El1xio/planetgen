@@ -1,0 +1,234 @@
+//! The buildings of the city worlds: megablocks whose roofs are the ground seen from the air, towers,
+//! landmarks, and what flies between them. Great masses split by a cleft, slabs slid over one another,
+//! ribs that leave the walls, water and lanterns. They are modelled, unwrapped and lit in Blender by the
+//! generator of tools/ville, which packs them in assets/ville.bin; here they are only read.
+//!
+//! `Vertex::part` holds the matter (30 on: a layer of the city's textures; 41 a lamp, 42 an engine, 43
+//! water, which have none) and the open share of the sky; `Vertex::uv` is a true unwrap: metres / wide,
+//! or metres / tall for the heights of walls (matters 30-33 and 39). Normals are those of the building
+//! at its natural size.
+
+use crate::flora::Vertex;
+
+/// A mesh by itself.
+#[derive(Default)]
+pub struct CityMesh {
+    pub v: Vec<Vertex>,
+    pub i: Vec<u32>,
+}
+
+/// What a city is built of; its number is the kind of its instances.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum CityForm {
+    Court,
+    Terrace,
+    Works,
+    Vaults,
+    Deco,
+    Twin,
+    Fin,
+    Arch,
+    Needle,
+    Lantern,
+    Strata,
+    Shell,
+    Assembly,
+    Nave,
+    Speeder,
+    Barge,
+    Mast,
+    Bridge,
+    Rail,
+    Statue,
+    Plaza,
+    Cascade,
+    Ledge,
+    Steps,
+}
+
+pub const CITY_KINDS: usize = 24;
+
+pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
+    use CityForm::*;
+    [
+        Court, Terrace, Works, Vaults, Deco, Twin, Fin, Arch, Needle, Lantern, Strata, Shell, Assembly, Nave, Speeder, Barge, Mast, Bridge, Rail, Statue,
+        Plaza, Cascade, Ledge, Steps,
+    ]
+};
+
+impl CityForm {
+    pub const ALL: [CityForm; CITY_KINDS] = CITY_FORMS;
+}
+
+/// How wide and tall each stands, metres (tools/ville/sortes.py).
+pub fn natural(kind: CityForm) -> [f32; 2] {
+    match kind {
+        CityForm::Court => [110.0, 90.0],
+        CityForm::Terrace => [110.0, 100.0],
+        CityForm::Works => [110.0, 85.0],
+        CityForm::Vaults => [110.0, 95.0],
+        CityForm::Deco => [170.0, 900.0],
+        CityForm::Twin => [150.0, 700.0],
+        CityForm::Fin => [110.0, 800.0],
+        CityForm::Arch => [90.0, 450.0],
+        CityForm::Needle => [40.0, 900.0],
+        CityForm::Lantern => [120.0, 550.0],
+        CityForm::Strata => [200.0, 320.0],
+        CityForm::Shell => [420.0, 75.0],
+        CityForm::Assembly => [900.0, 260.0],
+        CityForm::Nave => [700.0, 420.0],
+        CityForm::Speeder => [7.0, 2.0],
+        CityForm::Barge => [45.0, 10.0],
+        CityForm::Mast => [1.2, 14.0],
+        CityForm::Bridge => [40.0, 9.0],
+        CityForm::Rail => [8.0, 1.3],
+        CityForm::Statue => [5.0, 16.0],
+        CityForm::Plaza => [110.0, 90.0],
+        CityForm::Cascade => [220.0, 300.0],
+        // (Its back, at z = -0.5, goes against a wall.)
+        CityForm::Ledge => [46.0, 12.0],
+        // (Up toward -z: its foot at z = 0.2, its head, at 1, at z = -0.2.)
+        CityForm::Steps => [40.0, 4.0],
+    }
+}
+
+/// What the generator made: "VIL1", how many meshes, then each: kind, level + 256 x style, corners,
+/// indices, the least uv and their span, the corners (14 bytes), the indices (16 bits), up to a multiple
+/// of 4.
+const PACK: &[u8] = include_bytes!("assets/ville.bin");
+const CORNER: usize = 14;
+
+fn packed(kind: CityForm, lod: u32, style: u32) -> Option<CityMesh> {
+    let int = |at: usize| u32::from_le_bytes(PACK[at..at + 4].try_into().expect("four bytes"));
+    let mut at = 8;
+    for _ in 0..if PACK.starts_with(b"VIL1") { int(4) } else { 0 } {
+        let (corners, indices) = (int(at + 8) as usize, int(at + 12) as usize);
+        let body = at + 32;
+        let end = body + corners * CORNER + indices * 2;
+        if int(at) != kind as u32 || int(at + 4) != lod | style << 8 {
+            at = body + (end - body).next_multiple_of(4);
+            continue;
+        }
+        let [u, v, wide, tall] = [16, 20, 24, 28].map(|k| f32::from_bits(int(at + k)));
+        let v = PACK[body..body + corners * CORNER].chunks_exact(CORNER).map(|c| {
+            let q = |k: usize| u16::from_le_bytes([c[k], c[k + 1]]) as f32;
+            // (0 and 1 are exact in height: people walk on some of them.)
+            let pos = [(q(0) - 32768.0) / 65536.0, (q(2) - 16384.0) / 40960.0, (q(4) - 32768.0) / 65536.0];
+            let (x, y) = (c[10] as i8 as f32 / 127.0, c[11] as i8 as f32 / 127.0);
+            let z = 1.0 - x.abs() - y.abs();
+            let fold = (-z).max(0.0);
+            let n = [x - fold.copysign(x), y - fold.copysign(y), z];
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            Vertex { pos, normal: n.map(|x| x / l), part: [c[12] as f32, c[13] as f32 / 255.0], uv: [u + q(6) / 65535.0 * wide, v + q(8) / 65535.0 * tall] }
+        });
+        let i = PACK[body + corners * CORNER..end].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as u32);
+        return Some(CityMesh { v: v.collect(), i: i.collect() });
+    }
+    None
+}
+
+/// The meshes of a form: near, middle, far.
+pub fn meshes(kind: CityForm) -> [CityMesh; 3] {
+    [0, 1, 2].map(|lod| packed(kind, lod, 0).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")))
+}
+
+/// All of them.
+pub fn all() -> Vec<[CityMesh; 3]> {
+    CITY_FORMS.map(meshes).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type V3 = [f32; 3];
+
+    fn sub(a: V3, b: V3) -> V3 {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+    fn dot(a: V3, b: V3) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+    fn cross(a: V3, b: V3) -> V3 {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    }
+    fn len(a: V3) -> f32 {
+        dot(a, a).sqrt()
+    }
+    fn norm(a: V3) -> V3 {
+        a.map(|x| x / len(a).max(1e-9))
+    }
+
+    /// Most triangles of its three meshes.
+    fn budget(kind: CityForm) -> [usize; 3] {
+        match kind as u32 {
+            0..=3 => [16000, 2000, 220],
+            20 => [19000, 2000, 220],
+            22 => [3000, 260, 44],
+            4..=10 | 21 => [14000, 2000, 220],
+            11..=13 => [26000, 3000, 300],
+            _ => [1600, 230, 24],
+        }
+    }
+
+    /// The corners of its triangles in metres, with their normals.
+    fn triangles(kind: CityForm, m: &CityMesh) -> Vec<([V3; 3], [V3; 3])> {
+        let [w, t] = natural(kind);
+        let at = |i: u32| { let p = m.v[i as usize].pos; [p[0] * w, p[1] * t, p[2] * w] };
+        m.i.chunks(3).map(|c| ([at(c[0]), at(c[1]), at(c[2])], [0, 1, 2].map(|k| m.v[c[k] as usize].normal))).collect()
+    }
+
+    #[test]
+    fn sound() {
+        assert!(PACK.len() < 8 << 20, "ville.bin: {} bytes", PACK.len());
+        for (&kind, forms) in CITY_FORMS.iter().zip(&all()) {
+            // (People stand on these, at 1; what they bear is above.)
+            let top = if matches!(kind, CityForm::Plaza | CityForm::Steps) { 1.2 } else { 1.001 };
+            for (lod, m) in forms.iter().enumerate() {
+                let what = format!("{kind:?} {lod}");
+                assert!(!m.i.is_empty() && m.i.len() % 3 == 0, "{what}: nothing");
+                assert!(m.i.len() / 3 <= budget(kind)[lod], "{what}: {} triangles", m.i.len() / 3);
+                for v in &m.v {
+                    assert!((len(v.normal) - 1.0).abs() < 1e-3, "{what}: normal {:?}", v.normal);
+                    assert!(v.uv.iter().all(|x| x.is_finite() && x.abs() < 60.0), "{what}: uv {:?}", v.uv);
+                    assert!((30.0..=43.0).contains(&v.part[0]) && (0.0..=1.0).contains(&v.part[1]), "{what}: part {:?}", v.part);
+                    // (The packing would have flattened what leaves the box.)
+                    assert!(v.pos[0].abs() < 0.49998 || kind as u32 > 13, "{what}: out of its box {:?}", v.pos);
+                    assert!(v.pos[2].abs() < 0.49998 || kind as u32 > 13, "{what}: out of its box {:?}", v.pos);
+                    assert!((-0.351..=top).contains(&v.pos[1]), "{what}: too high or low {:?}", v.pos);
+                }
+                // (But for those no wider than the grid their corners are packed on.)
+                let wrong = triangles(kind, m).iter().filter(|(p, n)| { let f = cross(sub(p[1], p[0]), sub(p[2], p[0])); let long = (0..3).map(|k| len(sub(p[k], p[(k + 1) % 3]))).fold(0.0, f32::max); len(f) > long * (natural(kind)[0] * 6e-5).max(1e-3) && n.iter().any(|&n| dot(norm(f), n) < -0.02) }).count();
+                assert!(wrong * 500 <= m.i.len() / 3, "{what}: {wrong} faces against their normals");
+            }
+        }
+    }
+
+    /// No two faces in the same plane, facing the same way, over one another: they would flicker.
+    #[test]
+    fn no_flicker() {
+        use std::collections::HashMap;
+        for kind in CITY_FORMS {
+            let m = &meshes(kind)[0];
+            let mut planes: HashMap<([i32; 3], i32), Vec<[V3; 3]>> = HashMap::new();
+            let (mut area, mut twice) = (0.0, 0.0);
+            let fine = natural(kind)[0] * 1e-4;
+            for (p, _) in triangles(kind, m).into_iter().filter(|(p, _)| p.iter().any(|p| p[1] > 0.01)) {
+                let f = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+                area += len(f);
+                planes.entry((norm(f).map(|x| (x * 200.0).round() as i32), (dot(norm(f), p[0]) / fine).round() as i32)).or_default().push(p);
+            }
+            for ((n, _), list) in &planes {
+                let n = norm(n.map(|x| x as f32));
+                for (i, a) in list.iter().enumerate() {
+                    let c = [0, 1, 2].map(|k| (a[0][k] + a[1][k] + a[2][k]) / 3.0);
+                    let inside = |t: &[V3; 3]| (0..3).all(|k| dot(cross(sub(t[(k + 1) % 3], t[k]), sub(c, t[k])), n) > 1e-5);
+                    if list.iter().enumerate().any(|(j, b)| j != i && inside(b)) {
+                        twice += len(cross(sub(a[1], a[0]), sub(a[2], a[0])));
+                    }
+                }
+            }
+            assert!(twice < area * 0.002, "{kind:?}: {:.2} % of its faces over one another", 100.0 * twice / area);
+        }
+    }
+}

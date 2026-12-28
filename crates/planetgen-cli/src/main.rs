@@ -142,6 +142,11 @@ struct Args {
     frames: u32,
     #[arg(long, default_value_t = 0.25)]
     frame_step: f32,
+    /// With --frames, over the ground: metres to the right and ahead at each frame, then what the
+    /// altitude is multiplied by, then degrees turned (a sixtieth of a second passes too, and the ground
+    /// comes in as in the application). Prints how much the picture trembles.
+    #[arg(long, value_delimiter = ',', num_args = 1..=4, allow_negative_numbers = true)]
+    glide: Vec<f64>,
     /// With --frames, over the ground: the head turns, this many degrees each way in one second of
     /// 60 images, everything kept up as in the app (its height above the ground is printed).
     #[arg(long, default_value_t = 0.0)]
@@ -381,6 +386,7 @@ fn main() -> anyhow::Result<()> {
             if let Some(to) = renderer.ground_standing().filter(|_| found) {
                 // On dry and level ground, a little further.
                 cam.dir = to;
+                if at(3).or(args.heading).is_none() { cam.heading = renderer.ground_outlook(to).unwrap_or(cam.heading); }
                 renderer.look_for_standing(false);
                 renderer.update_ground(&gpu.device, &gpu.queue, &generator, &preset, &cam, detail.min(2048), u32::MAX, 0.0);
                 view.ground = Some(cam);
@@ -422,7 +428,24 @@ fn main() -> anyhow::Result<()> {
             let spin0 = preset.rotation.angle(v.sim_hours, planetgen_render::locked(&preset));
             let rot0 = v.rotation;
             let mut evolution = Evolution::default();
+            let mut tremble = Tremble::default();
             for f in 0..args.frames {
+                if let (false, Some(cam)) = (args.glide.is_empty(), v.ground.as_mut()) {
+                    let g = |k: usize, d: f64| args.glide.get(k).copied().unwrap_or(d);
+                    cam.glide(&preset, g(0, 0.0), g(1, 0.0));
+                    cam.altitude = (cam.altitude * g(2, 1.0)).max(planetgen_render::lowest(&preset));
+                    cam.heading += g(3, 0.0).to_radians();
+                    if args.lean.is_none() { cam.lean(0.0); }
+                    let cam = *cam;
+                    v.time += 1.0 / 60.0;
+                    let t = Instant::now();
+                    renderer.update_ground(&gpu.device, &gpu.queue, &generator, &preset, &cam, detail.min(2048), 48, 1.0 / 60.0);
+                    let img = render_frames(&gpu, &mut renderer, &preset, &v, args.size, 1)?;
+                    let ms = t.elapsed().as_secs_f64() * 1000.0;
+                    eprintln!("  image {f:>3}  {:>7.0} m  {ms:>6.1} ms  {}", cam.altitude, tremble.next(&img));
+                    img.save(dir.join(format!("{stem}-f{f:03}.png")))?;
+                    continue;
+                }
                 if let (Some(cam), true) = (&view.ground, args.swing != 0.0) {
                     let mut cam = *cam;
                     cam.heading += args.swing.to_radians() * (f as f64 / 60.0 * std::f64::consts::TAU).sin();
@@ -557,6 +580,44 @@ fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// How much a sequence of pictures trembles: what changes otherwise than it did just before, tile by
+/// tile. A steady flight changes little; what leaps, flickers or crawls stands out.
+#[derive(Default)]
+struct Tremble {
+    last: Vec<image::RgbaImage>,
+}
+
+impl Tremble {
+    fn next(&mut self, img: &image::RgbaImage) -> String {
+        const TILE: u32 = 16;
+        let mut said = String::new();
+        if let [a, b] = &self.last[..] {
+            let (w, h) = img.dimensions();
+            let mut tiles: Vec<(f32, u32, u32)> = Vec::new();
+            for y in 0..h / TILE {
+                for x in 0..w / TILE {
+                    let mut sum = 0.0;
+                    for j in 0..TILE {
+                        for i in 0..TILE {
+                            let l = |p: &image::RgbaImage| { let c = p.get_pixel(x * TILE + i, y * TILE + j).0; 0.3 * c[0] as f32 + 0.55 * c[1] as f32 + 0.15 * c[2] as f32 };
+                            sum += (l(img) - 2.0 * l(b) + l(a)).abs();
+                        }
+                    }
+                    tiles.push((sum / (TILE * TILE) as f32, x * TILE, y * TILE));
+                }
+            }
+            tiles.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let mean = tiles.iter().map(|t| t.0).sum::<f32>() / tiles.len() as f32;
+            said = format!("tremble {mean:.2}, 1 % {:.2}, most {}", tiles[tiles.len() / 100].0, tiles[..4].iter().map(|t| format!("{:.0}@{},{}", t.0, t.1, t.2)).collect::<Vec<_>>().join(" "));
+        }
+        if self.last.len() == 2 {
+            self.last.remove(0);
+        }
+        self.last.push(img.clone());
+        said
+    }
 }
 
 /// How the simulated weather changes over a run (--frames N --sim-stats): steadiness of the

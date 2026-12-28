@@ -76,6 +76,7 @@ impl App {
         if !d.picked && g.altitude < 6000.0 && DVec3::from(g.dir).distance(d.dir) < 2e-4 {
             if let Some(to) = self.renderer.ground_standing().filter(|_| !self.ground_busy || g.altitude < 1500.0) {
                 d.dir = to.into();
+                d.heading = self.renderer.ground_outlook(to).unwrap_or(d.heading);
                 d.picked = true;
             }
         }

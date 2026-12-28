@@ -14,10 +14,11 @@
     "biomes": 0.6
   },
   "atmosphere": {
-    "haze": 0.9
+    "haze": 0.5
   },
   "clouds": {
-    "coverage": 0.3
+    "coverage": 0.15,
+    "opacity": 0.65
   },
   "city": {
     "coverage": 1.0,

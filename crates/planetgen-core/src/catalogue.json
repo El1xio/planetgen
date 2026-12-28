@@ -3112,6 +3112,7 @@
     "density": 0.35,
     "greenery": 0.85,
     "lights": 0.8,
+    "monuments": 0.4,
     "color": "#c4b69c",
     "color2": "#5c5448",
     "accent": "#b88a5c",
@@ -3138,6 +3139,7 @@
     "density": 0.7,
     "greenery": 0.05,
     "lights": 1.2,
+    "monuments": 0.45,
     "color": "#a6adb5",
     "color2": "#3e4652",
     "accent": "#8fb3c8",
@@ -3157,7 +3159,8 @@
     "layout": 5,
     "density": 0.6,
     "greenery": 0.3,
-    "lights": 1.1
+    "lights": 1.1,
+    "monuments": 0.3
    },
    "palette": {
     "biomes": 0.8

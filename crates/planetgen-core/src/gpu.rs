@@ -28,7 +28,8 @@ impl Gpu {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("planetgen"),
-                required_features: crate::pipelines::cache_features(&adapter),
+                // (And the clock of the passes, when it is asked for: clock.rs of the renderer.)
+                required_features: crate::pipelines::cache_features(&adapter) | if std::env::var("PLANETGEN_TEMPS").is_ok() { adapter.features() & wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() },
                 // (The plants of the ground view, up to the horizon, take more than the usual 128 MB.)
                 required_limits: wgpu::Limits {
                     max_buffer_size: adapter.limits().max_buffer_size.clamp(256 << 20, 1 << 30),

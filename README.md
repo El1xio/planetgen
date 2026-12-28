@@ -439,7 +439,7 @@ cité-jardin, cité des glaces, mégalopoles). Une écuménopolis apparaît auss
 | Code | Monde | |
 | --- | --- | --- |
 | `ECU` | écuménopolis continentale | chaque continent est bâti, les mers restent libres |
-| `ECT` | écuménopolis totale | comme Coruscant : mers, lacs et fleuves bâtis, ni eau ni parc |
+| `ECT` | écuménopolis totale | une seule ville : mégablocs, tours, canyons sans fond et files de vaisseaux |
 
 **Le gravier** (plan par défaut). Vue d'orbite, la ville est un gravier de constructions sans rues visibles : des cailloux
 de toutes tailles, chacun de sa nuance (rouille, pêche, métal sombre, or, verre pâle), des failles d'ombre entre eux,

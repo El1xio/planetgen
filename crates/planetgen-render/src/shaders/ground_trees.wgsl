@@ -22,7 +22,13 @@ struct PlantOut {
 }
 
 // The metres of a building: at.w the larger of its height and its width, look.z one over the other.
-fn built(i: PlantIn) -> vec3f { return i.pos * i.at.w * vec3f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0), min(i.look.z, 1.0)); }
+// Under its foot it goes on down into the dark, `deep` metres (the skirts of the meshes end at -0.35).
+fn built(i: PlantIn, deep: f32) -> vec3f {
+    var v = i.pos * i.at.w * vec3f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0), min(i.look.z, 1.0));
+    let kind = i32(floor(i.look.x / 10.0));
+    if (i.pos.y < 0.0 && (kind < 14 || kind > 19)) { v.y = i.pos.y / 0.35 * deep; }
+    return v;
+}
 
 // The wind: gusts that cross the country, grass that lies down before them and gets up again, leaves
 // that never keep quite still. (Only where one is close enough to see it.)
@@ -42,7 +48,7 @@ fn swayed(p: vec3f, i: PlantIn) -> vec3f {
     return p + vec3f(blow.x * push, -0.35 * abs(push) * f32(i.look.x >= 80.0), blow.y * push);
 }
 
-fn stand(i: PlantIn) -> array<vec3f, 2> {
+fn stand(i: PlantIn, deep: f32) -> array<vec3f, 2> {
     let c = cos(i.look.x);
     let s = sin(i.look.x);
     // No two of a kind alike: slimmer, broader, leaning a little.
@@ -50,7 +56,7 @@ fn stand(i: PlantIn) -> array<vec3f, 2> {
     // (Up close no two stones are cut alike either.)
     if (i.part.x > 19.5) {
         // A building: as wide and as high as its lot says.
-        let v = built(i);
+        let v = built(i, deep);
         let p = i.at.xyz + vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z);
         return array<vec3f, 2>(p, vec3f(c * i.normal.x - s * i.normal.z, i.normal.y, s * i.normal.x + c * i.normal.z));
     }
@@ -68,7 +74,7 @@ fn stand(i: PlantIn) -> array<vec3f, 2> {
 
 @vertex
 fn vs_plant(i: PlantIn) -> PlantOut {
-    let pn = stand(i);
+    let pn = stand(i, ABYSS);
     var o: PlantOut;
     o.at = pn[0];
     o.pos = G.view_proj * vec4f(pn[0] - G.eye.xyz, 1.0);
@@ -76,9 +82,17 @@ fn vs_plant(i: PlantIn) -> PlantOut {
     o.part = i.part;
     o.look = i.look;
     o.model = i.pos * i.at.w;
-    if (i.part.x > 19.5) { o.model = built(i); }
     o.tone = i.tone;
     o.uv = i.uv;
+    if (i.part.x > 19.5) {
+        // On a building, metres along the wall and up it (flora_city.rs).
+        o.model = built(i, ABYSS);
+        let wide = i.at.w * min(i.look.z, 1.0);
+        let wall = i.part.x < 33.5 || abs(i.part.x - 39.0) < 0.5;
+        o.uv = i.uv * vec2f(wide, select(wide, i.at.w * min(1.0 / max(i.look.z, 1e-3), 1.0), wall));
+        // (As much further down the wall as the foot was drawn down.)
+        o.uv.y += o.model.y - built(i, i.at.w * min(1.0 / max(i.look.z, 1e-3), 1.0) * 0.35).y;
+    }
     return o;
 }
 
@@ -111,7 +125,7 @@ fn fs_shadow(i: CastOut) {
 fn cast_by(i: CastIn, k: i32) -> CastOut {
     let s = sown[i.which];
     let p = PlantIn(i.pos, i.normal, i.part, s.at, s.look, s.tone, i.uv);
-    return CastOut(casts(p) * (G.shadow[k] * vec4f(stand(p)[0], 1.0)), i.uv, step(9.5, i.part.x) * step(i.part.x, 19.5));
+    return CastOut(casts(p) * (G.shadow[k] * vec4f(stand(p, min(ABYSS, 600.0))[0], 1.0)), i.uv, step(9.5, i.part.x) * step(i.part.x, 19.5));
 }
 
 @vertex
@@ -158,7 +172,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     let model_x = dpdx(i.model);
     let model_y = dpdy(i.model);
     var part = i.part.x;
-    if (part > 19.5) { turn_shade(i.pos.xy); return house(i); }
+    if (part > 19.5) { turn_shade(i.pos.xy); return house(i, uv_x, uv_y, at_x, at_y); }
     // A card: a picture of leaves, cut out along them.
     let on_card = part > 9.5;
     var picture = vec4f(0.5, 0.5, 0.5, 1.0);

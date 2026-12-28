@@ -191,10 +191,25 @@ fn lightning(n: vec3f, w: vec2f) -> f32 {
 // Light of the cities thrown up onto the cloud base: the orange glow of low cloud over a
 // metropolis at night. The ground's light averaged over a few dozen kilometres, its colour
 // as baked with the city. `n`: planet-fixed direction.
-fn city_glow_on_cloud(n: vec3f) -> vec3f {
+fn city_glow_on_cloud(n: vec3f, up_sun: f32) -> vec3f {
+    // Drowned by the sun: only through the dusk and the night (or as much as the lights left on).
+    let night = max(1.0 - smoothstep(-0.14, 0.10, up_sun), u.city2.w);
+    if (night <= 0.0) { return vec3f(0.0); }
     let gm = textureSampleLevel(material_tex, lin, n, 4.5);
     if (gm.g <= 0.001) { return vec3f(0.0); }
-    return city_tint(gm.a, gm.g) * gm.g * u.city.w * u.sun.w * 0.14;
+    return city_tint(min(gm.a + 0.25, 1.6), gm.g) * gm.g * u.city.w * u.sun.w * 0.07 * night;
+}
+
+// City worlds have few clouds, combed into streaks by the winds: what the weather's cover `c`
+// leaves of them at `n` (planet-fixed).
+fn combed(n: vec3f, c: f32) -> f32 {
+    if (u.city.w <= 0.0 || c <= 0.004) { return c; }
+    let g = cloud_flow_mix(n);
+    let m = cloud_from(n, g > 0.5);
+    let w = vec3f(snoise(m * 4.1 + u.seed.yzx), snoise(m * 4.1 + u.seed.zxy + vec3f(5.0)), snoise(m * 9.7 + u.seed.yzx)) * 0.09;
+    let q = (m + w) * vec3f(11.0, 25.0, 11.0) + u.seed.zxy;
+    let s = fbm(q, 6, 2.2, 0.58) * 1.25;
+    return c * smoothstep(-0.12, 0.75, s + 0.75 * (c - 0.60)) * 0.9;
 }
 
 fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits_ground: bool) -> vec4f {
@@ -235,7 +250,7 @@ fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits
     for (var i = 0; i < steps; i++) {
         let p = ro + rd * t;
         let wk = weather(spin(normalize(p), -rot), lod);
-        let c = wk.x * u.cloud.y;
+        let c = combed(spin(normalize(p), -rot), wk.x) * u.cloud.y;
         let tp = wk.y;
         let d = cumulus(p, c, tp, true);
         if (d > 0.003) {
@@ -260,7 +275,7 @@ fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits
                 light += ctint * planetshine(tilt_fwd(normalize(p))) * mix(0.35, 0.8, hh) / PI;
             }
             if (u.city.w > 0.0) {
-                light += city_glow_on_cloud(spin(normalize(p), -rot)) * ctint
+                light += city_glow_on_cloud(spin(normalize(p), -rot), ndl) * ctint
                     * exp(-cumulus(p - normalize(p) * H * 0.3, c, tp, false) * H * 0.3 * thick * sigma * 0.8)
                     * mix(1.0, 0.35, hh);
             }
@@ -817,7 +832,7 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
                 + u.cloud_color.rgb * 0.0015 * u.sun.w
                 + u.cloud_color.rgb / PI * planetshine(tilt_fwd(n));
             if (u.city.w > 0.0) {
-                cc += city_glow_on_cloud(spin(n, -rot)) * u.cloud_color.rgb * 0.8;
+                cc += city_glow_on_cloud(spin(n, -rot), dot(n, l)) * u.cloud_color.rgb * 0.8;
             }
             col = mix(col, cc, dens);
             alpha = mix(alpha, 1.0, dens);

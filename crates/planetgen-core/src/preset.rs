@@ -93,7 +93,7 @@ pub struct City {
     /// (a few reservoirs and the canals left). In between, the shallow seas go first.
     pub oceans: f32,
     /// Plan of the districts: 0 mixed, 1 concentric rings, 2 hexagons, 3 grid, 4 organic,
-    /// 5 gravel (no streets: pebbles of built mass of every size and tone).
+    /// 5 megablocks (one continuous fabric, now and then a district of another plan).
     pub layout: u32,
     /// Size of the districts (1 normal, larger fewer and bigger districts).
     pub scale: f32,
@@ -113,8 +113,8 @@ pub struct City {
     pub color: Rgb,
     pub color2: Rgb,
     pub accent: Rgb,
-    /// Megastructures laid over the city (nested rings, giant arcs, spokes, beacons), as on a
-    /// capital world: 0 none, 1 many.
+    /// Great works built into the city: clefts that split whole provinces and meet in stars, ring
+    /// cities, their links: 0 none, 1 many.
     pub monuments: f32,
     /// Shape of the megastructure nodes: 0 circles, 1 triangles, 2 squares, 3 hexagons,
     /// 4 a mix of all four.
@@ -124,8 +124,7 @@ pub struct City {
     pub hex_grid: u32,
     /// Thickness of the tiling's walls (1 normal).
     pub hex_width: f32,
-    /// Gravel plan: big pebbles of contrasted colours, seen the same from orbit to the
-    /// ground, instead of the fine, even gravel the close-up views show.
+    /// Big patches of contrasted colours over the fabric, instead of its fine, even tone.
     pub coarse_pebbles: bool,
     /// Glass and metal domes: pale blue-white splashes scattered over the city by day,
     /// white lights by night. 0 none, 1 many.
@@ -133,9 +132,8 @@ pub struct City {
     /// Levels of the built mass seen from afar: blocks stacked storey on storey, their walls
     /// catching or losing the light, low courts dark and high roofs pale. 0 flat, 1 normal.
     pub relief: f32,
-    /// The megastructures (rings, links, hexagonal tiling) are trenches cut deep into the
-    /// city, vertical walls down to the gold on their floor, seen at a slant: their depth,
-    /// 0 none, 1 deepest.
+    /// Depth of the clefts, ring avenues and walls of the tiling, dug into the city: 0 none,
+    /// 1 deepest.
     pub pits: f32,
     /// Size of the blocks of the levels (1 normal, smaller finer).
     pub block_size: f32,
@@ -193,7 +191,7 @@ pub fn hex_grid_cells(n: u32) -> u32 {
     if n == 0 { 0 } else { 10 * n * n + 2 }
 }
 
-pub const CITY_LAYOUTS: [&str; 6] = ["Mixte", "Anneaux concentriques", "Hexagones", "Damier", "Organique", "Gravier (sans rues)"];
+pub const CITY_LAYOUTS: [&str; 6] = ["Mixte", "Anneaux concentriques", "Hexagones", "Damier", "Organique", "Mégablocs (tissu continu)"];
 
 /// How the body turns on its axis. A tidally locked world (climate.tidal) keeps one face
 /// to its star: it does not turn relative to it, whatever the period says.

@@ -1,0 +1,1940 @@
+//! The plan of the city worlds. The planet is parted into quarters some fifteen kilometres wide
+//! (the ground nearest to each of a scatter of points), every one planned by itself, in metres on
+//! its own plane: avenues that run for kilometres, squares and landmarks where they meet, clusters
+//! of towers, then the crust of megablocks that fills all the rest. A quarter depends on its number
+//! and on nothing else: it is the same whenever one comes back, and is worked out on any thread.
+//!
+//! What it makes goes to the GPU as `sites`, sixty-four to a batch (ground_city_sow.wgsl draws them).
+
+use glam::{DVec3, Vec2, vec2};
+use planetgen_core::Preset;
+
+/// The deck, metres above the floor of the canyons: the level the city lives on.
+pub const DECK: f32 = 90.0;
+/// From one quarter to the next, metres.
+pub const SPACING: f64 = 15_000.0;
+/// Most sites and batches of a quarter.
+pub const SITES: usize = 64_000;
+pub const BATCHES: usize = 6_000;
+/// Sites in a batch.
+pub const TOGETHER: usize = 64;
+
+// Kinds (flora_city::CityForm).
+const COURT: u8 = 0;
+const TERRACE: u8 = 1;
+const WORKS: u8 = 2;
+const VAULTS: u8 = 3;
+const DECO: u8 = 4;
+const TWIN: u8 = 5;
+const FIN: u8 = 6;
+const ARCH: u8 = 7;
+const NEEDLE: u8 = 8;
+const LANTERN: u8 = 9;
+const STRATA: u8 = 10;
+const SHELL: u8 = 11;
+const ASSEMBLY: u8 = 12;
+const NAVE: u8 = 13;
+const BRIDGE: u8 = 17;
+const PLAZA: u8 = 20;
+const CASCADE: u8 = 21;
+const LEDGE: u8 = 22;
+const STEPS: u8 = 23;
+
+fn natural(kind: u8) -> [f32; 2] {
+    crate::flora_city::natural(crate::flora_city::CITY_FORMS[kind as usize])
+}
+
+/// What a world asks of its city.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Temper {
+    seed: u64,
+    /// How many towers, and how high (1: as on most).
+    towers: f32,
+    /// Chance that a quarter is laid out in rings, in a honeycomb.
+    rings: f32,
+    comb: f32,
+    /// Share of the districts given to industry, to gardens in terraces.
+    works: f32,
+    garden: f32,
+    /// How many squares and landmarks.
+    squares: f32,
+    marks: f32,
+    /// Height of the crust.
+    crust: f32,
+}
+
+impl Temper {
+    pub fn of(p: &Preset) -> Temper {
+        let c = &p.city;
+        let usual = Temper {
+            seed: p.seed as u64,
+            towers: 0.55 + 0.6 * c.density,
+            rings: 0.22,
+            comb: 0.06,
+            works: 0.20,
+            garden: 0.12 + 0.4 * c.greenery,
+            squares: 1.0 + c.greenery,
+            marks: 0.35 + 0.65 * c.monuments,
+            crust: 0.94 + 0.08 * c.density,
+        };
+        match p.code.get(..3).unwrap_or("") {
+            // The seat of a power: rings round its great halls.
+            "ECC" => Temper { rings: 0.55, marks: 1.5, works: 0.06, squares: 1.6, ..usual },
+            // The hive.
+            "ECR" => Temper { rings: 0.05, comb: 0.95, towers: 1.7, works: 0.30, squares: 0.6, crust: 1.08, ..usual },
+            "ECI" => Temper { works: 0.88, towers: 0.7, marks: 0.3, squares: 0.5, rings: 0.08, garden: 0.02, ..usual },
+            "ECN" => Temper { towers: 1.45, ..usual },
+            "ECJ" => Temper { garden: 0.72, works: 0.05, towers: 0.6, squares: 2.6, rings: 0.4, crust: 0.88, ..usual },
+            _ => usual,
+        }
+    }
+}
+
+/// The dice of a quarter (splitmix64).
+struct Dice(u64);
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn unit(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn range(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.unit()
+    }
+    fn chance(&mut self, p: f32) -> bool {
+        self.unit() < p
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+    fn pick<T: Copy>(&mut self, of: &[(T, f32)]) -> T {
+        let mut t = self.unit() * of.iter().map(|x| x.1).sum::<f32>();
+        for &(x, w) in of {
+            if t < w {
+                return x;
+            }
+            t -= w;
+        }
+        of[of.len() - 1].0
+    }
+}
+
+// ---------------------------------------------------------------- shapes
+
+/// A square on the ground: its middle, half its side, and the way its x axis points.
+#[derive(Clone, Copy, Debug)]
+pub struct Square {
+    pub c: Vec2,
+    pub half: f32,
+    pub way: Vec2,
+}
+
+impl Square {
+    fn new(c: Vec2, wide: f32, way: Vec2) -> Square {
+        Square { c, half: wide * 0.5, way }
+    }
+    /// How far it reaches from its middle along `n`.
+    fn span(&self, n: Vec2) -> f32 {
+        self.half * (self.way.dot(n).abs() + self.way.perp_dot(n).abs())
+    }
+    fn meets(&self, o: &Square, gap: f32) -> bool {
+        let d = o.c - self.c;
+        if d.length_squared() > ((self.half + o.half) * 1.4143 + gap).powi(2) {
+            return false;
+        }
+        [self.way, self.way.perp(), o.way, o.way.perp()].iter().all(|&n| d.dot(n).abs() < self.span(n) + o.span(n) + gap)
+    }
+    /// From its edge to a point, 0 inside.
+    pub fn away(&self, p: Vec2) -> f32 {
+        let d = p - self.c;
+        let q = vec2(d.dot(self.way).abs(), d.perp_dot(self.way).abs()) - self.half;
+        q.max(Vec2::ZERO).length()
+    }
+}
+
+/// An avenue, straight from one side of the quarter to the other.
+#[derive(Clone, Copy, Debug)]
+struct Avenue {
+    n: Vec2,
+    d: f32,
+    half: f32,
+    /// Which way it runs among the others: they cross at other heights.
+    family: usize,
+}
+impl Avenue {
+    fn meets(&self, s: &Square, gap: f32) -> bool {
+        (self.n.dot(s.c) - self.d).abs() < self.half + s.span(self.n) + gap
+    }
+}
+
+/// A convex piece of ground: inside of every edge, n . p < d.
+#[derive(Clone, Debug)]
+struct Lot {
+    corners: Vec<Vec2>,
+}
+#[derive(PartialEq)]
+enum Side {
+    In,
+    Cut,
+    Out,
+}
+impl Lot {
+    fn edges(&self) -> impl Iterator<Item = (Vec2, f32)> + '_ {
+        (0..self.corners.len()).map(|k| {
+            let (a, b) = (self.corners[k], self.corners[(k + 1) % self.corners.len()]);
+            let n = -(b - a).perp().normalize_or_zero();
+            (n, n.dot(a))
+        })
+    }
+    /// The part of it where n . p < d.
+    fn clip(&self, n: Vec2, d: f32) -> Option<Lot> {
+        let mut out = Vec::new();
+        for k in 0..self.corners.len() {
+            let (a, b) = (self.corners[k], self.corners[(k + 1) % self.corners.len()]);
+            let (x, y) = (n.dot(a) - d, n.dot(b) - d);
+            if x <= 0.0 {
+                out.push(a);
+            }
+            if (x < 0.0) != (y < 0.0) && x != y {
+                out.push(a + (b - a) * (x / (x - y)));
+            }
+        }
+        out.dedup_by(|a, b| a.distance(*b) < 0.05);
+        (out.len() >= 3).then_some(Lot { corners: out })
+    }
+    fn area(&self) -> f32 {
+        (0..self.corners.len()).map(|k| self.corners[k].perp_dot(self.corners[(k + 1) % self.corners.len()])).sum::<f32>() * 0.5
+    }
+    fn middle(&self) -> Vec2 {
+        self.corners.iter().sum::<Vec2>() / self.corners.len() as f32
+    }
+    fn side(&self, s: &Square) -> Side {
+        let mut side = Side::In;
+        for (n, d) in self.edges() {
+            let (at, span) = (n.dot(s.c) - d, s.span(n));
+            if at - span >= 0.0 {
+                return Side::Out;
+            }
+            if at + span > 0.0 {
+                side = Side::Cut;
+            }
+        }
+        side
+    }
+    fn inside(&self, p: Vec2, by: f32) -> bool {
+        self.edges().all(|(n, d)| n.dot(p) < d - by)
+    }
+    /// How far it goes along `n`, from and to.
+    fn along(&self, n: Vec2) -> (f32, f32) {
+        self.corners.iter().fold((f32::MAX, f32::MIN), |(a, b), c| (a.min(n.dot(*c)), b.max(n.dot(*c))))
+    }
+    /// Where a line p + way t is inside, from and to.
+    fn chord(&self, p: Vec2, way: Vec2) -> Option<(f32, f32)> {
+        let (mut a, mut b) = (-1e6f32, 1e6f32);
+        for (n, d) in self.edges() {
+            let (k, at) = (n.dot(way), d - n.dot(p));
+            if k.abs() < 1e-6 {
+                if at < 0.0 {
+                    return None;
+                }
+            } else if k > 0.0 {
+                b = b.min(at / k);
+            } else {
+                a = a.max(at / k);
+            }
+        }
+        (b > a).then_some((a, b))
+    }
+}
+
+/// A round place, with rings of blocks of its own; `well`: half the width of the pit in its middle, 0 if
+/// there is none.
+#[derive(Clone, Copy, Debug)]
+struct Round {
+    c: Vec2,
+    r: f32,
+    well: f32,
+}
+
+/// A great cleft in the crust: a long pit without a floor.
+#[derive(Clone, Copy, Debug)]
+struct Cleft {
+    c: Vec2,
+    way: Vec2,
+    half: Vec2,
+}
+
+/// How deep the streams go down the streets, metres over the floor: avenues (by family), then the
+/// lesser streets. The bridges leave them room.
+const BELOW: [[f32; 4]; 3] = [[-64.0, -205.0, -470.0, -980.0], [-92.0, -240.0, -540.0, -1120.0], [-120.0, -290.0, -620.0, -1300.0]];
+const STREETS: [f32; 4] = [22.0, -150.0, -375.0, -800.0];
+
+// ---------------------------------------------------------------- what is built
+
+#[derive(Clone, Copy, Debug)]
+struct Built {
+    s: Square,
+    tall: f32,
+    lift: f32,
+    kind: u8,
+    seed: u32,
+    zone: u16,
+    /// The pit it stands on the rim of, metres across.
+    rim: f32,
+}
+
+/// A square of the city, and where the finest view from it lies.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub s: Square,
+    /// Where to stand on it, and what to look at.
+    pub stand: Vec2,
+    pub view: Vec2,
+    /// How fine that view is, 0 to 1.
+    pub fine: f32,
+}
+
+/// Sixty-four sites, a stretch of a skylane, or what stands on a square.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Debug, Default)]
+pub struct Batch {
+    /// Its middle, how far it reaches from there, how high.
+    pub at: [f32; 4],
+    /// First site and how many (first place of the stretch and places round the whole ring, 0: it is
+    /// straight), then what it is: 0 sites, 1 a skylane, 2 a square; how far it is drawn, metres.
+    pub what: [u32; 4],
+    /// Tone of the district. (Where the lane begins, its length, its height over the floor.)
+    pub tone: [f32; 4],
+    /// (Way, curvature, pace over the space between two, that space.)
+    pub lane: [f32; 4],
+}
+
+pub struct Quarter {
+    /// The middle of its plane, and the axes.
+    pub at: DVec3,
+    pub x: DVec3,
+    pub z: DVec3,
+    pub sites: Vec<[u32; 4]>,
+    pub batches: Vec<Batch>,
+    pub places: Vec<Place>,
+    /// Its buildings as the map from above has them (town/map.rs).
+    pub roofs: Vec<Roof>,
+}
+
+/// A building seen from straight above.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Roof {
+    pub at: [f32; 2],
+    /// Width and angle, as in a site; then its kind and number.
+    pub size: u32,
+    pub own: u32,
+    pub tone: [f32; 2],
+    pub tall: f32,
+}
+
+impl Quarter {
+    /// The point of its plane under a direction, metres.
+    pub fn local(&self, dir: DVec3, radius: f64) -> Vec2 {
+        let k = radius / dir.dot(self.at);
+        vec2((dir.dot(self.x) * k) as f32, (dir.dot(self.z) * k) as f32)
+    }
+    pub fn dir(&self, p: Vec2, radius: f64) -> DVec3 {
+        (self.at + (self.x * p.x as f64 + self.z * p.y as f64) / radius).normalize()
+    }
+    /// The buildings within `reach` of a point: their square, height and kind.
+    pub fn round(&self, p: Vec2, reach: f32) -> impl Iterator<Item = (Square, f32, u8)> + '_ {
+        self.batches.iter().filter(move |b| b.what[2] == 0 && vec2(b.at[0], b.at[1]).distance(p) < b.at[2] + reach).flat_map(move |b| {
+            let o = vec2(b.at[0], b.at[1]);
+            self.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().filter_map(move |s| {
+                let c = o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1;
+                let half = (s[1] & 0xffff) as f32 * 0.05;
+                let a = (s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0;
+                let q = Square { c, half, way: Vec2::from_angle(a) };
+                let kind = (s[3] >> 27) as u8;
+                (!matches!(kind, BRIDGE | LEDGE | STEPS) && q.away(p) <= reach).then_some((q, (s[1] >> 16) as f32 * 0.1, kind))
+            })
+        })
+    }
+}
+
+// ---------------------------------------------------------------- the quarters
+
+/// Cube face, then place on it.
+pub type Number = (u8, i32, i32);
+
+fn faces() -> [(DVec3, DVec3, DVec3); 6] {
+    [
+        (DVec3::X, DVec3::Y, DVec3::Z),
+        (-DVec3::X, DVec3::Z, DVec3::Y),
+        (DVec3::Y, DVec3::Z, DVec3::X),
+        (-DVec3::Y, DVec3::X, DVec3::Z),
+        (DVec3::Z, DVec3::X, DVec3::Y),
+        (-DVec3::Z, DVec3::Y, DVec3::X),
+    ]
+}
+
+fn across(radius: f64) -> i32 {
+    (radius * std::f64::consts::FRAC_PI_2 / SPACING).round().max(4.0) as i32
+}
+
+fn dice(t: &Temper, (f, i, j): Number, salt: u64) -> Dice {
+    let mut d = Dice(t.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ ((f as u64) << 60) ^ ((i as u64 & 0xff_ffff) << 32) ^ (j as u64 & 0xff_ffff) ^ salt.wrapping_mul(0x9E6C_63D0_876A_9A47));
+    d.next();
+    d
+}
+
+/// The point a quarter lies round.
+pub fn middle(t: &Temper, radius: f64, n: Number) -> DVec3 {
+    let mut d = dice(t, n, 1);
+    let (up, a, b) = faces()[n.0 as usize];
+    let cell = std::f64::consts::FRAC_PI_2 / across(radius) as f64;
+    let at = |k: i32, r: f32| (-std::f64::consts::FRAC_PI_4 + (k as f64 + 0.5 + r as f64) * cell).tan();
+    let (u, v) = (at(n.1, d.range(-0.30, 0.30)), at(n.2, d.range(-0.30, 0.30)));
+    (up + a * u + b * v).normalize()
+}
+
+/// The quarters whose middle lies within `reach` metres of a direction, nearest first.
+pub fn near(t: &Temper, radius: f64, dir: DVec3, reach: f64) -> Vec<(f64, Number)> {
+    let n = across(radius);
+    let cell = std::f64::consts::FRAC_PI_2 / n as f64;
+    let wide = (reach / SPACING * 1.5).ceil() as i32 + 1;
+    let mut out = Vec::new();
+    for (f, (up, a, b)) in faces().into_iter().enumerate() {
+        let w = dir.dot(up);
+        if w < 0.3 {
+            continue;
+        }
+        let place = |x: f64| (((x / w).atan() + std::f64::consts::FRAC_PI_4) / cell).floor() as i32;
+        let (i, j) = (place(dir.dot(a)), place(dir.dot(b)));
+        for i in (i - wide).max(0)..=(i + wide).min(n - 1) {
+            for j in (j - wide).max(0)..=(j + wide).min(n - 1) {
+                let id = (f as u8, i, j);
+                let away = middle(t, radius, id).distance(dir) * radius;
+                if away < reach {
+                    out.push((away, id));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+// ---------------------------------------------------------------- planning one
+
+/// What a district is made of.
+#[derive(Clone, Copy, Debug)]
+struct Zone {
+    kinds: [(u8, f32); 4],
+    /// Height of its roofs over the usual, how much they differ.
+    high: f32,
+    rough: f32,
+    /// Wide of its rows of blocks, metres.
+    grain: f32,
+    tone: [f32; 2],
+}
+
+struct Maker {
+    t: Temper,
+    n: Number,
+    d: Dice,
+    ground: Lot,
+    avenues: Vec<Avenue>,
+    rounds: Vec<Round>,
+    zones: Vec<Zone>,
+    /// Towers, landmarks and squares, and the clear ground round them; then the crust.
+    great: Vec<Built>,
+    crust: Vec<Built>,
+    /// Which of the great ones stand in each cell of 512 metres.
+    cells: Vec<Vec<u16>>,
+    /// Round the squares the roofs stay low.
+    low: Vec<(Vec2, f32)>,
+    lanes: Vec<Batch>,
+    /// From the squares to what they look at: no tower of the crust comes between.
+    sights: Vec<(Vec2, Vec2)>,
+    clefts: Vec<Cleft>,
+    /// Steps between squares.
+    steps: Vec<Built>,
+    /// Streets inside the districts wide enough for a stream: from, to.
+    streets: Vec<(Vec2, Vec2)>,
+}
+
+const WIDE: f32 = 32_768.0;
+const CELL: f32 = 512.0;
+const CELLS: usize = (WIDE / CELL) as usize;
+
+fn cells_of(c: Vec2, reach: f32) -> impl Iterator<Item = usize> {
+    let at = |v: f32| (((v + WIDE * 0.5) / CELL).floor() as i32).clamp(0, CELLS as i32 - 1) as usize;
+    let (x0, x1, y0, y1) = (at(c.x - reach), at(c.x + reach), at(c.y - reach), at(c.y + reach));
+    (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| y * CELLS + x))
+}
+
+/// Metres kept clear round what stands by itself.
+fn moat(kind: u8) -> f32 {
+    match kind {
+        PLAZA => 9.0,
+        SHELL | ASSEMBLY | NAVE => 34.0,
+        _ => 13.0,
+    }
+}
+
+impl Maker {
+    fn free(&self, s: &Square, gap: f32, but: Option<usize>) -> bool {
+        cells_of(s.c, s.half * 1.42 + 60.0 + gap).all(|k| self.cells[k].iter().all(|&g| {
+            let o = &self.great[g as usize];
+            but == Some(g as usize) || !o.s.meets(s, moat(o.kind) + gap)
+        }))
+    }
+
+    fn raise(&mut self, s: Square, tall: f32, kind: u8) {
+        let k = self.great.len() as u16;
+        for c in cells_of(s.c, s.half * 1.42 + 60.0) {
+            self.cells[c].push(k);
+        }
+        let seed = self.d.next() as u32;
+        self.great.push(Built { s, tall, lift: 0.0, kind, seed, zone: 0, rim: 0.0 });
+    }
+
+    /// Whether a disc would cut the edge of a round place, or stand over its well.
+    fn blocked(&self, c: Vec2, reach: f32) -> bool {
+        self.rounds.iter().any(|r| { let d = r.c.distance(c); (d - r.r).abs() < reach || r.well > 0.0 && d < r.r })
+    }
+
+    /// Puts a tower up near a point if there is room for it, clear of the avenues.
+    fn tower(&mut self, near: Vec2, loose: f32, kind: u8, tall: f32, way: Vec2) -> Option<Square> {
+        let [w, h] = natural(kind);
+        // (Some are stout.)
+        let girth = self.d.pick(&[(1.0, 1.0), (1.25, 0.5), (0.85, 0.4), (1.55, 0.25)]);
+        let wide = w * (tall / h).powf(0.7).clamp(0.62, 1.9) * if kind == NEEDLE { 1.0 } else { girth };
+        for k in 0..14 {
+            let c = near + Vec2::from_angle(self.d.unit() * 6.283) * loose * (k as f32 / 6.0) * self.d.unit().sqrt();
+            let s = Square::new(c, wide, turned(way, self.d.below(4)));
+            // (Thin ones rise from a square.)
+            let court = matches!(kind, NEEDLE | STRATA).then(|| Square::new(c, (wide * 1.25).max(104.0), way));
+            let foot = court.unwrap_or(s);
+            if !self.ground.inside(c, foot.half * 1.42 + 40.0) || self.avenues.iter().any(|a| a.meets(&foot, 6.0)) || !self.free(&foot, 12.0, None) {
+                continue;
+            }
+            if self.blocked(c, foot.half * 1.42 + 20.0) {
+                continue;
+            }
+            if let Some(q) = court {
+                self.raise(q, DECK, PLAZA);
+            }
+            self.raise(s, tall, kind);
+            return Some(s);
+        }
+        None
+    }
+
+    /// A square, its roofs low all round, and what one sees from it.
+    fn square(&mut self, near: Vec2, loose: f32, way: Vec2, view: Vec2, high: f32) -> Option<Place> {
+        for k in 0..16 {
+            let c = near + Vec2::from_angle(self.d.unit() * 6.283) * loose * (k as f32 / 8.0) * self.d.unit().sqrt();
+            let s = Square::new(c, self.d.range(108.0, 142.0), way);
+            if !self.ground.inside(c, s.half * 1.42 + 30.0) || self.avenues.iter().any(|a| a.meets(&s, 3.0)) || !self.free(&s, 6.0, None) || self.blocked(c, s.half * 1.5 + 10.0) {
+                continue;
+            }
+            self.raise(s, DECK, PLAZA);
+            self.low.push((c, 420.0));
+            let to = (view - c).normalize_or(way);
+            for _ in 0..self.d.pick(&[(0, 0.5), (1, 1.0), (2, 0.8), (3, 0.3)]) {
+                self.beside(&s, to);
+            }
+            let fine = self.sight(&s, view, high);
+            return Some(Place { s, stand: gate(&s, to), view, fine });
+        }
+        None
+    }
+
+    /// How fine the view of a cluster is from a square, 0 to 1; what lies between is kept low.
+    fn sight(&mut self, s: &Square, view: Vec2, high: f32) -> f32 {
+        let to = (view - s.c).normalize_or(s.way);
+        let away = view.distance(s.c);
+        // (Neither so close that one looks up at it, nor lost in the haze; nor from a corner, nor with
+        // something else in the way.)
+        let up = high / away;
+        let out = (0..4).map(|k| turned(s.way, k).dot(to)).fold(0.0, f32::max);
+        let shut = self.great.iter().any(|b| b.kind != PLAZA && { let d = b.s.c - s.c; let l = d.length(); l < away * 0.8 && b.tall > 0.45 * l && d.dot(to) > 0.86 * l });
+        let fine = smooth(0.80, 0.94, out) * if shut { 0.3 } else { 1.0 } * smooth(0.16, 0.36, up) * (1.0 - smooth(0.75, 1.2, up)) * (1.0 - smooth(3200.0, 5200.0, away));
+        if fine > 0.3 {
+            self.sights.push((s.c, view));
+        }
+        fine
+    }
+
+    /// A smaller square joined to another by steps, a few metres higher or lower: their gates meet.
+    /// (Not on the side one looks out of.)
+    fn beside(&mut self, s: &Square, to: Vec2) {
+        let side = self.d.below(4);
+        let out = turned(s.way, side);
+        if out.dot(to) > 0.6 {
+            return;
+        }
+        let wide = self.d.range(58.0, 92.0);
+        let (mine, own) = (self.d.below(4), GATES[side]);
+        // Its axis is such that its gate `mine` looks back at the first one.
+        let way = turned(-out, 4 - mine);
+        let along = out.perp();
+        let at = |way: Vec2, g: Vec2, w: f32| (way * g.x + way.perp() * g.y).dot(along) * w;
+        // (The mesh of a square stops a little short of its box: they are drawn together to touch.)
+        const SHORT: f32 = 0.967;
+        let c = s.c + out * (s.half + wide * 0.5) * SHORT + along * (at(s.way, own, s.half * 2.0) - at(way, GATES[mine], wide));
+        let p = Square::new(c, wide, way);
+        let first = self.great.iter().position(|g| g.s.c == s.c);
+        if !self.ground.inside(c, wide * 0.75) || self.avenues.iter().any(|a| a.meets(&p, 3.0)) || !self.free(&p, 2.0, first) || self.blocked(c, wide * 0.75) {
+            return;
+        }
+        let up = self.d.pick(&[(-3.0f32, 1.0), (-4.5, 0.6), (3.0, 0.8)]);
+        self.raise(p, DECK + up, PLAZA);
+        self.low.push((c, 260.0));
+        // The steps stand on the lower one, their head at the edge of the other.
+        let (edge, wide) = (s.c + out * s.half * SHORT + along * at(s.way, own, s.half * 2.0), 11.5);
+        let down = if up < 0.0 { out } else { -out };
+        let seed = self.d.next() as u32;
+        self.steps.push(Built { s: Square { c: edge + down * wide * 0.2, half: wide * 0.5, way: -down.perp() }, tall: up.abs(), lift: DECK + up.min(0.0), kind: STEPS, seed, zone: 0, rim: 0.0 });
+    }
+
+    /// Lays a block of the crust, broken into smaller ones where something is in its way.
+    fn lay(&mut self, b: Built, within: &Lot, round: Option<usize>) {
+        let mut cut = false;
+        for lot in [within, &self.ground] {
+            match lot.side(&b.s) {
+                Side::Out => return,
+                Side::Cut => cut = true,
+                Side::In => {}
+            }
+        }
+        for a in &self.avenues {
+            if a.meets(&b.s, 0.0) {
+                if (a.n.dot(b.s.c) - a.d).abs() + b.s.span(a.n) < a.half {
+                    return;
+                }
+                cut = true;
+            }
+        }
+        for (k, r) in self.rounds.iter().enumerate() {
+            let (away, span) = (r.c.distance(b.s.c), b.s.half * 1.42);
+            if round == Some(k) {
+                // (Not over its well.)
+                if r.well > 0.0 && away - b.s.span((b.s.c - r.c).normalize_or(Vec2::X)) < r.well - 1.0 {
+                    return;
+                }
+                continue;
+            }
+            if away + span < r.r {
+                return;
+            }
+            if away - span < r.r && r.c.distance(b.s.c) - b.s.span((b.s.c - r.c).normalize_or(Vec2::X)) < r.r {
+                cut = true;
+            }
+        }
+        cut |= !self.free(&b.s, 0.0, None);
+        if !cut {
+            let mut b = b;
+            if b.kind > 3 && (self.low.iter().any(|(c, r)| c.distance(b.s.c) < r + b.s.half) || self.sights.iter().any(|&(p, q)| { let t = ((b.s.c - p).dot(q - p) / (q - p).length_squared()).clamp(0.0, 1.0); (p + (q - p) * t).distance(b.s.c) < b.s.half + 70.0 + 60.0 * t })) {
+                (b.kind, b.tall) = (TERRACE, 84.0);
+            }
+            for (c, r) in self.low.iter().filter(|_| b.kind < 4) {
+                let away = (c.distance(b.s.c) - b.s.half) / r;
+                if away < 1.0 {
+                    b.tall = b.tall.min(80.0 + 22.0 * away.max(0.0)) * (0.90 + 0.10 * away.max(0.0));
+                }
+            }
+            self.crust.push(b);
+            return;
+        }
+        if b.s.half < 24.0 {
+            return;
+        }
+        let half = b.s.half * 0.5;
+        for k in 0..4 {
+            let o = vec2(if k & 1 == 0 { -half } else { half }, if k & 2 == 0 { -half } else { half });
+            let c = b.s.c + b.s.way * o.x + b.s.way.perp() * o.y;
+            let kind = if self.d.chance(0.45) { b.kind } else { self.d.pick(&[(TERRACE, 1.0), (WORKS, 1.0), (COURT, 0.5), (VAULTS, 0.2)]) };
+            let s = Square { c, half: half - 0.8, way: turned(b.s.way, self.d.below(4)) };
+            let tall = b.tall * self.d.range(0.62, 1.0);
+            let seed = self.d.next() as u32;
+            self.lay(Built { s, tall, kind, seed, ..b }, within, round);
+        }
+    }
+
+    /// The district of a piece of ground, by its number there: the same in the whole plan and in its
+    /// sketch.
+    fn zone(&mut self, piece: usize) -> usize {
+        let t = self.t;
+        let d = &mut dice(&t, self.n, 1000 + piece as u64);
+        let what = d.pick(&[(0, t.works), (1, t.garden), (2, 0.22), (3, (1.0 - t.works - t.garden - 0.22).max(0.05))]);
+        let tone = [d.range(0.0, 1.0), d.range(0.0, 1.0)];
+        let zone = match what {
+            // Industry.
+            0 => Zone { kinds: [(WORKS, 1.0), (TERRACE, 0.14), (VAULTS, 0.07), (COURT, 0.05)], high: d.range(0.78, 0.98), rough: 0.16, grain: d.range(78.0, 124.0), tone },
+            // Terraces.
+            1 => Zone { kinds: [(TERRACE, 1.0), (COURT, 0.30), (VAULTS, 0.05), (WORKS, 0.06)], high: d.range(0.80, 1.02), rough: 0.13, grain: d.range(92.0, 130.0), tone },
+            // Monumental.
+            2 => Zone { kinds: [(COURT, 1.0), (TERRACE, 0.55), (VAULTS, 0.38), (WORKS, 0.05)], high: d.range(0.96, 1.16), rough: 0.05, grain: d.range(110.0, 158.0), tone },
+            _ => Zone { kinds: [(COURT, 0.9), (TERRACE, 0.8), (WORKS, 0.55), (VAULTS, 0.20)], high: d.range(0.84, 1.10), rough: 0.12, grain: d.range(84.0, 134.0), tone },
+        };
+        self.zones.push(zone);
+        self.zones.len() - 1
+    }
+
+    /// Fills a lot: rows of blocks, in superblocks of every size, along `way`.
+    fn fill(&mut self, lot: &Lot, way: Vec2, zone: usize, round: Option<usize>) {
+        let (x0, x1) = lot.along(way);
+        let (y0, y1) = lot.along(way.perp());
+        self.split(lot, way, [x0, y0, x1, y1], zone, round, 0);
+    }
+
+    fn split(&mut self, lot: &Lot, way: Vec2, [x0, y0, x1, y1]: [f32; 4], zone: usize, round: Option<usize>, depth: u32) {
+        let (w, h) = (x1 - x0, y1 - y0);
+        let most = [430.0, 560.0, 720.0][self.d.below(3)];
+        // Wholly outside?
+        let c = way * (x0 + x1) * 0.5 + way.perp() * (y0 + y1) * 0.5;
+        for (n, d) in lot.edges() {
+            if n.dot(c) - 0.5 * (w * way.dot(n).abs() + h * way.perp().dot(n).abs()) > d {
+                return;
+            }
+        }
+        if w.max(h) > most && depth < 12 {
+            let long = w > h;
+            let l = w.max(h);
+            if self.cleave(lot, way, [x0, y0, x1, y1], zone, round, depth) {
+                return;
+            }
+            let street = if l > 1500.0 { self.d.range(26.0, 34.0) } else if l > 800.0 { self.d.range(17.0, 24.0) } else { self.d.range(10.0, 16.0) };
+            let at = l * self.d.range(0.36, 0.64);
+            if street > 16.0 && round.is_none() {
+                let p = |x: f32, y: f32| way * x + way.perp() * y;
+                self.streets.push(if long { (p(x0 + at, y0), p(x0 + at, y1)) } else { (p(x0, y0 + at), p(x1, y0 + at)) });
+            }
+            if long {
+                self.split(lot, way, [x0, y0, x0 + at - street * 0.5, y1], zone, round, depth + 1);
+                self.split(lot, way, [x0 + at + street * 0.5, y0, x1, y1], zone, round, depth + 1);
+            } else {
+                self.split(lot, way, [x0, y0, x1, y0 + at - street * 0.5], zone, round, depth + 1);
+                self.split(lot, way, [x0, y0 + at + street * 0.5, x1, y1], zone, round, depth + 1);
+            }
+            return;
+        }
+        self.superblock(lot, way, [x0, y0, x1, y1], zone, round);
+    }
+
+    /// Opens a great cleft in the middle of a large piece of ground, now and then.
+    fn cleave(&mut self, lot: &Lot, way: Vec2, [x0, y0, x1, y1]: [f32; 4], zone: usize, round: Option<usize>, depth: u32) -> bool {
+        let (w, h) = (x1 - x0, y1 - y0);
+        if self.clefts.len() >= 3 || w.min(h) < 620.0 || !self.d.chance(0.10) {
+            return false;
+        }
+        let long = w > h;
+        let half = vec2((w.max(h) * self.d.range(0.30, 0.40)).min(900.0), (w.min(h) * self.d.range(0.13, 0.22)).clamp(95.0, 190.0));
+        let c = (vec2(x0, y0) + vec2(x1, y1)) * 0.5 + vec2(self.d.range(-0.04, 0.04) * w, self.d.range(-0.08, 0.08) * h);
+        let r = if long { half } else { vec2(half.y, half.x) };
+        let p = |x: f32, y: f32| way * x + way.perp() * y;
+        let middle = p(c.x, c.y);
+        // Whole, and nothing over it.
+        let n = (half.x / half.y).ceil() as i32;
+        let along = if long { way } else { way.perp() };
+        let clear = (-n..=n).all(|k| {
+            let s = Square::new(middle + along * k as f32 * half.x / n as f32, half.y * 2.4, way);
+            lot.side(&s) == Side::In && self.ground.side(&s) == Side::In && self.free(&s, 0.0, None) && self.rounds.iter().all(|r| r.c.distance(s.c) > r.r + s.half * 1.5)
+        });
+        if !clear {
+            return false;
+        }
+        self.clefts.push(Cleft { c: middle, way: along, half });
+        for part in [[x0, y0, c.x - r.x, y1], [c.x + r.x, y0, x1, y1], [c.x - r.x, y0, c.x + r.x, c.y - r.y], [c.x - r.x, c.y + r.y, c.x + r.x, y1]] {
+            self.split(lot, way, part, zone, round, depth + 1);
+        }
+        true
+    }
+
+    fn superblock(&mut self, lot: &Lot, way: Vec2, [x0, y0, x1, y1]: [f32; 4], zone: usize, round: Option<usize>) {
+        let z = self.zones[zone];
+        let (w, h) = (x1 - x0, y1 - y0);
+        if w.min(h) < 26.0 {
+            return;
+        }
+        // Rows along its long side, mostly.
+        let turn = (h > w) != self.d.chance(0.22);
+        let (long, deep) = if turn { (h, w) } else { (w, h) };
+        // One kind leads, two others break it.
+        let main = self.d.pick(&z.kinds);
+        let other = |d: &mut Dice, not: u8| (0..8).map(|_| d.pick(&z.kinds.map(|(k, w)| (k, w.max(0.05).sqrt())))).find(|&k| k != not).unwrap_or((not + 1) % 4);
+        let second = other(&mut self.d, main);
+        // (The vaults are what one knows again first: seldom the third.)
+        let third = [COURT, TERRACE, WORKS, VAULTS].into_iter().find(|&k| k != main && k != second).unwrap_or(second);
+        let base = z.high * self.d.pick(&[(1.0, 1.0), (0.86, 0.5), (0.74, 0.3), (1.14, 0.5), (1.30, 0.22)]) * self.d.range(0.95, 1.05);
+        let quarter = self.d.below(4);
+        let fused = self.d.chance(0.55);
+        let grain = z.grain * self.d.pick(&[(1.0, 1.0), (0.72, 0.35), (1.3, 0.35)]);
+        let rows = (deep / grain).round().max(1.0) as usize;
+        let mut sides: Vec<f32> = (0..rows).map(|_| self.d.range(0.72, 1.28) * self.d.pick(&[(1.0, 2.0), (0.58, 1.0), (1.75, 0.55)])).collect();
+        let sum: f32 = sides.iter().sum();
+        // Whole numbers of blocks to a row, and all rows within the superblock.
+        let lane = if fused { 0.0 } else { 7.0 };
+        let room = deep - lane * (rows - 1) as f32;
+        let mut count: Vec<f32> = sides.iter().map(|s| (long / (s / sum * room)).round().max(1.0)).collect();
+        loop {
+            sides = count.iter().map(|n| long / n).collect();
+            if sides.iter().sum::<f32>() <= room + 0.01 || sides.iter().all(|&s| s < 20.0) {
+                break;
+            }
+            let k = (0..rows).max_by(|&a, &b| sides[a].total_cmp(&sides[b])).expect("rows");
+            count[k] += 1.0;
+        }
+        let gap = (deep - sides.iter().sum::<f32>()) / rows.max(2).saturating_sub(1) as f32;
+        let mut at = if rows == 1 { (deep - sides[0]) * 0.5 } else { 0.0 };
+        let mut before: Vec<(f32, u8)> = Vec::new();
+        for (side, n) in sides.iter().zip(&count) {
+            let row_high = self.d.range(1.0 - z.rough, 1.0 + z.rough);
+            let mut row: Vec<(f32, u8)> = Vec::new();
+            for k in 0..*n as usize {
+                let (u, v) = ((k as f32 + 0.5) * side, at + side * 0.5);
+                let p = if turn { vec2(x0 + v, y0 + u) } else { vec2(x0 + u, y0 + v) };
+                let c = way * p.x + way.perp() * p.y;
+                // Never three alike side by side.
+                let mut kind = self.d.pick(&[(main, 0.56), (second, 0.26), (third, 0.18)]);
+                let alike = |kind: u8| row.last().is_some_and(|r| r.1 == kind) as u32 + before.iter().any(|b| (b.0 - u).abs() < side * 0.6 && b.1 == kind) as u32 * 2 + (row.len() > 1 && row[row.len() - 2].1 == kind) as u32;
+                if alike(kind) > 1 {
+                    kind = [main, second, third].into_iter().min_by_key(|&k| alike(k)).expect("three");
+                }
+                row.push((u, kind));
+                // Here and there a shaft of light, or a lone tower out of the crust.
+                let odd = self.d.unit();
+                if odd < 0.030 && *side < 150.0 {
+                    continue;
+                }
+                if odd > 0.981 && *side > 62.0 {
+                    let kind = self.d.pick(&[(ARCH, 1.0), (CASCADE, 1.4), (LANTERN, 0.8), (STRATA, 0.7), (TWIN, 0.8), (DECO, 0.6)]);
+                    let s = Square { c, half: side * 0.5 - 3.0, way: turned(way, self.d.below(4)) };
+                    let seed = self.d.next() as u32;
+                    let tall = if self.d.chance(0.62) { self.d.range(130.0, 215.0) } else { self.d.range(215.0, 400.0) };
+                    self.lay(Built { s, tall, lift: 0.0, kind, seed, zone: zone as u16, rim: 0.0 }, lot, round);
+                    continue;
+                }
+                let slit = if fused && !self.d.chance(0.12) { 0.12 } else { self.d.range(3.0, 7.0) };
+                let step = self.d.pick(&[(0.0, 2.2), (-0.10, 1.0), (0.10, 1.0), (-0.30, 0.45), (0.28, 0.45), (0.50, 0.14)]);
+                let tall = natural(kind)[1] * self.t.crust * base * row_high * (1.0 + step * z.rough * 8.0_f32.min(0.9 / z.rough) * 0.8);
+                let turns = quarter + usize::from(self.d.chance(0.5)) * self.d.below(4);
+                let s = Square { c, half: side * 0.5 - slit * 0.5, way: turned(way, turns) };
+                let seed = self.d.next() as u32;
+                self.lay(Built { s, tall: tall.clamp(56.0, 152.0), lift: 0.0, kind, seed, zone: zone as u16, rim: 0.0 }, lot, round);
+            }
+            at += side + gap;
+            before = row;
+        }
+    }
+
+    /// Rows of blocks bent round a point, from r0 to r1 and from one angle to another.
+    #[allow(clippy::too_many_arguments)]
+    fn bend(&mut self, lot: &Lot, c: Vec2, r0: f32, r1: f32, a0: f32, a1: f32, zone: usize, round: Option<usize>) {
+        let z = self.zones[zone];
+        let mut r = r0;
+        let mut k = 0;
+        while r < r1 - 45.0 {
+            let mut deep = z.grain * self.d.range(0.72, 1.28);
+            if r1 - (r + deep) < 50.0 {
+                deep = (r1 - r).min(150.0);
+            }
+            let kind = self.d.pick(&z.kinds);
+            let mut last = [9u8; 2];
+            let high = z.high * self.d.range(1.0 - z.rough, 1.0 + z.rough);
+            // Cut by lanes into runs, wider ones further out.
+            let runs = ((a1 - a0) * r / 520.0).round().max(1.0);
+            let quarter = self.d.below(4);
+            for q in 0..runs as usize {
+                let lane = 11.0 / r;
+                let (b0, b1) = (a0 + (a1 - a0) * q as f32 / runs + lane * 0.5, a0 + (a1 - a0) * (q + 1) as f32 / runs - lane * 0.5);
+                // (They touch by their inner corners.)
+                let pitch = 2.0 * (deep * 0.5 / r).atan();
+                let n = ((b1 - b0) / pitch).floor();
+                if n < 1.0 {
+                    continue;
+                }
+                let pitch = (b1 - b0) / n;
+                for i in 0..n as usize {
+                    let a = b0 + pitch * (i as f32 + 0.5);
+                    let out = Vec2::from_angle(a);
+                    let mut kind = if self.d.chance(0.6) { kind } else { self.d.pick(&z.kinds) };
+                    if last == [kind; 2] {
+                        kind = (kind + 1 + self.d.below(2) as u8) % 3;
+                    }
+                    last = [last[1], kind];
+                    if self.d.chance(0.025) {
+                        continue;
+                    }
+                    let s = Square { c: c + out * (r + deep * 0.5), half: deep * 0.5 - 0.1, way: turned(out, quarter) };
+                    let tall = (natural(kind)[1] * self.t.crust * high * self.d.pick(&[(1.0, 2.2), (0.92, 1.0), (1.08, 1.0), (0.76, 0.4), (1.24, 0.4), (1.40, 0.12)])).clamp(56.0, 152.0);
+                    let seed = self.d.next() as u32;
+                    self.lay(Built { s, tall, lift: 0.0, kind, seed, zone: zone as u16, rim: 0.0 }, lot, round);
+                }
+            }
+            k += 1;
+            // (Their outer corners stand out of the ring.)
+            r += deep + deep * deep / (8.0 * (r + deep)) + if k % 3 == 0 { self.d.range(18.0, 28.0) } else { self.d.range(5.0, 12.0) };
+        }
+    }
+
+    /// A cluster: a great tower, others lower and lower round it, all of a few families.
+    fn cluster(&mut self, c: Vec2, size: usize, high: f32, way: Vec2) -> Option<(Vec2, f32)> {
+        const FAMILIES: [(u8, [(u8, f32); 4]); 7] = [
+            (DECO, [(DECO, 3.0), (TWIN, 1.6), (ARCH, 1.2), (NEEDLE, 0.5)]),
+            (FIN, [(FIN, 3.0), (NEEDLE, 1.0), (TWIN, 1.2), (ARCH, 0.7)]),
+            (TWIN, [(TWIN, 3.0), (LANTERN, 1.7), (STRATA, 0.9), (CASCADE, 0.6)]),
+            (DECO, [(CASCADE, 2.6), (DECO, 1.4), (ARCH, 1.2), (LANTERN, 0.6)]),
+            (LANTERN, [(LANTERN, 2.0), (STRATA, 1.4), (FIN, 1.4), (TWIN, 0.8)]),
+            (FIN, [(ARCH, 2.6), (FIN, 2.0), (CASCADE, 1.0), (DECO, 0.5)]),
+            (DECO, [(FIN, 2.0), (DECO, 2.0), (NEEDLE, 0.8), (STRATA, 0.5)]),
+        ];
+        let (first, family) = FAMILIES[self.d.below(FAMILIES.len())];
+        let first = if high > 1000.0 && first == LANTERN { FIN } else { first };
+        let main = self.tower(c, 260.0, first, high, way)?;
+        let turn = self.d.unit() * 6.283;
+        for k in 0..size {
+            // Mostly drawn out one way: a cluster has a front.
+            let far = main.half * 1.3 + 95.0 + 190.0 * (k as f32).sqrt() * self.d.range(0.6, 1.3);
+            let a = turn + self.d.range(-1.0, 1.0) * self.d.range(0.4, 1.0) * 1.9 + if self.d.chance(0.35) { 3.1416 } else { 0.0 };
+            let kind = self.d.pick(&family);
+            let share = self.d.range(0.26, 0.74) * (1.0 - 0.5 * (k as f32 / size.max(1) as f32)) * if k == 0 { 1.2 } else { 1.0 };
+            let tall = (high * share).clamp(reach(kind)[0], reach(kind)[1]) * self.d.range(0.92, 1.08);
+            self.tower(main.c + Vec2::from_angle(a) * far, 120.0, kind, tall, way);
+        }
+        Some((main.c, high))
+    }
+
+    /// A skylane: a stream of flying cars along a line, bent if `curve` is not 0; `lift` over the floor.
+    fn lane(&mut self, from: Vec2, way: Vec2, long: f32, curve: f32, lift: f32, whole: bool) {
+        self.slide(from, way, long, curve, lift, 0.0, whole);
+    }
+
+    /// The same, going down (or up) by `fall` a metre.
+    #[allow(clippy::too_many_arguments)]
+    fn slide(&mut self, from: Vec2, way: Vec2, long: f32, curve: f32, lift: f32, fall: f32, whole: bool) {
+        let space = self.d.range(25.0, 42.0);
+        let pace = self.d.range(38.0, 64.0) / space;
+        let (count, space) = if whole { let n = (long / space).round(); (n as u32, long / n) } else { (0, space) };
+        let places = (long / space).floor() as usize;
+        for first in (0..places.max(1)).step_by(TOGETHER) {
+            let n = TOGETHER.min(places - first);
+            let at = |s: f32| from + if curve == 0.0 { way * s } else { way * ((curve * s).sin() / curve) + way.perp() * ((1.0 - (curve * s).cos()) / curve) };
+            let (a, b) = (first as f32 * space, (first + n) as f32 * space);
+            let c = (at(a) + at(b)) * 0.5;
+            self.lanes.push(Batch {
+                at: [c.x, c.y, ((b - a) * 0.5).min(if curve == 0.0 { f32::MAX } else { 2.0 / curve.abs() }) + 60.0, lift.abs().max((lift + fall * long).abs()) + 30.0],
+                what: [first as u32, count, 1, (if lift < 0.0 && fall == 0.0 { 4_000 } else { 9_000 }) / 2 | (((fall * 8192.0) as i32) << 16) as u32],
+                tone: [from.x, from.y, if whole { 0.0 } else { long }, lift],
+                lane: [way.to_angle(), curve, pace, space],
+            });
+        }
+    }
+
+    /// The streams over an avenue, kept clear of all that stands in the way.
+    fn streams(&mut self, a: Avenue) {
+        let (p, way) = (a.n * a.d, a.n.perp());
+        let Some((from, to)) = self.ground.chord(p, way) else { return };
+        let grand = a.half > 38.0;
+        // (Avenues that cross have levels of their own.)
+        const LEVELS: [[f32; 4]; 3] = [[36.0, 138.0, 285.0, 560.0], [52.0, 176.0, 350.0, 660.0], [44.0, 212.0, 430.0, 720.0]];
+        for (k, &lift) in LEVELS[a.family % 3].iter().chain(&BELOW[a.family % 3]).enumerate() {
+            if !self.d.chance([0.55, 0.95, 0.75, 0.40, 0.9, 0.8, 0.6, 0.45][k] * if grand || k > 3 { 1.0 } else { 0.72 }) {
+                continue;
+            }
+            for (sign, off) in [(1.0f32, 9.0), (-1.0, 9.0), (1.0, 19.0), (-1.0, 19.0)] {
+                if off > 10.0 && !(grand && self.d.chance(0.6)) {
+                    continue;
+                }
+                let line = p + a.n * off * sign;
+                self.stream(line, way, from, to, lift, sign, 900.0);
+            }
+        }
+    }
+
+    /// One of them, from one to another place of a line, in as many pieces as what stands there leaves.
+    #[allow(clippy::too_many_arguments)]
+    fn stream(&mut self, line: Vec2, way: Vec2, from: f32, to: f32, lift: f32, sign: f32, least: f32) {
+        let n = way.perp();
+        let mut shut: Vec<(f32, f32)> = self.great.iter().filter(|b| b.tall + 25.0 > lift && n.dot(b.s.c - line).abs() < b.s.span(n) + 14.0).map(|b| {
+            let at = way.dot(b.s.c - line);
+            (at - b.s.span(way) - 60.0, at + b.s.span(way) + 60.0)
+        }).collect();
+        shut.push((to, to));
+        shut.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut at = from;
+        for (x, y) in shut {
+            let x = x.min(to);
+            if x - at > least {
+                let long = x - at;
+                if sign > 0.0 { self.lane(line + way * at, way, long, 0.0, lift, false) } else { self.lane(line + way * x, -way, long, 0.0, lift, false) }
+            }
+            at = at.max(y);
+        }
+    }
+
+    /// Streams along the lesser streets, most of them far down, and in the wells.
+    fn depths(&mut self) {
+        for (a, b) in std::mem::take(&mut self.streets) {
+            let long = a.distance(b);
+            let way = (b - a) / long.max(1.0);
+            let Some((x, y)) = self.ground.chord(a, way) else { continue };
+            let (from, to) = (x.max(0.0) + 40.0, y.min(long) - 40.0);
+            for (k, &lift) in STREETS.iter().enumerate() {
+                if self.d.chance([0.10, 0.34, 0.26, 0.18][k]) {
+                    let sign = if self.d.chance(0.5) { 1.0 } else { -1.0 };
+                    self.stream(a, way, from, to, lift, sign, 420.0);
+                }
+            }
+        }
+        for c in self.clefts.clone() {
+            for lift in [30.0f32, -70.0, -190.0, -330.0, -600.0, -1050.0] {
+                for off in [-0.62f32, -0.2, 0.25, 0.66] {
+                    if self.d.chance(0.55) {
+                        let line = c.c + c.way.perp() * c.half.y * off;
+                        let way = if off < 0.0 { c.way } else { -c.way };
+                        let lift = lift * self.d.range(0.85, 1.15);
+                        self.lane(line - way * (c.half.x - 12.0), way, 2.0 * c.half.x - 24.0, 0.0, lift, false);
+                    }
+                }
+            }
+        }
+        for r in self.rounds.clone().into_iter().filter(|r| r.well > 0.0) {
+            // Down on one side and up on the other, round and round; and rings that hang there.
+            for (share, sign) in [(0.60f32, 1.0f32), (0.78, -1.0)] {
+                let q = r.well * share;
+                let turns = (1500.0 / (0.11 * 6.2831853 * q)).min(14.0);
+                let long = turns * 6.2831853 * q;
+                let a = self.d.unit() * 6.283;
+                let (from, fall) = if sign > 0.0 { (140.0, -0.11) } else { (140.0 - 0.11 * long, 0.11) };
+                let o = Vec2::from_angle(a);
+                self.slide(r.c + o * q, o.perp() * sign, long, sign / q, from, fall, false);
+            }
+            for lift in [-58.0f32, -230.0, -520.0, -1000.0] {
+                let q = r.well * self.d.range(0.86, 0.91);
+                let sign = if self.d.chance(0.5) { 1.0 } else { -1.0 };
+                let lift = lift * self.d.range(0.9, 1.1);
+                self.lane(r.c + vec2(q, 0.0), vec2(0.0, sign), 6.2831853 * q, sign / q, lift, true);
+            }
+        }
+    }
+
+    /// A ledge on the wall of a building: its back to the wall, its deck six metres over its foot.
+    fn ledge(&mut self, b: &Built, way: Vec2, off: Vec2, wide: f32, lift: f32, stout: f32) -> Built {
+        let k = wide / natural(LEDGE)[0];
+        let seed = self.d.next() as u32;
+        let tall = natural(LEDGE)[1] * k * stout;
+        Built { s: Square { c: b.s.c + way * (b.s.half + wide * 0.5 - 0.2) + off, half: wide * 0.5, way: -way.perp() }, tall, lift: lift - tall * 0.5, kind: LEDGE, seed, zone: b.zone, rim: 0.0 }
+    }
+
+    /// Bridges from wall to wall over the streets, more and more seldom down into the depths, and
+    /// galleries along the walls that face an open pit.
+    fn bridges(&mut self) {
+        // Which blocks touch each cell of 128 metres.
+        const N: usize = 256;
+        let mut cells: Vec<Vec<u32>> = vec![Vec::new(); N * N];
+        let at = |v: f32| (((v + WIDE * 0.5) / 128.0) as usize).min(N - 1);
+        let first = self.great.len();
+        let all: Vec<Built> = self.great.iter().chain(&self.crust).copied().collect();
+        for (k, b) in all.iter().enumerate() {
+            let r = b.s.half * 1.42;
+            for y in at(b.s.c.y - r)..=at(b.s.c.y + r) {
+                for x in at(b.s.c.x - r)..=at(b.s.c.x + r) {
+                    cells[y * N + x].push(k as u32);
+                }
+            }
+        }
+        // The great pits have a gallery all round at a level or two.
+        let ledges: Vec<[f32; 2]> = (0..self.rounds.len() + self.clefts.len()).map(|_| [self.d.range(45.0, 170.0), self.d.range(420.0, 1000.0)]).collect();
+        let mut out = Vec::new();
+        let mut rims: Vec<(usize, f32)> = Vec::new();
+        for (k, b) in all.iter().enumerate() {
+            if b.s.half < 24.0 {
+                continue;
+            }
+            for face in 0..4 {
+                let way = turned(b.s.way, face);
+                // (Off the wall by a little, so as not to meet it.)
+                let from = b.s.c + way * b.s.half + way.perp() * b.s.half * self.d.range(-0.6, 0.6);
+                let mut met = None;
+                'far: for step in 0..15 {
+                    let p = from + way * (step as f32 * 8.0 + 4.0);
+                    for &o in &cells[at(p.y) * N + at(p.x)] {
+                        if o as usize != k && all[o as usize].s.away(p) <= 0.0 {
+                            met = Some((o as usize, step));
+                            break 'far;
+                        }
+                    }
+                }
+                if met.is_some_and(|m| m.1 == 0) {
+                    continue;
+                }
+                let zone = b.zone;
+                // The great pits.
+                let mut pit = 0.0f32;
+                let mut which = 0;
+                if met.is_none() {
+                    let p = from + way * 60.0;
+                    for (i, r) in self.rounds.iter().enumerate().filter(|(_, r)| r.well > 0.0 && r.c.distance(p) < r.well) {
+                        (pit, which) = (2.0 * r.well, i);
+                    }
+                    for (i, c) in self.clefts.iter().enumerate() {
+                        let q = p - c.c;
+                        if q.dot(c.way).abs() < c.half.x && q.dot(c.way.perp()).abs() < c.half.y {
+                            (pit, which) = (2.0 * c.half.y + 0.25 * c.half.x, self.rounds.len() + i);
+                        }
+                    }
+                    if pit > 0.0 && k >= first {
+                        rims.push((k - first, pit));
+                    }
+                }
+                // Galleries: along the wall, half in it.
+                if pit > 0.0 {
+                    for depth in ledges[which] {
+                        if self.d.chance(0.8) {
+                            let n = (b.s.half / 36.0).round().max(1.0);
+                            let wide = 2.0 * b.s.half / n;
+                            for i in 0..n as usize {
+                                out.push(self.ledge(b, way, way.perp() * (wide * (i as f32 + 0.5) - b.s.half), wide * 0.98, 60.0 - depth, 0.6));
+                            }
+                        }
+                    }
+                    // Else what people have built out over the void: a great landing now and then, a few small
+                    // ones close together, and long walls of windows between.
+                    let mut depth = self.d.range(30.0, 260.0);
+                    while depth < 1900.0 {
+                        let many = self.d.pick(&[(0, 1.0), (1, 1.0), (2, 0.4), (3, 0.35)]);
+                        let great = many == 1 && self.d.chance(0.55);
+                        for _ in 0..many {
+                            let wide = if great { self.d.range(46.0, 92.0) } else { self.d.range(13.0, 34.0) }.min(b.s.half * 1.9);
+                            let off = way.perp() * (b.s.half - wide * 0.5).max(0.0) * self.d.range(-1.0, 1.0);
+                            let (at, stout) = (60.0 - depth - self.d.range(0.0, 34.0), self.d.range(0.6, 1.5));
+                            out.push(self.ledge(b, way, off, wide, at, stout));
+                        }
+                        depth += self.d.range(70.0, 210.0) + 0.16 * depth;
+                    }
+                }
+                let mut depth = self.d.range(4.0, 40.0);
+                while depth < 1500.0 {
+                    let often = if pit > 0.0 { 0.0 } else { 0.02 };
+                    if self.d.chance(often) {
+                        let wide = (b.s.half * self.d.range(0.4, 1.0)).clamp(18.0, 52.0);
+                        let off = way.perp() * (b.s.half - wide * 0.5).max(0.0) * self.d.range(-1.0, 1.0);
+                        // (In a street no deeper than it leaves room for.)
+                        if met.is_none_or(|m| m.1 as f32 * 8.0 > wide * 0.8) {
+                            out.push(self.ledge(b, way, off, wide, 46.0 - depth, 1.0));
+                        }
+                    }
+                    depth = depth * self.d.range(1.12, 1.5) + self.d.range(9.0, 26.0);
+                }
+                let Some((o, _)) = met else { continue };
+                let o = &all[o];
+                // (Square to one another, both of a good size.)
+                if o.s.half < 22.0 || way.dot(o.s.way).abs().max(way.perp_dot(o.s.way).abs()) < 0.9995 {
+                    continue;
+                }
+                let gap = way.dot(o.s.c - from) - o.s.half;
+                if !(5.0..=118.0).contains(&gap) {
+                    continue;
+                }
+                let wide = gap + 3.0;
+                let mut lift = b.tall.min(o.tall).min(100.0) * 0.72 - 11.0 - self.d.range(0.0, 20.0);
+                let mut often = 0.085;
+                while lift > -1700.0 {
+                    if self.d.chance(often) {
+                        let tall = (9.0 * (gap / 40.0).powf(0.5)).clamp(4.5, 13.0) * self.d.range(0.8, 1.2);
+                        // Below the streams or over them, not in their way.
+                        let mut at = lift;
+                        if gap > 13.0 {
+                            for l in BELOW.iter().flatten().chain(&STREETS).chain(&[36.0, 44.0, 52.0]) {
+                                if at < l + 9.0 && at + tall > l - 9.0 {
+                                    at = l - 10.0 - tall;
+                                }
+                            }
+                        }
+                        let along = way.perp() * self.d.range(-0.35, 0.35) * b.s.half.min(o.s.half);
+                        let c = b.s.c + way * (b.s.half + gap * 0.5) + (way.perp() * way.perp().dot(from - b.s.c)) * 0.6 + along * 0.4;
+                        // (It must still meet the other wall.)
+                        if way.perp().dot(o.s.c - c).abs() < o.s.half - 3.0 {
+                            let seed = self.d.next() as u32;
+                            out.push(Built { s: Square { c, half: wide * 0.5, way }, tall, lift: at, kind: BRIDGE, seed, zone, rim: 0.0 });
+                        }
+                    }
+                    let deep = 60.0 - lift;
+                    lift -= deep * self.d.range(0.12, 0.42) + self.d.range(12.0, 30.0);
+                    often = 0.052;
+                }
+            }
+        }
+        for (k, pit) in rims {
+            self.crust[k].rim = self.crust[k].rim.max(pit);
+        }
+        self.crust.extend(out);
+    }
+}
+
+/// The gates of a square, shares of its width, on the sides its x axis points to, then its z axis...
+const GATES: [Vec2; 4] = [vec2(0.468, 0.027), vec2(-0.09, 0.468), vec2(-0.468, 0.105), vec2(-0.09, -0.468)];
+
+/// Where to stand on a square to look one way: in the gate of its balustrade on that side, clear of
+/// what is built on it (the mesh of the Plaza, whose sides differ).
+fn gate(s: &Square, to: Vec2) -> Vec2 {
+    let k = (0..4).max_by(|&i, &j| turned(s.way, i).dot(to).total_cmp(&turned(s.way, j).dot(to))).unwrap_or(0);
+    let p = GATES[k] * s.half * 2.0;
+    s.c + s.way * p.x + s.way.perp() * p.y
+}
+
+fn turned(way: Vec2, quarters: usize) -> Vec2 {
+    match quarters % 4 {
+        0 => way,
+        1 => way.perp(),
+        2 => -way,
+        _ => -way.perp(),
+    }
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The least and most a family stands, metres.
+fn reach(kind: u8) -> [f32; 2] {
+    match kind {
+        DECO => [420.0, 2300.0],
+        TWIN => [380.0, 1500.0],
+        FIN => [420.0, 2000.0],
+        ARCH => [260.0, 760.0],
+        NEEDLE => [520.0, 2100.0],
+        LANTERN => [330.0, 900.0],
+        STRATA => [210.0, 470.0],
+        _ => [200.0, 440.0],
+    }
+}
+
+/// The great lines of a quarter: its ground, avenues or rings, landmarks, lots and round places.
+struct Layout {
+    m: Maker,
+    at: DVec3,
+    x: DVec3,
+    z: DVec3,
+    ringed: bool,
+    comb: bool,
+    hub: Vec2,
+    rings: Vec<(f32, f32)>,
+    /// Angle, and how far from the hub each begins.
+    spokes: Vec<(f32, f32)>,
+    lots: Vec<Lot>,
+    places: Vec<Place>,
+    marks: Vec<(Vec2, f32)>,
+}
+
+/// A piece of a ringed quarter: from one ring to the next, from one spoke to the next; its number.
+struct Sector {
+    r: [f32; 2],
+    a: [f32; 2],
+    piece: usize,
+}
+
+impl Layout {
+    fn sectors(&self) -> Vec<Sector> {
+        let outer = self.m.ground.corners.iter().map(|c| c.distance(self.hub)).fold(0.0, f32::max);
+        let mut out = Vec::new();
+        let mut from = (0.0, 0.0);
+        for (i, ring) in self.rings.iter().copied().chain([(outer.max(self.rings[self.rings.len() - 1].0 + 100.0), 0.0)]).enumerate() {
+            let cuts: Vec<f32> = self.spokes.iter().filter(|s| s.1 <= from.0 + 1.0).map(|s| s.0).collect();
+            for (k, &a0) in cuts.iter().enumerate() {
+                let a1 = if k + 1 < cuts.len() { cuts[k + 1] } else { cuts[0] + 6.2831853 };
+                // (In the inmost ring the spokes would meet.)
+                let inmost = from.0 == 0.0;
+                let half = if inmost { 0.06 } else { 24.0 / (from.0 + from.1) };
+                let r0 = if inmost { self.m.rounds.first().filter(|r| r.well > 0.0).map_or(230.0, |r| r.well + 1.0) } else { from.0 + from.1 };
+                out.push(Sector { r: [r0, ring.0 - ring.1], a: [a0 + half, a1 - half], piece: 100 * i + k });
+            }
+            from = ring;
+            if ring.0 > outer {
+                break;
+            }
+        }
+        out
+    }
+}
+
+fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
+    let at = middle(t, radius, n);
+    let mut d = dice(t, n, 2);
+    // Its axes, turned any way.
+    let e = if at.y.abs() > 0.9 { DVec3::X } else { DVec3::Y }.cross(at).normalize();
+    let (s, c) = (d.unit() as f64 * std::f64::consts::TAU).sin_cos();
+    let x = e * c + e.cross(at) * s;
+    let z = x.cross(at);
+    // The ground nearer to its middle than to any other.
+    let half = WIDE * 0.5 - 200.0;
+    let mut ground = Lot { corners: vec![vec2(-half, -half), vec2(half, -half), vec2(half, half), vec2(-half, half)] };
+    for (_, o) in near(t, radius, at, SPACING * 2.6).into_iter().filter(|o| o.1 != n) {
+        // dir . (at - o) > 0, with dir = at + (x p.x + z p.y) / R.
+        let k = at - middle(t, radius, o);
+        let (a, b, c) = (k.dot(x) / radius, k.dot(z) / radius, k.dot(at));
+        let l = a.hypot(b);
+        // (Half an avenue between two of them.)
+        if let Some(g) = ground.clip(vec2((-a / l) as f32, (-b / l) as f32), (c / l) as f32 - 24.0) {
+            ground = g;
+        }
+    }
+    let layout = d.unit();
+    let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], streets: vec![] };
+    let mut places = Vec::new();
+    let mut marks: Vec<(Vec2, f32)> = Vec::new();
+    let ringed = layout < t.rings;
+    let comb = !ringed && layout < t.rings + t.comb;
+    let hub = vec2(m.d.range(-1800.0, 1800.0), m.d.range(-1800.0, 1800.0));
+    let mut rings = Vec::new();
+    let mut spokes: Vec<(f32, f32)> = Vec::new();
+    if ringed {
+        // Rings round a hub, and spokes that double further out.
+        let mut r = m.d.range(620.0, 760.0);
+        while r < 15_000.0 {
+            let half = m.d.pick(&[(20.0, 1.0), (28.0, 1.0), (38.0, 0.4)]);
+            rings.push((r, half));
+            r += m.d.range(720.0, 1900.0);
+        }
+        let n = 6 + m.d.below(4);
+        let turn = m.d.unit() * 6.283;
+        for k in 0..n * 4 {
+            let from = if k % 4 == 0 { 0.0 } else if k % 4 == 2 { rings[2.min(rings.len() - 1)].0 } else { rings[5.min(rings.len() - 1)].0 };
+            spokes.push((turn + 6.2831853 * k as f32 / (n * 4) as f32, from));
+        }
+    } else {
+        let families = if comb { 3 } else { 2 };
+        let step = if comb { m.d.range(1500.0, 2100.0) } else { 0.0 };
+        for f in 0..families {
+            let n = Vec2::from_angle(if comb { f as f32 * std::f32::consts::FRAC_PI_3 } else { f as f32 * std::f32::consts::FRAC_PI_2 });
+            let mut d = if comb { -10.0 * step + if f == 1 { 0.5 * step } else { 0.0 } } else { -half + m.d.range(0.0, 1500.0) };
+            while d < half {
+                let w = if comb { m.d.range(24.0, 34.0) } else { m.d.pick(&[(22.0, 1.0), (29.0, 1.0), (40.0, 0.5), (50.0, 0.22)]) };
+                m.avenues.push(Avenue { n, d, half: w, family: f });
+                d += if comb { step } else { m.d.range(1050.0, 2900.0) };
+            }
+        }
+        // Here and there one at a slant.
+        if !comb && m.d.chance(0.55) {
+            let n = Vec2::from_angle(m.d.pick(&[(0.46, 1.0), (0.785, 0.7), (1.11, 1.0), (2.03, 1.0), (2.68, 1.0)]));
+            let d = m.d.range(-3500.0, 3500.0);
+            m.avenues.push(Avenue { n, d, half: 34.0, family: 2 });
+        }
+    }
+
+    // Landmarks: at the hub, or where two avenues meet, so that they lead there.
+    let mark = |m: &mut Maker, c: Vec2, way: Vec2, marks: &mut Vec<(Vec2, f32)>, places: &mut Vec<Place>, kind: u8| {
+        let k = m.d.range(0.85, 1.15);
+        let [w, h] = natural(kind);
+        let s = Square::new(c, w * k, way);
+        if !m.ground.inside(c, s.half * 1.42 + 260.0) || !m.free(&s, 260.0, None) {
+            return;
+        }
+        let own = m.great.len();
+        m.raise(s, h * k, kind);
+        marks.push((c, h * k));
+        // Squares at its feet, out along the avenues.
+        for q in 0..4 {
+            let out = turned(way, q);
+            let wide = m.d.range(118.0, 150.0);
+            let p = Square::new(c + out * (s.half + moat(kind) + wide * 0.5 + 8.0), wide, way);
+            if m.ground.inside(p.c, wide) && m.free(&p, 0.0, Some(own)) {
+                m.raise(p, DECK, PLAZA);
+                m.low.push((p.c, 300.0));
+                places.push(Place { s: p, stand: gate(&p, out), view: p.c + out * 3000.0, fine: 0.12 });
+            }
+        }
+    };
+    let kinds = [(SHELL, 1.0), (NAVE, 0.55), (ASSEMBLY, 0.6)];
+    // (Some rings lie round a well.)
+    if ringed && m.d.chance(0.4) {
+        let well = m.d.range(260.0, 450.0);
+        m.rounds.push(Round { c: hub, r: well, well });
+    } else if ringed {
+        let kind = m.d.pick(&kinds);
+        let way = Vec2::from_angle(spokes[0].0);
+        mark(&mut m, hub, way, &mut marks, &mut places, kind);
+    } else {
+        let crossings: Vec<(Vec2, Vec2)> = m.avenues.iter().filter(|a| a.family == 0).flat_map(|a| m.avenues.iter().filter(|b| b.family == 1).map(move |b| {
+            let det = a.n.perp_dot(b.n);
+            (vec2(a.d * b.n.y - b.d * a.n.y, a.n.x * b.d - b.n.x * a.d) / det, a.n)
+        })).filter(|(p, _)| m.ground.inside(*p, 700.0)).collect();
+        let wanted = 1.6 * t.marks;
+        let count = wanted.floor() as usize + usize::from(m.d.chance(wanted.fract()));
+        for _ in 0..count {
+            if crossings.is_empty() {
+                break;
+            }
+            let (p, way) = crossings[m.d.below(crossings.len())];
+            if marks.iter().all(|o| o.0.distance(p) > 3500.0) {
+                let kind = m.d.pick(&kinds);
+                mark(&mut m, p, way, &mut marks, &mut places, kind);
+            }
+        }
+    }
+
+    // Round places inside the lots, before the towers: these keep off their rim.
+    let mut lots = vec![Lot { corners: m.ground.corners.clone() }];
+    for a in &m.avenues {
+        lots = lots.iter().flat_map(|l| [l.clip(a.n, a.d - a.half), l.clip(-a.n, -a.d - a.half)]).flatten().filter(|l| l.area() > 9_000.0).collect();
+    }
+    if !ringed {
+        let mut wells = 0;
+        for l in &lots {
+            let c = l.middle();
+            let r = l.edges().map(|(n, d)| d - n.dot(c)).fold(f32::MAX, f32::min) - 26.0;
+            // (Far from one another: seen from high up they would look stamped.)
+            if r > 480.0 && marks.iter().all(|o| o.0.distance(c) > r + 700.0) && m.rounds.iter().all(|o| o.c.distance(c) > 4200.0) {
+                if wells < 2 && m.d.chance(0.10) {
+                    // A well, walled in by rings of blocks.
+                    let well = m.d.range(110.0, 460.0).min(r - 260.0);
+                    m.rounds.push(Round { c, r: (well + m.d.range(230.0, 420.0)).min(r), well });
+                    wells += 1;
+                } else if m.d.chance(0.05) {
+                    let r = r.min(m.d.range(560.0, 1250.0));
+                    m.rounds.push(Round { c, r, well: 0.0 });
+                }
+            }
+        }
+    }
+    Layout { m, at, x, z, ringed, comb, hub, rings, spokes, lots, places, marks }
+}
+
+/// A quarter seen from so high up that its blocks no longer show: triangles, each corner with the
+/// tone of its district.
+pub struct Sketch {
+    pub at: DVec3,
+    pub x: DVec3,
+    pub z: DVec3,
+    /// Its whole ground first (`ground` of them), then its lots, then its wells.
+    pub corners: Vec<Stroke>,
+    pub ground: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Debug)]
+pub struct Stroke {
+    pub at: [f32; 2],
+    /// Tone of the district; -1: none, the dark between the buildings; below -1.5, an avenue: -2 less half
+    /// its width in kilometres, then how far from its middle the corner lies, metres.
+    pub tone: [f32; 2],
+}
+
+pub fn sketch(t: &Temper, radius: f64, n: Number) -> Sketch {
+    let mut l = lay_out(t, radius, n);
+    let (mut corners, mut streets) = (Vec::new(), Vec::new());
+    let mut fan = |lot: &Lot, tone: [f32; 2]| {
+        for k in 1..lot.corners.len().saturating_sub(1) {
+            corners.extend([lot.corners[0], lot.corners[k], lot.corners[k + 1]].map(|c| Stroke { at: c.to_array(), tone }));
+        }
+    };
+    let dark = [-1.0; 2];
+    // (Over the half avenue round it too: no seam between two of them.)
+    let whole = Lot { corners: l.m.ground.corners.iter().map(|c| *c + c.normalize_or_zero() * 60.0).collect() };
+    fan(&whole, dark);
+    if l.ringed {
+        for s in l.sectors() {
+            let zone = l.m.zone(s.piece);
+            let tone = l.m.zones[zone].tone;
+            // (Under the streets round it too: those are drawn over it, their edges soft.)
+            let s = Sector { r: [(s.r[0] - 45.0).max(0.0), s.r[1] + 45.0], a: [s.a[0] - 60.0 / s.r[1], s.a[1] + 60.0 / s.r[1]], piece: s.piece };
+            let steps = (((s.a[1] - s.a[0]) * s.r[1] / 700.0).ceil() as usize).clamp(1, 24);
+            for k in 0..steps {
+                let a = [0, 1].map(|q| Vec2::from_angle(s.a[0] + (s.a[1] - s.a[0]) * (k + q) as f32 / steps as f32));
+                let mut piece = Some(Lot { corners: vec![l.hub + a[0] * s.r[0], l.hub + a[0] * s.r[1], l.hub + a[1] * s.r[1], l.hub + a[1] * s.r[0]] });
+                for (n, d) in l.m.ground.edges() {
+                    piece = piece.and_then(|p| p.clip(n, d));
+                }
+                if let Some(p) = piece {
+                    fan(&p, tone);
+                }
+            }
+        }
+    } else {
+        for (k, lot) in l.lots.iter().enumerate() {
+            let zone = l.m.zone(k);
+            let m = lot.middle();
+            let r = lot.edges().map(|(n, d)| d - n.dot(m)).fold(f32::MAX, f32::min).max(30.0);
+            fan(&Lot { corners: lot.corners.iter().map(|c| m + (*c - m) * (1.0 + 55.0 / r)).collect() }, l.m.zones[zone].tone);
+        }
+    }
+    let mut line = |a: Vec2, b: Vec2, half: f32, sides: [f32; 2]| {
+        const SOFT: f32 = 110.0;
+        let n = (b - a).perp().normalize_or_zero();
+        let [p, q, r, s] = [(a, sides[0]), (b, sides[0]), (b, sides[1]), (a, sides[1])].map(|(c, k)| Stroke { at: (c + n * (half + SOFT) * k).to_array(), tone: [-2.0 - half * 0.001, (half + SOFT) * k] });
+        streets.extend([p, q, r, p, r, s]);
+    };
+    for a in &l.m.avenues {
+        if let Some((from, to)) = l.m.ground.chord(a.n * a.d, a.n.perp()) {
+            line(a.n * a.d + a.n.perp() * from, a.n * a.d + a.n.perp() * to, a.half, [-1.0, 1.0]);
+        }
+    }
+    for &(a, from) in &l.spokes {
+        let way = Vec2::from_angle(a);
+        if let Some((_, to)) = l.m.ground.chord(l.hub, way).filter(|c| c.1 > from.max(300.0)) {
+            line(l.hub + way * from.max(300.0), l.hub + way * to, 24.0, [-1.0, 1.0]);
+        }
+    }
+    for &(r, half) in &l.rings {
+        for k in 0..72 {
+            let [a, b] = [k, k + 1].map(|k| l.hub + Vec2::from_angle(k as f32 * 0.087_266_46) * r);
+            if l.m.ground.inside((a + b) * 0.5, -r * 0.044) {
+                line(a, b, half, [-1.0, 1.0]);
+            }
+        }
+    }
+    // (Half of the avenue between two quarters is each one's.)
+    let g = &l.m.ground.corners;
+    for k in 0..g.len() {
+        let (a, b) = (g[k], g[(k + 1) % g.len()]);
+        let out = -(b - a).perp().normalize_or_zero() * 24.0;
+        line(a + out, b + out, 24.0, [0.0, 1.0]);
+    }
+    corners.extend(streets);
+    let mut fan = |lot: &Lot, tone: [f32; 2]| {
+        for k in 1..lot.corners.len().saturating_sub(1) {
+            corners.extend([lot.corners[0], lot.corners[k], lot.corners[k + 1]].map(|c| Stroke { at: c.to_array(), tone }));
+        }
+    };
+    let disc = |c: Vec2, r: f32| Lot { corners: (0..16).map(|k| c + Vec2::from_angle(k as f32 * 0.3926991) * r).collect() };
+    for k in 0..l.m.rounds.len() {
+        let r = l.m.rounds[k];
+        if r.well > 0.0 {
+            fan(&disc(r.c, r.well), dark);
+        } else {
+            let zone = l.m.zone(5000 + k);
+            fan(&disc(r.c, r.r), dark);
+            fan(&disc(r.c, r.r - 26.0), l.m.zones[zone].tone);
+        }
+    }
+    Sketch { at: l.at, x: l.x, z: l.z, corners, ground: (whole.corners.len() - 2) * 3 }
+}
+
+/// Plans a quarter.
+pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
+    let l = lay_out(t, radius, n);
+    let sectors = if l.ringed { l.sectors() } else { Vec::new() };
+    let Layout { mut m, at, x, z, ringed, comb, hub, rings, spokes, lots, mut places, marks } = l;
+    // The way things stand at a point.
+    let way_at = |p: Vec2| if ringed { (p - hub).normalize_or(Vec2::X) } else { Vec2::X };
+
+    // Clusters, the greatest first, with empty kilometres between them.
+    let size = (m.ground.area() / 2.2e8).min(1.3);
+    let mut clusters: Vec<(Vec2, f32)> = Vec::new();
+    let corners = m.ground.corners.clone();
+    let (lo, hi) = corners.iter().fold((corners[0], corners[0]), |(a, b), c| (a.min(*c), b.max(*c)));
+    // First one before each well: from its other rim one looks at it over the void.
+    let mut across: Vec<(Round, Vec2, f32)> = Vec::new();
+    for r in m.rounds.clone().into_iter().filter(|r| r.well > 0.0) {
+        let turn = if ringed { spokes[0].0 } else { 0.0 };
+        for k in 0..8 {
+            let far = r.well + m.d.range(1100.0, 1900.0);
+            let to = Vec2::from_angle(turn + (k % 4) as f32 * std::f32::consts::FRAC_PI_2 + m.d.range(-0.22, 0.22));
+            let p = r.c + to * far;
+            if !m.ground.inside(p, 420.0) || clusters.iter().any(|c| c.0.distance(p) < 3000.0) || marks.iter().any(|c| c.0.distance(p) < 1000.0) {
+                continue;
+            }
+            let (tall, n) = (m.d.range(0.40, 0.62) * (far + r.well), 8 + m.d.below(7));
+            if let Some(c) = m.cluster(p, n, tall.clamp(850.0, 2100.0), way_at(p)) {
+                clusters.push(c);
+                across.push((r, c.0, c.1));
+                break;
+            }
+        }
+    }
+    for (many, apart, high, around) in [(1.05, 7000.0, (1500.0, 2400.0), (11, 9)), (2.1, 4700.0, (850.0, 1400.0), (7, 6)), (1.9, 3700.0, (460.0, 760.0), (3, 3))] {
+        let many = many * t.towers * size;
+        let count = many.floor() as usize + usize::from(m.d.chance(many.fract()));
+        for _ in 0..count {
+            for _ in 0..24 {
+                let p = vec2(m.d.range(lo.x, hi.x), m.d.range(lo.y, hi.y));
+                if !m.ground.inside(p, 420.0) || clusters.iter().any(|c| c.0.distance(p) < apart) || marks.iter().any(|c| c.0.distance(p) < 1500.0) {
+                    continue;
+                }
+                let tall = m.d.range(high.0, high.1) * (0.85 + 0.15 * t.towers);
+                let n = around.0 + m.d.below(around.1);
+                if let Some(c) = m.cluster(p, n, tall.min(2500.0), way_at(p)) {
+                    clusters.push(c);
+                }
+                break;
+            }
+        }
+    }
+    // One in the middle of each cell of the hive, and of some round places.
+    if comb {
+        for l in &lots {
+            let c = l.middle();
+            if l.corners.len() >= 5 && l.area() > 1.2e6 && m.ground.inside(c, 500.0) && m.d.chance(0.6) {
+                let tall = m.d.range(420.0, 1100.0);
+                if let Some(c) = m.cluster(c, 3, tall, Vec2::X) {
+                    clusters.push(c);
+                }
+            }
+        }
+    }
+    for k in (0..m.rounds.len()).filter(|&k| m.rounds[k].well == 0.0).collect::<Vec<_>>() {
+        let c = m.rounds[k].c;
+        let kind = m.d.pick(&[(SHELL, 1.0), (STRATA, 1.0), (CASCADE, 0.6), (LANTERN, 1.0)]);
+        if kind == SHELL && m.rounds[k].r > 640.0 {
+            let s = Square::new(c, 380.0, Vec2::X);
+            if m.free(&s, 20.0, None) {
+                m.raise(s, 70.0, SHELL);
+            }
+        } else {
+            let tall = m.d.range(reach(kind.max(ARCH))[0], reach(kind.max(ARCH))[1]);
+            m.tower(c, 60.0, if kind == SHELL { STRATA } else { kind }, tall.min(620.0), Vec2::X);
+        }
+    }
+    // Lone needles, and lower towers strewn over the crust, thicker here than there.
+    let lone = (2.6 * t.towers * size) as usize;
+    for _ in 0..lone {
+        let p = vec2(m.d.range(lo.x, hi.x), m.d.range(lo.y, hi.y));
+        if clusters.iter().all(|c| c.0.distance(p) > 2600.0) {
+            let (kind, tall) = m.d.pick(&[((NEEDLE, 1000.0), 2.0), ((NEEDLE, 640.0), 2.0), ((FIN, 900.0), 1.0), ((DECO, 760.0), 0.7)]);
+            let tall = tall * m.d.range(0.8, 1.35);
+            m.tower(p, 160.0, kind, tall, way_at(p));
+        }
+    }
+    // (Most keep to the foot of the clusters: the rest stays open.)
+    let strewn = (46.0 * t.towers * size) as usize;
+    let mut knots: Vec<Vec2> = clusters.iter().map(|c| c.0).collect();
+    knots.extend((0..3).map(|_| vec2(m.d.range(lo.x, hi.x), m.d.range(lo.y, hi.y))));
+    for _ in 0..strewn {
+        let p = if m.d.chance(0.8) {
+            let k = knots[m.d.below(knots.len())];
+            let a = Vec2::from_angle(m.d.unit() * 6.283);
+            k + a * 1700.0 * m.d.unit()
+        } else {
+            vec2(m.d.range(lo.x, hi.x), m.d.range(lo.y, hi.y))
+        };
+        let kind = m.d.pick(&[(ARCH, 1.2), (CASCADE, 1.6), (STRATA, 0.8), (LANTERN, 0.8), (TWIN, 0.4), (DECO, 0.35)]);
+        let [a, b] = reach(kind);
+        let u = m.d.unit();
+        let tall = a + (b - a) * 0.40 * u * u * u;
+        m.tower(p, 90.0, kind, tall, way_at(p));
+    }
+
+    // Squares: where the clusters are best seen from, and a few anywhere.
+    let mut sights = clusters.clone();
+    sights.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for &(c, high) in &sights {
+        let n = (if high > 900.0 { 2.0 } else { 1.0 } * t.squares).round() as usize;
+        for _ in 0..n {
+            // (Facing it, or nearly: one looks out of a gate.)
+            let way = way_at(c);
+            let a = turned(way, m.d.below(4)).rotate(Vec2::from_angle(m.d.range(-0.3, 0.3)));
+            let p = c + a * (high * m.d.range(1.9, 2.7)).clamp(1000.0, 3200.0);
+            let way = way_at(p);
+            let Some(place) = m.square(p, 200.0, way, c, high) else { continue };
+            // Another group further off, to one side: one is there already, or it is built.
+            let to = (c - place.s.c).normalize_or(way);
+            let beside = |q: Vec2| { let d = q - place.s.c; (4200.0..9000.0).contains(&d.length()) && (0.90..0.992).contains(&(d.normalize_or(to).dot(to))) };
+            if place.fine > 0.6 && !clusters.iter().any(|o| beside(o.0)) {
+                for _ in 0..6 {
+                    let side = if m.d.chance(0.5) { 1.0 } else { -1.0 };
+                    let q = place.s.c + to.rotate(Vec2::from_angle(side * m.d.range(0.17, 0.42))) * m.d.range(4800.0, 7600.0);
+                    if m.ground.inside(q, 420.0) && clusters.iter().all(|o| o.0.distance(q) > 2400.0) && marks.iter().all(|o| o.0.distance(q) > 1200.0) {
+                        let (tall, n) = (m.d.range(900.0, 1700.0), 6 + m.d.below(6));
+                        if let Some(o) = m.cluster(q, n, tall, way_at(q)) {
+                            clusters.push(o);
+                            break;
+                        }
+                    }
+                }
+            }
+            places.push(place);
+        }
+    }
+    // One on the rim of each well, facing what rises beyond it.
+    for r in m.rounds.clone().into_iter().filter(|r| r.well > 0.0) {
+        let own = across.iter().find(|a| a.0.c == r.c).map(|a| (a.1, a.2));
+        let Some((far, high)) = own.or_else(|| sights.iter().copied().max_by(|a, b| (a.1 / a.0.distance(r.c).max(900.0)).total_cmp(&(b.1 / b.0.distance(r.c).max(900.0))))) else { continue };
+        for k in 0..2 {
+            let away = (r.c - far).normalize_or(Vec2::X).to_angle();
+            let out = Vec2::from_angle(away + if k == 0 { m.d.range(-0.10, 0.10) } else { m.d.range(1.2, 2.6) * if m.d.chance(0.5) { 1.0 } else { -1.0 } });
+            let wide = m.d.range(108.0, 132.0);
+            let s = Square::new(r.c + out * (r.well + wide * 0.5 + 0.5), wide, out);
+            if m.free(&s, 4.0, None) && m.ground.inside(s.c, wide) && m.avenues.iter().all(|a| !a.meets(&s, 0.0)) {
+                m.raise(s, DECK, PLAZA);
+                m.low.push((s.c, 260.0));
+                let own = m.great.len() - 1;
+                m.great[own].rim = 2.0 * r.well;
+                let view = if k == 0 { far } else { r.c };
+                let fine = if k == 0 { m.sight(&s, far, high) } else { 0.4 };
+                // (Over a well is the finest of all.)
+                places.push(Place { s, stand: gate(&s, -out), view, fine: fine * if k == 0 { 1.15 } else { 1.0 } });
+            }
+        }
+    }
+    for _ in 0..(14.0 * t.squares * size) as usize {
+        let p = vec2(m.d.range(lo.x, hi.x), m.d.range(lo.y, hi.y));
+        let way = way_at(p);
+        if let Some(&(c, high)) = sights.iter().max_by(|a, b| (a.1 / a.0.distance(p).max(900.0)).total_cmp(&(b.1 / b.0.distance(p).max(900.0)))) {
+            places.extend(m.square(p, 300.0, way, c, high));
+        }
+    }
+
+    // The crust.
+    if ringed {
+        let whole = m.ground.clone();
+        for s in &sectors {
+            let zone = m.zone(s.piece);
+            m.bend(&whole, hub, s.r[0], s.r[1], s.a[0], s.a[1], zone, None);
+        }
+    } else {
+        for (piece, l) in lots.iter().enumerate() {
+            let zone = m.zone(piece);
+            let c = l.middle();
+            // Along an avenue; some districts were there before it, at a slant.
+            let mut way = Vec2::X;
+            if comb {
+                way = Vec2::from_angle(m.d.below(3) as f32 * std::f32::consts::FRAC_PI_3 + std::f32::consts::FRAC_PI_2);
+            } else if l.corners.len() != 4 && m.d.chance(0.5) {
+                let k = m.d.below(l.corners.len());
+                way = (l.corners[(k + 1) % l.corners.len()] - l.corners[k]).normalize_or(Vec2::X);
+            } else if m.d.chance(0.16) {
+                way = Vec2::from_angle(m.d.range(0.25, 1.3));
+            }
+            m.fill(l, way, zone, None);
+            if let Some(k) = m.rounds.iter().position(|r| r.c.distance(c) < 1.0) {
+                let r = m.rounds[k];
+                let zone = m.zone(5000 + k);
+                let n = 4 + m.d.below(4);
+                let turn = m.d.unit();
+                let ring = r.r * m.d.range(0.52, 0.64);
+                let parts = if r.well > 0.0 { vec![(r.well + 0.5, r.r - 12.0)] } else { vec![(70.0, ring - 14.0), (ring + 14.0, r.r - 18.0)] };
+                for (r0, r1) in parts {
+                    for q in 0..n {
+                        let a = turn + 6.2831853 * q as f32 / n as f32;
+                        let g = 12.0 / r0.max(180.0);
+                        m.bend(l, r.c, r0, r1, a + g, a + 6.2831853 / n as f32 - g, zone, Some(k));
+                    }
+                }
+            }
+        }
+    }
+    m.bridges();
+
+    // The skylanes.
+    for k in 0..m.avenues.len() {
+        m.streams(m.avenues[k]);
+    }
+    m.depths();
+    if ringed {
+        for &(a, from) in &spokes {
+            let way = Vec2::from_angle(a);
+            let Some((_, to)) = m.ground.chord(hub, way) else { continue };
+            let from = from.max(rings[0].0);
+            if to - from < 1200.0 {
+                continue;
+            }
+            for lift in [142.0, 330.0] {
+                for (sign, off) in [(1.0f32, 9.0f32), (-1.0, 9.0)] {
+                    let line = hub + way.perp() * off * sign;
+                    let clear = m.great.iter().all(|b| b.tall + 25.0 < lift || way.dot(b.s.c - line) < from || (way.perp_dot(b.s.c - line)).abs() > b.s.half * 1.42 + 14.0);
+                    if clear && m.d.chance(0.8) {
+                        if sign > 0.0 { m.lane(line + way * from, way, to - from, 0.0, lift, false) } else { m.lane(line + way * to, -way, to - from, 0.0, lift, false) }
+                    }
+                }
+            }
+        }
+        for &(r, _) in &rings {
+            // (Whole rings only.)
+            if !(0..48).all(|k| m.ground.inside(hub + Vec2::from_angle(k as f32 * 0.1309) * r, 40.0)) {
+                continue;
+            }
+            for (lift, off, sign) in [(182.0, 8.0, 1.0f32), (182.0, -8.0, -1.0), (410.0, 6.0, 1.0)] {
+                let r = r + off;
+                if m.great.iter().any(|b| b.tall + 25.0 > lift && (b.s.c.distance(hub) - r).abs() < b.s.half * 1.42 + 12.0) {
+                    continue;
+                }
+                m.lane(hub + vec2(r, 0.0), vec2(0.0, sign), 6.2831853 * r, sign / r, lift, true);
+            }
+        }
+    }
+
+    pack(m, at, x, z, places)
+}
+
+/// Sorts what was built into batches of neighbours.
+fn pack(mut m: Maker, at: DVec3, x: DVec3, z: DVec3, places: Vec<Place>) -> Quarter {
+    let mut sites: Vec<[u32; 4]> = Vec::with_capacity(m.crust.len() + m.great.len());
+    let mut batches: Vec<Batch> = Vec::new();
+    let mut roofs: Vec<Roof> = Vec::with_capacity(m.crust.len());
+    let part = m.crust.partition_point(|b| b.lift == 0.0);
+    let mut bridges = m.crust.split_off(part);
+    let cell = |c: Vec2, l: f32| ((c.y / l).floor() as i32, (c.x / l).floor() as i32);
+    // (Those of about the same depth together.)
+    bridges.sort_by_key(|b| (b.lift < -260.0, cell(b.s.c, 1100.0)));
+    let mut put = |list: &[Built], wide: f32, far: u32| {
+        let mut k = 0;
+        while k < list.len() {
+            let mut n = 1;
+            let (mut lo, mut hi) = (list[k].s.c, list[k].s.c);
+            while k + n < list.len() && n < TOGETHER {
+                let b = &list[k + n];
+                let (l, h) = (lo.min(b.s.c), hi.max(b.s.c));
+                if b.zone != list[k].zone || (h - l).max_element() > wide {
+                    break;
+                }
+                (lo, hi) = (l, h);
+                n += 1;
+            }
+            if sites.len() + n > SITES {
+                return;
+            }
+            let c = ((lo + hi) * 0.5 * 10.0).round() / 10.0;
+            let some = &list[k..k + n];
+            let tone = m.zones.get(some[0].zone as usize).map_or([0.5; 2], |z| z.tone);
+            batches.push(Batch {
+                at: [c.x, c.y, some.iter().map(|b| b.s.c.distance(c) + b.s.half * 1.42).fold(0.0, f32::max), some.iter().map(|b| (b.tall + b.lift).abs()).fold(0.0, f32::max)],
+                what: [sites.len() as u32, n as u32, 0, (far / 2).min(0xffff)],
+                tone: [tone[0], tone[1], 0.0, 0.0],
+                lane: [0.0; 4],
+            });
+            for b in some {
+                let q = |v: f32| ((v * 10.0).round() as i32).clamp(-32768, 32767) as i16 as u16 as u32;
+                let r = |v: f32| ((v * 10.0).round().max(0.0) as u32).min(0xffff);
+                let deep = ((b.lift * 5.0).round() as i32).clamp(-32768, 32767) as i16 as u16 as u32;
+                let p = b.s.c - c;
+                let turn = (b.s.way.to_angle().rem_euclid(std::f32::consts::TAU) * 65536.0 / std::f32::consts::TAU).round() as u32 & 0xffff;
+                if b.lift == 0.0 {
+                    roofs.push(Roof { at: b.s.c.to_array(), size: r(b.s.half * 2.0) | turn << 16, own: (b.kind as u32) << 27 | b.seed >> 11, tone, tall: b.tall });
+                }
+                sites.push([q(p.x) | q(p.y) << 16, r(b.s.half * 2.0) | r(b.tall) << 16, turn | deep << 16, (b.kind as u32) << 27 | ((b.rim / 20.0) as u32).min(63) << 21 | b.seed >> 11]);
+            }
+            k += n;
+        }
+    };
+    let (mut squares, mut towers): (Vec<Built>, Vec<Built>) = m.great.iter().partition(|b| b.kind == PLAZA);
+    towers.sort_by_key(|b| cell(b.s.c, 3000.0));
+    squares.sort_by_key(|b| cell(b.s.c, 3000.0));
+    put(&towers, 3200.0, 1_000_000);
+    put(&m.crust, 1100.0, 60_000);
+    put(&squares, 3000.0, 60_000);
+    let deep = bridges.split_off(bridges.partition_point(|b| b.lift >= -260.0));
+    put(&bridges, 1200.0, 6_000);
+    put(&deep, 1200.0, 3_000);
+    m.steps.sort_by_key(|b| cell(b.s.c, 3000.0));
+    put(&m.steps, 3000.0, 2_000);
+    // What stands on the squares.
+    for b in &squares {
+        batches.push(Batch { at: [b.s.c.x, b.s.c.y, b.s.half * 1.5, DECK + 30.0], what: [b.seed, 0, 2, 900], tone: [b.s.half * 2.0, b.s.way.to_angle(), b.tall, 0.0], lane: [0.0; 4] });
+    }
+    batches.extend_from_slice(&m.lanes);
+    batches.truncate(BATCHES);
+    // (The lowest first: towers stand over their squares.)
+    roofs.sort_by(|a, b| a.tall.total_cmp(&b.tall));
+    Quarter { at, x, z, sites, batches, places, roofs }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn some() -> Vec<Quarter> {
+        ["ECT-00000001", "ECC-00000001", "ECR-00000001", "ECI-00000002"].iter().map(|c| {
+            let p = Preset::from_code(c).unwrap();
+            let r = crate::ground::radius(&p);
+            let t = Temper::of(&p);
+            let n = near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 30_000.0)[0].1;
+            plan(&t, r, n)
+        }).collect()
+    }
+
+    #[test]
+    fn quarters_hold_and_stay_the_same() {
+        let p = Preset::from_code("ECT-00000001").unwrap();
+        let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+        let mut sum = 0;
+        let start = std::time::Instant::now();
+        let all = near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 40_000.0);
+        for (_, n) in &all {
+            let q = plan(&t, r, *n);
+            assert!(q.sites.len() < SITES && q.batches.len() < BATCHES, "{} sites, {} batches", q.sites.len(), q.batches.len());
+            sum += q.sites.len();
+        }
+        println!("{} quarters, {} sites each, {:?} each", all.len(), sum / all.len(), start.elapsed() / all.len() as u32);
+        let start = std::time::Instant::now();
+        let n: usize = all.iter().map(|(_, n)| sketch(&t, r, *n).corners.len()).sum();
+        println!("sketches: {} corners each, {:?} each", n / all.len(), start.elapsed() / all.len() as u32);
+        // How much of its ground the roofs cover, between the avenues.
+        for (_, n) in all.iter().take(5) {
+            let q = plan(&t, r, *n);
+            let roofs: f32 = q.roofs.iter().map(|b| ((b.size & 0xffff) as f32 * 0.1).powi(2)).sum();
+            let s = sketch(&t, r, *n);
+            let area = |want: bool| -> f32 { s.corners.chunks(3).filter(|c| if want { c[0].tone[0] >= 0.0 } else { c[0].tone[0] == -1.0 }).map(|c| { let [a, b, c] = [0, 1, 2].map(|k| Vec2::from(c[k].at)); (b - a).perp_dot(c - a).abs() * 0.5 }).sum() };
+            println!("cover {:.3} of the lots, lots {:.3} of the ground", roofs / area(true), area(true) / area(false));
+        }
+        let (a, b) = (plan(&t, r, all[0].1), plan(&t, r, all[0].1));
+        assert_eq!(a.sites, b.sites);
+    }
+
+    /// Nothing stands in anything else (but the thin towers on their square), nor in the way of a skylane.
+    #[test]
+    fn nothing_intersects() {
+        for q in some() {
+            let all: Vec<_> = q.batches.iter().filter(|b| b.what[2] == 0).flat_map(|b| q.round(vec2(b.at[0], b.at[1]), 0.0).take(0).chain({
+                let o = vec2(b.at[0], b.at[1]);
+                q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().map(move |s| (Square { c: o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1, half: (s[1] & 0xffff) as f32 * 0.05, way: Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0) }, (s[1] >> 16) as f32 * 0.1, (s[3] >> 27) as u8)).collect::<Vec<_>>()
+            })).filter(|b| !matches!(b.2, BRIDGE | LEDGE | STEPS)).collect();
+            let mut cells: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
+            for (k, b) in all.iter().enumerate() {
+                cells.entry(((b.0.c.x / 256.0).floor() as i32, (b.0.c.y / 256.0).floor() as i32)).or_default().push(k);
+            }
+            let mut wrong = 0;
+            for (k, b) in all.iter().enumerate() {
+                let (x, y) = ((b.0.c.x / 256.0).floor() as i32, (b.0.c.y / 256.0).floor() as i32);
+                for o in (-2..=2).flat_map(|i| (-2..=2).map(move |j| (x + i, y + j))).filter_map(|c| cells.get(&c)).flatten() {
+                    if *o > k && b.0.meets(&all[*o].0, -1.0) && !(matches!(b.2, NEEDLE | STRATA | PLAZA) && matches!(all[*o].2, NEEDLE | STRATA | PLAZA)) {
+                        wrong += 1;
+                    }
+                }
+            }
+            println!("{} bridges of {} sites, {} batches, {} places, {} towers, {wrong} meet", q.sites.len() - all.len(), q.sites.len(), q.batches.len(), q.places.len(), all.iter().filter(|b| (4..14).contains(&b.2) || b.2 == 21).count());
+            assert_eq!(wrong, 0);
+            // One lands on a square.
+            for p in &q.places {
+                assert!(q.round(p.stand, 0.0).any(|b| b.2 == PLAZA) && !q.round(p.stand, 0.5).any(|b| b.2 != PLAZA && b.1 > DECK), "{p:?}");
+            }
+        }
+    }
+
+    /// Where the wells are round a place, for a look at them.
+    #[test]
+    #[ignore]
+    fn wells() {
+        let v: Vec<String> = std::env::var("AT").unwrap_or("ECT-00000001,24.076,175.956".into()).split(',').map(|s| s.to_string()).collect();
+        let p = Preset::from_code(&v[0]).unwrap();
+        let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+        let (la, lo) = (v[1].parse::<f64>().unwrap().to_radians(), v[2].parse::<f64>().unwrap().to_radians());
+        let dir = DVec3::new(la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos());
+        for (_, n) in near(&t, r, dir, 25_000.0) {
+            let q = plan(&t, r, n);
+            let deg = |p: Vec2| { let d = q.dir(p, r); format!("{:.4},{:.4}", d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees()) };
+            for b in q.batches.iter().filter(|b| b.what[2] == 1 && (b.what[3] as i32) >> 16 != 0 && b.what[0] == 0) {
+                println!("well {} ({:.0} m), {:.0} m away", deg(vec2(b.at[0], b.at[1])), 1.0 / b.lane[1], q.dir(vec2(b.at[0], b.at[1]), r).distance(dir) * r);
+            }
+            // Where to stand to look at some steps, from below, and which way that is.
+            for b in q.batches.iter().filter(|b| b.what[2] == 0) {
+                for s in q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().filter(|s| (s[3] >> 27) as u8 == STEPS) {
+                    let c = vec2(b.at[0], b.at[1]) + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1;
+                    let up = -Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0).perp();
+                    let (from, to) = (q.dir(c - up * 17.0 + up.perp() * 5.0, r), q.dir(c, r));
+                    let e = DVec3::Y.cross(from).normalize();
+                    let w = to - from;
+                    println!("steps {},1.8,{:.0}, {:.0} m away", deg(c - up * 17.0 + up.perp() * 5.0), w.dot(e).atan2(w.dot(from.cross(e))).to_degrees(), from.distance(dir) * r);
+                }
+            }
+            for s in q.places.iter().filter(|s| s.fine > 0.8) {
+                println!("place {} fine {:.2}, {:.0} m away", deg(s.stand), s.fine, q.dir(s.stand, r).distance(dir) * r);
+            }
+        }
+    }
+}

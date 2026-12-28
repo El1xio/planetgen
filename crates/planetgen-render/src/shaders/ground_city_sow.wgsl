@@ -1,126 +1,232 @@
-// What stands in the city: a building to each lot, trees and lamps along the pavements, cars.
-// Kinds (flora.rs, `slots` of the cities): 0 block, 1 setbacks, 2 round tower, 3 low houses round a
-// court, 4 tree, 5 lamp, 6 car, 7 needle.
+// What stands in the city: the sites of the plan (town/plan.rs), sixty-four to a batch, the cars of
+// the skylanes, and what is set out on the squares.
+// Lists (town.rs): kind (CityForm) x 4 + 0 near, 1 middle, 2 far, 3 up to the horizon.
 
-fn put_up(list: u32, q: vec2f, h: f32, way: vec2f, kind: i32, tall: f32, wide: f32, tone: vec3f, r: vec4f) {
+struct Batch { at: vec4f, what: vec4u, tone: vec4f, lane: vec4f }
+struct Quarter { a: vec4f, b: vec4f, c: vec4f }
+struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 96> }
+
+@group(3) @binding(0) var<storage, read> sites: array<vec4u>;
+@group(3) @binding(1) var<storage, read> batches: array<Batch>;
+@group(3) @binding(2) var<storage, read> seen: array<u32>;
+@group(3) @binding(3) var<uniform> P: Plan;
+@group(3) @binding(4) var<storage, read_write> fades: array<Args, 96>;
+
+const BATCHES: u32 = 6000u;
+
+// From the plane of a quarter to the tangent plane.
+fn to_plane(k: u32, p: vec2f) -> vec2f {
+    let v = vec3f(1.0, p);
+    let q = P.quarters[k];
+    return vec2f(dot(q.a.xyz, v), dot(q.b.xyz, v)) / dot(q.c.xyz, v);
+}
+
+fn dice(s: u32) -> vec4f {
+    var v = vec4u(s, s ^ 0x9E3779B9u, s * 1664525u, s + 77u) * 1664525u + 1013904223u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    v ^= v >> vec4u(16u);
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    return vec4f(v >> vec4u(8u)) / 16777216.0;
+}
+
+// The floor a thing stands on.
+fn floor_at(q: vec2f) -> f32 { return relief(q, max(drawn_gap(q), 6.0)).x; }
+
+// Whether a thing, or the shadow it throws, may show.
+fn may_show(rel: vec3f, size: f32) -> bool {
+    let throw_ = select(0.0, min(size / max(G.sun.y, 0.07), 14.0 * size), G.sun.y > 0.03);
+    let far = rel - G.sun.xyz * throw_;
+    let slack = size * 1.25 + 12.0;
+    let over = cross(G.right.xyz, G.fore.xyz);
+    let a = vec2f(dot(rel, G.fore.xyz), dot(far, G.fore.xyz));
+    if (max(a.x, a.y) < -slack) { return false; }
+    let x = vec2f(dot(rel, G.right.xyz), dot(far, G.right.xyz));
+    let y = vec2f(dot(rel, over), dot(far, over));
+    let w = max(a, vec2f(0.0)) * G.right.w + slack * (1.0 + G.right.w);
+    let t = max(a, vec2f(0.0)) * G.fore.w + slack * (1.0 + G.fore.w);
+    return !(all(x > w) || all(x < -w) || all(y > t) || all(y < -t));
+}
+
+fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: vec3f, r: vec2f) {
     let p = place(q, h);
     let size = max(tall, wide);
     let rel = p - G.eye.xyz;
-    let ahead = dot(rel, G.fore.xyz);
-    let slack = size * 1.2 + select(60.0, 900.0, size > 60.0);
-    if (ahead < -slack || abs(dot(rel, G.right.xyz)) > max(ahead, 0.0) * G.right.w + slack) { return; }
+    if (!may_show(rel, size)) { return; }
+    // By how large it looks. (A little apart from one to the next: no line where they change.)
+    let away = length(rel + vec3f(0.0, min(tall, max(-rel.y, 0.0)), 0.0));
+    var part = max(wide, 0.35 * tall);
+    if (kind >= 14 && kind != 20 && kind != 21) { part = max(size * select(2.2, 3.2, kind == 14), 4.0); }
+    let k = away * P.count.z / (part * (0.88 + 0.24 * r.x));
+    var lod = select(select(select(3u, 2u, k < 62.0), 1u, k < 18.0), 0u, k < 3.6);
+    if (kind >= 14 && kind != 20 && kind != 21) { lod = min(lod, 2u); }
+    let list = u32(kind) * 4u + lod;
+    let lit = cloud_shade(q);
+    // (The mesh is turned by the whole of it, kind and all.)
+    let yaw = fract((yaw_ - f32(kind) * 10.0) / 6.2831853) * 6.2831853;
+    var one = Plant(vec4f(p, size), vec4f(clamp(yaw, 0.0, 6.283) + f32(kind) * 10.0, r.x, wide / tall, lit), vec4f(tone, r.y));
+    // Close to the distance where it changes its mesh, both are drawn, pixel by pixel one or the other,
+    // more and more the next: nothing leaps. (fs_fade, told by the place of its light; its shadow is that
+    // of the coarser one, which goes with the others but is only seen by the sun.)
+    if (lod < 3u && P.fades[list].y > 0u) {
+        let end_ = array<f32, 3>(3.6, 18.0, 62.0)[lod];
+        let t = (k / end_ - 0.90) / 0.10;
+        if (t > 0.0) {
+            let a = atomicAdd(&fades[list].count, 1u);
+            let b = atomicAdd(&fades[list + 1u].count, 1u);
+            if (a < P.fades[list].y && b < P.fades[list + 1u].y) {
+                let code = 2.0 + floor(clamp(t, 0.0, 1.0) * 63.0) + lit * 0.5;
+                one.look.w = code;
+                plants[P.fades[list].x + a] = one;
+                one.look.w = code + 100.0;
+                plants[P.fades[list + 1u].x + b] = one;
+                one.look.w = lit + 1000.0;
+                add_to(list + 1u, one);
+                return;
+            }
+            atomicSub(&fades[list].count, 1u);
+            atomicSub(&fades[list + 1u].count, 1u);
+        }
+    }
+    add_to(list, one);
+}
+
+fn add_to(list: u32, one: Plant) {
     let n = atomicAdd(&args[list].count, 1u);
     if (n >= lists[list].y) { atomicSub(&args[list].count, 1u); return; }
-    let lit = cloud_shade(q) * relief_shade(place(q, h + tall * 0.7 + 4.0), 6.0);
-    var yaw = atan2(way.y, way.x);
-    if (yaw < 0.0) { yaw += 6.2831853; }
-    plants[lists[list].x + n] = Plant(vec4f(p, size), vec4f(min(yaw, 6.28) + f32(kind) * 10.0, r.x, wide / tall, lit), vec4f(tone, r.y));
+    plants[lists[list].x + n] = one;
 }
 
-fn point_of(c: vec2f) -> vec2f {
-    let v = vec3f(1.0, c);
-    return vec2f(dot(G.cell_a.xyz, v), dot(G.cell_b.xyz, v)) / dot(G.cell_c.xyz, v);
+// The matter of a district, and a little of each building's own.
+fn tone_of(zone: vec2f, r: vec4f) -> vec3f {
+    let c = mix(G.rock.rgb, G.beach.rgb, clamp(0.06 + 0.34 * zone.x * zone.x + 0.22 * r.x * r.x * r.x, 0.0, 1.0));
+    return mix(c, G.trop.rgb, 0.16 * zone.y * zone.y) * (0.84 + 0.30 * r.y);
 }
 
-fn tone_of(r: vec4f) -> vec3f {
-    var c = mix(G.rock.rgb, G.beach.rgb, step(0.55, r.x) * (0.4 + 0.6 * r.y));
-    c = mix(c, G.trop.rgb, step(0.86, r.z) * 0.8);
-    return c * (0.72 + 0.5 * r.w);
+@compute @workgroup_size(64)
+fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k: u32) {
+    let id = seen[g.x];
+    let b = batches[id];
+    let quarter = id / BATCHES;
+    if (b.what.z == 1u) { fly(b, quarter, k); return; }
+    if (b.what.z == 2u) { set_out(b, quarter, k); return; }
+    if (k >= b.what.y) { return; }
+    let s = sites[b.what.x + k];
+    let at = b.at.xy + vec2f(f32(bitcast<i32>(s.x << 16u) >> 16u), f32(bitcast<i32>(s.x) >> 16u)) * 0.1;
+    let q = to_plane(quarter, at);
+    let away = distance(q, G.eye.xz);
+    let kind = i32(s.w >> 27u);
+    let r = dice(s.w & 0x1fffffu);
+    let crust = kind < 4 || kind == 20 || kind == 17;
+    // The crust sinks into its map far off.
+    var stay = 1.0;
+    if (crust) { stay = smoothstep(1.0, 0.86, away / P.count.y + 0.10 * r.z); }
+    if (stay <= 0.0 || ((kind == 17 || kind > 21) && away > 9000.0)) { return; }
+    let wide = f32(s.y & 0xffffu) * 0.1;
+    let tall = f32(s.y >> 16u) * 0.1 * stay;
+    let lift = f32(bitcast<i32>(s.z) >> 16u) * 0.2;
+    // (Galleries far down show from close by alone.)
+    if (lift < 0.0 && away > 3500.0) { return; }
+    if (!may_show(place(q, max(G.eye.y - G.eye.w - 90.0, 0.0) + lift) - G.eye.xyz, max(tall, wide) + 400.0)) { return; }
+    let h = floor_at(q);
+    if (h < 1.0 || built_at(q, r.x) < 0.5) { return; }
+    // (One the camera would be in draws aside.)
+    if (kind > 3 && kind != 20 && kind < 22 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
+    // Told to the shading (tone.w): how far down it hangs, or how wide the well it stands on, in tens
+    // of metres.
+    let own = select(f32((s.w >> 21u) & 63u) * 2.0, floor(max(-lift, 0.0) / 10.0), kind == 17 || kind > 21);
+    let yaw = f32(s.z & 0xffffu) * 6.2831853 / 65536.0 + P.quarters[quarter].a.w;
+    put_up(q, h + lift, yaw, kind, tall, wide, tone_of(b.tone.xy, r), vec2f(r.z, r.w + own));
 }
 
-fn sow_lot(id: vec2<i32>, ring: i32) {
-    let c = G.cell.xy + id;
-    let m = ((c % BLOCK) + BLOCK) % BLOCK;
-    let b = block_of(c);
-    let side = cell_side();
-    let e = point_of(vec2f(id) + vec2f(1.0, 0.0)) - point_of(vec2f(id));
-    if (m.x % 8 == 0 && m.y % 8 == 0) {
-        // A lot: the building stands in its middle.
-        let kind_ = block_kind(b);
-        let r = lot_hash(c, 601u);
-        let whole = lot_hash(b, 511u).y < 0.24 || ring >= 4;
-        if (kind_ != 0 || (whole && any(m != vec2<i32>(0)))) { return; }
-        let mid = vec2f(id) + select(vec2f(5.0), vec2f(8.0), whole);
-        let q = point_of(mid);
-        let away = distance(q, G.eye.xz);
-        if (away > ring_reach(ring) || away > G.beach.w) { return; }
-        if (ring > 0) { if (away <= ring_reach(ring - 1)) { return; } }
-        let h = relief(q, max(drawn_gap(q), 6.0)).x;
-        // Not in the sea, nor on a mountainside.
-        if (h < 1.0 || length(macro_relief(q).yz) > 0.55) { return; }
-        let soil = soil_at(q, 60.0);
-        if (soil.mat.x > 0.4) { return; }
-        // (Where the fields from orbit have no city, there is none: continents with room left.)
-        let lp = lattice(q);
-        let up = heart(lp);
-        if (G.lot_b.w < -0.5 && soil.mat.y < 0.02 && r.w > 0.10) { return; }
-        let dense = G.lot_c.w;
-        var tall = mix(9.0, 34.0, r.x * r.x) * (0.6 + 0.8 * dense) + up * up * dense * mix(50.0, 330.0, r.y * r.y);
-        var kind = 0;
-        if (tall > 60.0) { kind = select(select(1, 2, r.z > 0.62), 0, r.z < 0.30); }
-        else if (r.z < 0.38) { kind = 3; }
-        if (whole) {
-            tall = tall * 1.35 + 30.0 * up;
-            kind = select(1, 2, r.z > 0.70);
-            if (up > 0.55 && r.w > 0.86) { kind = 7; tall = 320.0 + 420.0 * r.y * dense; }
+// The skylanes. Who comes by at a place follows from the time: they keep their distance, with gaps.
+fn fly(b: Batch, quarter: u32, k: u32) {
+    let gone = u.cam.w * b.lane.z;
+    let whole = i32(b.what.y);
+    let place_ = i32(b.what.x + k);
+    var who = place_ - i32(floor(gone));
+    if (whole > 0) { if (place_ >= whole) { return; } who = ((who % whole) + whole) % whole; }
+    let own = u32(who + 4000000) * 7919u + u32(bitcast<i32>(b.tone.x) ^ bitcast<i32>(b.tone.y) * 31);
+    let r = dice(own);
+    let pack = dice(u32((who + 4000000) / 9) * 104729u + u32(bitcast<i32>(b.tone.x)));
+    // (In knots, with room between them.)
+    // (By day half as many as in the evening, or the avenues look like a car park.)
+    if (r.x > mix(0.30, 0.96, smoothstep(0.12, 0.45, pack.x)) * mix(1.0, 0.50, smoothstep(0.02, 0.35, G.sun.y))) { return; }
+    let s = (f32(place_) + fract(gone) + (r.y - 0.5) * 0.45) * b.lane.w;
+    let way = vec2f(cos(b.lane.x), sin(b.lane.x));
+    let across = vec2f(-way.y, way.x);
+    var at = b.tone.xy + way * s;
+    if (b.lane.y != 0.0) { at = b.tone.xy + way * (sin(b.lane.y * s) / b.lane.y) + across * ((1.0 - cos(b.lane.y * s)) / b.lane.y); }
+    let turn = b.lane.x + b.lane.y * s;
+    at += vec2f(-sin(turn), cos(turn)) * (r.z - 0.5) * 5.0;
+    let q = to_plane(quarter, at);
+    if (built_at(q, 0.5) < 0.5) { return; }
+    let away = distance(q, G.eye.xz);
+    let barge = r.w > 0.965;
+    let long = select(5.5 + 3.5 * fract(r.w * 37.0), 34.0 + 22.0 * fract(r.w * 91.0), barge);
+    // Out of nowhere and back into it at the ends; never smaller than a dot.
+    var size = max(long, min(0.0011 * away, 14.0));
+    if (b.tone.z > 0.0) { size *= smoothstep(0.0, 160.0, s) * smoothstep(0.0, 160.0, b.tone.z - s); }
+    size *= smoothstep(9000.0, 7000.0, away);
+    if (size < 0.5) { return; }
+    // (Down the wells they go round and round.)
+    let lift = b.tone.w + s * f32(bitcast<i32>(b.what.w) >> 16u) / 8192.0 + (r.y - 0.5) * 5.0;
+    let h = relief(q, 400.0).x + lift;
+    let kind = select(14, 15, barge);
+    let tones = array<vec3f, 5>(vec3f(0.150, 0.145, 0.135), vec3f(0.190, 0.070, 0.042), vec3f(0.055, 0.080, 0.110), vec3f(0.185, 0.135, 0.062), vec3f(0.045, 0.045, 0.050));
+    put_up(q, h, turn + P.quarters[quarter].a.w, kind, size * select(0.285, 0.222, barge), size, tones[u32(r.z * 31.0) % 5u], vec2f(r.z, r.w + floor(max(-lift, 0.0) / 10.0)));
+}
+
+// A square: masts along its sides, a figure off its middle.
+fn set_out(b: Batch, quarter: u32, k: u32) {
+    if (k >= 13u) { return; }
+    let wide = b.tone.x;
+    let r = dice(b.what.x + k * 31u);
+    let one = dice(b.what.x);
+    var p = vec2f(0.0);
+    var kind = 16;
+    var tall = 14.0;
+    var size = 1.2;
+    var turn = b.tone.y;
+    // The walk goes across, where the mesh of the square leaves it free: masts two by two, a figure.
+    if (k < 10u) {
+        p = vec2f((f32(k / 2u) - 2.0) * 0.175, select(-0.015, 0.145, k % 2u == 1u)) * wide;
+        if (k / 2u == u32(one.x * 5.0)) { return; }
+    } else {
+        if (k > 10u || one.z < 0.35) { return; }
+        kind = 19;
+        tall = 13.0 + 8.0 * one.y;
+        size = tall * 5.0 / 16.0;
+        p = vec2f(select(-0.09, 0.09, one.w > 0.5), 0.065) * wide;
+    }
+    let c = vec2f(cos(b.tone.y), sin(b.tone.y));
+    let q = to_plane(quarter, b.at.xy + c * p.x + vec2f(-c.y, c.x) * p.y);
+    let middle = to_plane(quarter, b.at.xy);
+    if (distance(q, G.eye.xz) < size * 0.5 + 1.0 || built_at(middle, 0.5) < 0.5) { return; }
+    put_up(q, floor_at(middle) + b.tone.z, turn + P.quarters[quarter].a.w, kind, tall, size, G.beach.rgb, r.xy);
+}
+
+fn sow_lot(id: vec2<i32>, ring: i32) { }
+
+// The height of the camera over the deck, and the squares to land on.
+fn city_sound(top: f32) {
+    let built = built_at(G.eye.xz, 0.5);
+    if (built > 0.0) {
+        var city = max(floor_at(P.foot.xy), 0.0) + P.foot.z;
+        // (From higher up, over the hills around too.)
+        city = max(city, top + 90.0 * smoothstep(60.0, 400.0, G.eye.w));
+        probe[0] = mix(top, city, built);
+    }
+    if (G.near_c.w < 0.5) { return; }
+    // (In the wild, the place found so far, unless there is a square close by.)
+    let wild = G.lot_b.w < 0.5 && built_at(G.eye.xz + vec2f(probe[2], probe[3]), 0.5) < 0.5;
+    var best = select(1e9, 6000.0, wild);
+    for (var i = 0; i < i32(P.count.x); i++) {
+        let s = P.spots[i];
+        if (s.z >= best) { break; }
+        if (built_at(s.xy, 0.5) > 0.9 && floor_at(s.xy) > 2.0) {
+            best = s.z;
+            probe[2] = s.x - G.eye.x;
+            probe[3] = s.y - G.eye.z;
         }
-        // Far off each stands for its neighbours too.
-        let more = f32(1 << u32(max(ring - 3, 0)));
-        let room = select(5.4, 10.6, whole) * side * (0.80 + 0.20 * r.w);
-        let wide = min(room, tall * select(4.0, 1.6, kind == 7)) * min(more, 4.0);
-        let far = away > 900.0 + tall * 3.0;
-        var list = u32(kind) * 2u + select(0u, 1u, far);
-        if (away > 6000.0) { list = 26u + u32(kind); }
-        if (ring > 2) { list = 34u + min(u32(kind), 3u); }
-        put_up(list, q, h, e, kind, tall, wide, tone_of(r), vec4f(r.y, r.z, 0.0, 0.0));
-        return;
-    }
-    if (ring > 0) { return; }
-    let q0 = point_of(vec2f(id) + 0.5);
-    let away = distance(q0, G.eye.xz);
-    if (away > min(ring_reach(0), 2600.0)) { return; }
-    let r = lot_hash(c, 701u);
-    let edge = min(m, BLOCK - 1 - m);
-    let inner = min(edge.x, edge.y);
-    let level = relief(q0, max(drawn_gap(q0), 0.5)).x;
-    if (level < 1.0) { return; }
-    if (inner == 1 && max(edge.x, edge.y) > 1) {
-        // The pavement: lamps, and trees between them.
-        let k = select(m.x, m.y, edge.x == 1);
-        let inwards = select(vec2f(0.0, select(-1.0, 1.0, m.y == 1)), vec2f(select(-1.0, 1.0, m.x == 1), 0.0), edge.x == 1);
-        if (k % 4 == 2) {
-            let q = point_of(vec2f(id) + 0.5 - inwards * 0.18);
-            // Its arm reaches over the roadway.
-            let out_ = point_of(vec2f(id) - inwards) - point_of(vec2f(id));
-            put_up(10u + select(0u, 1u, away > 160.0), q, level, out_, 5, 8.5, 8.5, G.beach.rgb * 0.6, r);
-        } else if (k % 2 == 1 && r.x < 0.12 + 0.75 * G.lot_a.w + 0.25 * step(0.6, lot_hash(b, 521u).x)) {
-            put_up(8u + select(0u, 1u, away > 110.0), point_of(vec2f(id) + 0.5 - inwards * 0.05), level - 0.05, e, 4, 6.0 + 4.5 * r.y, 6.0 + 4.5 * r.y, city_green(q0), r);
-        }
-        return;
-    }
-    if (inner >= 2 && block_kind(b) == 1 && r.x < 0.30 && city_make(q0).y > 0.4) {
-        put_up(8u + select(0u, 1u, away > 110.0), point_of(vec2f(id) + r.yz), level - 0.05, e, 4, 6.0 + 9.0 * r.w, 6.0 + 9.0 * r.w, city_green(q0), r.yzwx);
-        return;
-    }
-    if (inner == 0 && max(edge.x, edge.y) > 1 && away < 1300.0) {
-        // Traffic: each lane a queue that moves on; who is where follows from the time.
-        let along_y = edge.x == 0;
-        let k = select(c.x, c.y, along_y);
-        if (((k % 2) + 2) % 2 != 0) { return; }
-        let right_ = select(m.y > 7, m.x > 7, along_y);
-        let dir = select(-1.0, 1.0, right_ != along_y);
-        let pace = 9.0 / side * (0.8 + 0.4 * fract(f32(select(b.y, b.x, along_y)) * 0.618));
-        let gone = u.cam.w * pace * dir * 0.5;
-        let who = vec2<i32>(k / 2 - i32(floor(gone)), select(c.y, c.x, along_y) * 2 + i32(along_y));
-        let h = lot_hash(who, 801u);
-        if (h.x > 0.42) { return; }
-        let step_ = fract(gone) * 2.0;
-        let lane = select(0.45, 0.55, right_);
-        let q = point_of(vec2f(id) + select(vec2f(step_, lane), vec2f(lane, step_), along_y));
-        let way = point_of(vec2f(id) + select(vec2f(dir, 0.0), vec2f(0.0, dir), along_y)) - point_of(vec2f(id));
-        let long = 4.1 + 1.0 * h.y + 4.5 * step(0.94, h.z);
-        put_up(12u + select(0u, 1u, away > 130.0), q, relief(q, 0.6).x + 0.02, way, 6, long, long, vec3f(0.5), h);
     }
 }
-
-fn city_green(q: vec2f) -> vec3f { return mix(G.wood.rgb, G.dry.rgb, 0.3) * 0.8; }

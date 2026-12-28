@@ -1,0 +1,67 @@
+# Le générateur de bâtiments des villes
+
+Il modèle dans Blender (sans fenêtre) les bâtiments des mondes-villes et les range dans
+`crates/planetgen-render/src/assets/ville.bin`, que le programme embarque. Il ne refait que ce qui a changé.
+
+    python tools/ville/generer.py                    la liste des sortes
+    python tools/ville/generer.py court deco         ces deux-là
+    python tools/ville/generer.py tout --apercu      tout, avec une planche PNG par bâtiment
+    python tools/ville/generer.py court --graine 7   un autre tirage : la même graine rend le même bâtiment
+    python tools/ville/generer.py court --force      refaire même sans changement
+    python tools/ville/generer.py tout --style faille   le style d'architecture (celui de la ville par défaut)
+
+Il faut Blender 5.3 (trouvé dans « Program Files », sinon donner son chemin dans `BLENDER_EXE`) et Python 3.9 ou plus ;
+rien d'autre à installer. Résultats, planches et journaux : `target/ville`.
+
+## Il n'étouffe pas le PC
+
+Un bâtiment à la fois, chacun dans son propre Blender, qui rend sa mémoire en partant : 6 fils, 3 Go au plus,
+derrière les autres programmes, sans la carte graphique. Il attend tant que la mémoire du PC est au-dessus de 85 %, et
+s'arrête à 95 % pour recommencer plus tard (`VILLE_LIBRE` et `VILLE_PLEIN` changent ces seuils). Interrompu, il
+reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blender.
+
+## Les fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `sortes.py` | le tableau des sortes : numéro dans le programme, taille, budgets de triangles, paramètres |
+| `styles.py` | comment on construit : proportions, remplissages, matières, lampes |
+| `recettes.py` | une fonction par sorte : la recette |
+| `grammaire.py` | les mots des recettes : façades, toits, édicules, morceaux de tours |
+| `kit.py` | les outils du maçon : solides fermés, matières, uv |
+| `finish.py` | booléens, dépliage, normales, coupes là où l'ombre change vite, occlusion par Cycles |
+| `atelier.py` | ce qui tourne dans Blender pour un bâtiment |
+| `menage.py` | attendre, passer après les autres, arrêter |
+| `essais.py` | les essais du générateur |
+
+## Ajouter une sorte
+
+Une ligne dans `sortes.py`, une fonction du même nom dans `recettes.py` :
+
+    def tour(k, p, s):
+        with k.heap("body"):
+            k.mass(-20, 20, -20, 20, -0.35 * 300, 20, PIERS, foot=0.0)
+        fluted(k, 0, 0, 34, 34, 15, 280, p["pas"], oriels=2, seed=s)
+        aerials(k, 279, 5, 300, 4)
+
+`k` construit en mètres, z vers le haut ; `k.near`, `k.far` et `k.by(près, moyen, loin)` disent ce que garde chacun
+des trois niveaux ; `s` est la graine, `k.style` le style. Trop riche pour son budget, un bâtiment perd ses plus petits
+détails. Cinq tas : `body` - `cut` + `add` - `carve` + `last`. Le journal dit pour chaque
+maillage ses triangles, ses côtés restés ouverts, ses faces à l'envers et ses uv hors d'échelle : tout doit être à zéro.
+
+## Ajouter un style
+
+Une entrée dans `styles.py`, avec les mêmes clés que « faille » et un numéro à elle. Les mots de `grammaire.py` y
+prennent leurs proportions, leurs remplissages et leurs matières ; les recettes ne changent pas. Le numéro du style suit
+chaque maillage dans `ville.bin`, et le programme ignore ceux qu'il ne connaît pas.
+
+## Des styles proposés, en images
+
+Trois autres villes, qui ne sont pas encore dans le programme : `style_neon.py` (cyberpunk), `style_consortium.py`
+(chantier industriel) et `style_orgue.py` (néo-gothique). Chacun a ses matières, ses lumières, ses recettes et ses vues ;
+`vitrine.py` les photographie avec Cycles, sur la carte graphique :
+
+    blender --background --factory-startup --python tools/ville/vitrine.py -- neon bloc,tour,couronne,jour,nuit sortie-%.png --large 1600 --grains 200
+
+Les solides y sont seulement posés les uns dans les autres : ni booléens, ni dépliage définitif, ni maillages de loin.
+`styles.py` ne les connaît pas : y toucher ferait refaire tous les bâtiments du style « faille ».

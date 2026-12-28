@@ -1988,6 +1988,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "glam",
+ "image",
  "planetgen-core",
  "wgpu",
 ]

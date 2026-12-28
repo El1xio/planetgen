@@ -1,0 +1,39 @@
+# Le générateur des matières des villes
+
+Murs, sols et fonds des mondes-villes : chacun est un panneau modelé en vraies mesures dans Blender (sans fenêtre),
+moulé par Cycles vu bien de face, vieilli, puis rangé dans `crates/planetgen-render/src/assets/matieres.bin`. Les
+trois qui n'y sont pas (bronzes, machines, coques des vaisseaux), le programme les dessine lui-même
+(`city_looks.wgsl`). Il ne refait que ce qui a changé.
+
+    python tools/ville/matieres/matieres.py                       la liste
+    python tools/ville/matieres/matieres.py dalles --apercu       celle-là, avec ses planches PNG
+    python tools/ville/matieres/matieres.py dalles --essai        moulage rapide, pour juger le dessin
+    python tools/ville/matieres/matieres.py tout --ranger         toutes, réunies dans matieres.bin
+
+Une matière à la fois, une minute et moins de 2 Go chacune, sur le processeur. Résultats, planches et journaux : `target/ville/matieres`.
+
+| Fichier | Rôle |
+|---|---|
+| `dessins.py` | un panneau par fonction, et le tableau des matières : couche, côté, d'où vient le jour |
+| `pieces.py` | les outils du mouleur : blocs aux arêtes rabattues, moulures, tuyaux coudés, lames, boulons |
+| `carreau.py` | ce qui tourne dans Blender : le panneau, ses huit voisins, les signaux que moule Cycles |
+| `patine.py` | l'âge : suie, coulures sous les saillies, arêtes usées, pierres d'un même lit, joints |
+| `apercu.py` | les planches : 2 x 2 au soleil, de près, la nuit, et pour un sol vu à hauteur d'homme |
+| `matieres.py` | ce qu'on lance |
+
+## Les cases
+
+Presque tous les panneaux sont faits de cases (`CASES` dans `dessins.py`) que le programme redistribue sur chaque mur et
+retourne (`moved` dans `ground_city_tones.wgsl`, mêmes mesures dans `CELL`) : rien n'y revient à distance fixe. Une case
+peut donc toucher n'importe quelle autre : ce qui passe de l'une à l'autre y est à la même hauteur dans toutes, le reste
+ne quitte pas sa case. Les piliers montent tout droit : leurs cases ne changent que d'étage, au pied des étages que dit `FEET`.
+
+## Le grain
+
+`grains` : pierre, béton et métal vus à un pas, 2 m de côté, calculés sans modelage. Ils s'ajoutent aux autres quand on
+s'approche : pente, teinte et rugosité, comptées autour du milieu.
+
+## À savoir
+
+Le panneau se referme sur lui-même : une pièce qui dépasse revient de l'autre côté, `run` et `ground` font tout le tour.
+Une barre continue ne se pose jamais avec `box` d'un bord à l'autre : les voisins s'y superposeraient et l'occlusion serait noire.

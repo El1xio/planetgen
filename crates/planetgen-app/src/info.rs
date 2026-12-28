@@ -262,7 +262,7 @@ fn kind_text(kind: &str, prefix: &str) -> &'static str {
         "CHT" => "Planète chthonienne : le noyau mis à nu d'une ancienne géante gazeuse, dont l'étoile trop proche a soufflé toute l'atmosphère. Il reste une boule de fer et de roche brûlante.",
         "HYC" => "Monde hycéen : un océan planétaire sous une épaisse atmosphère d'hydrogène, plus grand que la Terre. Un candidat sérieux pour la vie microbienne.",
         "ECU" => "Écuménopolis continentale : une civilisation a bâti chaque continent d'un rivage à l'autre. Plus une forêt, plus une plaine : des districts aux plans tracés, des avenues, des tours, et des mers restées libres entre les terres. La nuit, les continents s'allument.",
-        "ECT" => "Écuménopolis totale : la planète entière n'est plus qu'une ville, comme Coruscant. Mers, lacs et fleuves ont disparu sous les plates-formes, il n'y reste ni forêt ni parc ; le relief d'origine ne se devine plus qu'aux ondulations de la ville qui le recouvre. Sa face nocturne ne connaît jamais l'obscurité : de vastes nappes de lumière orangée sur une rumeur rouge sombre.",
+        "ECT" => "Écuménopolis totale : la planète entière n'est plus qu'une ville. Mers, lacs et fleuves ont disparu sous des mégablocs de pierre claire et de bronze, d'où montent des tours de deux kilomètres. Entre eux, des canyons et de grands puits plongent sur des kilomètres vers les bas-fonds. La nuit, c'est de ces profondeurs que monte la lumière, couleur de braise.",
         "STG" => "Étoile de type G, comme le Soleil : jaune, stable pendant une dizaine de milliards d'années.",
         _ => "Un corps du catalogue de planetgen.",
     }
@@ -302,7 +302,7 @@ pub fn about(ui: &mut egui::Ui, p: &Preset, stats: Option<&MapStats>) {
             2 => "sont des ruches d'îlots hexagonaux, une tour ronde au cœur de chacun",
             3 => "sont des damiers de longs îlots, traversés de boulevards en diagonale",
             4 => "sont de vieilles villes aux rues irrégulières",
-            5 => "ne se distinguent plus : vue d'orbite, la ville est un gravier de constructions sans rues visibles, de toutes tailles et de toutes nuances",
+            5 => "sont des plaques de mégablocs, chacune à sa trame, découpées jusqu'aux îlots d'une centaine de mètres",
             _ => "mêlent anneaux concentriques autour de mégastructures, ruches hexagonales, damiers et vieilles villes",
         };
         let extent = if p.city.coverage >= 0.999 && p.city.oceans >= 0.999 {
@@ -314,7 +314,7 @@ pub fn about(ui: &mut egui::Ui, p: &Preset, stats: Option<&MapStats>) {
         } else {
             format!("De grandes métropoles couvrent environ {} % des terres, surtout le long des côtes et dans les plaines", num(p.city.coverage as f64 * 100.0, 0))
         };
-        more.push(format!("{extent}. Ses districts {plan} ; des corridors de transport les séparent. La nuit, ses avenues et ses tours s'allument."));
+        more.push(format!("{extent}. Ses districts {plan} ; des avenues sans fond les séparent. La nuit, ses canyons et ses tours s'allument."));
         if p.city.monuments > 0.0 {
             let shape = match p.city.mega_shape {
                 1 => "triangles emboîtés autour de phares, des tours à leurs sommets",
@@ -323,7 +323,7 @@ pub fn about(ui: &mut egui::Ui, p: &Preset, stats: Option<&MapStats>) {
                 4 => "cercles, triangles, carrés et hexagones emboîtés autour de phares",
                 _ => "anneaux concentriques autour de phares",
             };
-            more.push(format!("Des mégastructures s'y superposent : {shape}, arcs géants qui traversent des régions entières, tous reliés en réseau par de longues liaisons droites, dorés le jour, lumineux la nuit."));
+            more.push(format!("De loin en loin, des mégastructures : {shape}, et de longues failles droites qui traversent des régions entières et se rejoignent en étoile, sombres le jour, couleur de braise la nuit."));
         }
         if p.city.hex_grid > 0 {
             more.push(format!("Toute la planète est découpée en {} cellules hexagonales murées d'or, une tour à chaque jonction ; douze d'entre elles, dont celles des pôles, sont des pentagones, comme l'exige la sphère.", hex_grid_cells(p.city.hex_grid)));

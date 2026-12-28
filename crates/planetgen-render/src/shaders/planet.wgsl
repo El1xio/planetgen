@@ -51,157 +51,174 @@ fn wave_height(p: vec3f, oct: f32) -> f32 {
     return fbm_f(q, oct, 2.2, 0.5);
 }
 
-// City worlds: gravel finer than any texel, drawn per pixel once the camera is closer than
-// the generated fields hold. x: tone (mean 1), y: lights (mean 1). `tex` is a texel, radians.
-fn city_grain(d: vec3f, footprint: f32, tex: f32) -> vec2f {
-    var out = vec2f(1.0);
-    // The sizes of the generated gravel, and finer: wherever the fields cannot hold one (out
-    // of the detail patch, or closer than it), it is drawn here instead. From the third size of the generated gravel (the first the whole-planet fields cannot
-    // hold), each varying around the tone it lies on with its mean kept at 1, as the generated
-    // ones do: the look stays the same whether a size is drawn here or in the fields.
-    var size = 0.00075;
-    for (var k = 0; k < 6; k++) {
-        // Only where the fields cannot hold this size and the pixels can.
-        let v = smoothstep(2.0, 4.0, size / footprint) * smoothstep(3.0, 1.5, size / tex);
-        if (v > 0.0) {
-            let p = d / size + vec3f(f32(k) * 17.3);
-            let c0 = floor(p);
-            var f1 = 9.0;
-            var f2 = 9.0;
-            var id = vec3f(0.0);
-            for (var j = 0; j < 27; j++) {
-                let c = c0 + vec3f(f32(j % 3) - 1.0, f32((j / 3) % 3) - 1.0, f32(j / 9) - 1.0);
-                let q = c + cyc_hash(c + vec3f(3.7, f32(k), 1.9));
-                let dd = length(p - q);
-                if (dd < f1) { f2 = f1; f1 = dd; id = cyc_hash(c * 1.31 + vec3f(f32(k) * 5.1)); } else if (dd < f2) { f2 = dd; }
-            }
-            // Crevices cover 0.276 of a cell on average.
-            let crev = 1.0 - smoothstep(0.0, 0.16, f2 - f1);
-            let deep = max(0.45 - 0.05 * f32(k), 0.3);
-            let tone = mix(1.0, (0.62 + 0.7 * id.y * id.y) / 0.853, 0.4) * (1.0 - deep * crev) / (1.0 - deep * 0.276);
-            let lit = select(0.25, 2.4, id.x > 0.7) / 0.895 * (1.0 - 0.8 * crev) / (1.0 - 0.8 * 0.276);
-            let contrast = array<f32, 6>(0.65, 0.5, 0.4, 0.35, 0.3, 0.3)[k];
-            out *= mix(vec2f(1.0), vec2f(tone, lit), v * vec2f(1.0, contrast));
-        }
-        size *= 0.37;
-    }
-    return out;
-}
-
-// ---------------------------------------------------------------- trenches
+// ---------------------------------------------------------------- city worlds
 //
-// City worlds: the megastructures (rings, their links, the hexagonal tiling) are trenches
-// cut deep into the city, vertical walls down to a floor where the gold lies. The fields hold
-// their depth (albedo alpha, 0..1 of u.city3.w); the view ray goes down into them, so that
-// seen from above the floor shows, and seen at a slant the walls do, one lit by the sun and
-// the other in shade, their storeys lit at night, the floor in the shadow of the wall.
 
-struct TrenchHit {
-    d: vec3f,     // where the ray meets the city (on the floor, a wall or the top)
-    n: vec3f,     // the shading normal there
-    wall: f32,    // 1 on a wall
-    z: f32,       // depth there, 0..1
-    lit: f32,     // 1 in the sun, less in the shadow of a wall
-    on: f32,      // the windows of the wall's storeys lit at night
-}
-
-fn trench_at(p: vec3f) -> f32 {
-    var t = textureSampleLevel(albedo_tex, lin, p, 0.0).a;
+// The depth of the crust at `p` (thousandths of a radian, see CityOut.trench), averaged over
+// `size` radians.
+fn crust_at(p: vec3f, size: f32) -> f32 {
+    let tc = 1.5708 / f32(textureDimensions(albedo_tex).x);
+    var t = textureSampleLevel(albedo_tex, lin, p, max(log2(size / tc), 0.0)).a;
     if (u.patch_t1.w > 0.5) {
         let pu = patch_uv(p);
-        if (pu.z > 0.0) { t = mix(t, textureSampleLevel(patch_albedo, lin, pu.xy, 0, 0.0).a, pu.z); }
+        if (pu.z > 0.0) {
+            let tp = 2.0 * u.patch_c.w / f32(textureDimensions(patch_albedo).x);
+            t = mix(t, textureSampleLevel(patch_albedo, lin, pu.xy, 0, max(log2(size / tp), 0.0)).a, pu.z);
+        }
     }
     return t;
 }
 
-fn trench_march(d0: vec3f, world: vec3f) -> TrenchHit {
-    var h: TrenchHit;
-    h.d = d0;
-    h.n = d0;
-    h.wall = 0.0;
-    h.z = 0.0;
-    h.lit = 1.0;
-    h.on = 0.0;
-    let D = u.city3.w;
-    // The view ray, into the surface, in the planet's frame.
-    let rd = to_planet(normalize(world - u.cam.xyz));
-    let cosv = max(-dot(rd, d0), 0.08);
-    let tang = rd + d0 * cosv;
-    let reach = D / cosv * length(tang);
-    // Nothing to do where no trench lies within the ray's reach.
-    let texel = 1.5708 / f32(textureDimensions(albedo_tex).x);
-    let lod = clamp(log2(max(reach, texel) / texel) + 1.0, 0.0, 12.0);
-    if (textureSampleLevel(albedo_tex, lin, d0, lod).a < 0.0005 && trench_at(d0) < 0.0005) { return h; }
-    // Down along the ray until it meets the city: the top, a wall or the floor.
-    let N = 40;
-    var lo = 0.0;
-    var hi = D;
-    for (var i = 0; i <= N; i++) {
-        let z = D * f32(i) / f32(N);
-        let p = normalize(d0 + tang * (z / cosv));
-        if (z >= D * trench_at(p)) { hi = z; break; }
-        lo = z;
-    }
-    for (var k = 0; k < 6; k++) {
-        let mid = 0.5 * (lo + hi);
-        let p = normalize(d0 + tang * (mid / cosv));
-        if (mid >= D * trench_at(p)) { hi = mid; } else { lo = mid; }
-    }
-    let z = hi;
-    let ph = normalize(d0 + tang * (z / cosv));
-    h.d = ph;
-    h.z = z / D;
-    if (z <= D * 0.002) { return h; }
-    // The normal of the dug surface: walls face the middle of their trench.
-    var tx = texel;
+// The light of the fields around `p`, averaged over `size` radians: strength (x), warmth (y).
+fn light_at(p: vec3f, size: f32) -> vec2f {
+    let tc = 1.5708 / f32(textureDimensions(material_tex).x);
+    var t = textureSampleLevel(material_tex, lin, p, max(log2(size / tc), 0.0)).ga;
     if (u.patch_t1.w > 0.5) {
-        let pu = patch_uv(ph);
-        tx = mix(tx, 2.0 * u.patch_c.w / f32(textureDimensions(patch_albedo).x), pu.z);
-    }
-    var up = vec3f(0.0, 1.0, 0.0);
-    if (abs(ph.y) > 0.99) { up = vec3f(1.0, 0.0, 0.0); }
-    let t1 = normalize(cross(up, ph));
-    let t2 = cross(ph, t1);
-    let eps = tx * 1.5;
-    let H0 = D * trench_at(ph);
-    let gx = (D * trench_at(normalize(ph + t1 * eps)) - D * trench_at(normalize(ph - t1 * eps))) / (2.0 * eps);
-    let gy = (D * trench_at(normalize(ph + t2 * eps)) - D * trench_at(normalize(ph - t2 * eps))) / (2.0 * eps);
-    h.n = normalize(ph + t1 * gx + t2 * gy);
-    h.wall = smoothstep(0.15, 0.55, 1.0 - dot(h.n, ph));
-    // The shadow of the walls: up towards the sun, through the solid city?
-    let lp = to_planet(normalize(u.sun.xyz));
-    let cosl = dot(lp, ph);
-    if (cosl > 0.01) {
-        let tl = z / cosl;
-        var blocked = 0.0;
-        for (var j = 1; j <= 16; j++) {
-            let t = tl * f32(j) / 16.0;
-            let pt = normalize(ph + lp * t);
-            let zt = z - cosl * t;
-            if (zt > D * trench_at(pt) + D * 0.03) { blocked = 1.0; break; }
+        let pu = patch_uv(p);
+        if (pu.z > 0.0) {
+            let tp = 2.0 * u.patch_c.w / f32(textureDimensions(patch_material).x);
+            t = mix(t, textureSampleLevel(patch_material, lin, pu.xy, 0, max(log2(size / tp), 0.0)).ga, pu.z);
         }
-        h.lit = 1.0 - 0.65 * blocked;
     }
-    // Storeys down the walls, their windows lit here and there at night.
-    let fl = z / (D / 16.0);
-    let row = 1.0 - smoothstep(0.12, 0.3, abs(fract(fl) - 0.5));
-    let win = cyc_hash(floor(ph * (0.35 / max(tx, 1e-7))) + vec3f(floor(fl) * 3.1, 7.0, 1.0)).x;
-    h.on = h.wall * row * step(0.55, win) * (0.5 + win);
-    return h;
+    return t;
+}
+
+// The relief of the built crust: how much of the sky it leaves to a point (x), and whether a roof
+// or a tower stands between it and the sun (y). `lp`: the sun, in the planet's frame.
+fn crust_shade(d: vec3f, footprint: f32, lp: vec3f) -> vec2f {
+    let fade = smoothstep(9.0e-4, 4.0e-4, footprint);
+    if (fade <= 0.0) { return vec2f(1.0); }
+    let s0 = max(footprint, 4.0e-6);
+    let h0 = crust_at(d, s0 * 0.7);
+    // Deeper than what lies around it, near and far.
+    var open = 0.0;
+    var s = s0 * 2.5;
+    for (var i = 0; i < 4; i++) {
+        open += clamp((h0 - crust_at(d, s)) * 1.0e-3 / s * 5.0, 0.0, 1.0);
+        s *= 2.4;
+    }
+    let ao = 1.0 / (1.0 + 1.6 * open);
+    // Up towards the sun, in longer and longer steps, over what the farther ones average.
+    let c = dot(lp, d);
+    var shade = 0.0;
+    if (c > -0.05) {
+        let side = lp - d * c;
+        let sl = max(length(side), 1e-3);
+        let tl = side / sl;
+        let rise = max(c, 0.0) / sl;
+        var t = s0 * 1.2;
+        for (var i = 0; i < 16; i++) {
+            let up = (h0 - crust_at(normalize(d + tl * t), t * 0.30)) * 1.0e-3 / t;
+            shade = max(shade, smoothstep(0.0, 0.06 + 0.35 * rise, up - rise));
+            t *= 1.27;
+        }
+    }
+    return mix(vec2f(1.0), vec2f(ao, 1.0 - 0.88 * shade), fade);
+}
+
+// A face of the cube and the place on it (0..1, in equal angles): cells of even size.
+fn face_place(d: vec3f) -> vec3f {
+    let a = abs(d);
+    var q = d.xy / a.z;
+    var f = select(4.0, 5.0, d.z < 0.0);
+    if (a.x >= a.y && a.x >= a.z) {
+        q = d.yz / a.x;
+        f = select(0.0, 1.0, d.x < 0.0);
+    } else if (a.y >= a.z) {
+        q = d.xz / a.y;
+        f = select(2.0, 3.0, d.y < 0.0);
+    }
+    return vec3f(atan(q) * (2.0 / PI) + 0.5, f);
+}
+
+fn cell_hash(c: vec2f, face: f32, salt: f32) -> vec3f {
+    let far = floor(c / 1021.0);
+    return cyc_hash(vec3f(c - far * 1021.0, face * 13.7 + salt + far.x * 3.1 + far.y * 5.3));
+}
+
+// Blocks finer than the fields hold, drawn per pixel where the camera is closer than they are:
+// their tone, mean 1. `tex` is a texel, radians.
+fn city_grain(d: vec3f, footprint: f32, tex: f32) -> f32 {
+    var out = 1.0;
+    let fp = face_place(d);
+    // Cells of 1.5708 / 2^k: from the finest the fields hold down to three pixels.
+    let k0 = floor(log2(1.5708 / (tex * 5.0)));
+    for (var j = 1; j <= 6; j++) {
+        let k = k0 + f32(j);
+        let size = 1.5708 / exp2(k);
+        let v = smoothstep(2.0, 4.5, size / footprint) * smoothstep(5.0, 3.0, size / tex) * smoothstep(1.2e-5, 2.0e-5, size);
+        if (v <= 0.0) { continue; }
+        let q = fp.xy * exp2(k);
+        let c = floor(q);
+        let h = cell_hash(c, fp.z, k * 1.9);
+        // Each cell cut in two, its own way.
+        var w = q - c;
+        if (h.x < 0.5) { w = w.yx; }
+        let m = mix(0.3, 0.7, h.y);
+        let one = w.x < m;
+        let e = min(min(select(1.0 - w.x, w.x, one), abs(w.x - m)), min(w.y, 1.0 - w.y));
+        let cov = clamp((0.06 - e) * size / footprint + 0.5, 0.0, 1.0);
+        out *= mix(1.0, (1.0 + 0.22 * (fract(h.z + select(0.0, 0.47, one)) - 0.5)) * (1.0 - 0.5 * cov) / 0.84, v);
+    }
+    return out;
+}
+
+// The lights of the night side: points of light, as sharp as the picture allows at any distance.
+// They are strewn as thick as the fields are bright, and together shine as much, so a dim suburb
+// is a few lost sparks and an avenue a string of them; closer, each parts into finer ones.
+fn city_sparks(d: vec3f, footprint: f32, night: f32) -> vec3f {
+    let fp = face_place(d);
+    let x = log2(1.5708 / (3.4 * footprint));
+    let x0 = floor(x);
+    var out = vec3f(0.0);
+    for (var o = 0; o < 2; o++) {
+        let k = x0 + f32(o);
+        let weight = select(1.0 - (x - x0), x - x0, o == 1);
+        if (weight < 0.004) { continue; }
+        let n = exp2(k);
+        let s = 1.5708 / n;
+        let g = light_at(d, s * 0.45);
+        if (g.x < 1e-3) { continue; }
+        let share = clamp(g.x * 1.15, 0.03, 0.85);
+        let sig = 0.72;
+        let peak = g.x * (s / footprint) * (s / footprint) / (share * 6.2832 * sig * sig);
+        let q = fp.xy * n;
+        let base = floor(q - 0.5);
+        for (var j = 0; j < 4; j++) {
+            let c = base + vec2f(f32(j & 1), f32(j >> 1));
+            let h = cell_hash(c, fp.z, k * 7.3 + 2.0);
+            if (h.z > share) { continue; }
+            let r = length(q - (c + h.xy)) * s / footprint;
+            if (r > 3.2) { continue; }
+            let h2 = fract(h * vec3f(97.3, 61.7, 0.0) + vec3f(0.0, 0.0, h.x * 41.3 + h.y * 29.9));
+            // They come on one after the other through the dusk.
+            let on = smoothstep(h2.y * 0.75, h2.y * 0.75 + 0.25, night);
+            let b = (0.35 + 2.6 * h2.x * h2.x * h2.x * h2.x) / 0.87;
+            // Most of them of the district's own light, some white, a few red.
+            var tint = city_tint(g.y, max(g.x, 0.45));
+            if (h2.z > 0.86) { tint = mix(u.city2.rgb, vec3f(1.0), 0.25) * 0.9; }
+            if (h2.z < 0.09) { tint = tint * vec3f(1.0, 0.35, 0.25); }
+            out += tint * (weight * peak * b * on * exp(-r * r / (2.0 * sig * sig)));
+        }
+    }
+    return out;
+}
+
+// City worlds have few clouds, combed into streaks by the winds: what the weather's cover `c`
+// leaves of them at `n` (planet-fixed).
+fn combed(n: vec3f, c: f32) -> f32 {
+    if (u.city.w <= 0.0 || c <= 0.004) { return c; }
+    let g = cloud_flow_mix(n);
+    let m = cloud_from(n, g > 0.5);
+    let w = vec3f(snoise(m * 4.1 + u.seed.yzx), snoise(m * 4.1 + u.seed.zxy + vec3f(5.0)), snoise(m * 9.7 + u.seed.yzx)) * 0.09;
+    let q = (m + w) * vec3f(11.0, 25.0, 11.0) + u.seed.zxy;
+    let s = fbm(q, 6, 2.2, 0.58) * 1.25;
+    return c * smoothstep(-0.12, 0.75, s + 0.75 * (c - 0.60)) * 0.9;
 }
 
 @fragment
 fn fs_main(in: VOut) -> @location(0) vec4f {
-    var d = normalize(in.dir);
-    // City worlds: the view ray goes down into the megastructures' trenches.
-    var th: TrenchHit;
-    th.d = d;
-    th.n = d;
-    th.lit = 1.0;
-    if (u.city.w > 0.0 && u.city3.w > 0.0) {
-        th = trench_march(d, in.world);
-        d = th.d;
-    }
+    let d = normalize(in.dir);
     var s = textureSample(surface_tex, lin, d);
     var a = textureSample(albedo_tex, lin, d);
     var m = textureSample(material_tex, lin, d);
@@ -221,7 +238,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     var cover = seasonal_cover(d, s.w);
     // Snow settles on the roofs of a city but the streets are cleared: it never buries it.
     if (u.city.w > 0.0 && m.g > 0.0) {
-        cover.x *= 0.5 * smoothstep(0.08, 0.3, dot(albedo, vec3f(0.333)));
+        cover.x *= 0.09 * smoothstep(0.05, 0.25, dot(albedo, vec3f(0.333)));
     }
     if (cover.x + cover.y > 0.0) {
         let snow_col = vec3f(0.82, 0.85, 0.9);
@@ -273,24 +290,17 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     let e = u.sun.w * u.sun_color.rgb * eclipse(in.world);
     let v = normalize(u.cam.xyz - in.world);
     var n = normalize(mix(normalize(s.xyz), d, liquid));
-    // In a trench: the walls stand up, grey concrete in storeys; deep down, less of the sky.
-    if (th.z > 0.0) {
-        let storey = 0.8 + 0.2 * step(0.2, fract(th.z * 16.0));
-        let concrete = vec3f(dot(albedo, vec3f(0.333))) * vec3f(0.8, 0.76, 0.72) * 0.75 * storey;
-        albedo = mix(albedo, concrete, th.wall);
-        albedo *= mix(1.0, 0.85, th.z);
-        n = normalize(mix(n, th.n, th.wall));
-    }
-    // City worlds: gravel finer than the fields, per pixel.
-    var grain = vec2f(1.0);
-    if (u.city.w > 0.0 && liquid < 0.5 && m.g > 0.0) {
+    // City worlds: blocks finer than the fields, and the shades of the relief.
+    var crust = vec2f(1.0);
+    let built = u.city.w > 0.0 && liquid < 0.5 && m.g > 0.0;
+    if (built) {
         var tex = 1.5708 / f32(textureDimensions(material_tex).x);
         if (u.patch_t1.w > 0.5) {
             let pu = patch_uv(d);
             tex = mix(tex, 2.0 * u.patch_c.w / f32(textureDimensions(patch_material).x), pu.z);
         }
-        grain = city_grain(d, footprint, tex);
-        albedo *= grain.x;
+        albedo *= city_grain(d, footprint, tex);
+        crust = crust_shade(d, footprint, to_planet(l));
     }
 
     var up = vec3f(0.0, 1.0, 0.0);
@@ -298,7 +308,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     let t1 = normalize(cross(up, d));
     let t2 = cross(d, t1);
 
-    if (detail_on > 0.001) {
+    if (detail_on > 0.001 && !built) {
         let eps = 0.5 / pixel_freq;
         if (liquid < 0.5 && land_oct > 0.0) {
             let h0 = micro_height(d, land_oct);
@@ -335,7 +345,8 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     var shadow = 1.0;
     if (u.cloud.y > 0.0) {
         let p = dw * (1.0 + u.cloud.w) + l * u.cloud.w * 1.5;
-        shadow = 1.0 - 0.7 * u.cloud.y * cloud_density(to_planet(normalize(p)), weather_lod(footprint));
+        let pn = to_planet(normalize(p));
+        shadow = 1.0 - 0.7 * u.cloud.y * combed(pn, cloud_density(pn, weather_lod(footprint)));
     }
     // Giants: the upper deck shades the bands below it, offset towards the star.
     if (u.seed.w > 0.0 && u.detail.z < 0.5) {
@@ -347,10 +358,15 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     if (rh.x > 0.0) {
         shadow *= 1.0 - ring_density(rh.y);
     }
-    shadow *= th.lit * mix(ranges.lit, 1.0, liquid);
+    shadow *= crust.y * mix(ranges.lit, 1.0, liquid);
     let ndl = max(dot(n, l), 0.0);
 
     var col = albedo / PI * e * ndl * day * shadow;
+    if (built) {
+        // Down in the canyons the walls hide the sky, and take their share of the sun's light too.
+        col *= mix(1.0, crust.x, 0.6);
+        col += albedo / PI * e * vec3f(0.055, 0.066, 0.085) * crust.x * day * smoothstep(-0.1, 0.5, dot(dw, l));
+    }
     // Faint fill light so the night side is not pure black.
     col += albedo * 0.0015 * u.sun.w;
     // The light of the planet a moon goes round, seas glinting under it.
@@ -371,8 +387,8 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
 
     // Cities: glass and metal roofs give the built land a broad, soft sheen around the glint.
     if (u.city.w > 0.0 && liquid < 0.5 && m.g > 0.0) {
-        let spec = ggx_specular(n, v, l, 0.38, 0.04);
-        col += spec * e * ndl * day * shadow * 0.35 * smoothstep(0.0, 0.05, m.g) * (1.0 - liquid);
+        let spec = ggx_specular(n, v, l, 0.42, 0.04);
+        col += spec * e * ndl * day * shadow * crust.x * 0.16 * smoothstep(0.0, 0.05, m.g) * (1.0 - liquid);
     }
     // Giants are flagged liquid (smooth shading) but have no sea to glint.
     if (liquid > 0.0 && u.detail.z > 0.5) {
@@ -443,25 +459,20 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     } else if (u.city.w > 0.0) {
         // City lights. Off by day (drowned by the sun anyway), they come on through the dusk;
         // or the neons stay on by day, as strong as the setting asks (city2.w, a share of
-        // the night's). Their colour was baked with the city: sodium along the avenues and
-        // corridors, cold white in the towers, each district its own blend.
-        let night = max(1.0 - smoothstep(-0.1, 0.16, dot(dw, l)), u.city2.w);
-        let lum = u.city.w * night * u.sun.w;
-        col += city_tint(m.a, m.g * grain.y) * m.g * grain.y * lum * 0.075;
-        // The storeys of the trenches' walls.
-        col += city_tint(m.a, 1.0) * th.on * lum * 0.075 * 1.2;
-        // Light scattered in the air above the city: a soft halo a few pixels wide, so the
-        // lit districts glow instead of looking painted on.
-        let texel_rad = 1.5708 / f32(textureDimensions(material_tex).x);
-        let glow_mip = clamp(log2(footprint / texel_rad) + 2.5, 1.0, 6.0);
-        var wide = textureSampleLevel(material_tex, lin, d, glow_mip);
-        if (u.patch_t1.w > 0.5) {
-            let pu = patch_uv(d);
-            let ptex = 2.0 * u.patch_c.w / f32(textureDimensions(patch_material).x);
-            let pmip = clamp(log2(footprint / ptex) + 2.5, 0.0, 6.0);
-            wide = mix(wide, textureSampleLevel(patch_material, lin, pu.xy, 0, pmip), pu.z);
+        // the night's). Their colour was baked with the city: ember along the avenues, white in
+        // the hearts of the cities, each world its own blend.
+        let night = max(1.0 - smoothstep(-0.16, 0.14, dot(dw, l)), u.city2.w);
+        if (night > 0.0) {
+            let lum = u.city.w * u.sun.w;
+            // Sparks, over the dimmer light the streets throw on the walls.
+            col += city_sparks(d, footprint, night) * lum * 0.075 * mix(0.22, 1.0, smoothstep(0.2, 0.65, incidence));
+            col += city_tint(m.a, m.g) * m.g * lum * night * 0.075 * 0.10;
+            // Light scattered in the air above the city: a soft halo a few pixels wide, so the
+            // lit districts glow instead of looking painted on.
+            let wide = light_at(d, footprint * 9.0);
+            let far = light_at(d, footprint * 40.0);
+            col += (city_tint(wide.y, wide.x) * wide.x * 0.006 + city_tint(far.y, far.x * 0.4) * far.x * 0.003) * lum * night;
         }
-        col += city_tint(wide.a, wide.g) * wide.g * lum * 0.035;
     } else if (u.bio.w > 0.0) {
         // Bioluminescence: cold light of life (fungal mats, mycelium, plankton). It is
         // drowned out by daylight, and the organisms light up mostly at night anyway; it

@@ -14,6 +14,7 @@ use wgpu::util::DeviceExt;
 
 use crate::finish::Sees;
 use crate::flora::{self, Flora, KINDS};
+use crate::town::{self, Streets, Town};
 use crate::looks::Looks;
 use crate::waves::{Laid, TILES, Waves, Weather};
 use crate::{COMMON_WGSL, Camera, DEPTH_FORMAT, HDR_FORMAT, View, buffer_init, spin_angle, tilt_fwd, tilt_inv, yrot};
@@ -60,6 +61,7 @@ const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
 const CASTS: &str = include_str!("shaders/ground_casts.wgsl");
 const TREES: &str = include_str!("shaders/ground_trees.wgsl");
 const CITY_PLAN: [&str; 4] = [include_str!("shaders/ground_city.wgsl"), include_str!("shaders/ground_city_land.wgsl"), include_str!("shaders/ground_city_tones.wgsl"), include_str!("shaders/ground_city_sow.wgsl")];
+pub(crate) const CITY_MAPPED: &str = include_str!("shaders/city_mapped.wgsl");
 const NO_CITY: [&str; 4] = [include_str!("shaders/ground_no_city.wgsl"), include_str!("shaders/ground_no_city_land.wgsl"), include_str!("shaders/ground_no_city_tones.wgsl"), include_str!("shaders/ground_no_city_sow.wgsl")];
 /// How much of the height of its relief a city keeps: it levels the ground it stands on.
 const LEVELLED: f64 = 0.22;
@@ -106,6 +108,9 @@ const HORIZON: usize = DISTANT + KINDS;
 /// Then what grows round the feet (flora::SMALL).
 const UNDERFOOT: usize = HORIZON + KINDS;
 const LISTS: usize = UNDERFOOT + flora::SMALL.len();
+/// Lists there is room for: those, or the ones of a city (town.rs). As in the shaders.
+const MOST_LISTS: usize = 96;
+const _: () = assert!(LISTS <= MOST_LISTS && town::LISTS <= MOST_LISTS);
 const ROOM_UNDERFOOT: [u32; flora::SMALL.len()] = [70_000, 14_000, 14_000, 20_000, 24_000];
 const ROOM_CAVES: u32 = 48;
 const ROOM_FAR: [u32; KINDS] = [260_000, 260_000, 260_000, 100_000, 100_000, 100_000, 100_000, 100_000];
@@ -382,10 +387,14 @@ enum Reading {
 struct Programs {
     land: wgpu::RenderPipeline,
     tree: wgpu::RenderPipeline,
+    /// The depth of the buildings alone, of a city: only what shows of them is then coloured.
+    stand: Option<wgpu::RenderPipeline>,
+    /// Its buildings that pass from one mesh to the next.
+    fade: Option<wgpu::RenderPipeline>,
     shadows: [wgpu::RenderPipeline; SHADOWS],
     sow: wgpu::ComputePipeline,
-    /// The same from further away, fewer of them.
-    sow_far: wgpu::ComputePipeline,
+    /// The same from further away, fewer of them. (None in a city, which has a plan.)
+    sow_far: Option<wgpu::ComputePipeline>,
     sound: wgpu::ComputePipeline,
     /// Sets the caves and the arches, where there are some.
     dig: Option<[wgpu::ComputePipeline; 2]>,
@@ -394,8 +403,10 @@ struct Programs {
 struct Pipes {
     /// By `variant`, compiled when needed.
     programs: [OnceLock<Programs>; 2 + BIOTAS.len() + 1 - TROPICAL as usize],
-    /// Pipeline layouts: lit by the shadows, bare, compute.
-    layouts: [wgpu::PipelineLayout; 3],
+    /// Pipeline layouts: lit by the shadows, bare, compute, the same with the streets of a city,
+    /// and the first with its map.
+    layouts: [wgpu::PipelineLayout; 5],
+    streets: wgpu::BindGroupLayout,
     shadow_views: [wgpu::TextureView; SHADOWS],
     shadow_bg: wgpu::BindGroup,
     plants_bg: wgpu::BindGroup,
@@ -434,6 +445,10 @@ struct Pipes {
     layout: wgpu::BindGroupLayout,
     waves: Mutex<Waves>,
     looks: Looks,
+    /// The buildings of the city worlds, made when one is flown over.
+    town: OnceLock<Town>,
+    /// Plants there is room for in all.
+    total: u32,
 }
 
 /// Sorts out the plants a map of the shadows can show, one map after the other.
@@ -468,6 +483,8 @@ const CAST_STRIDE: usize = 256;
 
 struct Arrays {
     size: u32,
+    /// Whether they are those of a city, whose walls have textures of their own.
+    city: bool,
     /// Make-up, albedo, material, height.
     tex: [wgpu::Texture; 4],
     bg: wgpu::BindGroup,
@@ -479,6 +496,8 @@ pub(crate) struct Ground {
     asked: Option<usize>,
     under_way: Vec<std::thread::JoinHandle<()>>,
     arrays: Option<Arrays>,
+    /// The plan of the city around, on the worlds that are one.
+    streets: Option<Streets>,
     slots: [Option<Slot>; LAYERS],
     job: Option<(usize, PatchJob)>,
     serial: u64,
@@ -510,7 +529,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, heard, tell }
+        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, heard, tell }
     }
 
     /// Another planet: its patches go.
@@ -529,6 +548,7 @@ impl Ground {
     pub fn release(&mut self) {
         self.reset();
         self.arrays = None;
+        self.streets = None;
     }
 
     /// The camera the other layers see (planet radii, world space).
@@ -565,13 +585,25 @@ impl Ground {
             self.quiet = 0;
         }
         let size = size.clamp(256, 2048);
-        if self.arrays.as_ref().is_none_or(|a| a.size != size) {
+        let city = p.is_city_world();
+        if self.arrays.as_ref().is_none_or(|a| a.size != size || a.city != city) {
             self.reset();
             self.arrays = None;
-            self.arrays = Some(Arrays::new(device, size, self.pipes.get_or_init(|| Pipes::new(device, queue))));
+            let pipes = self.pipes.get_or_init(|| Pipes::new(device, queue));
+            self.arrays = Some(Arrays::new(device, size, pipes, city.then(|| pipes.town(device, queue))));
         }
         let r = radius(p);
         let now = rows == u32::MAX;
+        let mut planning = false;
+        if city {
+            let pipes = self.pipes.get().expect("pipelines");
+            if self.streets.as_ref().is_none_or(|s| !s.serves(p, r)) {
+                self.streets = Some(Streets::new(device, &pipes.streets, p, r));
+            }
+            planning = self.streets.as_mut().is_some_and(|s| s.update(device, queue, DVec3::from(cam.dir).normalize(), now));
+        } else {
+            self.streets = None;
+        }
         loop {
             // New patches fade in; the ones they hide go once they are in full view.
             for k in 0..LAYERS {
@@ -612,7 +644,7 @@ impl Ground {
                 break;
             }
         }
-        self.job.is_some() || self.slots.iter().flatten().any(|s| s.fade < 1.0) || !self.known || self.quiet < 6 || (self.heard_height - self.elevation).abs() > 0.3
+        planning || self.job.is_some() || self.slots.iter().flatten().any(|s| s.fade < 1.0) || !self.known || self.quiet < 6 || (self.heard_height - self.elevation).abs() > 0.3
     }
 
     /// The height of the ground under the camera, as the GPU found it a frame or two ago.
@@ -666,6 +698,15 @@ impl Ground {
         self.standing.filter(|_| fine).map(|d| d.to_array())
     }
 
+    /// Which way to look from where one stands, if it is a square of a city: clockwise from north.
+    pub fn outlook(&self, dir: [f64; 3]) -> Option<f64> {
+        let dir = DVec3::from(dir).normalize();
+        let to = self.streets.as_ref()?.outlook(dir)? - dir;
+        let (e, n) = compass(dir);
+        // (Off the middle of the picture.)
+        Some(to.dot(e).atan2(to.dot(n)) + 0.12)
+    }
+
     /// Whether the height under the camera is settled (for still pictures).
     pub fn settle(&mut self, device: &wgpu::Device) {
         self.known = false;
@@ -684,9 +725,13 @@ impl Ground {
         let v = variant(p);
         if self.asked != Some(v) {
             self.asked = Some(v);
-            let (pipes, own, queue) = (self.pipes.clone(), device.clone(), queue.clone());
+            let (pipes, own, queue, city) = (self.pipes.clone(), device.clone(), queue.clone(), p.is_city_world());
             self.under_way.push(std::thread::spawn(move || {
-                pipes.get_or_init(|| Pipes::new(&own, &queue)).programs(&own, v);
+                let pipes = pipes.get_or_init(|| Pipes::new(&own, &queue));
+                if city {
+                    pipes.town(&own, &queue);
+                }
+                pipes.programs(&own, v);
             }));
             self.under_way.push(std::thread::spawn(generator.ground_preparation(device, p)));
         }
@@ -740,7 +785,8 @@ impl Ground {
         let (right, up, fwd) = (local(right), local(up), local(fwd));
         let ty = (cam.fov() * 0.5).tan();
         let tx = ty * aspect;
-        let near = (cam.altitude * 0.04).clamp(0.06, 5000.0);
+        // (Towers stand close to one who flies between them.)
+        let near = (cam.altitude * 0.04).clamp(0.06, if p.is_city_world() { 4.0 } else { 5000.0 });
         // Infinite, reversed depth: precise from the nearest branch to the horizon.
         let row = |v: DVec3, k: f64| (v * k).as_vec3().extend(0.0);
         let vp = Mat4::from_cols(row(right, 1.0 / tx) + row(fwd, jitter[0]), row(up, 1.0 / ty) + row(fwd, jitter[1]), Vec4::new(0.0, 0.0, 0.0, near as f32), row(fwd, 1.0)).transpose();
@@ -759,13 +805,13 @@ impl Ground {
             let texel = 2.0 * half / SHADOW as f64;
             let snap = |v: f64| (v / texel).round() * texel;
             let (cx, cy, cz) = (snap(c.dot(sx)), snap(c.dot(sy)), c.dot(sun));
-            let deep = half * 1.5 + 1500.0;
+            let deep = half * 1.5 + if p.is_city_world() { 4500.0 } else { 1500.0 };
             let line = |v: DVec3, o: f64, k: f64, add: f64| Vec4::new((v.x * k) as f32, (v.y * k) as f32, (v.z * k) as f32, (add - o * k) as f32);
             Mat4::from_cols(line(sx, cx, 1.0 / half, 0.0), line(sy, cy, 1.0 / half, 0.0), line(-sun, -cz, 0.5 / deep, 0.5), Vec4::W).transpose().to_cols_array_2d()
         });
 
         // The plants' cells on the face of the cube under the camera.
-        let far = FARTHEST * (1.0 - smooth(12_000.0, 30_000.0, cam.altitude));
+        let far = if !p.is_city_world() { FARTHEST * (1.0 - smooth(12_000.0, 30_000.0, cam.altitude)) } else if cam.altitude < town::TOP { FARTHEST } else { 0.0 };
         let (face, right_f, down_f) = cube_face(dir);
         let nf = [DVec3::X, -DVec3::X, DVec3::Y, -DVec3::Y, DVec3::Z, -DVec3::Z][face];
         let w = dir.dot(nf);
@@ -874,6 +920,16 @@ impl Ground {
         }
     }
 
+    /// Keeps the map of a city from above in step with the camera, and gives it.
+    pub fn chart(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, cam: &GroundCam) -> Option<&wgpu::BindGroup> {
+        let s = self.streets.as_mut()?;
+        // (Lower, nothing shows of it.)
+        if cam.altitude > 800.0 {
+            s.chart(device, queue, encoder, p, DVec3::from(cam.dir).normalize());
+        }
+        Some(&s.map.bg)
+    }
+
     /// Draws the ground into the HDR target; the distance (km) goes in its alpha.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, view: &View, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, aspect: f32, jitter: [f64; 2]) {
@@ -886,9 +942,10 @@ impl Ground {
         self.tick = self.tick.wrapping_add(1);
         let sown = u.beach[3] > 50.0;
         let mut kept = [false; SHADOWS];
-        for k in 2..SHADOWS {
+        // (Nothing in a city moves but what flies: its finer maps wait their turn too.)
+        for k in if p.is_city_world() { 0 } else { 2 }..SHADOWS {
             let now = Drawn { anchor: self.anchor, altitude: cam.altitude, sun: [u.sun[0], u.sun[1], u.sun[2]], map: u.shadow[k], sown };
-            match self.maps[k].as_ref().filter(|old| (self.tick as usize + k) % (k + 1) != 0 && old.serves(&now)) {
+            match self.maps[k].as_ref().filter(|old| (self.tick as usize + k) % (k.max(if p.is_city_world() { 1 } else { 0 }) + 1) != 0 && old.serves(&now)) {
                 Some(old) => {
                     u.shadow[k] = old.map;
                     kept[k] = true;
@@ -900,21 +957,39 @@ impl Ground {
         let (pipes, arrays) = (self.pipes.get().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
         let programs = pipes.programs(device, variant(p));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
-        let all = draws(&pipes.parts, &pipes.between, &pipes.distant, kin(p));
+        let town = p.is_city_world().then(|| pipes.town(device, queue));
+        let all = town.map_or_else(|| draws(&pipes.parts, &pipes.between, &pipes.distant, kin(p)), |t| t.draws(false));
         queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&all));
         let kinds = forms(kin(p));
-        let lists: Vec<[u32; 4]> = pipes.rooms.iter().zip(&kinds).map(|(l, &form)| [l[0], l[1], pipes.girth[form as usize].to_bits(), 0]).collect();
+        let lists: Vec<[u32; 4]> = town.map_or_else(|| pipes.rooms.iter().zip(&kinds).map(|(l, &form)| [l[0], l[1], pipes.girth[form as usize].to_bits(), 0]).collect(), |t| t.rooms.clone());
+        let count = lists.len();
+        let firsts = town.map_or(&pipes.firsts, |t| &t.firsts);
+        let (vertices, indices) = town.map_or((&pipes.flora_vertices, &pipes.flora_indices), |t| (&t.vertices, &t.indices));
         queue.write_buffer(&pipes.lists, 0, bytemuck::cast_slice(&lists));
         // What is at arm's length, as if it were a little further.
         let mut lean = all;
-        for k in 0..KINDS {
-            lean.copy_within(k * 10..k * 10 + 5, (2 * KINDS + k) * 5);
+        if let Some(t) = town {
+            lean = t.draws(true);
+        } else {
+            for k in 0..KINDS {
+                lean.copy_within(k * 10..k * 10 + 5, (2 * KINDS + k) * 5);
+            }
         }
         queue.write_buffer(&pipes.lean, 0, bytemuck::cast_slice(&lean));
         encoder.clear_buffer(&pipes.caves, 0, None);
         let plants = u.beach[3] > 50.0;
+        // What of the city is in view.
+        let streets = self.streets.as_ref().filter(|_| town.is_some()).map(|s| {
+            let anchor = self.anchor.expect("anchor");
+            let (e, n) = compass(anchor);
+            let (right, up, fore) = cam.axes();
+            let ty = (cam.fov() * 0.5).tan();
+            let look = town::Look { anchor, t1: e, t2: -n, dir: DVec3::from(cam.dir).normalize(), eye: DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64), right, up, fore, open: glam::DVec2::new(ty * aspect as f64, ty), sun: DVec3::new(u.sun[0] as f64, u.sun[1] as f64, u.sun[2] as f64), altitude: cam.altitude, elevation: self.elevation };
+            let seen = s.see(queue, town.expect("town"), &look.framed(), self.landing);
+            (s, if plants { seen } else { 0 })
+        });
         {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants"), timestamp_writes: None });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants"), timestamp_writes: crate::clock::worked("plants") });
             pass.set_bind_group(0, planet_bg, &[]);
             pass.set_bind_group(1, &arrays.bg, &[]);
             pass.set_bind_group(2, &pipes.plants_bg, &[]);
@@ -925,7 +1000,13 @@ impl Ground {
                     pass.dispatch_workgroups(g, g, 1);
                 }
             }
-            if plants {
+            if let Some(s) = &streets {
+                pass.set_bind_group(3, &s.0.bg, &[]);
+                if s.1 > 0 {
+                    pass.set_pipeline(&programs.sow);
+                    pass.dispatch_workgroups(s.1, 1, 1);
+                }
+            } else if plants {
                 pass.set_pipeline(&programs.sow);
                 let side = |n: i32| (n as u32).div_ceil(8);
                 let g = side(u.cell[2].max(u.near[2]));
@@ -933,8 +1014,8 @@ impl Ground {
                     pass.dispatch_workgroups(g, g, 1 + (u.near[2] > 0) as u32);
                 }
                 let g = side(u.rings[2..].iter().flatten().skip(1).fold(0.0, |a: f32, &b| a.max(b)) as i32);
-                if g > 0 {
-                    pass.set_pipeline(&programs.sow_far);
+                if let (true, Some(sow_far)) = (g > 0, &programs.sow_far) {
+                    pass.set_pipeline(sow_far);
                     pass.dispatch_workgroups(g, g, RINGS as u32 - 1);
                 }
             }
@@ -952,30 +1033,34 @@ impl Ground {
         let far_list = |k: usize| k < 2 * KINDS && k % 2 == 1;
         // (What the plants of a list are, whichever its mesh.)
         let forms = forms(kin(p));
-        let shows = |k: usize, list: usize| if list >= UNDERFOOT { k == 0 && u.near[2] > 0 } else { list < HORIZON && match k {
+        let shows = |k: usize, list: usize| if town.is_some() {
+            // (Speeders and what stands on the squares are too small for the wide maps.)
+            let (kind, lod) = (list / town::LODS, list % town::LODS);
+            if kind >= 14 { lod == 0 && k < 2 || lod == 1 && k == 1 } else { lod < 3 || k == 3 }
+        } else if list >= UNDERFOOT { k == 0 && u.near[2] > 0 } else { list < HORIZON && match k {
             0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
             1 => cam.altitude > 600.0 || list < DISTANT,
             // (What is at arm's length lies well within the second.)
             2 => !(2 * KINDS..3 * KINDS).contains(&list),
             _ => far_list(list) || list >= DISTANT,
         } };
-        let mut each = vec![0u8; SHADOWS * LISTS * CAST_STRIDE];
+        let mut each = vec![0u8; SHADOWS * MOST_LISTS * CAST_STRIDE];
         for k in 0..SHADOWS {
             let line = |r: usize| [0, 1, 2, 3].map(|c| u.shadow[k][c][r]);
-            for list in 0..LISTS {
+            for list in 0..count {
                 // (Slimmer, broader, leaning: `stand` in ground_trees.wgsl.)
-                let reach = pipes.reach[forms[list] as usize] * 1.35 + 0.1;
-                let c = Cast { x: line(0), y: line(1), first: pipes.firsts[list], list: list as u32, reach, spare: 0 };
-                let at = (k * LISTS + list) * CAST_STRIDE;
+                let reach = if town.is_some() { 1.3 } else { pipes.reach[forms[list] as usize] * 1.35 + 0.1 };
+                let c = Cast { x: line(0), y: line(1), first: firsts[list], list: list as u32, reach, spare: 0 };
+                let at = (k * MOST_LISTS + list) * CAST_STRIDE;
                 each[at..at + size_of::<Cast>()].copy_from_slice(bytemuck::bytes_of(&c));
             }
         }
         queue.write_buffer(&pipes.casts.each, 0, &each);
         // The nearest first: they hide much of the others, which are then never coloured.
-        let rank = |k: usize| if k >= UNDERFOOT { 0 } else if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
-        let ranked = |r| (0..LISTS).filter(move |&k| rank(k) == r);
+        let rank = |k: usize| if town.is_some() { k % town::LODS } else if k >= UNDERFOOT { 0 } else if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
+        let ranked = |r| (0..count).filter(move |&k| rank(k) == r);
         if plants {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: None });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: crate::clock::worked("plants casting shadows") });
             pass.set_bind_group(0, &pipes.casts.bg, &[]);
             pass.set_bind_group(1, &pipes.casts.each_bg, &[0]);
             pass.set_bind_group(2, &pipes.casts.groups_bg, &[]);
@@ -988,15 +1073,15 @@ impl Ground {
             }
             let casts = &pipes.casts;
             if plants {
-                encoder.copy_buffer_to_buffer(if k == 0 { &pipes.args } else { &pipes.lean }, 0, &casts.draws, 0, LISTS as u64 * 20);
-                for list in 0..LISTS as u64 {
+                encoder.copy_buffer_to_buffer(if k == 0 { &pipes.args } else { &pipes.lean }, 0, &casts.draws, 0, count as u64 * 20);
+                for list in 0..count as u64 {
                     encoder.clear_buffer(&casts.draws, list * 20 + 4, Some(4));
                 }
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: None });
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: crate::clock::worked("plants casting shadows") });
                 pass.set_bind_group(0, &casts.bg, &[]);
                 pass.set_pipeline(&casts.choose);
-                for list in (0..LISTS).filter(|&list| shows(k, list)) {
-                    pass.set_bind_group(1, &casts.each_bg, &[((k * LISTS + list) * CAST_STRIDE) as u32]);
+                for list in (0..count).filter(|&list| shows(k, list)) {
+                    pass.set_bind_group(1, &casts.each_bg, &[((k * MOST_LISTS + list) * CAST_STRIDE) as u32]);
                     pass.dispatch_workgroups_indirect(&casts.groups, list as u64 * 12);
                 }
             }
@@ -1007,20 +1092,41 @@ impl Ground {
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
-                ..Default::default()
+                timestamp_writes: crate::clock::drawn("plant shadows"), ..Default::default()
             });
             if plants {
                 pass.set_pipeline(&programs.shadows[k]);
                 pass.set_bind_group(0, planet_bg, &[]);
                 pass.set_bind_group(1, &arrays.bg, &[]);
                 pass.set_bind_group(2, &casts.plants_bg, &[]);
-                pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
-                pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                 let x = std::env::var("PGX").unwrap_or_default();
                 for list in (0..5).flat_map(ranked).filter(|&list| shows(k, list)).filter(|_| !x.contains(&format!("s{k}"))) {
-                    pass.set_vertex_buffer(1, casts.kept.slice(pipes.firsts[list] as u64 * 4..));
+                    pass.set_vertex_buffer(1, casts.kept.slice(firsts[list] as u64 * 4..));
                     pass.draw_indexed_indirect(&casts.draws, list as u64 * 20);
                 }
+            }
+        }
+        let flags = std::env::var("PGX").unwrap_or_default();
+        // (From high up, where a pixel holds many of them; close by it costs as much as it spares.)
+        let first = programs.stand.as_ref().filter(|_| plants && cam.altitude > 900.0 && !flags.contains('p'));
+        if let Some(stand) = first {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("what stands"),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), stencil_ops: None }),
+                timestamp_writes: crate::clock::drawn("what stands"),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, planet_bg, &[]);
+            pass.set_bind_group(1, &arrays.bg, &[]);
+            pass.set_bind_group(2, &pipes.shadow_bg, &[]);
+            pass.set_pipeline(stand);
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            for list in (0..5).flat_map(ranked) {
+                pass.set_vertex_buffer(1, pipes.plants.slice(firsts[list] as u64 * 48..));
+                pass.draw_indexed_indirect(&pipes.args, list as u64 * 20);
             }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1033,32 +1139,42 @@ impl Ground {
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                depth_ops: Some(wgpu::Operations { load: if first.is_some() { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(0.0) }, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
-            ..Default::default()
+            timestamp_writes: crate::clock::drawn("ground"), ..Default::default()
         });
         pass.set_bind_group(0, planet_bg, &[]);
         pass.set_bind_group(1, &arrays.bg, &[]);
         pass.set_bind_group(2, &pipes.shadow_bg, &[]);
         if plants {
             pass.set_pipeline(&programs.tree);
-            pass.set_vertex_buffer(0, pipes.flora_vertices.slice(..));
-            pass.set_index_buffer(pipes.flora_indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             let x = std::env::var("PGX").unwrap_or_default();
             for list in (0..5).flat_map(ranked).filter(|&l| !x.contains(&format!("r{}", rank(l)))) {
-                pass.set_vertex_buffer(1, pipes.plants.slice(pipes.firsts[list] as u64 * 48..));
+                pass.set_vertex_buffer(1, pipes.plants.slice(firsts[list] as u64 * 48..));
                 pass.draw_indexed_indirect(&pipes.args, list as u64 * 20);
             }
         }
+        if let (true, Some(fade), Some(t), Some((s, _))) = (plants, &programs.fade, town, &streets) {
+            pass.set_pipeline(fade);
+            for (list, room) in t.fades.iter().enumerate().filter(|(_, f)| f[1] > 0) {
+                pass.set_vertex_buffer(1, pipes.plants.slice(room[0] as u64 * 48..));
+                pass.draw_indexed_indirect(&s.fades, list as u64 * 20);
+            }
+        }
         pass.set_pipeline(&programs.land);
+        if let Some((s, _)) = &streets {
+            pass.set_bind_group(3, &s.map.bg, &[]);
+        }
         pass.set_index_buffer(pipes.grid_indices.slice(..), wgpu::IndexFormat::Uint32);
         let grids = GRIDS + (-u.base[3].log2()).max(0.0) as u32;
         let each = TILE * TILE * 6;
         // (The look from orbit stands taller than the real relief.)
         let taller = (u.up[3] as f64 / (planetgen_core::facts(p).km_per_height as f64 * 1000.0).max(1.0)).max(1.0);
         for level in 0..grids {
-            for k in tiles_in_view(&u, level, taller) {
+            for k in tiles_in_view(&u, level, taller, town.is_some()).into_iter().filter(|_| !flags.contains('L')) {
                 pass.draw_indexed(k * each..(k + 1) * each, 0, level..level + 1);
             }
         }
@@ -1072,9 +1188,9 @@ impl Ground {
 /// The parts of the shaders (land, trees, plants) of a `variant`.
 /// The tiles of a fine grid that may show, nearest first: those behind the camera and those a
 /// finer grid covers are left out. (The same grids as `vs_land`.)
-fn tiles_in_view(u: &Uniforms, level: u32, taller: f64) -> Vec<u32> {
+fn tiles_in_view(u: &Uniforms, level: u32, taller: f64, city: bool) -> Vec<u32> {
     let (side, across) = (GRID, GRID / TILE);
-    let (low, high) = (LOW * taller, HIGH * taller);
+    let (low, high) = (LOW * taller - if city { town::ABYSS } else { 0.0 }, HIGH * taller);
     let half = side as f64 * 0.5;
     let r = u.t1[3] as f64;
     let eye = DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64);
@@ -1134,9 +1250,14 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     // (Caves and arches only where one comes down to eye height.)
     let near = if with_caves(variant) { [CAVES, CLOSE, CAVES_LIT, CAVES, CLOSE, DIG] } else { [FAR, "", "", FAR, "", ""] };
     let [a, b, c, d, e, f] = near;
-    let [plan, streets, houses, lots] = if variant as u32 + TROPICAL > flora::CITY { CITY_PLAN } else { NO_CITY };
+    let city = variant as u32 + TROPICAL > flora::CITY;
+    let [plan, streets, houses, lots] = if city { CITY_PLAN } else { NO_CITY };
+    let mut land = vec![shared, own, a, b, c, SHADE, MATTERS, plan, streets, LAND];
+    if city {
+        land.push(CITY_MAPPED);
+    }
     [
-        vec![shared, own, a, b, c, SHADE, MATTERS, plan, streets, LAND],
+        land,
         vec![shared, own, a, b, c, SHADE, TONES, OCEAN_TONES, tones, plan, houses, TREES],
         vec![shared, own, d, e, f, SOW, OCEAN_SOW, sow, plan, lots, PLANTS],
     ]
@@ -1162,7 +1283,30 @@ fn source(parts: &[&str], variant: usize) -> String {
     // The one world it is for, known to the compiler: it leaves the others out.
     let which = "fn biota() -> i32 { return i32(G.flora.x + 0.5); }";
     debug_assert!(text.contains(which));
-    let text = text.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1));
+    let mut text = text.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1));
+    if variant as u32 + TROPICAL > flora::CITY {
+        // What only a city does with the ground, written in for it alone: even idle, a line more in
+        // these shaders can shift the relief of the other worlds. Between the buildings it lies out of
+        // sight; one lands on a square of the plan, at the height of the deck.
+        text = text.replace("\r\n", "\n");
+        let mut found = 0;
+        for (a, b) in [
+            ("o.rel = place(q, e) - G.eye.xyz;", "o.rel = place(q, e - sunk(q)) - G.eye.xyz;"),
+            ("if (G.near_c.w > 0.5) {", "if (G.near_c.w > 0.5 && G.lot_b.w < 0.5) {"),
+            ("@group(CHART)", "@group(3)"),
+            ("let sun_in = cs * mix(1.0, relief_shade(place(q, big.x + 4.0), fp), near) * tree_shade(p, up_l);", "let sun_in = town_sun(cs, q, p, up_l, big.x, fp, near);"),
+            ("struct PlantOut {\n    @builtin(position) pos: vec4f,", "struct PlantOut {\n    @builtin(position) @invariant pos: vec4f,"),
+            ("    o.normal = pn[1];\n", "    // (Those that pass from one mesh to the next only throw their shadow from here.)\n    if (i.look.w > 900.0) { o.pos = vec4f(0.0, 0.0, 0.0, 0.0); }\n    o.normal = pn[1];\n"),
+            ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21)"),
+            ("bad += 700.0 * city_shut(q);", "bad += 9000.0 * built_at(q, 0.5);"),
+            ("probe[3] = to.y;", "probe[3] = to.y;\n    city_sound(top);"),
+        ] {
+            found += text.contains(a) as u32;
+            text = text.replace(a, b);
+        }
+        // (Each of them in one of its three shaders.)
+        debug_assert!(found > 0);
+    }
     if variant as u32 + TROPICAL <= COLD || variant as u32 + TROPICAL > flora::CITY {
         return text;
     }
@@ -1232,7 +1376,7 @@ fn cube_face(d: DVec3) -> (usize, DVec3, DVec3) {
 }
 
 impl Arrays {
-    fn new(device: &wgpu::Device, size: u32, pipes: &Pipes) -> Self {
+    fn new(device: &wgpu::Device, size: u32, pipes: &Pipes, town: Option<&Town>) -> Self {
         let tex = ["ground make-up", "ground albedo", "ground material", "ground height"].map(|label| {
             let height = label == "ground height";
             device.create_texture(&wgpu::TextureDescriptor {
@@ -1256,8 +1400,13 @@ impl Arrays {
         entries.push(wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&pipes.looks.tiles) });
         entries.push(wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&pipes.looks.puffs) });
         entries.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&pipes.looks.sampler) });
+        // (On the other worlds something of the same shape, that nothing reads.)
+        let [walls, slopes, grain] = town.map_or([&pipes.looks.tiles; 3], |t| [&t.looks.a, &t.looks.b, &t.looks.close]);
+        entries.push(wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(walls) });
+        entries.push(wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(slopes) });
+        entries.push(wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(grain) });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
-        Arrays { size, tex, bg }
+        Arrays { size, city: town.is_some(), tex, bg }
     }
 
     fn fill(&self, device: &wgpu::Device, queue: &wgpu::Queue, pipes: &Pipes, p: &Preset, whole: [&wgpu::TextureView; 2], layer: u32, t: &PatchTextures) {
@@ -1304,7 +1453,7 @@ impl Arrays {
         let entries: Vec<_> = resources.into_iter().enumerate().map(|(k, resource)| wgpu::BindGroupEntry { binding: k as u32, resource }).collect();
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("raised patch"), layout: &pipes.raise.get_bind_group_layout(0), entries: &entries });
         {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("raised patch"), ..Default::default() });
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("raised patch"), timestamp_writes: crate::clock::worked("raised patch") });
             pass.set_pipeline(&pipes.raise);
             pass.set_bind_group(0, &bg, &[]);
             pass.dispatch_workgroups(self.size.div_ceil(8), self.size.div_ceil(8), 1);
@@ -1337,9 +1486,9 @@ impl Casts {
         use wgpu::BufferUsages as U;
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         let kept = buffer("plants casting shadows", total as u64 * 4, U::STORAGE | U::VERTEX);
-        let draws = buffer("plant shadow draws", LISTS as u64 * 20, U::STORAGE | U::INDIRECT | U::COPY_DST);
-        let groups = buffer("plant shadow groups", LISTS as u64 * 12, U::STORAGE | U::INDIRECT);
-        let each = buffer("maps of the shadows", (SHADOWS * LISTS * CAST_STRIDE) as u64, U::UNIFORM | U::COPY_DST);
+        let draws = buffer("plant shadow draws", (MOST_LISTS as u64 * 20).next_multiple_of(16), U::STORAGE | U::INDIRECT | U::COPY_DST);
+        let groups = buffer("plant shadow groups", MOST_LISTS as u64 * 12, U::STORAGE | U::INDIRECT);
+        let each = buffer("maps of the shadows", (SHADOWS * MOST_LISTS * CAST_STRIDE) as u64, U::UNIFORM | U::COPY_DST);
         let group = |layout, resources: &[wgpu::BindingResource]| {
             let entries: Vec<_> = resources.iter().enumerate().map(|(k, r)| wgpu::BindGroupEntry { binding: k as u32, resource: r.clone() }).collect();
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("plants casting shadows"), layout, entries: &entries })
@@ -1366,7 +1515,9 @@ impl Casts {
 }
 
 impl Programs {
-    fn new(device: &wgpu::Device, [lit, bare, compute]: &[wgpu::PipelineLayout; 3], variant: usize) -> Self {
+    fn new(device: &wgpu::Device, [lit, bare, wild, streets, mapped]: &[wgpu::PipelineLayout; 5], variant: usize) -> Self {
+        let city = variant as u32 + TROPICAL > flora::CITY;
+        let compute = if city { streets } else { wild };
         let [land, trees, plants] = parts(variant);
         let texts = [land, trees, plants].map(|p| source(&p, variant));
         let module = |label, text: &str| {
@@ -1387,16 +1538,18 @@ impl Programs {
             let each = wgpu::VertexBufferLayout { array_stride: 48, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4] };
             let hdr = [Some(HDR_FORMAT.into())];
             let render = |label, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, vs, fs: &str, shown: bool, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+                // (Of a building, solid all round, the back is never seen.)
+                let solid = city && label == "ground plants";
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(label),
                     layout: Some(layout),
                     vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: Default::default(), buffers },
-                    fragment: Some(wgpu::FragmentState { module: m, entry_point: Some(fs), compilation_options: Default::default(), targets: if shown { &hdr } else { &[] } }),
-                    primitive: Default::default(),
+                    fragment: (!fs.is_empty()).then(|| wgpu::FragmentState { module: m, entry_point: Some(fs), compilation_options: Default::default(), targets: if shown { &hdr } else { &[] } }),
+                    primitive: wgpu::PrimitiveState { cull_mode: solid.then_some(wgpu::Face::Back), ..Default::default() },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: DEPTH_FORMAT,
                         depth_write_enabled: Some(true),
-                        depth_compare: Some(if shown { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Less }),
+                        depth_compare: Some(if solid { wgpu::CompareFunction::GreaterEqual } else if shown { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Less }),
                         stencil: Default::default(),
                         bias: if shown { Default::default() } else { wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 } },
                     }),
@@ -1419,11 +1572,13 @@ impl Programs {
                 })
             };
             Programs {
-                land: render("ground land", lit, &land_m, "vs_land", "fs_land", true, &[]),
-                tree: render("ground plants", lit, &tree_m, "vs_plant", "fs_plant", true, &plant_buffers),
+                land: render("ground land", if city { mapped } else { lit }, &land_m, "vs_land", "fs_land", true, &[]),
+                tree: render("ground plants", lit, &tree_m, "vs_plant", if city { "fs_house" } else { "fs_plant" }, true, &plant_buffers),
+                stand: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "", true, &plant_buffers)),
+                fade: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_fade", true, &plant_buffers)),
                 shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, "fs_shadow", false, &cast_buffers)),
-                sow: compute_p("sow"),
-                sow_far: compute_p("sow_far"),
+                sow: compute_p(if city { "sow_city" } else { "sow" }),
+                sow_far: (!city).then(|| compute_p("sow_far")),
                 sound: compute_p("sound"),
                 dig: with_caves(variant).then(|| ["survey", "dig"].map(compute_p)),
             }
@@ -1445,7 +1600,7 @@ impl Pipes {
         let array = |filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ground"),
-            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))],
+            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(10, wgpu::ShaderStages::FRAGMENT, array(true)), entry(11, wgpu::ShaderStages::FRAGMENT, array(true)), entry(12, wgpu::ShaderStages::FRAGMENT, array(true))],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("plant shadows"),
@@ -1470,6 +1625,9 @@ impl Pipes {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ground"), bind_group_layouts: &l, ..Default::default() })
         };
         let (lit, bare, compute) = (pl(Some(&shadow_layout)), pl(Some(&cast_layout)), pl(Some(&plants_layout)));
+        let streets = Streets::layout(device);
+        let mapped = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("city ground"), bind_group_layouts: &[Some(&layout0), Some(&layout), Some(&shadow_layout), Some(&town::map::Map::layout(device))], ..Default::default() });
+        let planned = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("city"), bind_group_layouts: &[Some(&layout0), Some(&layout), Some(&plants_layout), Some(&streets)], ..Default::default() });
         let f: Flora = flora::flora();
         let mut firsts = Vec::new();
         let mut lists = Vec::new();
@@ -1488,10 +1646,12 @@ impl Pipes {
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         use wgpu::BufferUsages as U;
         let plants = buffer("plants", total as u64 * 48, U::STORAGE | U::VERTEX);
-        let args = buffer("plant draws", (LISTS as u64 * 20).next_multiple_of(16), U::STORAGE | U::INDIRECT | U::COPY_DST | U::COPY_SRC);
-        let lean = buffer("plant shadow draws", LISTS as u64 * 20, U::COPY_SRC | U::COPY_DST);
+        let args = buffer("plant draws", (MOST_LISTS as u64 * 20).next_multiple_of(16), U::STORAGE | U::INDIRECT | U::COPY_DST | U::COPY_SRC);
+        let lean = buffer("plant shadow draws", MOST_LISTS as u64 * 20, U::COPY_SRC | U::COPY_DST);
         let casts = Casts::new(device, &plants, &args, total, &cast_layout);
-        let lists_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&lists), usage: U::UNIFORM | U::COPY_DST });
+        let mut room = lists.clone();
+        room.resize(MOST_LISTS, [0; 4]);
+        let lists_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("plant lists"), contents: bytemuck::cast_slice(&room), usage: U::UNIFORM | U::COPY_DST });
         let caves = buffer("caves", 16 + 48 * 32 + 4096 * 4, U::STORAGE | U::COPY_DST);
         let raise_text = format!("{LATTICE_NOISE}\n{RAISE}");
         let raise_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("raised patch"), source: wgpu::ShaderSource::Wgsl(raise_text.as_str().into()) });
@@ -1561,7 +1721,8 @@ impl Pipes {
         let both = [&grid[..], &flat[..]].concat();
         Pipes {
             programs: std::array::from_fn(|_| Default::default()),
-            layouts: [lit, bare, compute],
+            layouts: [lit, bare, compute, planned, mapped],
+            streets,
             shadow_views,
             shadow_bg,
             plants_bg,
@@ -1590,7 +1751,13 @@ impl Pipes {
             layout,
             waves: Mutex::new(Waves::new(device)),
             looks: Looks::new(device, queue),
+            town: OnceLock::new(),
+            total,
         }
+    }
+
+    fn town(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> &Town {
+        self.town.get_or_init(|| Town::new(device, queue, self.total))
     }
 }
 
@@ -1602,13 +1769,27 @@ mod tests {
     #[test]
     fn shaders_are_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for (name, parts) in ["land", "trees", "plants"].into_iter().cycle().zip([0, 1, 1 + (DESERT - TROPICAL) as usize, 1 + (ARID - TROPICAL) as usize, 1 + (GRASS - TROPICAL) as usize, BIOTAS.len() + 1 - TROPICAL as usize, BIOTAS.len() + 2 - TROPICAL as usize].into_iter().flat_map(parts)) {
-            let text = source(&parts, 0);
+        let city = BIOTAS.len() + 2 - TROPICAL as usize;
+        for v in [0, 1, 1 + (DESERT - TROPICAL) as usize, 1 + (ARID - TROPICAL) as usize, 1 + (GRASS - TROPICAL) as usize, BIOTAS.len() + 1 - TROPICAL as usize, city] {
+          for (name, parts) in ["land", "trees", "plants"].into_iter().zip(parts(v)) {
+            // (The lines of a city are written in for it alone.)
+            let text = source(&parts, if v == city { v } else { 0 });
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
                 panic!("{name}: {}", e.emit_to_string(&text));
             }
+          }
         }
+    }
+
+    /// What is written into the shaders of a city is there (a change of the shared ones could lose it).
+    #[test]
+    fn a_city_has_its_own_lines() {
+        let city = BIOTAS.len() + 2 - TROPICAL as usize;
+        let [land, trees, plants] = parts(city).map(|p| source(&p, city));
+        assert!(land.contains("e - sunk(q)") && land.contains("town_sun(cs") && land.contains("@group(3) @binding(0) var<uniform> chart"));
+        assert!(trees.contains("@invariant pos") && trees.contains("i.look.w > 900.0") && trees.contains("kind == 20 || kind == 21)"));
+        assert!(plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
     }
 
     #[test]
