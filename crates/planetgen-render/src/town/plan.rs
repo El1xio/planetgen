@@ -1,4 +1,4 @@
-//! The plan of the city worlds. The planet is parted into quarters some fifteen kilometres wide
+//! The plan of the city worlds. The planet is parted into quarters some twelve kilometres wide
 //! (the ground nearest to each of a scatter of points), every one planned by itself, in metres on
 //! its own plane: avenues that run for kilometres, squares and landmarks where they meet, clusters
 //! of towers, then the crust of megablocks that fills all the rest. A quarter depends on its number
@@ -11,11 +11,9 @@ use planetgen_core::Preset;
 
 /// The deck, metres above the floor of the canyons: the level the city lives on.
 pub const DECK: f32 = 90.0;
-/// From one quarter to the next, metres.
-pub const SPACING: f64 = 15_000.0;
 /// Most sites and batches of a quarter.
-pub const SITES: usize = 64_000;
-pub const BATCHES: usize = 6_000;
+pub const SITES: usize = 76_000;
+pub const BATCHES: usize = 7_000;
 /// Sites in a batch.
 pub const TOGETHER: usize = 64;
 
@@ -400,8 +398,11 @@ fn faces() -> [(DVec3, DVec3, DVec3); 6] {
     ]
 }
 
-fn across(radius: f64) -> i32 {
-    (radius * std::f64::consts::FRAC_PI_2 / SPACING).round().max(4.0) as i32
+/// How far apart the points are that districts, then provinces lie round, metres; and the salt of their dice.
+const SIZES: [(f64, u64); 2] = [(150_000.0, 12), (520_000.0, 13)];
+
+fn across(radius: f64, level: usize) -> i32 {
+    (radius * std::f64::consts::FRAC_PI_2 / SIZES[level].0).round().max(4.0) as i32
 }
 
 fn dice(t: &Temper, (f, i, j): Number, salt: u64) -> Dice {
@@ -410,21 +411,45 @@ fn dice(t: &Temper, (f, i, j): Number, salt: u64) -> Dice {
     d
 }
 
-/// The point a quarter lies round.
-pub fn middle(t: &Temper, radius: f64, n: Number) -> DVec3 {
-    let mut d = dice(t, n, 1);
+/// Two numbers, 0 to 1, that belong to a number and a salt (below 4096): one throw, where a whole hand of
+/// dice would cost the look from orbit too much.
+fn throw(t: &Temper, (f, i, j): Number, salt: u64) -> [f32; 2] {
+    let mut z = t.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ (f as u64) << 60 ^ (i as u64 & 0xff_ffff) << 32 ^ (j as u64 & 0xff_ffff) ^ salt.wrapping_mul(0x9E37_79B9) << 24;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    [z >> 40, z >> 8 & 0xff_ffff].map(|v| v as f32 / 16_777_216.0)
+}
+
+// ---------------------------------------------------------------- what shows from space
+//
+// The ground belongs to the district whose middle is nearest. Each district is laid out its own way: lines
+// across it a dozen kilometres apart, lots between them, the quarters; every fourth of these lines is a
+// boulevard that runs straight for a hundred kilometres. The greater what it parts, the wider: those between
+// two districts, two provinces show from far out in space, and quarters, wards (four by four of them),
+// districts and provinces have each a tint of their own. The look from orbit works out the same from the
+// same numbers (city_plan.wgsl): whatever changes here has to change there.
+
+/// Half the width of what parts two quarters, two wards, two districts, two provinces.
+const BORDERS: [f32; 4] = [55.0, 190.0, 230.0, 480.0];
+/// Quarters along the side of a ward.
+const WARD: i32 = 4;
+
+/// The point a district (level 0) or a province (1) lies round.
+fn site(t: &Temper, radius: f64, level: usize, n: Number) -> DVec3 {
+    let [r, s] = throw(t, n, SIZES[level].1);
     let (up, a, b) = faces()[n.0 as usize];
-    let cell = std::f64::consts::FRAC_PI_2 / across(radius) as f64;
+    let cell = std::f64::consts::FRAC_PI_2 / across(radius, level) as f64;
     let at = |k: i32, r: f32| (-std::f64::consts::FRAC_PI_4 + (k as f64 + 0.5 + r as f64) * cell).tan();
-    let (u, v) = (at(n.1, d.range(-0.30, 0.30)), at(n.2, d.range(-0.30, 0.30)));
+    let (u, v) = (at(n.1, 0.60 * r - 0.30), at(n.2, 0.60 * s - 0.30));
     (up + a * u + b * v).normalize()
 }
 
-/// The quarters whose middle lies within `reach` metres of a direction, nearest first.
-pub fn near(t: &Temper, radius: f64, dir: DVec3, reach: f64) -> Vec<(f64, Number)> {
-    let n = across(radius);
+/// Those whose point lies within `reach` metres of a direction, nearest first.
+fn around(t: &Temper, radius: f64, level: usize, dir: DVec3, reach: f64) -> Vec<(f64, Number)> {
+    let n = across(radius, level);
     let cell = std::f64::consts::FRAC_PI_2 / n as f64;
-    let wide = (reach / SPACING * 1.5).ceil() as i32 + 1;
+    let wide = (reach / SIZES[level].0 * 1.5).ceil() as i32 + 1;
     let mut out = Vec::new();
     for (f, (up, a, b)) in faces().into_iter().enumerate() {
         let w = dir.dot(up);
@@ -436,7 +461,7 @@ pub fn near(t: &Temper, radius: f64, dir: DVec3, reach: f64) -> Vec<(f64, Number
         for i in (i - wide).max(0)..=(i + wide).min(n - 1) {
             for j in (j - wide).max(0)..=(j + wide).min(n - 1) {
                 let id = (f as u8, i, j);
-                let away = middle(t, radius, id).distance(dir) * radius;
+                let away = site(t, radius, level, id).distance(dir) * radius;
                 if away < reach {
                     out.push((away, id));
                 }
@@ -445,6 +470,164 @@ pub fn near(t: &Temper, radius: f64, dir: DVec3, reach: f64) -> Vec<(f64, Number
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
+}
+
+fn nearest(t: &Temper, radius: f64, level: usize, dir: DVec3) -> Number {
+    around(t, radius, level, dir, SIZES[level].0 * 1.7)[0].1
+}
+
+/// A district: its plane, the way it is laid out, how far apart its lines are, metres.
+struct Land {
+    n: Number,
+    at: DVec3,
+    x: DVec3,
+    z: DVec3,
+    step: [f64; 2],
+}
+
+/// The number of a quarter: that of its district, then its line and its row there.
+fn within(n: Number, k: i32, m: i32) -> Number {
+    (n.0, n.1 << 8 | (k + 128), n.2 << 8 | (m + 128))
+}
+/// The other way: its district, its line and its row.
+fn apart(n: Number) -> (Number, i32, i32) {
+    ((n.0, n.1 >> 8, n.2 >> 8), (n.1 & 255) - 128, (n.2 & 255) - 128)
+}
+
+impl Land {
+    fn of(t: &Temper, radius: f64, n: Number) -> Land {
+        let at = site(t, radius, 0, n);
+        let ([turn, wide], [long, _]) = (throw(t, n, 31), throw(t, n, 32));
+        let e = if at.y.abs() > 0.9 { DVec3::X } else { DVec3::Y }.cross(at).normalize();
+        let (s, c) = (turn as f64 * std::f64::consts::TAU).sin_cos();
+        let x = e * c + e.cross(at) * s;
+        Land { n, at, x, z: x.cross(at), step: [wide, long].map(|r| (10_500.0 + 3500.0 * r) as f64) }
+    }
+    /// Where a line runs, and a row of the wards along it.
+    fn line(&self, t: &Temper, k: i32) -> f64 {
+        (k as f64 + 0.36 * (throw(t, within(self.n, k, 0), 33)[0] as f64 - 0.5)) * self.step[0]
+    }
+    fn row(&self, t: &Temper, k: i32, m: i32) -> f64 {
+        let c = k.div_euclid(WARD);
+        let off = throw(t, within(self.n, c, 0), 34)[0] as f64 * WARD as f64;
+        (m as f64 + off + 0.36 * (throw(t, within(self.n, c, m), 35)[0] as f64 - 0.5)) * self.step[1]
+    }
+    /// The sides of a quarter: from line to line, from row to row.
+    fn lot(&self, t: &Temper, k: i32, m: i32) -> [f64; 4] {
+        [self.line(t, k), self.line(t, k + 1), self.row(t, k, m), self.row(t, k, m + 1)]
+    }
+    fn dir(&self, radius: f64, p: [f64; 2]) -> DVec3 {
+        (self.at + (self.x * p[0] + self.z * p[1]) / radius).normalize()
+    }
+    fn local(&self, radius: f64, dir: DVec3) -> [f64; 2] {
+        let k = radius / dir.dot(self.at);
+        [dir.dot(self.x) * k, dir.dot(self.z) * k]
+    }
+    /// The lot a point of its plane lies in.
+    fn find(&self, t: &Temper, p: [f64; 2]) -> (i32, i32) {
+        let mut k = (p[0] / self.step[0]).floor() as i32 - 1;
+        while self.line(t, k + 1) <= p[0] {
+            k += 1;
+        }
+        let off = throw(t, within(self.n, k.div_euclid(WARD), 0), 34)[0] as f64 * WARD as f64;
+        let mut m = (p[1] / self.step[1] - off).floor() as i32 - 1;
+        while self.row(t, k, m + 1) <= p[1] {
+            m += 1;
+        }
+        (k, m)
+    }
+    /// The districts around it, their middles, and half of what parts them from it.
+    fn beside(&self, t: &Temper, radius: f64) -> Vec<(DVec3, f32)> {
+        let home = nearest(t, radius, 1, self.at);
+        around(t, radius, 0, self.at, SIZES[0].0 * 2.6).into_iter().filter(|o| o.1 != self.n).map(|o| {
+            let at = site(t, radius, 0, o.1);
+            (at, if nearest(t, radius, 1, at) != home { BORDERS[3] } else { BORDERS[2] })
+        }).collect()
+    }
+}
+
+/// The middle of a quarter.
+pub fn middle(t: &Temper, radius: f64, n: Number) -> DVec3 {
+    let (land, k, m) = apart(n);
+    let land = Land::of(t, radius, land);
+    let [a, b, c, d] = land.lot(t, k, m);
+    land.dir(radius, [(a + b) * 0.5, (c + d) * 0.5])
+}
+
+/// The quarters whose middle lies within `reach` metres of a direction, nearest first.
+pub fn near(t: &Temper, radius: f64, dir: DVec3, reach: f64) -> Vec<(f64, Number)> {
+    let mut out = Vec::new();
+    for (_, n) in around(t, radius, 0, dir, reach + SIZES[0].0 * 1.05) {
+        let land = Land::of(t, radius, n);
+        // What it has of the plane, so as to leave out the lots that lie in others.
+        let mut all = Lot { corners: [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| vec2(x, y) * 200_000.0).to_vec() };
+        for (other, half) in land.beside(t, radius) {
+            let k = land.at - other;
+            let (a, b, c) = (k.dot(land.x) / radius, k.dot(land.z) / radius, k.dot(land.at));
+            let l = a.hypot(b);
+            if let Some(g) = all.clip(vec2((-a / l) as f32, (-b / l) as f32), (c / l) as f32 - half) {
+                all = g;
+            }
+        }
+        let p = land.local(radius, dir);
+        let from = (((p[0] - reach) / land.step[0]).floor() as i32 - 1).max(-120);
+        let to = (((p[0] + reach) / land.step[0]).ceil() as i32 + 1).min(120);
+        for k in from..=to {
+            let (x0, x1) = (land.line(t, k), land.line(t, k + 1));
+            let strip = all.clip(vec2(1.0, 0.0), x1 as f32).and_then(|l| l.clip(vec2(-1.0, 0.0), -x0 as f32));
+            let Some(strip) = strip else { continue };
+            let (lo, hi) = strip.along(vec2(0.0, 1.0));
+            let (lo, hi) = ((lo as f64).max(p[1] - reach), (hi as f64).min(p[1] + reach));
+            if lo >= hi {
+                continue;
+            }
+            let mut m = land.find(t, [(x0 + x1) * 0.5, lo]).1;
+            let mut y0 = land.row(t, k, m);
+            while y0 < hi {
+                let y1 = land.row(t, k, m + 1);
+                let away = land.dir(radius, [(x0 + x1) * 0.5, (y0 + y1) * 0.5]).distance(dir) * radius;
+                let piece = strip.clip(vec2(0.0, 1.0), y1 as f32).and_then(|l| l.clip(vec2(0.0, -1.0), -y0 as f32));
+                // (A sliver is not worth a plan: it goes with the boulevard.)
+                if away < reach && piece.is_some_and(|l| l.area() > 1.0e6) {
+                    out.push((away, within(n, k, m)));
+                }
+                (y0, m) = (y1, m + 1);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+/// The quarter a direction lies in.
+pub fn owner(t: &Temper, radius: f64, dir: DVec3) -> Number {
+    let land = Land::of(t, radius, nearest(t, radius, 0, dir));
+    let (k, m) = land.find(t, land.local(radius, dir));
+    within(land.n, k, m)
+}
+
+/// What the roofs of a quarter are tinted, so little that one hardly tells from the street.
+pub fn tint(t: &Temper, radius: f64, n: Number) -> [f32; 3] {
+    let (land, k, m) = apart(n);
+    let province = nearest(t, radius, 1, site(t, radius, 0, land));
+    let of = |level: u64, n: Number| { let [a, b] = throw(t, n, 20 + level); [a, b - 0.5] };
+    let [q, w, a, b] = [of(0, n), of(1, within(land, k.div_euclid(WARD), m.div_euclid(WARD))), of(2, land), of(3, province)];
+    let light = (0.87 + 0.26 * q[0]) * (0.84 + 0.32 * w[0]) * (0.95 + 0.10 * a[0]) * (0.94 + 0.12 * b[0]);
+    let warm = 0.10 * q[1] + 0.14 * w[1] + 0.05 * a[1] + 0.12 * b[1];
+    [light * (1.0 + warm), light, light * (1.0 - warm)]
+}
+
+/// What the look from orbit needs to work out the same quarters: where its dice start; districts across a
+/// face, shares of rings and combs, provinces across a face.
+pub fn numbers(t: &Temper, radius: f64) -> ([u32; 4], [f32; 4]) {
+    let s = t.seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
+    ([s as u32, (s >> 32) as u32, 0, 0], [across(radius, 0) as f32, t.rings, t.comb, across(radius, 1) as f32])
+}
+
+/// The number of a lot among the avenues: how many of each way lie before it.
+fn plot(avenues: &[Avenue], p: Vec2) -> usize {
+    let before = |f: usize| avenues.iter().filter(|a| a.family == f && a.d < a.n.dot(p)).count();
+    10_000 + (before(0) * 64 + before(1)) * 64 + before(2)
 }
 
 // ---------------------------------------------------------------- planning one
@@ -1306,6 +1489,8 @@ struct Layout {
     lots: Vec<Lot>,
     places: Vec<Place>,
     marks: Vec<(Vec2, f32)>,
+    /// Its sides, n . p < d, and half the width of the avenue beyond.
+    sides: Vec<(Vec2, f32, f32)>,
 }
 
 /// A piece of a ringed quarter: from one ring to the next, from one spoke to the next; its number.
@@ -1316,6 +1501,16 @@ struct Sector {
 }
 
 impl Layout {
+    /// Its sides one by one: from, to, half the avenue beyond.
+    fn rim(&self) -> Vec<(Vec2, Vec2, f32)> {
+        let g = &self.m.ground.corners;
+        (0..g.len()).map(|k| {
+            let (a, b) = (g[k], g[(k + 1) % g.len()]);
+            let away = |s: &(Vec2, f32, f32)| (s.0.dot(a) - s.1).abs().max((s.0.dot(b) - s.1).abs());
+            let half = self.sides.iter().filter(|s| away(s) < 1.0).map(|s| s.2).fold(BORDERS[0], f32::max);
+            (a, b, half)
+        }).collect()
+    }
     fn sectors(&self) -> Vec<Sector> {
         let outer = self.m.ground.corners.iter().map(|c| c.distance(self.hub)).fold(0.0, f32::max);
         let mut out = Vec::new();
@@ -1340,25 +1535,37 @@ impl Layout {
 }
 
 fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
-    let at = middle(t, radius, n);
+    let (land, k, m) = apart(n);
+    let land = Land::of(t, radius, land);
+    let [x0, x1, y0, y1] = land.lot(t, k, m);
+    let at = land.dir(radius, [(x0 + x1) * 0.5, (y0 + y1) * 0.5]);
     let mut d = dice(t, n, 2);
-    // Its axes, turned any way.
-    let e = if at.y.abs() > 0.9 { DVec3::X } else { DVec3::Y }.cross(at).normalize();
-    let (s, c) = (d.unit() as f64 * std::f64::consts::TAU).sin_cos();
+    // Its axes along its sides; one in five was there before them, at a slant.
+    let e = (land.x - at * land.x.dot(at)).normalize();
+    let (s, c) = ((d.unit() as f64 - 0.8).max(0.0) * 7.0).sin_cos();
     let x = e * c + e.cross(at) * s;
     let z = x.cross(at);
-    // The ground nearer to its middle than to any other.
     let half = WIDE * 0.5 - 200.0;
     let mut ground = Lot { corners: vec![vec2(-half, -half), vec2(half, -half), vec2(half, half), vec2(-half, half)] };
-    for (_, o) in near(t, radius, at, SPACING * 2.6).into_iter().filter(|o| o.1 != n) {
-        // dir . (at - o) > 0, with dir = at + (x p.x + z p.y) / R.
-        let k = at - middle(t, radius, o);
+    let mut sides = Vec::new();
+    // The side of a plane through the middle of the planet: dir . k > 0, dir = at + (x p.x + z p.y) / R.
+    let mut part = |k: DVec3, half: f32| {
         let (a, b, c) = (k.dot(x) / radius, k.dot(z) / radius, k.dot(at));
         let l = a.hypot(b);
-        // (Half an avenue between two of them.)
-        if let Some(g) = ground.clip(vec2((-a / l) as f32, (-b / l) as f32), (c / l) as f32 - 24.0) {
+        // (Each has half of what parts them.)
+        let side = (vec2((-a / l) as f32, (-b / l) as f32), (c / l) as f32 - half, half);
+        if let Some(g) = ground.clip(side.0, side.1) {
             ground = g;
+            sides.push(side);
         }
+    };
+    let wide = |k: i32| BORDERS[usize::from(k.rem_euclid(WARD) == 0)];
+    part(land.x - land.at * (x0 / radius), wide(k));
+    part(land.at * (x1 / radius) - land.x, wide(k + 1));
+    part(land.z - land.at * (y0 / radius), wide(m));
+    part(land.at * (y1 / radius) - land.z, wide(m + 1));
+    for (other, half) in land.beside(t, radius) {
+        part(land.at - other, half);
     }
     let layout = d.unit();
     let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], streets: vec![] };
@@ -1478,7 +1685,7 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
             }
         }
     }
-    Layout { m, at, x, z, ringed, comb, hub, rings, spokes, lots, places, marks }
+    Layout { m, at, x, z, ringed, comb, hub, rings, spokes, lots, places, marks, sides }
 }
 
 /// A quarter seen from so high up that its blocks no longer show: triangles, each corner with the
@@ -1511,7 +1718,9 @@ pub fn sketch(t: &Temper, radius: f64, n: Number) -> Sketch {
     };
     let dark = [-1.0; 2];
     // (Over the half avenue round it too: no seam between two of them.)
-    let whole = Lot { corners: l.m.ground.corners.iter().map(|c| *c + c.normalize_or_zero() * 60.0).collect() };
+    let rim = l.rim();
+    let reach = |k: usize| rim[k].2.max(rim[(k + rim.len() - 1) % rim.len()].2) + 36.0;
+    let whole = Lot { corners: l.m.ground.corners.iter().enumerate().map(|(k, c)| *c + c.normalize_or_zero() * reach(k)).collect() };
     fan(&whole, dark);
     if l.ringed {
         for s in l.sectors() {
@@ -1532,9 +1741,9 @@ pub fn sketch(t: &Temper, radius: f64, n: Number) -> Sketch {
             }
         }
     } else {
-        for (k, lot) in l.lots.iter().enumerate() {
-            let zone = l.m.zone(k);
+        for lot in &l.lots {
             let m = lot.middle();
+            let zone = l.m.zone(plot(&l.m.avenues, m));
             let r = lot.edges().map(|(n, d)| d - n.dot(m)).fold(f32::MAX, f32::min).max(30.0);
             fan(&Lot { corners: lot.corners.iter().map(|c| m + (*c - m) * (1.0 + 55.0 / r)).collect() }, l.m.zones[zone].tone);
         }
@@ -1565,11 +1774,9 @@ pub fn sketch(t: &Temper, radius: f64, n: Number) -> Sketch {
         }
     }
     // (Half of the avenue between two quarters is each one's.)
-    let g = &l.m.ground.corners;
-    for k in 0..g.len() {
-        let (a, b) = (g[k], g[(k + 1) % g.len()]);
-        let out = -(b - a).perp().normalize_or_zero() * 24.0;
-        line(a + out, b + out, 24.0, [0.0, 1.0]);
+    for &(a, b, half) in &rim {
+        let out = -(b - a).perp().normalize_or_zero() * half;
+        line(a + out, b + out, half, [0.0, 1.0]);
     }
     corners.extend(streets);
     let mut fan = |lot: &Lot, tone: [f32; 2]| {
@@ -1594,8 +1801,9 @@ pub fn sketch(t: &Temper, radius: f64, n: Number) -> Sketch {
 /// Plans a quarter.
 pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     let l = lay_out(t, radius, n);
+    let rim = l.rim();
     let sectors = if l.ringed { l.sectors() } else { Vec::new() };
-    let Layout { mut m, at, x, z, ringed, comb, hub, rings, spokes, lots, mut places, marks } = l;
+    let Layout { mut m, at, x, z, ringed, comb, hub, rings, spokes, lots, mut places, marks, .. } = l;
     // The way things stand at a point.
     let way_at = |p: Vec2| if ringed { (p - hub).normalize_or(Vec2::X) } else { Vec2::X };
 
@@ -1764,9 +1972,9 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             m.bend(&whole, hub, s.r[0], s.r[1], s.a[0], s.a[1], zone, None);
         }
     } else {
-        for (piece, l) in lots.iter().enumerate() {
-            let zone = m.zone(piece);
+        for l in &lots {
             let c = l.middle();
+            let zone = m.zone(plot(&m.avenues, c));
             // Along an avenue; some districts were there before it, at a slant.
             let mut way = Vec2::X;
             if comb {
@@ -1803,6 +2011,17 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         m.streams(m.avenues[k]);
     }
     m.depths();
+    // Over the boulevards on its side, streams of their own.
+    for &(a, b, half) in rim.iter().filter(|r| r.2 > 60.0) {
+        let (way, out) = ((b - a).normalize_or(Vec2::X), -(b - a).perp().normalize_or_zero());
+        for (k, lift) in [64.0, 150.0, 300.0, -120.0, -330.0].into_iter().enumerate() {
+            for (j, off) in [0.22f32, 0.50, 0.80].into_iter().enumerate() {
+                if m.d.chance(if half > 200.0 { 0.75 } else { 0.55 }) {
+                    m.stream(a + out * half * off, way, 0.0, a.distance(b), lift, if (k + j) % 2 == 0 { 1.0 } else { -1.0 }, 900.0);
+                }
+            }
+        }
+    }
     if ringed {
         for &(a, from) in &spokes {
             let way = Vec2::from_angle(a);
@@ -1951,6 +2170,24 @@ mod tests {
         }
         let (a, b) = (plan(&t, r, all[0].1), plan(&t, r, all[0].1));
         assert_eq!(a.sites, b.sites);
+    }
+
+    /// How large the quarters come out, and whether their middles lie where the look from orbit has them.
+    #[test]
+    #[ignore]
+    fn sizes() {
+        let p = Preset::from_code("ECR-00000001").unwrap();
+        let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+        let mut out: Vec<(f32, f32, usize, usize)> = near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 150_000.0).iter().map(|n| {
+            let q = plan(&t, r, n.1);
+            let l = lay_out(&t, r, n.1);
+            let far = l.m.ground.corners.iter().map(|c| c.abs().max_element()).fold(0.0, f32::max);
+            (l.m.ground.area() / 1e6, far, q.sites.len(), q.batches.len())
+        }).collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n = out.len();
+        println!("{n} quarters, areas {:?}", [0, n / 10, n / 2, n * 9 / 10, n * 99 / 100, n - 1].map(|k| out[k]));
+        println!("cut by the square: {}, most sites {}, batches {}", out.iter().filter(|o| o.1 > 16_180.0).count(), out.iter().map(|o| o.2).max().unwrap(), out.iter().map(|o| o.3).max().unwrap());
     }
 
     /// Nothing stands in anything else (but the thin towers on their square), nor in the way of a skylane.

@@ -12,7 +12,7 @@ struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: ar
 @group(3) @binding(3) var<uniform> P: Plan;
 @group(3) @binding(4) var<storage, read_write> fades: array<Args, 200>;
 
-const BATCHES: u32 = 6000u;
+const BATCHES: u32 = 7000u;
 
 // (As flora_city::is_block, without the squares, and is_small.)
 fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36); }
@@ -49,6 +49,17 @@ fn may_show(rel: vec3f, size: f32) -> bool {
     let w = max(a, vec2f(0.0)) * G.right.w + slack * (1.0 + G.right.w);
     let t = max(a, vec2f(0.0)) * G.fore.w + slack * (1.0 + G.fore.w);
     return !(all(x > w) || all(x < -w) || all(y > t) || all(y < -t));
+}
+
+// How the place it stands in tints a building (plan::tint, province_at), packed with its tone: made_of in
+// ground_city_tones.wgsl takes them apart.
+fn tinted(tone: vec3f, tint: vec3f) -> vec3f {
+    return clamp(tone, vec3f(0.0), vec3f(0.999)) + clamp(round((log2(max(tint, vec3f(0.1))) + 1.5) * 21.0), vec3f(0.0), vec3f(63.0));
+}
+fn plain(tone: vec3f) -> vec3f { return tinted(tone, vec3f(1.0)); }
+fn tint_of(k: u32, q: vec2f) -> vec3f {
+    let a = P.quarters[k];
+    return vec3f(floor(a.b.w) / 1000.0, 2.0 * fract(a.b.w), a.c.w) * province_at(dir_at(q), G.t1.w, G.lot_b.w);
 }
 
 fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: vec3f, r: vec2f) {
@@ -134,14 +145,14 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     if (lift < 0.0 && away > 3500.0) { return; }
     if (!may_show(place(q, max(G.eye.y - G.eye.w - 90.0, 0.0) + lift) - G.eye.xyz, max(tall, wide) + 400.0)) { return; }
     let h = floor_at(q);
-    if (h < 1.0 || built_at(q, r.x) < 0.5) { return; }
+    if (h < 1.0 || built_at(q, r.x) < 0.5 || (lift == 0.0 && cleft_at(q, 60.0) > 0.45 + 0.1 * r.y) || (lift != 0.0 && cleft_at(q, 60.0) > 0.4)) { return; }
     // (One the camera would be in draws aside.)
     if (!is_block(kind) && !is_small(kind) && kind != 20 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
     // Told to the shading (tone.w): how far down it hangs, or how wide the well it stands on, in tens
     // of metres.
     let own = select(f32((s.w >> 20u) & 63u) * 2.0, floor(max(-lift, 0.0) / 10.0), is_small(kind));
     let yaw = f32(s.z & 0xffffu) * 6.2831853 / 65536.0 + P.quarters[quarter].a.w;
-    put_up(q, h + lift, yaw, kind, tall, wide, tone_of(b.tone.xy, r), vec2f(r.z, r.w + own));
+    put_up(q, h + lift, yaw, kind, tall, wide, tinted(tone_of(b.tone.xy, r), tint_of(quarter, q)), vec2f(r.z, r.w + own));
 }
 
 // The skylanes. Who comes by at a place follows from the time: they keep their distance, with gaps.
@@ -179,7 +190,7 @@ fn fly(b: Batch, quarter: u32, k: u32) {
     let h = relief(q, 400.0).x + lift;
     let kind = select(14, 15, barge);
     let tones = array<vec3f, 5>(vec3f(0.150, 0.145, 0.135), vec3f(0.190, 0.070, 0.042), vec3f(0.055, 0.080, 0.110), vec3f(0.185, 0.135, 0.062), vec3f(0.045, 0.045, 0.050));
-    put_up(q, h, turn + P.quarters[quarter].a.w, kind, size * select(0.285, 0.222, barge), size, tones[u32(r.z * 31.0) % 5u], vec2f(r.z, r.w + floor(max(-lift, 0.0) / 10.0)));
+    put_up(q, h, turn + P.quarters[quarter].a.w, kind, size * select(0.285, 0.222, barge), size, plain(tones[u32(r.z * 31.0) % 5u]), vec2f(r.z, r.w + floor(max(-lift, 0.0) / 10.0)));
 }
 
 // A square: masts along its sides, a figure off its middle.
@@ -207,15 +218,15 @@ fn set_out(b: Batch, quarter: u32, k: u32) {
     let c = vec2f(cos(b.tone.y), sin(b.tone.y));
     let q = to_plane(quarter, b.at.xy + c * p.x + vec2f(-c.y, c.x) * p.y);
     let middle = to_plane(quarter, b.at.xy);
-    if (distance(q, G.eye.xz) < size * 0.5 + 1.0 || built_at(middle, 0.5) < 0.5) { return; }
-    put_up(q, floor_at(middle) + b.tone.z, turn + P.quarters[quarter].a.w, kind, tall, size, G.beach.rgb, r.xy);
+    if (distance(q, G.eye.xz) < size * 0.5 + 1.0 || built_at(middle, 0.5) < 0.5 || cleft_at(middle, 60.0) > 0.4) { return; }
+    put_up(q, floor_at(middle) + b.tone.z, turn + P.quarters[quarter].a.w, kind, tall, size, plain(G.beach.rgb), r.xy);
 }
 
 fn sow_lot(id: vec2<i32>, ring: i32) { }
 
 // The height of the camera over the deck, and the squares to land on.
 fn city_sound(top: f32) {
-    let built = built_at(G.eye.xz, 0.5);
+    let built = built_at(G.eye.xz, 0.5) * (1.0 - cleft_at(G.eye.xz, 60.0));
     if (built > 0.0) {
         var city = max(floor_at(P.foot.xy), 0.0) + P.foot.z;
         // (From higher up, over the hills around too.)
@@ -229,7 +240,7 @@ fn city_sound(top: f32) {
     for (var i = 0; i < i32(P.count.x); i++) {
         let s = P.spots[i];
         if (s.z >= best) { break; }
-        if (built_at(s.xy, 0.5) > 0.9 && floor_at(s.xy) > 2.0) {
+        if (built_at(s.xy, 0.5) > 0.9 && floor_at(s.xy) > 2.0 && cleft_at(s.xy, 200.0) < 0.2) {
             best = s.z;
             probe[2] = s.x - G.eye.x;
             probe[3] = s.y - G.eye.z;

@@ -10,6 +10,8 @@ struct Quarter {
     rock: vec4f,
     beach: vec4f,
     trop: vec4f,
+    // What the quarter is tinted (plan::tint).
+    tint: vec4f,
 }
 @group(0) @binding(0) var<uniform> Q: Quarter;
 
@@ -25,68 +27,6 @@ struct Both { @location(0) colour: vec4f, @location(1) high: vec4f }
 fn on_sheet(p: vec2f) -> vec4f {
     let v = vec3f(1.0, p);
     return vec4f(dot(Q.a.xyz, v), dot(Q.b.xyz, v), 0.0, dot(Q.c.xyz, v));
-}
-
-// (As in ground_city_sow.wgsl.)
-fn dice(s: u32) -> vec4f {
-    var v = vec4u(s, s ^ 0x9E3779B9u, s * 1664525u, s + 77u) * 1664525u + 1013904223u;
-    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
-    v ^= v >> vec4u(16u);
-    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
-    return vec4f(v >> vec4u(8u)) / 16777216.0;
-}
-fn tone_of(zone: vec2f, r: vec4f) -> vec3f {
-    if (Q.rock.w > 1.5) { return vec3f(zone, r.y); }
-    let c = mix(Q.rock.rgb, Q.beach.rgb, clamp(0.06 + 0.34 * zone.x * zone.x + 0.22 * r.x * r.x * r.x, 0.0, 1.0));
-    return mix(c, Q.trop.rgb, 0.16 * zone.y * zone.y) * (0.84 + 0.30 * r.y);
-}
-fn dark() -> vec3f { return mix(Q.beach.rgb, vec3f(dot(Q.beach.rgb, vec3f(0.33))), 0.3); }
-
-// A roof as `made_of` (ground_city_tones.wgsl) has it, less what dirt and shade take of it.
-fn city_stone(c: vec3f) -> vec3f {
-    let g = dot(c, vec3f(0.30, 0.55, 0.15));
-    let loud = (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) / max(g, 1e-3);
-    return mix(c, g * vec3f(1.06, 1.0, 0.90), smoothstep(0.35, 1.3, loud) * 0.75);
-}
-// (Of the yards: their decks, steel, pale plates, a share of ochre.)
-fn yards_roof(own: vec2f, zone: vec2f) -> vec3f {
-    let plate = yards_plate(vec3f(0.115, 0.104, 0.092), vec3f(0.262, 0.234, 0.198), own, zone);
-    return mix(plate, yards_deck(own, zone), 0.38 + 0.25 * (fract(own.x * 21.3) - 0.5)) * 0.90 + vec3f(0.022, 0.010, 0.001);
-}
-// (Of the carried cities: their stained roofs, paving, the pale tops of parapets.)
-fn carried_roof(own: vec2f) -> vec3f {
-    let h = fract(own.x * 7.7 + own.y * 3.1);
-    let c = mix(vec3f(0.236, 0.236, 0.232), vec3f(0.268, 0.252, 0.222), h);
-    return c * (0.80 + 0.36 * fract(own.x * 3.31));
-}
-fn roof_of(tone: vec3f, own: vec2f) -> vec3f {
-    if (Q.rock.w > 0.5 && Q.rock.w < 1.5) { return carried_roof(own); }
-    if (Q.rock.w > 1.5 && Q.rock.w < 2.5) { return racks_roof(own, tone.xy) * 0.95; }
-    if (Q.rock.w > 8.5) { return steel_roof(own, tone.xy); }
-    if (Q.rock.w > 7.5) {
-        return planted(shells_roof(own, tone.xy) * 0.95, own);
-    }
-    if (Q.rock.w > 6.5) { return mix(panes_roof(own, tone.xy) * 0.92, Q.rock.rgb, 0.35); }
-    if (Q.rock.w > 2.5) { return yards_roof(own, tone.xy); }
-    let c = city_stone(tone);
-    let g = dot(c, vec3f(0.30, 0.55, 0.15));
-    let h = fract(own.x * 7.7 + own.y * 3.1);
-    var stone = c * vec3f(1.10, 1.11, 1.12);
-    if (h > 0.46) { stone = c * vec3f(1.04, 0.92, 0.74); }
-    if (h > 0.58) { stone = mix(c, vec3f(g), 0.75) * vec3f(0.60, 0.67, 0.76); }
-    if (h > 0.86) { stone = mix(c, vec3f(g), 0.80) * vec3f(0.27, 0.29, 0.325); }
-    if (h < 0.02) { stone = c * vec3f(1.34, 1.34, 1.33); }
-    stone *= 0.84 + 0.34 * fract(own.x * 3.31);
-    let plate = mix(vec3f(g), c, 0.35) * vec3f(0.62, 0.68, 0.76);
-    let roof = mix(mix(stone, c * 0.92, 0.35), plate * 0.86, step(0.45, fract(own.y * 12.7 + own.x)) * 0.80);
-    return roof * select(1.0, 0.50, fract(own.x * 21.3) > 0.90) * 0.86;
-}
-// The mean of the roofs of a district.
-fn roofs_of(zone: vec2f) -> vec3f {
-    let tone = tone_of(zone, vec4f(0.63, 0.5, 0.0, 0.0));
-    var sum = vec3f(0.0);
-    for (var k = 0u; k < 24u; k++) { sum += roof_of(tone, dice(k * 7919u + 5u).xy); }
-    return sum / 24.0;
 }
 
 const CORNER: array<vec2f, 6> = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
@@ -109,6 +49,7 @@ fn vs_roof(@builtin(vertex_index) k: u32, @location(0) at: vec2f, @location(1) s
     o.half = half * select(1.0, 0.72, kind > 3u && kind != 20u && kind != 11u && kind != 12u && kind != 13u && (kind < 24u || kind > 35u));
     o.colour = roof_of(tone_of(zone, r), r.zw);
     if (kind == 20u) { o.colour = mix(o.colour, vec3f(0.30, 0.255, 0.20), 0.45) * 0.62; }
+    o.colour *= Q.tint.rgb;
     o.high = height_code(tall);
     return o;
 }
@@ -123,7 +64,7 @@ fn fs_roof(i: Out) -> Both {
 struct Line { @builtin(position) pos: vec4f, @location(0) tone: vec2f, @location(1) p: vec2f, @location(2) @interpolate(flat) mean: vec3f }
 
 @vertex
-fn vs_stroke(@location(0) at: vec2f, @location(1) tone: vec2f) -> Line { return Line(on_sheet(at), tone, at, roofs_of(max(tone, vec2f(0.0)))); }
+fn vs_stroke(@location(0) at: vec2f, @location(1) tone: vec2f) -> Line { return Line(on_sheet(at), tone, at, roofs_of(max(tone, vec2f(0.0))) * Q.tint.rgb); }
 
 @fragment
 fn fs_stroke(i: Line) -> Both {

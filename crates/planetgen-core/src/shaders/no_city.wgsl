@@ -19,3 +19,4 @@ fn urban_mask(d: vec3f, e: f32) -> f32 { return 0.0; }
 fn city_at(d: vec3f, px: f32, sea: f32) -> CityOut {
     return CityOut(vec3f(0.0), 0.0, 0.0, 0.0, vec3f(0.0), vec3f(0.0), vec3f(0.0), 0.0, 0.0);
 }
+fn built_share(d: vec3f, um: f32, px: f32) -> f32 { return 0.0; }

@@ -10,6 +10,7 @@ pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_c
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
 const PLANET_CITY_WGSL: &str = include_str!("shaders/planet_city.wgsl");
+const CITY_PLAN_WGSL: &str = include_str!("shaders/city_plan.wgsl");
 const RANGES_WGSL: &str = include_str!("shaders/ranges.wgsl");
 const COMPOSITE_WGSL: &str = include_str!("shaders/composite.wgsl");
 const COMMON_WGSL: &str = include_str!("shaders/common.wgsl");
@@ -833,15 +834,18 @@ fn planet_layer(device: &wgpu::Device, name: &str, text: &str, module: &wgpu::Sh
 fn planet_city_text() -> String {
     let mut text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{RANGES_WGSL}\n{PLANET_WGSL}").replace("\r\n", "\n");
     for (a, b) in [
-        ("        crust = crust_shade(d, footprint, to_planet(l));\n", "        crust = crust_shade(d, footprint, to_planet(l));\n        let seen = on_chart(d, footprint, m.r);\n        charted = seen.there;\n        if (charted > 0.0) {\n            albedo = mix(albedo, seen.colour * province(d), charted);\n            crust = mix(crust, vec2f(1.0, chart_lit(d, to_planet(l), footprint * chart.more.z)), charted);\n            n = normalize(mix(n, d, charted));\n            m.g = mix(m.g, town_light(d, footprint).x, charted);\n        }\n"),
+        ("        crust = crust_shade(d, footprint, to_planet(l));\n", "        crust = crust_shade(d, footprint, to_planet(l));\n        let seen = on_chart(d, footprint, m.r, a.a);\n        charted = seen.there;\n        let plan_ = from_plan(d, footprint, m.r, a.a);\n        let town = max(charted, planned);\n        albedo *= chart.gain.rgb;\n        if (town > 0.0) {\n            let fp = footprint * chart.more.z;\n            albedo = mix(albedo, plan_, planned);\n            crust = mix(crust, vec2f(1.0), planned);\n            if (charted > 0.0) {\n                albedo = mix(albedo, town_above(d, d * chart.more.z, seen, fp), charted);\n                crust = mix(crust, vec2f(1.0, chart_lit(d, to_planet(l), fp)), charted);\n            }\n            n = normalize(mix(n, d, town));\n            m.g = mix(m.g, town_light(d, footprint).x, town);\n        }\n"),
         ("            let wide = light_at(d, footprint * 9.0);\n            let far = light_at(d, footprint * 40.0);", "            let wide = halo_at(d, footprint * 9.0);\n            let far = halo_at(d, footprint * 40.0);"),
         ("        let g = light_at(d, s * 0.45);", "        let g = town_light(d, s * 0.45);"),
+        // (Waves kilometres long show from so close that they would dwarf the town beside them.)
+        ("            let grad = vec2f(hx - h0, hy - h0) / eps * u.detail.w * detail_on;", "            let grad = vec2f(hx - h0, hy - h0) / eps * u.detail.w * detail_on * 0.12;"),
         ("    return vec4f(col, 1.0);\n}", "    return vec4f(city_shown(col, dot(dw, l)), 1.0);\n}"),
     ] {
         debug_assert!(text.contains(a));
         text = text.replace(a, b);
     }
-    format!("{text}\n{}\n{PLANET_CITY_WGSL}", ground::CITY_MAPPED.replace("@group(CHART)", "@group(1)"))
+    let roofs = format!("{}\n{}", town::map::TASTE, town::map::ROOFS.replace("Q.", "chart."));
+    format!("{text}\n{}\n{}\n{}\n{roofs}\n{CITY_PLAN_WGSL}\n{PLANET_CITY_WGSL}", ground::LATTICE_NOISE, ground::CITY_TINT, ground::CITY_MAPPED.replace("@group(CHART)", "@group(1)"))
 }
 
 /// Everything a [`Renderer`] compiles: the slow part, which several can share.
@@ -916,6 +920,8 @@ pub struct Renderer {
     atmos: sim::Atmosphere,
     /// The low flights over the living worlds.
     ground: ground::Ground,
+    /// The numbers of the city in view, where the ground view has no map of it.
+    far_city: Option<town::map::Afar>,
     /// Their picture.
     finish: finish::Finish,
     /// Whether their ground still changes by itself.
@@ -1191,6 +1197,7 @@ impl Renderer {
             weather_res: 1024,
             atmos,
             ground: ground::Ground::new(),
+            far_city: None,
             finish: Default::default(),
             ground_busy: false,
             dummy_cube,
@@ -1897,6 +1904,8 @@ impl Renderer {
         let t = self.targets.as_ref().expect("targets");
         // The map of the city below, for as long as the ground view has one.
         let chart = view.ground.as_ref().filter(|_| preset.is_city_world()).and_then(|cam| self.ground.chart(device, queue, encoder, preset, cam)).cloned();
+        // (Further out the same city, without that map: its plan is worked out pixel by pixel.)
+        let chart = chart.or_else(|| preset.is_city_world().then(|| town::map::Afar::of(&mut self.far_city, device, queue, preset)));
         let planet_layer = |encoder: &mut wgpu::CommandEncoder, hdr: &wgpu::TextureView| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("planet layer"),
@@ -2240,7 +2249,7 @@ mod tests {
     fn the_globe_of_a_city_is_valid() {
         use wgpu::naga::{front::wgsl, valid};
         let text = planet_city_text();
-        assert!(text.contains("on_chart(d, footprint, m.r)") && text.contains("let g = town_light"));
+        assert!(text.contains("on_chart(d, footprint, m.r, a.a)") && text.contains("let g = town_light"));
         let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
         valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
     }

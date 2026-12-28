@@ -16,6 +16,25 @@ fn built_at(q: vec2f, own: f32) -> f32 {
     return dry_ * smoothstep(0.010, 0.030, soil.mat.y * (0.6 + 0.8 * own));
 }
 
+// Whether a great cleft goes through there, 0 to 1.
+fn cleft_at(q: vec2f, fp: f32) -> f32 {
+    var left = 1.0;
+    var deep = 0.0;
+    let used = i32(G.trop.w);
+    for (var k = 0; k < used; k++) {
+        let s = slot_at(k, q);
+        if (s.w <= 0.001) { continue; }
+        deep += left * s.w * textureSampleLevel(g_albedo, lin, s.uv * 0.5 + 0.5, s.layer, max(log2(fp / s.texel), 0.0)).a;
+        left *= 1.0 - s.w;
+        if (left < 0.002) { break; }
+    }
+    if (left >= 0.002) {
+        let texel = G.t1.w * 1.5708 / f32(textureDimensions(albedo_tex).x);
+        deep += left * textureSampleLevel(albedo_tex, lin, dir_at(q), max(log2(fp / texel), 0.0)).a;
+    }
+    return cleft_of(deep);
+}
+
 // Walls and roofs (city_looks.rs): tone, shade, roughness, glass; then slope, metal, which window.
 @group(1) @binding(10) var walls: texture_2d_array<f32>;
 @group(1) @binding(11) var slopes: texture_2d_array<f32>;
@@ -96,8 +115,6 @@ fn city_shut(q: vec2f) -> f32 {
 }
 
 // ---------------------------------------------------------------- the abyss
-
-fn frost_world() -> f32 { return smoothstep(-0.45, -0.68, u.clim.y); }
 
 // What lights the depths: the ember of the lower city, redder and redder.
 fn ember_at(deep: f32) -> vec3f {

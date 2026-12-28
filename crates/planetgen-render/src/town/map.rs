@@ -13,10 +13,14 @@ use crate::flora_city::Style;
 
 use super::plan::{self, Number, Roof, Sketch, Stroke, Temper};
 
-const MAP: &str = concat!(include_str!("../shaders/city_taste.wgsl"), include_str!("../shaders/city_map.wgsl"));
-/// Side of a sheet, texels, and their half-widths, metres: 17 metres a texel, then six times that.
+const MAP: &str = concat!(include_str!("../shaders/city_taste.wgsl"), include_str!("../shaders/city_roofs.wgsl"), include_str!("../shaders/city_map.wgsl"));
+/// What the look from orbit shares with it (lib.rs, `planet_city_text`).
+pub const TASTE: &str = include_str!("../shaders/city_taste.wgsl");
+pub const ROOFS: &str = include_str!("../shaders/city_roofs.wgsl");
+/// Side of a sheet, texels, and their half-widths, metres: 17 metres a texel, then four times that. (Further out
+/// the look from orbit works the plan out by itself: city_plan.wgsl.)
 const SIDE: u32 = 4096;
-pub const HALF: [f64; 2] = [35_000.0, 210_000.0];
+pub const HALF: [f64; 2] = [35_000.0, 140_000.0];
 /// Colours (as they are) and heights.
 const COLOURS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const HEIGHTS: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
@@ -38,6 +42,104 @@ struct ChartU {
     /// Half-width of the second sheet over that of the first; metres a texel of the first; radius of
     /// the planet, metres; how the world is built: 1 all over, 0 its land, -1 in places.
     more: [f32; 4],
+    /// Its colours; the style it is built in, its greenery, nothing.
+    rock: [f32; 4],
+    beach: [f32; 4],
+    trop: [f32; 4],
+    /// The mean of its roofs, and what brings them and the fields from orbit to one hue.
+    mean: [f32; 4],
+    accord: [f32; 4],
+    gain: [f32; 4],
+    /// Its plan (plan::numbers).
+    plan: [f32; 4],
+    dice: [u32; 4],
+}
+
+/// The mean of the roofs of a style (city_roofs.wgsl, over all its houses and districts).
+fn roofs_mean(p: &Preset) -> [f32; 3] {
+    let c = &p.city;
+    let [rock, beach, trop] = [c.color, c.color2, c.accent].map(|c| c.linear());
+    let bare = match Style::of(p) {
+        Style::Carried => [0.2441, 0.2363, 0.2198],
+        Style::Racks => [0.1027, 0.0887, 0.0866],
+        Style::Yards => [0.1433, 0.1079, 0.0790],
+        Style::Panes => [0, 1, 2].map(|k| [0.0802, 0.0800, 0.0760][k] + 0.18 * rock[k]),
+        Style::Shells => [0.2246, 0.2293, 0.1854],
+        Style::Steel => [0.0670, 0.0812, 0.0979],
+        Style::Cleft => {
+            // (Of the means of its numbers, near enough.)
+            let c = [0, 1, 2].map(|k| { let a = rock[k] + (beach[k] - rock[k]) * 0.23; (a + (trop[k] - a) * 0.053) * 0.99 });
+            let g = c[0] * 0.30 + c[1] * 0.55 + c[2] * 0.15;
+            let loud = (c.iter().fold(0.0f32, |a, &b| a.max(b)) - c.iter().fold(9.0f32, |a, &b| a.min(b))) / g.max(1e-3);
+            let t = ((loud - 0.35) / 0.95).clamp(0.0, 1.0);
+            let t = t * t * (3.0 - 2.0 * t) * 0.75;
+            [0, 1, 2].map(|k| (c[k] + (g * [1.06, 1.0, 0.90][k] - c[k]) * t) * [0.72, 0.73, 0.74][k])
+        }
+    };
+    let green = if Style::of(p) as u32 > 6 { 0.0 } else { 0.50 * c.greenery };
+    [0, 1, 2].map(|k| bare[k] + ([0.062, 0.078, 0.032][k] - bare[k]) * green)
+}
+
+/// The numbers of the city itself, the same wherever one looks from.
+fn numbers(p: &Preset, radius: f64) -> ChartU {
+    let c = &p.city;
+    let four = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
+    let mean = roofs_mean(p);
+    // What the fields from orbit are painted (city.wgsl), on the whole.
+    let (main, dark) = (c.color.linear(), c.color2.linear());
+    let fields = [0, 1, 2].map(|k| (main[k] + dark[k]) * 0.5 * 0.80);
+    let light = |c: [f32; 3]| c[0] * 0.30 + c[1] * 0.55 + c[2] * 0.15;
+    // (Half the way each: a planet keeps its colour from afar, its houses theirs from the street.)
+    let accord = [0, 1, 2].map(|k| ((fields[k] / light(fields).max(1e-3)) / (mean[k] / light(mean).max(1e-3)).max(1e-3)).powf(0.5).clamp(0.70, 1.40));
+    let gain = [0, 1, 2].map(|k| (mean[k] * accord[k] * 0.74 / fields[k].max(1e-3)).clamp(0.4, 2.2));
+    let (dice, plan) = plan::numbers(&Temper::of(p), radius);
+    ChartU {
+        more: [(HALF[1] / HALF[0]) as f32, (2.0 * HALF[0] / SIDE as f64) as f32, radius as f32, if c.oceans >= 0.999 { 1.0 } else if c.coverage < 0.999 { -1.0 } else { 0.0 }],
+        rock: four(main, Style::of(p) as u32 as f32),
+        beach: four(dark, c.greenery),
+        trop: four(c.accent.linear(), 0.0),
+        mean: four(mean, 0.0),
+        accord: four(accord, 0.0),
+        gain: four(gain, 0.0),
+        plan,
+        dice,
+        ..Default::default()
+    }
+}
+
+/// The same city from so far that it has no map: its numbers alone.
+pub struct Afar {
+    of: ChartU,
+    bg: wgpu::BindGroup,
+}
+
+impl Afar {
+    pub fn of(kept: &mut Option<Afar>, device: &wgpu::Device, queue: &wgpu::Queue, p: &Preset) -> wgpu::BindGroup {
+        use wgpu::util::DeviceExt;
+        let now = numbers(p, crate::ground::radius(p));
+        if let Some(a) = kept.as_ref().filter(|a| bytemuck::bytes_of(&a.of) == bytemuck::bytes_of(&now)) {
+            return a.bg.clone();
+        }
+        let chart = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("city chart"), contents: bytemuck::bytes_of(&now), usage: wgpu::BufferUsages::UNIFORM });
+        let none = |format, bytes: &[u8]| device.create_texture_with_data(queue, &wgpu::TextureDescriptor { label: Some("no city map"), size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 2 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }, Default::default(), bytes);
+        let bg = bind(device, &chart, &none(COLOURS, &[0; 8]), &none(HEIGHTS, &[0; 2]), &device.create_sampler(&Default::default()));
+        *kept = Some(Afar { of: now, bg: bg.clone() });
+        bg
+    }
+}
+
+fn bind(device: &wgpu::Device, chart: &wgpu::Buffer, colours: &wgpu::Texture, heights: &wgpu::Texture, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
+    let whole = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("city map"),
+        layout: &Map::layout(device),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: chart.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&whole(colours)) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&whole(heights)) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(sampler) },
+        ],
+    })
 }
 
 struct Sheet {
@@ -54,6 +156,8 @@ pub struct Map {
     shrink_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     sheets: Sheet,
+    /// The city's own numbers.
+    own: ChartU,
     chart: wgpu::Buffer,
     pub bg: wgpu::BindGroup,
     /// Where the sheets were last drawn round, their axes, and of what.
@@ -82,15 +186,14 @@ pub struct Roofs {
 }
 
 impl Map {
-    pub fn new(device: &wgpu::Device) -> Map {
+    pub fn new(device: &wgpu::Device, p: &Preset, radius: f64) -> Map {
         use wgpu::{BufferUsages as U, ShaderStages as At};
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("city map"), source: wgpu::ShaderSource::Wgsl(MAP.into()) });
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
         let uniform = |has_dynamic_offset| wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset, min_binding_size: None };
         let array = |dimension| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: dimension, multisampled: false };
-        let quarter_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("city map quarter"), entries: &[wgpu::BindGroupLayoutEntry { ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(96) }, ..entry(0, At::VERTEX_FRAGMENT, uniform(true)) }] });
+        let quarter_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("city map quarter"), entries: &[wgpu::BindGroupLayoutEntry { ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(112) }, ..entry(0, At::VERTEX_FRAGMENT, uniform(true)) }] });
         let shrink_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("city map shrunk"), entries: &[entry(1, At::FRAGMENT, array(wgpu::TextureViewDimension::D2)), entry(2, At::FRAGMENT, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))] });
-        let layout = Self::layout(device);
         let blend = wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent::OVER };
         let both = [Some(wgpu::ColorTargetState { format: COLOURS, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL }), Some(wgpu::ColorTargetState { format: HEIGHTS, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })];
         let make = |name: &str, layout: &wgpu::BindGroupLayout, vs: &str, fs: &str, buffers: &[Option<wgpu::VertexBufferLayout>], targets: &[Option<wgpu::ColorTargetState>]| {
@@ -113,7 +216,7 @@ impl Map {
         let stroke = wgpu::VertexBufferLayout { array_stride: size_of::<Stroke>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2] };
         let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | U::COPY_DST, mapped_at_creation: false });
         let quarters = buffer("city map quarters", (2 * MOST) as u64 * STRIDE, U::UNIFORM);
-        let one = wgpu::BufferBinding { buffer: &quarters, offset: 0, size: wgpu::BufferSize::new(96) };
+        let one = wgpu::BufferBinding { buffer: &quarters, offset: 0, size: wgpu::BufferSize::new(112) };
         let quarters_bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("city map quarter"), layout: &quarter_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(one) }] });
         let sheet = |label, format| device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -127,18 +230,10 @@ impl Map {
         });
         let sheets = Sheet { colours: sheet("city map", COLOURS), heights: sheet("city map heights", HEIGHTS) };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("city map"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp: 8, ..Default::default() });
-        let chart = buffer("city chart", size_of::<ChartU>() as u64, U::UNIFORM);
-        let whole = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("city map"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: chart.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&whole(&sheets.colours)) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&whole(&sheets.heights)) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sampler) },
-            ],
-        });
+        // (Known before the first sheet is drawn: the look from orbit asks for its plan.)
+        let own = numbers(p, radius);
+        let chart = wgpu::util::DeviceExt::create_buffer_init(device, &wgpu::util::BufferInitDescriptor { label: Some("city chart"), contents: bytemuck::bytes_of(&own), usage: U::UNIFORM | U::COPY_DST });
+        let bg = bind(device, &chart, &sheets.colours, &sheets.heights, &sampler);
         Map {
             paint_roofs: make("city-map-roofs", &quarter_layout, "vs_roof", "fs_roof", &[Some(roof)], &both),
             paint_strokes: make("city-map-lines", &quarter_layout, "vs_stroke", "fs_stroke", &[Some(stroke)], &both),
@@ -148,6 +243,7 @@ impl Map {
             shrink_layout,
             sampler,
             sheets,
+            own,
             chart,
             bg,
             middle: None,
@@ -158,6 +254,11 @@ impl Map {
             used: 0,
             asked: None,
         }
+    }
+
+    /// The tint of a quarter, and what brings its roofs to the hue the city has from afar.
+    pub fn tint(&self, of: [f32; 3]) -> [f32; 3] {
+        [0, 1, 2].map(|k| of[k] * self.own.accord[k])
     }
 
     /// What the shaders that read the sheets are given (group of its own).
@@ -239,14 +340,13 @@ impl Map {
             }
         };
         (self.middle, self.drawn, self.since) = (Some([dir, e, n]), now, 0);
-        let c = &p.city;
-        let rgb = |c: planetgen_core::Rgb| { let [r, g, b] = c.linear(); [r, g, b, 1.0] };
+        let t = Temper::of(p);
         let mut numbers: Vec<u8> = vec![0; 2 * MOST * STRIDE as usize];
-        let place = |k: usize, half: f64, (at, x, z): (DVec3, DVec3, DVec3), numbers: &mut Vec<u8>| {
+        let place = |k: usize, half: f64, (at, x, z): (DVec3, DVec3, DVec3), tint: [f32; 3], numbers: &mut Vec<u8>| {
             let line = |t: DVec3, s: f64, w: f64| [(at.dot(t) * s) as f32, (x.dot(t) / radius * s) as f32, (z.dot(t) / radius * s) as f32, w as f32];
             let s = radius / half;
-            let q: [[f32; 4]; 6] = [line(e, s, 2.0 * half / SIDE as f64), line(n, s, 0.0), line(dir, 1.0, 0.0), { let mut roofs = rgb(c.color); roofs[3] = Style::of(p) as u32 as f32; roofs }, rgb(c.color2), rgb(c.accent)];
-            numbers[k * STRIDE as usize..k * STRIDE as usize + 96].copy_from_slice(bytemuck::bytes_of(&q));
+            let q: [[f32; 4]; 7] = [line(e, s, 2.0 * half / SIDE as f64), line(n, s, 0.0), line(dir, 1.0, 0.0), self.own.rock, self.own.beach, self.own.trop, [tint[0], tint[1], tint[2], 0.0]];
+            numbers[k * STRIDE as usize..k * STRIDE as usize + 112].copy_from_slice(bytemuck::bytes_of(&q));
         };
         // What goes on each sheet: the lines of a quarter, or its roofs over the dark.
         let mut work: [Vec<(u32, Result<&Roofs, (u32, u32)>)>; 2] = Default::default();
@@ -254,10 +354,10 @@ impl Map {
             let mut k = sheet * MOST;
             let end = k + MOST;
             for (n, &(at, x, z, [first, count, ground])) in &self.sketches {
-                if k >= end || at.distance(dir) * radius > half * 1.42 + 13_000.0 {
+                if k >= end || at.distance(dir) * radius > half * 1.42 + 20_000.0 {
                     continue;
                 }
-                place(k, half, (at, x, z), &mut numbers);
+                place(k, half, (at, x, z), self.tint(plan::tint(&t, radius, *n)), &mut numbers);
                 match held.iter().find(|h| h.0 == *n) {
                     // (Its ground alone, then its roofs.)
                     Some(h) => {
@@ -305,7 +405,7 @@ impl Map {
         }
         let k = radius / HALF[0];
         let v = |v: DVec3, w: f64| [v.x as f32, v.y as f32, v.z as f32, w as f32];
-        let chart = ChartU { middle: v(dir, 1.0), x: v(e * k, 0.0), y: v(n * k, 0.0), more: [(HALF[1] / HALF[0]) as f32, (2.0 * HALF[0] / SIDE as f64) as f32, radius as f32, if c.oceans >= 0.999 { 1.0 } else if c.coverage < 0.999 { -1.0 } else { 0.0 }] };
+        let chart = ChartU { middle: v(dir, 1.0), x: v(e * k, 0.0), y: v(n * k, 0.0), ..self.own };
         queue.write_buffer(&self.chart, 0, bytemuck::bytes_of(&chart));
     }
 }

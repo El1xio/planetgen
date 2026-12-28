@@ -27,8 +27,10 @@ fn town_from_afar(q: vec2f, n: vec3f, soil: Soil, L: Light, lit: f32, fp: f32) -
     let sky_ = around(n, L);
     let tone = 1.0 + 0.7 * (blocks.r - 0.5) * show;
     let afar = roof * tone * (day * stand + sky_ * 0.60) * (1.0 - gap) + dark * 0.35 * (day * 0.12 + sky_ * 0.16) * gap;
-    if (seen.there <= 0.0) { return afar; }
-    return mix(afar, seen.colour * province(d) * (day * stand + sky_ * 0.60), seen.there);
+    // (Nothing but the dark where a cleft goes through.)
+    let empty = 1.0 - 0.94 * cleft_at(q, fp);
+    if (seen.there <= 0.0) { return afar * empty; }
+    return empty * mix(afar, town_above(d, on, seen, fp) * (day * stand + sky_ * 0.60), seen.there);
 }
 
 // Snow on the ground there: the season's, and on the cold worlds what never melts (as old_frost in
@@ -222,6 +224,9 @@ fn town_sun(cs: f32, q: vec2f, p: vec3f, up_l: vec3f, high: f32, fp: f32, near: 
     return cs * mix(1.0, relief_shade(place(q, high + 4.0), fp), near) * tree_shade(p, up_l);
 }
 
+// Whether the ground there is what the fields show of it from orbit: not down in the canyons.
+fn town_top(q: vec2f, p: vec3f) -> f32 { return smoothstep(500.0, 60.0, macro_height(q) + 90.0 - locate(p).z) * (1.0 - cleft_at(q, 60.0)); }
+
 // Which way the town lies from there, and how quickly it thickens, per metre; then how much of it there
 // is, smoothed (the sampler takes it by steps of a metre or two, which would show along a road).
 fn towards_town(q: vec2f) -> vec3f {
@@ -400,10 +405,13 @@ fn street_ground(q: vec2f, p: vec3f, rel: vec3f, n0: vec3f, soil: Soil, L0: Ligh
     }
     var col = vec3f(0.0);
     // (Down a street seen from kilometres away there is but the mist: as in house_afar.)
-    let misty = deep > 400.0 && dist > 7000.0;
-    if (misty) {
+    // (Little by little: over a great cleft one sees where it begins.)
+    let mist_ = select(0.0, smoothstep(4500.0, 7000.0, dist), deep > 400.0);
+    let misty = mist_ >= 1.0;
+    var afar_ = vec3f(0.0);
+    if (mist_ > 0.0) {
         let tau = mist_to(deep) * min(dist / max(deep + G.eye.w, 1.0), 6.0);
-        col = (L.sky * 0.050 * exp(-deep / 460.0) + ember_at(deep) * lower_lights() * 0.0006) * (1.0 - exp(-tau));
+        afar_ = (L.sky * 0.050 * exp(-deep / 460.0) + ember_at(deep) * lower_lights() * 0.0006) * (1.0 - exp(-tau));
     }
     if (beyond < 1.0 && !misty) {
         // Where the point lies on the lattice of the city, metres: it runs along the streets.
@@ -457,6 +465,7 @@ fn street_ground(q: vec2f, p: vec3f, rel: vec3f, n0: vec3f, soil: Soil, L0: Ligh
         }
     }
     if (!misty) { col = abyss_air(col * smoothstep(900.0, 200.0, deep), rel, dist, deep, L); }
+    col = mix(col, afar_, mist_);
     if (beyond > 0.0) {
         let far = town_from_afar(q, n0, soil, L, sun_in, fp);
         col = mix(col, far, beyond);

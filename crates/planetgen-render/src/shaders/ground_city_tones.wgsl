@@ -186,21 +186,6 @@ fn basin(i: PlantOut, v: vec3f, dist: f32, L: Light, night: f32) -> vec3f {
     return c;
 }
 
-// What never quite melts on a world as cold as that, `d`: planet-fixed: frost in patches, more of it
-// towards the poles, on whatever faces up.
-fn old_frost(d: vec3f, p: vec3f) -> f32 {
-    let cold = frost_world();
-    if (cold <= 0.0) { return 0.0; }
-    let w = wave_at(p + 57.0, 512.0).x + 0.6 * wave_at(p + 5.0, 128.0).x;
-    return cold * clamp(0.42 + 0.9 * abs(d.y) + 0.9 * w, 0.0, 0.92);
-}
-
-// Whether it may snow there at all: most cities never see any, and to know how much costs a lot.
-fn may_snow(d: vec3f) -> bool {
-    if (u.simu.x < 0.5 || u.clim2.z < 0.5) { return false; }
-    return textureSampleLevel(sim_a, lin, d, 2, 0.0).x < 0.30;
-}
-
 // Where a place of a wall is on its tile: the cases of the tile dealt out again over the wall, some of
 // them turned round, so that nothing comes back at a fixed distance.
 struct Moved { uv: vec2f, flip: vec2f, turn: bool, tag: vec2f }
@@ -234,6 +219,14 @@ fn moved(id: i32, uv: vec2f, own: vec2f) -> Moved {
 struct Made { stone: vec3f, dark: vec3f, bronze: vec3f, alb: vec3f, glazed: f32 }
 // `quarter`: -0.5 to 0.5, what the houses of a district have in common.
 fn made_of(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
+    // (With its tone comes how the place it stands in is tinted: `tinted` in ground_city_sow.wgsl.)
+    var m = made_plain(id, fract(tone), own, quarter);
+    let tint = exp2(floor(tone) / 21.0 - 1.5);
+    m.alb *= tint;
+    m.stone *= tint;
+    return m;
+}
+fn made_plain(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     if (city_style() == 1) { return carried_made(id, tone, own, quarter); }
     if (city_style() == 2) { return rack_made(id, tone, own, quarter); }
     if (city_style() == 3) { return yards_made(id, tone, own, quarter); }
@@ -308,7 +301,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     let fv = length(vec2f(uv_x.y, uv_y.y));
     let uv = i.uv + floor(own * 97.0) * 4.0;
     let a = textureSampleLevel(walls, soft, uv / size, id, log2(max(0.5 * (fu + fv), 0.05) * 1024.0 / size));
-    let quarter = wave_at(lattice(locate(i.at).xy) + 311.0, 4096.0).x;
+    let quarter = mottled(lattice(locate(i.at).xy));
     let made = made_of(id, i.tone.rgb, own, quarter);
     var alb = made.alb * (0.36 + 1.28 * a.r);
     let sky_part = max(i.part.y / (1.0 - 0.45 * (1.0 - i.part.y)), 0.12);
@@ -517,7 +510,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // ------------------------------------------------ what it is made of
     // (The quarters of the town: a kilometre or two of one taste.)
     var quarter = 0.0;
-    if (!ship) { quarter = wave_at(lattice(locate(i.at).xy) + 311.0, 4096.0).x; }
+    if (!ship) { quarter = mottled(lattice(locate(i.at).xy)); }
     let made = made_of(id, i.tone.rgb, own, quarter);
     let stone = made.stone;
     let bronze = made.bronze;

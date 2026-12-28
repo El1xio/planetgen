@@ -1,7 +1,18 @@
 // The map of a city seen from above (town/map.rs), read by the look from orbit and by the ground far
 // from a low flight.
 
-struct Chart { middle: vec4f, x: vec4f, y: vec4f, more: vec4f }
+// (The first four: the sheets, middle.w 0 where there are none. Then the city itself, `ChartU` in town/map.rs.)
+struct Chart {
+    middle: vec4f, x: vec4f, y: vec4f, more: vec4f,
+    rock: vec4f,   // its colours; w: the style it is built in
+    beach: vec4f,
+    trop: vec4f,
+    mean: vec4f,   // of all its roofs
+    accord: vec4f, // what brings the roofs and the fields from orbit to one hue: of the roofs,
+    gain: vec4f,   // of the fields
+    plan: vec4f,   // districts across a face, shares of rings and of combs, provinces across a face
+    dice: vec4u,   // where its dice start
+}
 @group(CHART) @binding(0) var<uniform> chart: Chart;
 @group(CHART) @binding(1) var chart_colours: texture_2d_array<f32>;
 @group(CHART) @binding(2) var chart_heights: texture_2d_array<f32>;
@@ -61,11 +72,12 @@ fn chart_lit(d: vec3f, l: vec3f, fp: f32) -> f32 {
     return 1.0 - shade * mix(1.0, 0.5, smoothstep(40.0, 200.0, fp));
 }
 
-// The colour of the province a place lies in, over that of the land around: what the fields from
-// orbit still tell of a city one is close to.
-fn province(d: vec3f) -> vec3f {
-    let texel = 1.5708 / f32(textureDimensions(albedo_tex).x) * chart.more.z;
-    let near_ = textureSampleLevel(albedo_tex, lin, d, max(log2(12000.0 / texel), 0.0)).rgb;
-    let wide = textureSampleLevel(albedo_tex, lin, d, max(log2(160000.0 / texel), 0.0)).rgb;
-    return clamp((near_ + 0.02) / (wide + 0.02), vec3f(0.72), vec3f(1.35));
+// The roofs as they lie there, seen from above: the colour of the province, the mottles of the quarters,
+// the snow. `p`: the place on the lattice of the noise, metres.
+fn town_above(d: vec3f, p: vec3f, seen: Mapped, fp: f32) -> vec3f {
+    let c = seen.colour * province_at(d, chart.more.z, chart.more.w) * (1.0 + 0.40 * mottled(p) * smoothstep(1700.0, 600.0, fp));
+    var snow = old_frost(d, p);
+    if (may_snow(d)) { snow = max(snow, seasonal_cover(d, 0.0).x); }
+    if (snow <= 0.0) { return c; }
+    return mix(c, vec3f(0.80, 0.84, 0.89), 0.8 * snow * smoothstep(0.03, 0.20, seen.high));
 }

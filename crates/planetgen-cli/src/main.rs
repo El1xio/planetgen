@@ -393,6 +393,14 @@ fn main() -> anyhow::Result<()> {
                 render_to_image(&gpu, &mut renderer, &preset, &view, 64)?;
                 renderer.settle_ground(&gpu.device);
             }
+            // (From high over a city it is the globe that is drawn: with its patch there, as in the application.)
+            if preset.is_city_world() && cam.altitude > 20_000.0 && detail > 0 {
+                let mut over = view.clone();
+                (over.camera.yaw, over.camera.pitch, over.camera.distance) = cam.to_orbit(&preset, &view);
+                if let Some(spec) = planetgen_render::detail_patch(&preset, &over, 1.0, detail, resolution) {
+                    renderer.set_patch(&gpu.device, Some(&generator.generate_patch(&gpu.device, &gpu.queue, &preset, spec)));
+                }
+            }
             let d = cam.dir;
             eprintln!("  sol : {:.0} m d'altitude, latitude {:.3}, longitude {:.3}, {} ms", renderer.ground_elevation(), d[1].asin().to_degrees(), d[0].atan2(d[2]).to_degrees(), t.elapsed().as_millis());
         }

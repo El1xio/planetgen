@@ -1250,16 +1250,27 @@ fn city_at(d0: vec3f, px: f32, sea: f32) -> CityOut {
     glow += ember;
     warm_acc += ember * 1.35;
     o.warm = clamp(warm_acc / max(glow, 1e-4), 0.0, 2.0);
-    o.glow = glow;
+    // (Where only some of the land is built, somebody lives wherever it is: the ground view knows a town
+    // from the country by its lights.)
+    o.glow = select(glow, max(glow, 0.070), g.city[0].x < 0.999);
     o.block = wv.block;
     o.district = dch;
     o.border = line_cov(dist.border, 1.5e-4, px);
 
     // ---- relief
     o.grad = wv.grad * (1.0 - max(cl.cov, av.cov)) * relief * (0.5 + 0.7 * dens);
-    let dig = max(max(wv.dig * relief, av.dig * pits * 1.4), cl.cov * cl.wide * 1.7 * pits);
+    let dig = max(max(wv.dig * relief, av.dig * pits * 1.4), cl.cov * max(cl.wide * 1.7 * pits, 3.5e-3));
+    // (Deeper than anything else: the ground view knows them by it, and leaves them empty.)
     o.trench = (dig - wv.h * relief * (0.5 + 0.7 * dens)) * 1000.0;
     return o;
+}
+
+// How a town ends where the land is not all built, `um` being its share there (urban_mask): frayed the
+// same whatever a texel holds, so that its edge stays where it is from orbit down to the street.
+fn built_share(d: vec3f, um: f32, px: f32) -> f32 {
+    if (um >= 0.999) { return 1.0; }
+    let fray = 0.5 + 0.95 * fbm_f(d * 420.0 + g.v[5].yzx, octaves_for(420.0, 0.3 / px, 2.1, 6.0), 2.1, 0.55);
+    return smoothstep(-0.10, 0.10, um * 1.25 - clamp(fray, 0.02, 1.0));
 }
 
 // How much of the land at `d` the city covers (coverage below 1: megalopolises along the

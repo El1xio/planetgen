@@ -223,6 +223,8 @@ struct Held {
     slot: usize,
     quarter: Quarter,
     roofs: map::Roofs,
+    /// What its roofs are tinted.
+    tint: [f32; 3],
 }
 
 /// The camera as `see` needs it: all in the frame of the anchor.
@@ -289,7 +291,7 @@ impl Streets {
         let entries: Vec<_> = [&sites, &batches, &seen, &plan, &fades].into_iter().enumerate().map(|(k, b)| wgpu::BindGroupEntry { binding: k as u32, resource: b.as_entire_binding() }).collect();
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("streets"), layout, entries: &entries });
         let (tell, done) = mpsc::channel();
-        Streets { temper: Temper::of(p), radius, held: HashMap::new(), free: (0..SLOTS).rev().collect(), asked: Vec::new(), done, tell, sites, batches, seen, plan, fades, bg, map: map::Map::new(device) }
+        Streets { temper: Temper::of(p), radius, held: HashMap::new(), free: (0..SLOTS).rev().collect(), asked: Vec::new(), done, tell, sites, batches, seen, plan, fades, bg, map: map::Map::new(device, p, radius) }
     }
 
     /// Whether these are the streets of that world.
@@ -315,7 +317,8 @@ impl Streets {
         use wgpu::util::DeviceExt;
         let roofs = std::mem::take(&mut quarter.roofs);
         let roofs = map::Roofs { count: roofs.len() as u32, buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("city roofs"), contents: bytemuck::cast_slice(&roofs), usage: wgpu::BufferUsages::VERTEX }) };
-        self.held.insert(n, Held { slot, quarter, roofs });
+        let tint = self.map.tint(plan::tint(&self.temper, self.radius, n));
+        self.held.insert(n, Held { slot, quarter, roofs, tint });
     }
 
     /// Keeps the quarters round a point; `now`: all of them at once. True while there is work left.
@@ -369,7 +372,7 @@ impl Streets {
 
     /// The quarter a direction lies in.
     fn at(&self, dir: DVec3) -> Option<&Quarter> {
-        self.held.values().map(|h| &h.quarter).max_by(|a, b| a.at.dot(dir).total_cmp(&b.at.dot(dir)))
+        self.held.get(&plan::owner(&self.temper, self.radius, dir.normalize())).map(|h| &h.quarter)
     }
 
     /// Where the finest view is from the square at a direction: planet-fixed point to look at, not far
@@ -444,13 +447,16 @@ impl Streets {
             let c = [q.at.dot(l.anchor) as f32, (q.x.dot(l.anchor) / r) as f32, (q.z.dot(l.anchor) / r) as f32, 0.0];
             u.quarters[h.slot] = [line(l.t1), line(l.t2), c];
             u.quarters[h.slot][0][3] = x.z.atan2(x.x) as f32;
+            // (Its tint, three numbers in two: `tint_of` in ground_city_sow.wgsl.)
+            u.quarters[h.slot][1][3] = (h.tint[0] * 1000.0).floor() + (h.tint[1] * 0.5).min(0.999);
+            u.quarters[h.slot][2][3] = h.tint[2];
             let middle = local(q.at - l.anchor) * r + local(q.at) * l.elevation - l.eye;
             let hidden = |o: glam::Vec3, reach: f32, tall: f32| {
                 let far = o - sun * (tall * throw);
                 planes.iter().any(|n| n.dot(o) < -reach && n.dot(far) < -reach)
             };
             let (o, x, z) = (middle.as_vec3(), x.as_vec3(), z.as_vec3());
-            if hidden(o, 15_000.0, 2_500.0) {
+            if hidden(o, 20_000.0, 2_500.0) {
                 continue;
             }
             for (k, b) in q.batches.iter().enumerate() {

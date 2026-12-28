@@ -49,7 +49,7 @@ fn panes_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
         case 0: { alb = tile; }
         case 1: { alb = frame; }
         case 3: { alb = mix(frame, clad, step(0.6, h)); }
-        case 4: { alb = panes_roof(own, tone.xy); }
+        case 4: { alb = mix(panes_roof(own, tone.xy), G.rock.rgb, 0.30); }
         case 5: { alb = mix(vec3f(0.235, 0.235, 0.240), vec3f(0.290, 0.275, 0.255), h) * 0.85; }
         case 6: { alb = mix(frame, vec3f(0.66, 0.67, 0.68), 0.6); }
         case 7: { alb = select(steel, vec3f(0.085, 0.088, 0.094), h > 0.62); }

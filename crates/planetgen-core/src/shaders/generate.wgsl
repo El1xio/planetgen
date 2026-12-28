@@ -2155,7 +2155,7 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
             // Megalopolises fray out into suburbs: towards their edges fewer and fewer blocks
             // are built, fields and woods in between.
             let um = urban_mask(d, e);
-            built = select(clamp((um * 1.25 - ct.block.z) * 10.0, 0.0, 1.0), 1.0, um >= 0.999);
+            built = built_share(d, um, texel);
         } else if (total_city()) {
             // A total ecumenopolis has built over every sea, lake and river.
             built = 1.0;
