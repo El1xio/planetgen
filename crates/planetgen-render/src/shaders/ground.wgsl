@@ -52,7 +52,7 @@ struct Ground {
     rings: array<vec4f, 4>,
     // The other way round from cell_a..c: the cell (from the first one) over a point of the tangent
     // plane, (a . (x, z, 1)) / (c . (x, z, 1)). For the city worlds, w: how green the town is; 1: built
-    // over the seas too, -1: only in places; how dense.
+    // over the seas too, -1: only in places; how dense, and 4 x the style it is built in.
     lot_a: vec4f,
     lot_b: vec4f,
     lot_c: vec4f,

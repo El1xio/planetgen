@@ -25,6 +25,8 @@ pub struct Town<'a> {
     pub sun: Vec3,
     /// How much of the land is built, 0 to 1.
     pub built: f32,
+    /// How much dust the works of the town fill its air with, 0 to 1.
+    pub dust: f32,
     /// The same view drawn as from orbit, how much of it there is, and how near the ground is without it.
     pub over: Option<(&'a wgpu::TextureView, f32, f32)>,
 }
@@ -261,7 +263,7 @@ impl City {
             [u[0], u[1], u[2], town.above],
             [s[0], s[1], s[2], town.sun.as_dvec3().dot(up) as f32],
             [jitter[0], jitter[1], 0.35 + 0.65 * town.built, p.show],
-            [town.over.map_or(0.0, |o| o.1), town.over.map_or(0.0, |o| o.2), 0.0, 0.0],
+            [town.over.map_or(0.0, |o| o.1), town.over.map_or(0.0, |o| o.2), town.dust, 0.0],
         ];
         queue.write_buffer(&p.uniform, 0, bytemuck::cast_slice(&numbers));
         let half = [size[0].div_ceil(2), size[1].div_ceil(2)];

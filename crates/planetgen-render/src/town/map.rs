@@ -9,6 +9,8 @@ use std::sync::mpsc;
 use glam::DVec3;
 use planetgen_core::Preset;
 
+use crate::flora_city::Style;
+
 use super::plan::{self, Number, Roof, Sketch, Stroke, Temper};
 
 const MAP: &str = include_str!("../shaders/city_map.wgsl");
@@ -243,7 +245,7 @@ impl Map {
         let place = |k: usize, half: f64, (at, x, z): (DVec3, DVec3, DVec3), numbers: &mut Vec<u8>| {
             let line = |t: DVec3, s: f64, w: f64| [(at.dot(t) * s) as f32, (x.dot(t) / radius * s) as f32, (z.dot(t) / radius * s) as f32, w as f32];
             let s = radius / half;
-            let q: [[f32; 4]; 6] = [line(e, s, 2.0 * half / SIDE as f64), line(n, s, 0.0), line(dir, 1.0, 0.0), rgb(c.color), rgb(c.color2), rgb(c.accent)];
+            let q: [[f32; 4]; 6] = [line(e, s, 2.0 * half / SIDE as f64), line(n, s, 0.0), line(dir, 1.0, 0.0), { let mut roofs = rgb(c.color); roofs[3] = Style::of(p) as u32 as f32; roofs }, rgb(c.color2), rgb(c.accent)];
             numbers[k * STRIDE as usize..k * STRIDE as usize + 96].copy_from_slice(bytemuck::bytes_of(&q));
         };
         // What goes on each sheet: the lines of a quarter, or its roofs over the dark.

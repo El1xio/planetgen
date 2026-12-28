@@ -27,6 +27,7 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `sortes.py` | le tableau des sortes : numéro dans le programme, taille, budgets de triangles, paramètres |
 | `styles.py` | comment on construit : proportions, remplissages, matières, lampes |
 | `recettes.py` | une fonction par sorte : la recette |
+| `recettes_<style>.py` | les recettes à lui d'un style : `ville-<style>.bin` |
 | `grammaire.py` | les mots des recettes : façades, toits, édicules, morceaux de tours |
 | `kit.py` | les outils du maçon : solides fermés, matières, uv |
 | `finish.py` | booléens, dépliage, normales, coupes là où l'ombre change vite, occlusion par Cycles |
@@ -52,16 +53,24 @@ maillage ses triangles, ses côtés restés ouverts, ses faces à l'envers et se
 ## Ajouter un style
 
 Une entrée dans `styles.py`, avec les mêmes clés que « faille » et un numéro à elle. Les mots de `grammaire.py` y
-prennent leurs proportions, leurs remplissages et leurs matières ; les recettes ne changent pas. Le numéro du style suit
-chaque maillage dans `ville.bin`, et le programme ignore ceux qu'il ne connaît pas.
+prennent leurs proportions, leurs remplissages et leurs matières. S'il construit autrement, ses recettes à lui vont dans
+`recettes_<style>.py`, sous les noms de `sortes.py`, aux mêmes tailles et aux mêmes niveaux ; une sorte qui n'y est pas
+est prise dans `recettes.py`. `--style <style>` range ses bâtiments dans `ville-<style>.bin`, sans toucher à `ville.bin` ;
+changer ou ajouter un style ne fait pas refaire les autres.
+
+Dans le programme, `Style` (`flora_city.rs`) dit quel monde bâtit comment et où sont ses fichiers ; ses couleurs et ses
+lampes sont dans `ground_city_styles.wgsl`. Une matière qu'il n'a pas vient de `matieres.bin`.
+
+Une recette peut aussi poser des détails sans les souder à la masse : tout ce qu'elle met dans `k.laid` (voir `laid` et
+`less` dans `recettes_consortium.py`) garde ses seuls triangles, une boîte sans son dos en a dix. C'est ce qui permet
+treillis, coffrets et caisses par centaines. Au-delà du budget, les plus petits restent dehors.
 
 ## Des styles proposés, en images
 
-Trois autres villes, qui ne sont pas encore dans le programme : `style_neon.py` (cyberpunk), `style_consortium.py`
-(chantier industriel) et `style_orgue.py` (néo-gothique). Chacun a ses matières, ses lumières, ses recettes et ses vues ;
+Trois autres villes, comme elles ont été proposées : `style_neon.py` (cyberpunk), `style_consortium.py` (chantier
+industriel, depuis dans le programme : `recettes_consortium.py`) et `style_orgue.py` (néo-gothique). Chacun a ses matières, ses lumières, ses recettes et ses vues ;
 `vitrine.py` les photographie avec Cycles, sur la carte graphique :
 
     blender --background --factory-startup --python tools/ville/vitrine.py -- neon bloc,tour,couronne,jour,nuit sortie-%.png --large 1600 --grains 200
 
 Les solides y sont seulement posés les uns dans les autres : ni booléens, ni dépliage définitif, ni maillages de loin.
-`styles.py` ne les connaît pas : y toucher ferait refaire tous les bâtiments du style « faille ».

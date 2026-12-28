@@ -1,5 +1,6 @@
 """Runs in Blender, for one building: makes its three meshes and writes them, ready for the program.
 blender --background --python atelier.py -- '{"nom": ..., "graine": ..., "sortie": ..., "apercu": ..., "blend": ...}'"""
+import importlib.util
 import json
 import math
 import os
@@ -106,6 +107,54 @@ def thin(k, share, sort):
         heap.remove(q)
 
 
+def lay(ob, solids, room, scale):
+    """Sets on a finished shell what a recipe only laid on it (k.laid): no union, details for few triangles. Past
+    the room there is, the least of them stay out."""
+    import bmesh
+    size = lambda s: sorted(s.hi[i] - s.lo[i] for i in range(3))
+    count = lambda s: sum(len(c) - 2 for c, *_ in s.f)
+    kept, spent = [], 0
+    for s in sorted(solids, key=lambda s: -size(s)[2] * size(s)[1]):
+        if spent + count(s) <= room:
+            kept.append(s)
+            spent += count(s)
+    left = sum(map(count, solids)) - spent
+    print("  laid on:", spent, "triangles," if not left else f"triangles, no room for {left} more,", len(ob.data.polygons), "under them")
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    uv, flag = bm.loops.layers.uv["UVMap"], bm.faces.layers.int["flag"]
+    new = []
+    for s in kept:
+        v = [bm.verts.new(p) for p in s.v]
+        for c, m, g, own in s.f:
+            c = [i for i, j in zip(c, c[1:] + c[:1]) if i != j]
+            f = bm.faces.new([v[i] for i in c])
+            f.material_index, f[flag] = m - 30, g
+            f.normal_update()
+            if g == 1 and own is not None:
+                for l, q in zip(f.loops, own):
+                    l[uv].uv = q
+                new.append(f)
+                continue
+            # (As finish.clean does.)
+            n, wall = f.normal, m in STOREYS
+            level = abs(n.z) > (0.8 if wall else 0.97)
+            e = Vector((1, 0, 0)) if abs(n.z) > 0.999 else Vector((-n.y, n.x, 0)).normalized()
+            up = n.cross(e)
+            for l in f.loops:
+                p = l.vert.co
+                l[uv].uv = (p.x, -p.y) if level else (p.dot(e), p.z if wall else p.dot(up))
+            new.append(f)
+    bmesh.ops.triangulate(bm, faces=new, quad_method="SHORT_EDGE", ngon_method="EAR_CLIP")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+
+
+TONES = {}  # those of the style, if it has any (its table: tons)
+
+
 def material(m, mode):
     """For the pictures only: tones, windows and joints drawn along the uv."""
     name = f"look-{mode}-{m}"
@@ -121,6 +170,7 @@ def material(m, mode):
     light = new("ShaderNodeAttribute")
     light.attribute_name = "ao"
     tone = {30: (0.44, 0.40, 0.35), 31: (0.35, 0.33, 0.30), 32: (0.50, 0.46, 0.40), 33: (0.42, 0.39, 0.35), 34: (0.40, 0.37, 0.33), 35: (0.55, 0.51, 0.45), 36: (0.46, 0.43, 0.39), 37: (0.15, 0.12, 0.095), 38: (0.25, 0.235, 0.215), 39: (0.22, 0.205, 0.19), 40: (0.4, 0.18, 0.1), 43: (0.012, 0.03, 0.035)}.get(m, (1, 0.8, 0.5))
+    tone = TONES.get(m, tone)
     if mode == "uv":
         c = new("ShaderNodeTexChecker")
         c.inputs["Scale"].default_value = 0.25
@@ -244,10 +294,17 @@ def pictures(made, sort, path, size=420):
     im.save()
 
 
+def recipe(style, name):
+    """That of the style's own (recettes_<style>.py), or else the city's said with its table."""
+    own = importlib.import_module(f"recettes_{style}") if importlib.util.find_spec(f"recettes_{style}") else recettes
+    return getattr(own, name, None) or getattr(recettes, name)
+
+
 def main():
     job = json.loads(sys.argv[sys.argv.index("--") + 1])
     finish.THREADS = 6
     sort, style, begun = SORTES[job["nom"]], STYLES[job["style"]], time.time()
+    TONES.update(style.get("tons", {}))
     for ob in list(bpy.data.objects):
         bpy.data.objects.remove(ob)
     # Towers and landmarks stand in the crust too: blocks across the street hide their feet.
@@ -257,11 +314,13 @@ def main():
         t = [time.time()]
         k = Mason(lod, job["graine"], style)
         k.scale = min(1.0, sort["large"] / 40)
-        getattr(recettes, job["nom"])(k, sort["params"], job["graine"])
+        recipe(job["style"], job["nom"])(k, sort["params"], job["graine"])
         most, spent = sort["triangles"][lod], sum(k.spent.values())
         for turn in range(12):
             ob = finish.shell(k, f"{job['nom']}-{lod}")
             finish.clean(ob, k.inlays, k.scale)
+            if getattr(k, "laid", None):
+                lay(ob, k.laid, int(most * 0.94) - len(ob.data.polygons), k.scale)
             bare = len(ob.data.polygons)
             if bare <= most * (0.94, 0.96, 1.0)[lod]:
                 break

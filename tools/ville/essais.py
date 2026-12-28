@@ -73,7 +73,7 @@ class Essais(unittest.TestCase):
         with open(self.chemin("faux.py"), "w", encoding="utf-8") as f:
             f.write("import json,os,sys,time\nj=json.loads(sys.argv[sys.argv.index('--')+1])\n" + corps)
         generer.commande = lambda travail: [sys.executable, self.chemin("faux.py"), "--", generer.json.dumps(travail)]
-        generer.RESERVE, generer.PAQUET = self.chemin("reserve"), self.chemin("ville.bin")
+        generer.RESERVE, generer.PAQUETS = self.chemin("reserve"), self.chemin("paquets")
 
     def lancer_tout(self, *options):
         sys.argv = ["generer.py", *options]
@@ -97,6 +97,15 @@ class Essais(unittest.TestCase):
         self.lancer_tout("mast", "rail", "bridge")
         with open(self.chemin("faits")) as f:
             self.assertEqual(f.read().split(), ["mast", "rail", "bridge"])
+
+    def test_un_fichier_par_style(self):
+        """Chaque style a son fichier : en refaire un ne touche pas à celui de la ville."""
+        self.faux_blender(self.FAIT)
+        self.lancer_tout("mast")
+        self.lancer_tout("rail", "--style", "beton")
+        self.assertEqual(sorted(os.listdir(self.chemin("paquets"))), ["ville-beton.bin", "ville.bin"])
+        with open(self.chemin("paquets/ville.bin"), "rb") as f:
+            self.assertEqual(f.read(), b"VIL1" + (3).to_bytes(4, "little") + b"x" * 8)
 
     def test_tue_avec_son_parent(self):
         """Le générateur tué, son Blender ne lui survit pas."""

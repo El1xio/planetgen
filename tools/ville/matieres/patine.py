@@ -93,7 +93,7 @@ def age(job):
     light = light ** 0.62
     m = dict(side=side, seed=seed, kind=kind, part=part, turn=turn, h=h, shut=shut, far=far, edge=edge, wide=broad_edge,
              tone=f("look_soft", 0), rough=f("stuff_soft", 2), metal=f("stuff_soft", 0), glass=f("stuff_soft", 1), slope=slopes(g, h, side), light=light, own=rooms(own, np.isin(kind, (GLASS, NEON))))
-    globals()[job["nom"]](m)
+    globals()[job.get("vieillit", job["nom"])](m)
     bare = 1.0 - m["glass"]
     a = np.stack([m["tone"], m["light"], m["rough"], m["glass"]], -1)
     b = np.stack([0.5 + 0.5 * m["slope"][..., 0], 0.5 + 0.5 * m["slope"][..., 1], m["metal"] * bare, m["own"]], -1)

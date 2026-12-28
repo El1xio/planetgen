@@ -6,6 +6,8 @@
 
 use planetgen_core::{pipelines, turns};
 
+use crate::flora_city::Style;
+
 const DRAW: &str = include_str!("shaders/city_looks.wgsl");
 const FINISH: &str = include_str!("shaders/city_looks_finish.wgsl");
 const SHRINK: &str = include_str!("shaders/city_looks_shrink.wgsl");
@@ -15,20 +17,38 @@ const HALVE: &str = include_str!("shaders/city_looks_halve.wgsl");
 /// From `CLOSE` on, the grain of the matters seen from a step away: a single picture.
 static CAST: &[u8] = include_bytes!("assets/matieres.bin");
 
+/// The tiles a style has of its own, in place of the same ones there.
+fn own(style: Style) -> Option<&'static [u8]> {
+    match style {
+        Style::Cleft => None,
+        Style::Yards => Some(include_bytes!("assets/matieres-consortium.bin")),
+    }
+}
+
+/// All those of a style.
+fn cast_for(style: Style) -> Vec<(u32, [Vec<u8>; 2])> {
+    let own = own(style).map_or_else(Vec::new, |f| cast(f, &[]));
+    let had: Vec<u32> = own.iter().map(|c| c.0).collect();
+    own.into_iter().chain(cast(CAST, &had)).collect()
+}
+
 const CLOSE: u32 = 100;
 /// Stone, concrete, metal.
 const GRAINS: u32 = 3;
 
-/// The tiles that were cast, their texels.
-fn cast(file: &[u8]) -> Vec<(u32, [Vec<u8>; 2])> {
+/// The tiles that were cast, their texels; not those of `but`.
+fn cast(file: &[u8], but: &[u32]) -> Vec<(u32, [Vec<u8>; 2])> {
     let word = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
     assert_eq!(&file[..4], b"MAT1", "matieres.bin");
     let mut at = 8;
     (0..word(4))
-        .map(|_| {
+        .filter_map(|_| {
             let (layer, a, b) = (word(at), word(at + 4) as usize, word(at + 8) as usize);
             let from = at + 12;
             at = from + a + b;
+            if but.contains(&layer) {
+                return None;
+            }
             let texels = |p: &[u8]| {
                 if p.is_empty() {
                     return Vec::new();
@@ -43,7 +63,7 @@ fn cast(file: &[u8]) -> Vec<(u32, [Vec<u8>; 2])> {
                 let second = texels(&file[from + a..at]);
                 [first.join().expect("matieres.bin"), second]
             });
-            (layer, both)
+            Some((layer, both))
         })
         .collect()
 }
@@ -68,8 +88,8 @@ pub struct CityLooks {
 }
 
 impl CityLooks {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> CityLooks {
-        Self::from(device, queue, [DRAW, FINISH, SHRINK], cast(CAST))
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, style: Style) -> CityLooks {
+        Self::from(device, queue, [DRAW, FINISH, SHRINK], cast_for(style))
     }
 
     fn from(device: &wgpu::Device, queue: &wgpu::Queue, [draw, finish, shrink]: [&str; 3], cast: Vec<(u32, [Vec<u8>; 2])>) -> CityLooks {
@@ -161,10 +181,10 @@ mod tests {
 
     #[test]
     fn cast_tiles_are_whole() {
-        let all = cast(CAST);
+        let all = cast(CAST, &[]);
         // (The shaders draw no other.)
         assert!((0..LAYERS).all(|l| [7, 8, 10].contains(&l) || all.iter().any(|c| c.0 == l)));
-        for (layer, both) in all {
+        for (layer, both) in all.into_iter().chain(Style::ALL.into_iter().filter_map(own).flat_map(|f| cast(f, &[]))) {
             assert!(layer < LAYERS || (CLOSE..CLOSE + GRAINS).contains(&layer));
             if layer >= CLOSE {
                 let mean = |c: usize| both[0].iter().skip(c).step_by(4).map(|&v| v as f64).sum::<f64>() / (SIDE * SIDE) as f64 / 255.0;
@@ -227,7 +247,7 @@ mod tests {
 
     /// Writes to the folder CITY_OUT, for each tile, lit pictures by day and by night, 2 x 2 tiles,
     /// and the bare channels (needs a GPU). CITY_SRC: folder of the shaders, to try them without
-    /// building again. CITY_ONLY: the tiles wanted. CITY_MIP: the size.
+    /// building again. CITY_STYLE: Yards... CITY_ONLY: the tiles wanted. CITY_MIP: the size.
     #[test]
     #[ignore]
     fn show_the_tiles() {
@@ -239,7 +259,7 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let text = |name: &str, or: &str| env("CITY_SRC").map_or(or.to_string(), |d| std::fs::read_to_string(format!("{d}/{name}.wgsl")).unwrap());
         let texts = [text("city_looks", DRAW), text("city_looks_finish", FINISH), text("city_looks_shrink", SHRINK)];
-        let tiles = || cast(CAST);
+        let tiles = || cast_for(Style::ALL.into_iter().find(|s| env("CITY_STYLE").is_some_and(|e| e == format!("{s:?}"))).unwrap_or(Style::Cleft));
         let gpu = planetgen_core::Gpu::headless().unwrap();
         let t0 = std::time::Instant::now();
         let wait = || gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();

@@ -74,10 +74,13 @@ fn city_lawn(lp: vec3f) -> vec3f { return vec3f(0.1); }
 // A world built over from pole to pole has no sea: its lowest streets lie just above it.
 fn city_floor(h: f32) -> f32 { return select(h, max(h, 2.0 / G.up.w), G.lot_b.w > 0.5); }
 
+// How it is built (flora_city::Style): 0 the cleft, 3 the yards.
+fn city_style() -> i32 { return i32(G.lot_c.w * 0.25); }
+
 // How high the town goes there, 0 to 1: a few hearts of towers in a sea of houses.
 fn heart(p: vec3f) -> f32 {
     let w = 0.75 * wave_at(p + 401.0, 4096.0).x + 0.45 * wave_at(p + 77.0, 1024.0).x + 0.6 * wave_at(p + 19.0, 16384.0).x;
-    return smoothstep(-0.18, 0.62, w + 0.25 * (G.lot_c.w - 0.5));
+    return smoothstep(-0.18, 0.62, w + 0.25 * (G.lot_c.w - 4.0 * f32(city_style()) - 0.5));
 }
 
 fn city_night() -> f32 { return u.city.w * max(1.0 - smoothstep(-0.10, 0.16, G.sun.y), u.city2.w) * u.sun.w; }

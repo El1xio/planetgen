@@ -21,6 +21,10 @@ Une matière à la fois, une minute et moins de 2 Go chacune, sur le processeur.
 | `apercu.py` | les planches : 2 x 2 au soleil, de près, la nuit, et pour un sol vu à hauteur d'homme |
 | `matieres.py` | ce qu'on lance |
 
+Un style peut avoir des matières à lui, six au plus : `dessins_<style>.py`, avec sa table `MATIERES`, ses `CASES` et, s'il
+le faut, `PATINES` (laquelle des patines du tableau vieillit laquelle des siennes). `--style consortium` les fait et les range dans
+`matieres-consortium.bin`, aux mêmes couches ; le programme prend les autres dans `matieres.bin`.
+
 ## Les cases
 
 Presque tous les panneaux sont faits de cases (`CASES` dans `dessins.py`) que le programme redistribue sur chaque mur et

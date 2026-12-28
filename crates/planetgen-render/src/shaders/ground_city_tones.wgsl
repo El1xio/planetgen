@@ -74,6 +74,7 @@ fn city_seen(r: vec3f, L: Light, rough: f32) -> vec3f {
 // (On the worlds of neon, pinks and blues by halves.)
 fn neon_world() -> f32 { return smoothstep(0.0, 0.10, u.city.b - u.city.g); }
 fn lamp_tone(h0: f32) -> vec3f {
+    if (city_style() == 3) { return yards_window(h0); }
     let warm = u.city.rgb;
     let h = mix(h0, sqrt(sqrt(h0)), max(0.75 * neon_world(), 0.60 * frost_world()));
     if (h < 0.62) { return mix(warm, vec3f(1.0, 0.80, 0.52), 0.35); }
@@ -86,6 +87,7 @@ fn lamp_tone(h0: f32) -> vec3f {
 // is awake from top to bottom; all of them more so low down, by the canyons, and hardly on the roofs:
 // it is by this that their masses are told apart.
 fn lights_of(id: i32, own: vec2f, high: f32) -> vec2f {
+    if (city_style() == 3) { return yards_lights(id, own, high); }
     let h = fract(own.y * 7.9 + own.x * 3.3);
     let awake = select(select(0.20, 0.62, h > 0.80), 0.012, h < 0.36);
     let low = mix(0.55, 1.9, smoothstep(DECK_AT + 60.0, DECK_AT - 60.0, high)) * mix(1.0, 1.5, smoothstep(250.0, 700.0, high));
@@ -226,6 +228,7 @@ fn moved(id: i32, uv: vec2f, own: vec2f) -> Moved {
 struct Made { stone: vec3f, dark: vec3f, bronze: vec3f, alb: vec3f, glazed: f32 }
 // `quarter`: -0.5 to 0.5, what the houses of a district have in common.
 fn made_of(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
+    if (city_style() == 3) { return yards_made(id, tone, own, quarter); }
     let c = city_stone(tone);
     let g = dot(c, vec3f(0.30, 0.55, 0.15));
     // Houses are not of one stone: pale ones, warm ones, plates of grey steel, a few nearly black. Each
@@ -331,7 +334,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         let level = mix(1.0, 0.15 + 3.4 * h * h * h, smoothstep(26.0, 9.0, fv));
         col += alb * ember_at(deep) * lower_lights() * 0.035 * level * smoothstep(70.0, 190.0, deep) * mix(1.0, 0.45, smoothstep(150.0, 2200.0, deep));
     }
-    if (night > 0.0 && id == 7 && !small && high > 0.0) { col += cleft_light(i.part.y * 0.8, N, high, own, 0.0) * (alb * 1.3 + 0.022) * night * 1.4; }
+    if (night > 0.0 && id == 7 && !small && high > 0.0 && city_style() != 3) { col += cleft_light(i.part.y * 0.8, N, high, own, 0.0) * (alb * 1.3 + 0.022) * night * 1.4; }
     if (night > 0.0 && a.a > 0.004 && high > 0.0) {
         let lights = lights_of(id, own, high);
         let share = lights.x;
@@ -370,7 +373,8 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     if (id == 13) { return vec4f(abyss_air(basin(i, v, dist, L, night), rel, dist, deep, L), far.w); }
     if (id == 11 || id == 12) {
         var c = vec3f(0.0);
-        if (id == 12) { c = vec3f(0.45, 0.72, 1.0) * (0.10 * u.sun.w + 0.25 * night); }
+        if (city_style() == 3 && !ship) { c = yards_lamp(id == 12, N.y, own, i.model, night); }
+        else if (id == 12) { c = vec3f(0.45, 0.72, 1.0) * (0.10 * u.sun.w + 0.25 * night); }
         else if (ship) {
             // Lights ahead white, behind red.
             c = select(vec3f(1.0, 0.05, 0.02) * 0.16, vec3f(1.0, 0.93, 0.80) * 0.30, i.model.x > 0.0) * (0.10 * u.sun.w + 0.9 * night);
@@ -504,6 +508,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         if (h > 0.74) { alb = vec3f(0.055, 0.15, 0.24); }
         if (h > 0.84) { alb = vec3f(0.10, 0.20, 0.13); }
         if (h > 0.91) { alb = G.trop.rgb; }
+        if (city_style() == 3) { alb = yards_paint(own) * 1.3; }
         alb = mix(alb * 0.72, vec3f(0.16, 0.155, 0.145), select(0.15, 0.60, kind == 15));
         // (From afar they are drawn larger than they are: quieter too.)
         alb *= mix(1.0, 0.55, smoothstep(250.0, 1500.0, dist));
@@ -511,6 +516,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // Glass between the ribs of some vaults (their panels, not the frames that stand out or lie in shade).
     let panes = made.glazed * smoothstep(0.66, 0.86, a.g) * (1.0 - glass);
     var tone_ = a.r;
+    if (city_style() == 3 && id == 6) { tone_ = mix(0.5, tone_, 0.62); }
     if (made.glazed > 0.5) {
         alb = mix(bronze * 1.3, alb, panes);
         metal = mix(0.85, 0.0, panes);
@@ -733,11 +739,13 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         if (!ship) { col += alb * hue * night * (0.020 * well * from_below * mix(0.35, 1.0, i.part.y * a.g) + 0.0008 * i.part.y); }
         // The clefts, all bronze, are lit from inside: the mark of these cities.
         // (Not the benches and arches on the squares.)
-        if (id == 7 && !small && !(kind == 20 && high > DECK_AT - 6.0)) { col += cleft_light(i.part.y, N, high, own, uv.x) * (alb * 1.3 + 0.022) * a.g * night; }
+        if (id == 7 && !small && !(kind == 20 && high > DECK_AT - 6.0) && city_style() != 3) { col += cleft_light(i.part.y, N, high, own, uv.x) * (alb * 1.3 + 0.022) * a.g * night; }
         if (id == 5) {
             // The lamps let into the paving light it around them.
             let pool = textureSampleLevel(walls, soft, uv / size, 5, 6.0).a + 0.5 * textureSampleLevel(walls, soft, uv / size, 5, 7.0).a;
             col += alb * mix(u.city.rgb, vec3f(1.0, 0.80, 0.55), 0.6) * pool * night * 1.6;
+            // (The mesh of a square is 110 m wide and 90 tall.)
+            if (city_style() == 3 && kind == 20) { col += alb * yards_quay(i.uv / max(i.look.z * 90.0 / 110.0, 0.2)) * a.g * i.part.y * night * 0.075; }
         }
         // Great glass roofs glow from the halls under them, dimly, some of them.
         if (panes > 0.0) {
@@ -762,7 +770,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
             col += lit * (1.0 - snow);
 
         }
-        if (forge > 0.0 && (id == 4 || id == 8) && !ship) {
+        if (forge > 0.0 && (id == 4 || id == 8) && !ship && city_style() != 3) {
             // Fires under the gratings of the forges.
             let hot = smoothstep(0.55, 0.30, a.g) * step(0.55, fract(own.x * 19.0 + own.y * 7.0)) * (1.0 - glass);
             col += vec3f(1.0, 0.30, 0.055) * hot * forge * power * 0.075;

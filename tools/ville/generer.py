@@ -19,7 +19,7 @@ from sortes import SORTES
 RACINE = os.path.dirname(os.path.dirname(ICI))
 RESERVE = os.path.join(RACINE, "target", "ville")
 DEFAUT = "faille"
-PAQUET = os.path.join(RACINE, "crates", "planetgen-render", "src", "assets", "ville.bin")
+PAQUETS = os.path.join(RACINE, "crates", "planetgen-render", "src", "assets")
 
 
 def blender():
@@ -32,10 +32,24 @@ def blender():
     return trouves[-1]
 
 
-def noms_des_styles():
-    """(Lus sans les importer : leurs matières sont celles de l'atelier.)"""
+def table_des_styles():
+    """(Lue sans l'importer : ses matières sont celles de l'atelier.) nom -> où elle est dite dans styles.py."""
     table = next(n.value for n in ast.parse(lire("styles.py")).body if isinstance(n, ast.Assign) and n.targets[0].id == "STYLES")
-    return [c.value for c in table.keys]
+    return {c.value: (c, v) for c, v in zip(table.keys, table.values)}
+
+
+def noms_des_styles():
+    return list(table_des_styles())
+
+
+def recettes_de(style, nom):
+    """Le texte où est la recette : recettes_<style>.py si elle y est, sinon celles de la ville."""
+    propre = f"recettes_{style}.py"
+    if os.path.exists(os.path.join(ICI, propre)):
+        texte = lire(propre)
+        if any(isinstance(n, ast.FunctionDef) and n.name == nom for n in ast.parse(texte).body):
+            return texte
+    return lire("recettes.py")
 
 
 def commande(travail):
@@ -59,23 +73,34 @@ def recettes_et_mots(texte, nom):
     return "\n".join(ast.get_source_segment(texte, toutes[n]) for n in sorted(vues))
 
 
-def styles_et_table(style):
-    """Ce que la table des styles donne à celui-ci ; les lignes des autres (style_<nom>.py) n'y comptent pas."""
-    commun = "".join(l for l in lire("styles.py").splitlines(True) if "style_" not in l)
-    propre = f"style_{style}.py"
-    return commun + (lire(propre) if os.path.exists(os.path.join(ICI, propre)) else "")
+def dit_du_style(style):
+    """Ce que styles.py dit de celui-ci ; les autres n'y comptent pas."""
+    texte, table = lire("styles.py"), table_des_styles()
+    if style == DEFAUT:
+        # (Le fichier tel qu'il était quand elle y était seule.)
+        autres = {l for n, (c, v) in table.items() if n != style for l in range(c.lineno, v.end_lineno + 1)}
+        return "".join(l for i, l in enumerate(texte.splitlines(True), 1) if i not in autres and "style_" not in l)
+    v = table[style][1]
+    if isinstance(v, ast.Attribute):
+        # (La table d'une proposition est restée dans son fichier d'images.)
+        ailleurs = lire(v.value.id + ".py")
+        return next(ast.get_source_segment(ailleurs, n) for n in ast.parse(ailleurs).body if isinstance(n, ast.Assign) and n.targets[0].id == v.attr)
+    return ast.get_source_segment(texte, v)
 
 
 def empreinte(nom, graine, style):
     """Ce dont le résultat dépend : les outils communs, la recette elle-même, ses paramètres, la graine."""
-    texte = lire("recettes.py")
+    texte = recettes_de(style, nom)
     recette = recettes_et_mots(texte, nom)
     if not recette:
         sys.exit(f"Pas de recette « {nom} » dans recettes.py.")
+    if style != DEFAUT:
+        # (Et les constantes de son fichier.)
+        recette += "\n" + "\n".join(ast.get_source_segment(texte, n) for n in ast.parse(texte).body if isinstance(n, ast.Assign))
     # (De l'atelier, seulement ce qui écrit les maillages : pas les aperçus.)
     ecrit = recettes_et_mots(lire("atelier.py"), "encode")
     mots = "\n".join(recettes_et_mots(lire("grammaire.py"), m) for m in sorted({m.id for m in ast.walk(ast.parse(recette)) if isinstance(m, ast.Name)}))
-    morceaux = [lire("kit.py"), lire("finish.py"), mots, ecrit, recette, style, styles_et_table(style), json.dumps(SORTES[nom], sort_keys=True), str(graine)]
+    morceaux = [lire("kit.py"), lire("finish.py"), mots, ecrit, recette, style, dit_du_style(style), json.dumps(SORTES[nom], sort_keys=True), str(graine)]
     return hashlib.sha256("\0".join(m.replace("\r\n", "\n") for m in morceaux).encode()).hexdigest()[:16]
 
 
@@ -83,24 +108,24 @@ def fichier(nom, graine, style):
     return os.path.join(RESERVE, f"{nom}-{style}-{graine}-{empreinte(nom, graine, style)}.mesh")
 
 
-def paquet(graine, styles):
-    """Réunit les bâtiments déjà faits en un fichier que le programme embarque."""
-    corps, compte, noms = [], 0, []
-    for style in styles:
-        for nom in SORTES:
-            f = fichier(nom, graine, style)
-            if os.path.exists(f):
-                with open(f, "rb") as g:
-                    corps.append(g.read())
-                compte += 3
-                noms.append(nom if style == DEFAUT else f"{nom} ({style})")
+def paquet(graine, style):
+    """Réunit les bâtiments déjà faits d'un style en un fichier que le programme embarque."""
+    corps, noms = [], []
+    for nom in SORTES:
+        f = fichier(nom, graine, style)
+        if os.path.exists(f):
+            with open(f, "rb") as g:
+                corps.append(g.read())
+            noms.append(nom)
     if not corps:
         return
-    os.makedirs(os.path.dirname(PAQUET), exist_ok=True)
-    with open(PAQUET + ".tmp", "wb") as g:
-        g.write(b"VIL1" + struct.pack("<I", compte) + b"".join(corps))
-    os.replace(PAQUET + ".tmp", PAQUET)
-    print(f"ville.bin : {len(noms)} sortes ({', '.join(noms)}), {os.path.getsize(PAQUET) / 2**20:.2f} Mo")
+    os.makedirs(PAQUETS, exist_ok=True)
+    nom = "ville.bin" if style == DEFAUT else f"ville-{style}.bin"
+    ou = os.path.join(PAQUETS, nom)
+    with open(ou + ".tmp", "wb") as g:
+        g.write(b"VIL1" + struct.pack("<I", 3 * len(noms)) + b"".join(corps))
+    os.replace(ou + ".tmp", ou)
+    print(f"{nom} : {len(noms)} sortes ({', '.join(noms)}), {os.path.getsize(ou) / 2**20:.2f} Mo")
 
 
 def main():
@@ -113,7 +138,7 @@ def main():
     a.add_argument("--apercu", action="store_true", help="une petite planche PNG par bâtiment, dans target/ville")
     a.add_argument("--force", action="store_true", help="refaire même ce qui n'a pas changé")
     a.add_argument("--blend", action="store_true", help="garder aussi le fichier Blender, dans target/ville")
-    a.add_argument("--sans-paquet", action="store_true", help="ne pas toucher à ville.bin")
+    a.add_argument("--sans-paquet", action="store_true", help="ne pas toucher à ville.bin (ville-<style>.bin pour un autre style)")
     o = a.parse_args()
     if not o.sortes:
         print("Sortes :", ", ".join(f"{n} ({s['large']} x {s['haut']} m)" for n, s in SORTES.items()))
@@ -152,7 +177,7 @@ def main():
                 os.remove(vieux)
         print(f"  fait en {secondes:.0f} s, {pic:.0f} Mo au plus" + (f", planche {planche}" if o.apercu else ""))
     if not o.sans_paquet:
-        paquet(o.graine, styles)
+        paquet(o.graine, o.style)
     if rate:
         sys.exit(f"Ratés : {', '.join(rate)}")
 

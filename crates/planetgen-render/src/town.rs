@@ -14,7 +14,7 @@ use planetgen_core::Preset;
 
 use crate::city_looks::CityLooks;
 use crate::flora::Vertex;
-use crate::flora_city::{self, CITY_KINDS, CityMesh};
+use crate::flora_city::{self, CITY_KINDS, CityMesh, Style};
 pub use plan::DECK;
 use plan::{BATCHES, Batch, Number, Quarter, SITES, Temper};
 
@@ -116,6 +116,7 @@ fn outline(m: &CityMesh) -> CityMesh {
 }
 
 pub struct Town {
+    pub style: Style,
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     pub looks: CityLooks,
@@ -130,10 +131,10 @@ pub struct Town {
 
 impl Town {
     /// `most`: instances the buffer they share with the plants has room for.
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, most: u32) -> Town {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, style: Style, most: u32) -> Town {
         use wgpu::util::DeviceExt;
         let (mut v, mut i, mut parts) = (Vec::<Vertex>::new(), Vec::<u32>::new(), Vec::new());
-        for (kind, forms) in flora_city::all().into_iter().enumerate() {
+        for (kind, forms) in flora_city::all(style).into_iter().enumerate() {
             // (Towers and ships keep the same mesh up to the horizon.)
             let far = (kind < 4 || kind == 20).then(|| outline(&forms[2]));
             for m in forms.iter().chain(&far) {
@@ -156,9 +157,10 @@ impl Town {
         let fades = (0..CITY_KINDS).flat_map(passing).map(fit).map(|n| { total += n; [total - n, n, 0, 0] }).collect();
         let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
         Town {
+            style,
             vertices: buffer("city vertices", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX),
             indices: buffer("city indices", bytemuck::cast_slice(&i), wgpu::BufferUsages::INDEX),
-            looks: CityLooks::new(device, queue),
+            looks: CityLooks::new(device, queue, style),
             parts,
             firsts,
             rooms,

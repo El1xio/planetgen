@@ -4,7 +4,7 @@
 //! from behind in magenta), clay. Also at=x,y,z (looked at, metres), size, sun=yaw,height, fov.
 
 use glam::{Mat4, Vec3, vec3};
-use planetgen_render::flora_city::{CityForm, meshes, natural};
+use planetgen_render::flora_city::{CityForm, Style, meshes, natural};
 use wgpu::util::DeviceExt;
 
 const SHADER: &str = r#"
@@ -202,12 +202,13 @@ fn main() -> anyhow::Result<()> {
     let gpu = planetgen_core::Gpu::headless()?;
     let (device, queue) = (&gpu.device, &gpu.queue);
     let begun = std::time::Instant::now();
-    let all = planetgen_render::flora_city::all();
+    let style = if std::env::args().any(|a| a == "yards") { Style::Yards } else { Style::Cleft };
+    let all = planetgen_render::flora_city::all(style);
     println!("all 24 kinds: {:.0} ms", begun.elapsed().as_secs_f32() * 1e3);
     if std::env::args().any(|a| a == "stats") {
         for &kind in &CityForm::ALL {
             let begun = std::time::Instant::now();
-            let m = meshes(kind);
+            let m = meshes(kind, style);
             let ms = begun.elapsed().as_secs_f32() * 1e3;
             println!("{:9} triangles {:6} {:5} {:4}  vertices {:6} {:5} {:4}  {ms:.0} ms", format!("{kind:?}"), m[0].i.len() / 3, m[1].i.len() / 3, m[2].i.len() / 3, m[0].v.len(), m[1].v.len(), m[2].v.len());
         }

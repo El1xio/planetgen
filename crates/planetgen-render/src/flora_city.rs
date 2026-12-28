@@ -2,11 +2,15 @@
 //! landmarks, and what flies between them. Great masses split by a cleft, slabs slid over one another,
 //! ribs that leave the walls, water and lanterns. They are modelled, unwrapped and lit in Blender by the
 //! generator of tools/ville, which packs them in assets/ville.bin; here they are only read.
+//! The city of a world is built in one style: each has a file of its own, and takes from the first what
+//! it does not build itself.
 //!
 //! `Vertex::part` holds the matter (30 on: a layer of the city's textures; 41 a lamp, 42 an engine, 43
 //! water, which have none) and the open share of the sky; `Vertex::uv` is a true unwrap: metres / wide,
 //! or metres / tall for the heights of walls (matters 30-33 and 39). Normals are those of the building
 //! at its natural size.
+
+use planetgen_core::Preset;
 
 use crate::flora::Vertex;
 
@@ -93,25 +97,55 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
     }
 }
 
+/// How a world builds (tools/ville/styles.py); its number goes with its meshes and to the shaders.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum Style {
+    /// Masses split by a cleft, slabs slid over one another, ribs of bronze.
+    Cleft = 0,
+    /// The yards: plates of steel set on edge, prows, gantries, stacks.
+    Yards = 3,
+}
+
+impl Style {
+    pub const ALL: [Style; 2] = [Style::Cleft, Style::Yards];
+
+    /// That of a world, by its kind.
+    pub fn of(p: &Preset) -> Style {
+        match p.code.get(..3).unwrap_or("").to_ascii_uppercase().as_str() {
+            "ECI" => Style::Yards,
+            _ => Style::Cleft,
+        }
+    }
+
+    /// Its meshes.
+    fn pack(self) -> &'static [u8] {
+        match self {
+            Style::Cleft => include_bytes!("assets/ville.bin"),
+            Style::Yards => include_bytes!("assets/ville-consortium.bin"),
+        }
+    }
+}
+
 /// What the generator made: "VIL1", how many meshes, then each: kind, level + 256 x style, corners,
 /// indices, the least uv and their span, the corners (14 bytes), the indices (16 bits), up to a multiple
 /// of 4.
-const PACK: &[u8] = include_bytes!("assets/ville.bin");
 const CORNER: usize = 14;
 
-fn packed(kind: CityForm, lod: u32, style: u32) -> Option<CityMesh> {
-    let int = |at: usize| u32::from_le_bytes(PACK[at..at + 4].try_into().expect("four bytes"));
+fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
+    let pack = style.pack();
+    let int = |at: usize| u32::from_le_bytes(pack[at..at + 4].try_into().expect("four bytes"));
     let mut at = 8;
-    for _ in 0..if PACK.starts_with(b"VIL1") { int(4) } else { 0 } {
+    for _ in 0..if pack.starts_with(b"VIL1") { int(4) } else { 0 } {
         let (corners, indices) = (int(at + 8) as usize, int(at + 12) as usize);
         let body = at + 32;
         let end = body + corners * CORNER + indices * 2;
-        if int(at) != kind as u32 || int(at + 4) != lod | style << 8 {
+        if int(at) != kind as u32 || int(at + 4) != lod | (style as u32) << 8 {
             at = body + (end - body).next_multiple_of(4);
             continue;
         }
         let [u, v, wide, tall] = [16, 20, 24, 28].map(|k| f32::from_bits(int(at + k)));
-        let v = PACK[body..body + corners * CORNER].chunks_exact(CORNER).map(|c| {
+        let v = pack[body..body + corners * CORNER].chunks_exact(CORNER).map(|c| {
             let q = |k: usize| u16::from_le_bytes([c[k], c[k + 1]]) as f32;
             // (0 and 1 are exact in height: people walk on some of them.)
             let pos = [(q(0) - 32768.0) / 65536.0, (q(2) - 16384.0) / 40960.0, (q(4) - 32768.0) / 65536.0];
@@ -122,20 +156,20 @@ fn packed(kind: CityForm, lod: u32, style: u32) -> Option<CityMesh> {
             let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             Vertex { pos, normal: n.map(|x| x / l), part: [c[12] as f32, c[13] as f32 / 255.0], uv: [u + q(6) / 65535.0 * wide, v + q(8) / 65535.0 * tall] }
         });
-        let i = PACK[body + corners * CORNER..end].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as u32);
+        let i = pack[body + corners * CORNER..end].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as u32);
         return Some(CityMesh { v: v.collect(), i: i.collect() });
     }
     None
 }
 
-/// The meshes of a form: near, middle, far.
-pub fn meshes(kind: CityForm) -> [CityMesh; 3] {
-    [0, 1, 2].map(|lod| packed(kind, lod, 0).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")))
+/// The meshes of a form: near, middle, far. Those of the first style where this one has none.
+pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
+    [0, 1, 2].map(|lod| packed(kind, lod, style).or_else(|| packed(kind, lod, Style::Cleft)).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")))
 }
 
 /// All of them.
-pub fn all() -> Vec<[CityMesh; 3]> {
-    CITY_FORMS.map(meshes).into()
+pub fn all(style: Style) -> Vec<[CityMesh; 3]> {
+    CITY_FORMS.map(|kind| meshes(kind, style)).into()
 }
 
 #[cfg(test)]
@@ -178,14 +212,21 @@ mod tests {
         m.i.chunks(3).map(|c| ([at(c[0]), at(c[1]), at(c[2])], [0, 1, 2].map(|k| m.v[c[k] as usize].normal))).collect()
     }
 
+    /// What each style builds itself.
+    fn every() -> impl Iterator<Item = (Style, CityForm, [CityMesh; 3])> {
+        Style::ALL.into_iter().flat_map(|style| CITY_FORMS.into_iter().filter(move |&kind| packed(kind, 0, style).is_some()).map(move |kind| (style, kind, meshes(kind, style))))
+    }
+
     #[test]
     fn sound() {
-        assert!(PACK.len() < 8 << 20, "ville.bin: {} bytes", PACK.len());
-        for (&kind, forms) in CITY_FORMS.iter().zip(&all()) {
+        for style in Style::ALL {
+            assert!(style.pack().len() < 8 << 20, "{style:?}: {} bytes", style.pack().len());
+        }
+        for (style, kind, forms) in every() {
             // (People stand on these, at 1; what they bear is above.)
             let top = if matches!(kind, CityForm::Plaza | CityForm::Steps) { 1.2 } else { 1.001 };
             for (lod, m) in forms.iter().enumerate() {
-                let what = format!("{kind:?} {lod}");
+                let what = format!("{style:?} {kind:?} {lod}");
                 assert!(!m.i.is_empty() && m.i.len() % 3 == 0, "{what}: nothing");
                 assert!(m.i.len() / 3 <= budget(kind)[lod], "{what}: {} triangles", m.i.len() / 3);
                 for v in &m.v {
@@ -208,8 +249,8 @@ mod tests {
     #[test]
     fn no_flicker() {
         use std::collections::HashMap;
-        for kind in CITY_FORMS {
-            let m = &meshes(kind)[0];
+        for (style, kind, forms) in every() {
+            let m = &forms[0];
             let mut planes: HashMap<([i32; 3], i32), Vec<[V3; 3]>> = HashMap::new();
             let (mut area, mut twice) = (0.0, 0.0);
             let fine = natural(kind)[0] * 1e-4;
@@ -228,7 +269,7 @@ mod tests {
                     }
                 }
             }
-            assert!(twice < area * 0.002, "{kind:?}: {:.2} % of its faces over one another", 100.0 * twice / area);
+            assert!(twice < area * 0.002, "{style:?} {kind:?}: {:.2} % of its faces over one another", 100.0 * twice / area);
         }
     }
 }

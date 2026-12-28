@@ -137,8 +137,10 @@ def read(path):
 
 def main():
     job = json.loads(sys.argv[sys.argv.index("--") + 1])
-    import dessins
+    import importlib
+
     import patine
+    dessins = importlib.import_module(job.get("dessins", "dessins"))
     t = time.time()
     if job["nom"] == "grains":
         return patine.grains(job)

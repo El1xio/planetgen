@@ -14,6 +14,7 @@ use wgpu::util::DeviceExt;
 
 use crate::finish::Sees;
 use crate::flora::{self, Flora, KINDS};
+use crate::flora_city::Style;
 use crate::town::{self, Streets, Town};
 use crate::looks::Looks;
 use crate::waves::{Laid, TILES, Waves, Weather};
@@ -60,7 +61,7 @@ const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
 const CASTS: &str = include_str!("shaders/ground_casts.wgsl");
 const TREES: &str = include_str!("shaders/ground_trees.wgsl");
-const CITY_PLAN: [&str; 4] = [include_str!("shaders/ground_city.wgsl"), include_str!("shaders/ground_city_land.wgsl"), include_str!("shaders/ground_city_tones.wgsl"), include_str!("shaders/ground_city_sow.wgsl")];
+const CITY_PLAN: [&str; 4] = [include_str!("shaders/ground_city.wgsl"), include_str!("shaders/ground_city_land.wgsl"), concat!(include_str!("shaders/ground_city_styles.wgsl"), include_str!("shaders/ground_city_tones.wgsl")), include_str!("shaders/ground_city_sow.wgsl")];
 pub(crate) const CITY_MAPPED: &str = include_str!("shaders/city_mapped.wgsl");
 const NO_CITY: [&str; 4] = [include_str!("shaders/ground_no_city.wgsl"), include_str!("shaders/ground_no_city_land.wgsl"), include_str!("shaders/ground_no_city_tones.wgsl"), include_str!("shaders/ground_no_city_sow.wgsl")];
 /// How much of the height of its relief a city keeps: it levels the ground it stands on.
@@ -445,8 +446,8 @@ struct Pipes {
     layout: wgpu::BindGroupLayout,
     waves: Mutex<Waves>,
     looks: Looks,
-    /// The buildings of the city worlds, made when one is flown over.
-    town: OnceLock<Town>,
+    /// The buildings of the city worlds, made when one is flown over, and anew for one of another style.
+    town: Mutex<Option<Arc<Town>>>,
     /// Plants there is room for in all.
     total: u32,
 }
@@ -484,7 +485,8 @@ const CAST_STRIDE: usize = 256;
 struct Arrays {
     size: u32,
     /// Whether they are those of a city, whose walls have textures of their own.
-    city: bool,
+    /// The style of the city they show.
+    city: Option<Style>,
     /// Make-up, albedo, material, height.
     tex: [wgpu::Texture; 4],
     bg: wgpu::BindGroup,
@@ -493,7 +495,7 @@ struct Arrays {
 pub(crate) struct Ground {
     pipes: Arc<OnceLock<Pipes>>,
     /// The programs asked for ahead of need, and the threads at work on them (`prepare`).
-    asked: Option<usize>,
+    asked: Option<(usize, Option<Style>)>,
     under_way: Vec<std::thread::JoinHandle<()>>,
     arrays: Option<Arrays>,
     /// The plan of the city around, on the worlds that are one.
@@ -585,17 +587,17 @@ impl Ground {
             self.quiet = 0;
         }
         let size = size.clamp(256, 2048);
-        let city = p.is_city_world();
+        let city = p.is_city_world().then(|| Style::of(p));
         if self.arrays.as_ref().is_none_or(|a| a.size != size || a.city != city) {
             self.reset();
             self.arrays = None;
             let pipes = self.pipes.get_or_init(|| Pipes::new(device, queue));
-            self.arrays = Some(Arrays::new(device, size, pipes, city.then(|| pipes.town(device, queue))));
+            self.arrays = Some(Arrays::new(device, size, pipes, city.map(|s| pipes.town(device, queue, s)).as_deref()));
         }
         let r = radius(p);
         let now = rows == u32::MAX;
         let mut planning = false;
-        if city {
+        if city.is_some() {
             let pipes = self.pipes.get().expect("pipelines");
             if self.streets.as_ref().is_none_or(|s| !s.serves(p, r)) {
                 self.streets = Some(Streets::new(device, &pipes.streets, p, r));
@@ -723,13 +725,14 @@ impl Ground {
     /// half a second, and many the first time on a machine. True once nothing is under way.
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset) -> bool {
         let v = variant(p);
-        if self.asked != Some(v) {
-            self.asked = Some(v);
-            let (pipes, own, queue, city) = (self.pipes.clone(), device.clone(), queue.clone(), p.is_city_world());
+        let city = p.is_city_world().then(|| Style::of(p));
+        if self.asked != Some((v, city)) {
+            self.asked = Some((v, city));
+            let (pipes, own, queue) = (self.pipes.clone(), device.clone(), queue.clone());
             self.under_way.push(std::thread::spawn(move || {
                 let pipes = pipes.get_or_init(|| Pipes::new(&own, &queue));
-                if city {
-                    pipes.town(&own, &queue);
+                if let Some(style) = city {
+                    pipes.town(&own, &queue, style);
                 }
                 pipes.programs(&own, v);
             }));
@@ -915,7 +918,7 @@ impl Ground {
                 let m = glam::DMat3::from_cols(line(t1, r), line(t2, r), line(anchor, 1.0)).transpose().inverse();
                 let row = |i: usize, w: f32| { let v = m.row(i); [v.x as f32, v.y as f32, v.z as f32, w] };
                 let c = &p.city;
-                [row(1, c.greenery), row(2, if c.oceans >= 0.999 { 1.0 } else if c.coverage < 0.999 { -1.0 } else { 0.0 }), row(0, c.density)]
+                [row(1, c.greenery), row(2, if c.oceans >= 0.999 { 1.0 } else if c.coverage < 0.999 { -1.0 } else { 0.0 }), row(0, c.density.clamp(0.0, 1.0) + 4.0 * Style::of(p) as u32 as f32)]
             },
         }
     }
@@ -957,7 +960,8 @@ impl Ground {
         let (pipes, arrays) = (self.pipes.get().expect("pipelines"), self.arrays.as_ref().expect("arrays"));
         let programs = pipes.programs(device, variant(p));
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
-        let town = p.is_city_world().then(|| pipes.town(device, queue));
+        let town = p.is_city_world().then(|| pipes.town(device, queue, Style::of(p)));
+        let town = town.as_deref();
         let all = town.map_or_else(|| draws(&pipes.parts, &pipes.between, &pipes.distant, kin(p)), |t| t.draws(false));
         queue.write_buffer(&pipes.args, 0, bytemuck::cast_slice(&all));
         let kinds = forms(kin(p));
@@ -1406,7 +1410,7 @@ impl Arrays {
         entries.push(wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(slopes) });
         entries.push(wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(grain) });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
-        Arrays { size, city: town.is_some(), tex, bg }
+        Arrays { size, city: town.map(|t| t.style), tex, bg }
     }
 
     fn fill(&self, device: &wgpu::Device, queue: &wgpu::Queue, pipes: &Pipes, p: &Preset, whole: [&wgpu::TextureView; 2], layer: u32, t: &PatchTextures) {
@@ -1751,13 +1755,19 @@ impl Pipes {
             layout,
             waves: Mutex::new(Waves::new(device)),
             looks: Looks::new(device, queue),
-            town: OnceLock::new(),
+            town: Mutex::new(None),
             total,
         }
     }
 
-    fn town(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> &Town {
-        self.town.get_or_init(|| Town::new(device, queue, self.total))
+    fn town(&self, device: &wgpu::Device, queue: &wgpu::Queue, style: Style) -> Arc<Town> {
+        let mut town = self.town.lock().unwrap_or_else(|e| e.into_inner());
+        if town.as_ref().is_none_or(|t| t.style != style) {
+            // (The other first: there is no need for room for both.)
+            *town = None;
+            *town = Some(Arc::new(Town::new(device, queue, style, self.total)));
+        }
+        town.clone().expect("town")
     }
 }
 
