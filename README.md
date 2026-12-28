@@ -14,7 +14,7 @@ Rust · wgpu · compute shaders WGSL — une planète tient dans un code de 12 c
 
 ![Douze presets rendus par planetgen](docs/images/planches.png)
 
-[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v060) · [Relief HD](#relief-simulé-hd) · [Au sol](#descendre-jusquau-sol) · [Systèmes stellaires](#systèmes-stellaires) ·
+[Télécharger](#télécharger) · [Nouveautés](#nouveautés-de-la-v070) · [Relief HD](#relief-simulé-hd) · [Au sol](#descendre-jusquau-sol) · [Systèmes stellaires](#systèmes-stellaires) ·
 [Écuménopolis](#écuménopolis) · [Météo](#météo-et-océans) · [Compiler](#compiler-et-lancer) · [Fonctionnement](#comment-ça-marche)
 
 </div>
@@ -27,22 +27,23 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 
 ![L'éditeur de planète : menu des types à vignettes et réglages à gauche, fiche physique à droite, système en médaillon](docs/images/app.png)
 
-## Nouveautés de la v0.6.0
+## Nouveautés de la v0.7.0
 
 | | |
 | --- | --- |
-| 🌿 **60 types refaits** | mondes humides, déserts, terres arides, savanes et mondes froids : [chacun son paysage](#biomes-des-mondes-habitables), de l'orbite au sol. Une lueur jaune les signale dans le menu des types |
-| 🏖️ **Provençale** | un nouveau type, [les calanques](#provençale--des-calanques-jusquau-galet), où l'on descend à 1,80 m du sol |
-| 🌊 **Mer** | [vagues tirées d'un spectre de vent](#les-mers), écume, fonds visibles, reflets |
-| 🌳 **Vue au sol** | ombres nettes puis douces, feuillages, falaises en roche, végétation jusqu'à 14 km |
-| ✨ **Plusieurs soleils** | [systèmes binaires et ternaires, naines brunes](#systèmes-binaires-et-ternaires) |
-| 🌬️ **Météo** | vents changeants, courants marins créés par les vents, [grande boucle océanique](#météo-et-océans), températures réalistes |
-| 🌱 **Une planète par type** | une galerie avec une planète de chaque type, et des cases « Habitable » et « Extrême » |
-| 🚀 **Démarrage** | écran de chargement, et lancements suivants bien plus rapides |
+| 🏙️ **Planètes-villes refaites** | [une vraie ville](#écuménopolis), de l'orbite à la rue : sept styles, dont trois nouveaux types (Métropole de verre, Cité du futur, Cité d'acier) |
+| 🚶 **À hauteur d'homme partout** | on se pose à 1,80 m du sol sur [toutes les planètes habitables](#descendre-jusquau-sol), et le bouton « Se poser » trouve l'endroit tout seul |
+| 🎨 **Vue au sol refaite** | textures, feuillages, écorces, nuages en volume, crépuscules et nuits |
+| 🏔️ **Montagnes** | leur vraie hauteur au sol, et des chaînes lisibles depuis l'espace |
+| 🌲 **5 mondes froids refaits** | [Boréale, Neigeuse, Hautes terres, Forêt des dunes et Fjords](#mondes-froids--huit-mondes-de-neige-de-forêts-et-de-lacs), de l'orbite au sol. Neigeuse gagne la vue au sol |
+| 🌳 **Arbres jusqu'à 260 km** | la végétation s'arrêtait à 14 km ; plus de bande sans arbres dans les forêts denses |
+| 🪐 **Vue Système en 3D** | tout le système à l'échelle ; double-clic pour centrer un astre, triple-clic pour voler jusqu'à lui |
+| 📷 **Caméra et captures** | clic droit pour regarder jusqu'au zénith, Ctrl + glisser pour se décaler, F2 pour masquer l'interface |
+| ⚡ **Plus fluide** | descente vers le sol jusqu'à quatre fois plus fluide, planètes ouvertes presque deux fois plus vite |
 
-**Tes planètes d'avant** : codes, presets et systèmes redonnent les mêmes mondes, avec les mêmes côtes et le même relief.
-Les types refaits changent de couleurs, de végétation et de sol, et la météo est nouvelle partout. Sur les mondes habitables
-inclinés à plus de 90°, les pluies suivent maintenant le bon sens de rotation : leurs biomes changent de place.
+**Tes planètes d'avant** : codes, presets et systèmes redonnent les mêmes mondes, avec les mêmes côtes, le même relief et les
+mêmes fleuves. Ce qui change est l'aspect : les cinq types froids refaits, les planètes-villes (carte de relief comprise), l'ombrage des montagnes
+vues de l'espace, et la vue au sol de tous les mondes habitables.
 
 Toutes les versions : [releases](https://github.com/El1xio/planetgen/releases).
 
@@ -236,7 +237,7 @@ leurs altitudes et leurs fleuves ne changent pas. Les autres mondes glacés rest
 Un type à part (codes `PRV-…`). Ses côtes de calcaire sont entaillées dans le relief même : vallées noyées, criques émeraude,
 petites plages au fond des anses, îlots, falaises, quelques côtes de roche rouge ; derrière, maquis, garrigue et pinèdes.
 
-C'est le premier monde où l'on descend à hauteur d'homme (1,80 m au lieu de 100 m) : feuilles et aiguilles une à une,
+On y descend à hauteur d'homme (1,80 m) : feuilles et aiguilles une à une,
 écorce, lichens, galets, herbes, fond de l'eau et ses reflets. Le relief y est taillé après coup : la roche ne monte pas plus raide qu'elle ne tient, d'où des falaises, des
 corniches et des versants (`carve.wgsl`). La mer est calculée en profondeur : sable, herbiers et rochers vus à travers une
 eau qui absorbe la lumière. L'image finale ajoute les creux sombres, le lissage des bords et le halo du soleil.
@@ -263,7 +264,7 @@ derrière elles. Seul l'aspect de l'eau en dépend : ni les côtes, ni le relief
 
 ![Le même monde habitable depuis 400 km, puis au ras du sol : savane, forêt boréale, aube](docs/images/sol.png)
 
-Sur les mondes habitables, la molette descend sans coupure de l'orbite à 100 m du sol. Le terrain est recalculé autour de
+Sur les mondes habitables, la molette descend sans coupure de l'orbite à 1,80 m du sol, et « Se poser » y va tout seul. Le terrain est recalculé autour de
 la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchant.
 
 - **Végétation par climat** : conifères, feuillus, géants tropicaux, acacias et buissons, là où le biome les place, aux
@@ -428,31 +429,34 @@ planetgen-app --chargement 0.6 --screenshot chargement.png   # l'écran de charg
 
 ## Écuménopolis
 
-![Écuménopolis totale : pavage hexagonal vu d'orbite, îlots et tranchées de près, face nocturne](docs/images/ecumenopolis.png)
+![Six planètes-villes vues de près](docs/images/villes.png)
 
-<sub>De gauche à droite : écuménopolis totale avec pavage hexagonal et mégastructures mêlées, vue d'orbite ; la même de près,
-îlots en relief et tranchées dorées ; la face nocturne, lumières de la ville entre les murs dorés.</sub>
+<sub>De gauche à droite, puis en dessous : écuménopolis totale, forge industrielle, cité des néons, Métropole de verre,
+Cité du futur, Cité d'acier.</sub>
 
 Deux types de mondes-villes, et leurs variantes du catalogue (capitale galactique, ruche, forge industrielle, néons,
-cité-jardin, cité des glaces, mégalopoles). Une écuménopolis apparaît aussi, rarement, dans la zone habitable d'un système.
+cité-jardin, cité des glaces, mégalopoles, métropole de verre, cité du futur, cité d'acier). Une écuménopolis apparaît aussi, rarement, dans la zone habitable d'un système.
 
 | Code | Monde | |
 | --- | --- | --- |
 | `ECU` | écuménopolis continentale | chaque continent est bâti, les mers restent libres |
 | `ECT` | écuménopolis totale | une seule ville : mégablocs, tours, canyons sans fond et files de vaisseaux |
 
-**Le gravier** (plan par défaut). Vue d'orbite, la ville est un gravier de constructions sans rues visibles : des cailloux
-de toutes tailles, chacun de sa nuance (rouille, pêche, métal sombre, or, verre pâle), des failles d'ombre entre eux,
-chacun éclairé à sa façon la nuit. Des gratte-ciel en sortent, groupés en quartiers d'affaires : des flèches qui
-s'affinent en gradins, une façade au soleil et une à l'ombre, une balise à la pointe et leur ombre portée au sol.
+**Une seule ville, de 330 km d'altitude jusqu'à la rue.** Quartiers, avenues, grappes de tours, places, files de vaisseaux,
+et des canyons sans fond sur 4 km de profondeur. Le plan de la ville se lit déjà depuis l'orbite.
 
-- **Même aspect à toutes les distances** : les mondes-villes sont générés au détail maximal (5120 texels par face,
-  8192 au zoom), et plus près encore le gravier est dessiné au pixel. Les galets trop fins pour les texels comptent
-  par leur moyenne (teinte, crevasses, lumières) : de loin la ville a déjà l'aspect du gravier fin vu de près,
-  zoomer ne fait que l'affiner.
-- **« Gros galets colorés »** : une option qui donne à la place de gros galets contrastés, chacun de sa couleur,
-  eux aussi identiques de l'orbite au sol.
-- **Jamais figé** : le patch de détail se calcule par bandes, quelques lignes par image, puis apparaît en fondu.
+| Style | Mondes |
+| --- | --- |
+| Faille | `ECU`, `ECT` et les autres : failles éclairées, nervures de bronze, bassins et lanternes |
+| Consortium | `ECI`, la forge : plaques d'acier, proues ocre, grues et hauts fourneaux |
+| Néons | `ECN` : enseignes, places mouillées, brume violette |
+| Béton | `ECM`, les mégalopoles : brutalisme, et une campagne autour |
+| Verre | `ECV` : gratte-ciel de verre, écrans, brume bleue |
+| Utopie | `ECF` : colosses clairs, toits-jardins, gorges éclairées |
+| Acier | `ECA` : tours aveugles de tôle grise, brume froide |
+
+Chaque style a cinquante sortes de bâtiments, modelés et texturés dans Blender par un générateur (`tools/ville`). Une ville
+posée au sol demande environ 4,8 Go de mémoire vidéo.
 
 **Les mégastructures**, dorées le jour, lumineuses la nuit, forment un réseau : anneaux concentriques autour de phares,
 reliés à leurs voisins par des liaisons droites, un port à chaque raccord (les grands nœuds en ossature, les petits

@@ -53,14 +53,14 @@ Réglages d'une planète (onglets "Système" et "Planète seule") :
     vitesse des touches ZQSD.
   - Clic droit glissé : tourner la caméra sur elle-même ; Ctrl + glisser : la faire glisser de côté ;
     clic molette : recentrer la vue.
-  - Mondes humides, déserts, terres arides, savanes et trois mondes froids : un paysage propre à chacun, de l'orbite
+  - Mondes humides, déserts, terres arides, savanes et huit mondes froids : un paysage propre à chacun, de l'orbite
     au sol (planètes déjà créées comprises ; codes, côtes, relief et fleuves inchangés). Lueur jaune dans le menu des types.
-  - Provençale (codes PRV-...) : des calanques, où la molette descend jusqu'à hauteur d'homme (1,80 m).
-  - Mondes habitables : la molette descend jusqu'à 100 m du sol. ZQSD ou glisser pour avancer
+  - Provençale (codes PRV-...) : des calanques, avec criques, grottes et arches.
+  - Mondes habitables : la molette descend jusqu'à hauteur d'homme (1,80 m), et "Se poser" y va tout seul. ZQSD ou glisser pour avancer
     (vitesse : Ctrl + molette), clic droit glissé pour regarder autour et jusqu'au ciel, double-clic pour revenir en orbite.
   - "Lecture" fait tourner la planète, la météo et les saisons ; le menu Affichage montre
     les calques du climat (vent, température, humidité, pression, nuages, pluie, courants marins).
-  - Écuménopolis (types ECU et ECT) : section "Ville" pour l'urbanisation, les mégastructures
+  - Écuménopolis (codes EC.-...) : sept styles de ville, de l'orbite à la rue (environ 4,8 Go de mémoire vidéo au sol). Section "Ville" pour l'urbanisation, les mégastructures
     et leur forme, le pavage hexagonal, l'option "Gros galets colorés", les couleurs.
   - "Enregistrer le preset" écrit un fichier JSON dans le dossier presets\ à côté de l'exe.
     "Ouvrir un preset…", juste à côté, liste tes presets (les plus récents en haut) et ceux fournis.
