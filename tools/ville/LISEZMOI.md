@@ -87,6 +87,15 @@ tirée au hasard : elle ne doit jamais se lire. Les flaques sont dans `city_wet.
 `low_city.wgsl` y renvoie ce que montre l'image. Les lumières de la place sont dites deux fois, dans la recette et dans
 `ground_city_neon.wgsl` (`SOURCES`) : changer l'une, c'est changer l'autre.
 
+Trois styles vont ensemble, avec les mêmes enseignes codées et leurs lumières dans `ground_city_towns.wgsl` : « verre »
+(`ECV`, tours de verre sur des quartiers serrés), « utopie » (`ECF`, coques claires et toits-jardins) et « acier » (`ECA`, tours
+aveugles de tôle grise). Tout n'y brille pas : une face `ENGINE` peut aussi être du feuillage (tube 15 en verre, 16 en utopie), un
+terrain de sport, une piste d'atterrissage ou un hologramme (utopie : tube 15, écrans 12 à 15 et 8 à 11), une façade de
+points de lumière (verre : écrans 8 à 11). Terrains, pistes et hologrammes ont des uv de 0 à 16 sur tout le panneau : plus
+petits, `finish.py` les prendrait pour des uv ratés et les referait. En verre, `WATER` est un mur-rideau lisse, dessiné par
+`glass_wall` : vitres, étages et bureaux éclairés sans aucune texture. Les arbres de la place y sont découpés feuille à
+feuille par un programme à part (`fs_leafy`) : le faire partout coûterait un tiers de la vitesse.
+
 Une recette peut aussi poser des détails sans les souder à la masse : tout ce qu'elle met dans `k.laid` (voir `laid` et
 `less` dans `recettes_consortium.py`) garde ses seuls triangles, une boîte sans son dos en a dix. C'est ce qui permet
 treillis, coffrets et caisses par centaines. Au-delà du budget, les plus petits restent dehors.

@@ -71,6 +71,9 @@ pub struct Temper {
     marks: f32,
     /// Height of the crust.
     crust: f32,
+    /// Share of its blocks that are lone towers (0: as on most), and how high most of these go.
+    lone: f32,
+    spire: f32,
 }
 
 impl Temper {
@@ -86,6 +89,8 @@ impl Temper {
             squares: 1.0 + c.greenery,
             marks: 0.35 + 0.65 * c.monuments,
             crust: 0.94 + 0.08 * c.density,
+            lone: 0.0,
+            spire: 0.0,
         };
         match p.code.get(..3).unwrap_or("") {
             // The seat of a power: rings round its great halls.
@@ -95,6 +100,12 @@ impl Temper {
             "ECI" => Temper { works: 0.88, towers: 0.7, marks: 0.3, squares: 0.5, rings: 0.08, garden: 0.02, ..usual },
             "ECN" => Temper { towers: 1.45, ..usual },
             "ECJ" => Temper { garden: 0.72, works: 0.05, towers: 0.6, squares: 2.6, rings: 0.4, crust: 0.88, ..usual },
+            // Of glass: towers everywhere, in whole woods here, by ones and twos there.
+            "ECV" => Temper { towers: 2.3, lone: 0.13 * c.density, spire: 330.0, works: 0.14, garden: 0.10, marks: 0.45, squares: 1.3, rings: 0.10, crust: 1.04, ..usual },
+            // To come: a low town under a few colossi.
+            "ECF" => Temper { towers: 0.85, lone: 0.004, spire: 180.0, works: 0.10, garden: 0.42, marks: 1.3, squares: 2.2, rings: 0.34, crust: 0.90, ..usual },
+            // Of steel: broad low decks, blind towers standing far apart or in dark knots.
+            "ECA" => Temper { towers: 1.6, lone: 0.050, spire: 400.0, works: 0.46, garden: 0.03, marks: 0.5, squares: 0.9, rings: 0.12, crust: 0.88, ..usual },
             _ => usual,
         }
     }
@@ -862,12 +873,15 @@ impl Maker {
                 if odd < 0.030 && *side < 150.0 {
                     continue;
                 }
-                if odd > 0.981 && *side > 62.0 {
+                // (On the worlds that ask for many, by districts and by kilometres.)
+                let most = if self.t.lone > 0.0 { let w = (c.x * 0.0021 + z.tone[0] * 9.0).sin() * (c.y * 0.0018 + z.tone[1] * 9.0).sin(); 1.0 - (self.t.lone * (0.9 + 0.7 * z.tone[1] + 1.1 * w)).max(0.0) } else { 0.981 };
+                if odd > most && *side > if self.t.lone > 0.0 { 46.0 } else { 62.0 } {
                     let kind = self.d.pick(&[(ARCH, 1.0), (CASCADE, 1.4), (LANTERN, 0.8), (STRATA, 0.7), (TWIN, 0.8), (DECO, 0.6)]);
                     let kind = self.cousin(kind);
                     let s = Square { c, half: side * 0.5 - 3.0, way: turned(way, self.d.below(4)) };
                     let seed = self.d.next() as u32;
                     let tall = if self.d.chance(0.62) { self.d.range(130.0, 215.0) } else { self.d.range(215.0, 400.0) };
+                    let tall = if self.t.spire > 0.0 { let u = self.d.unit(); 125.0 + (tall - 125.0) * 0.4 + self.t.spire * u * u } else { tall };
                     self.lay(Built { s, tall, lift: 0.0, kind, seed, zone: zone as u16, rim: 0.0 }, lot, round);
                     continue;
                 }

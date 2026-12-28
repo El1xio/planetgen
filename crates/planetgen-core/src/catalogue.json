@@ -3204,5 +3204,77 @@
     "coverage": 0.12
    }
   }
+ },
+ {
+  "prefix": "ECV",
+  "name": "Métropole de verre",
+  "family": "Mondes artificiels",
+  "base": "ECT",
+  "patch": {
+   "city": {
+    "layout": 5,
+    "density": 1.0,
+    "greenery": 0.0,
+    "lights": 1.35,
+    "color": "#68889a",
+    "color2": "#22343f",
+    "accent": "#79a3b4",
+    "light_warm": "#dde8ff",
+    "light_cool": "#6cc2ff",
+    "monuments": 0.5,
+    "light_monument": "#bfe2ff"
+   },
+   "clouds": {
+    "coverage": 0.3
+   }
+  }
+ },
+ {
+  "prefix": "ECF",
+  "name": "Cité du futur",
+  "family": "Mondes artificiels",
+  "base": "ECU",
+  "patch": {
+   "city": {
+    "layout": 5,
+    "density": 0.7,
+    "greenery": 0.45,
+    "lights": 1.1,
+    "monuments": 0.8,
+    "color": "#cccbb9",
+    "color2": "#565d63",
+    "accent": "#d08a3c",
+    "light_warm": "#ffc27a",
+    "light_cool": "#6fe6ee",
+    "light_monument": "#ffe0b0",
+    "oceans": 0.25
+   },
+   "atmosphere": {
+    "haze": 0.7
+   }
+  } },
+ {
+  "prefix": "ECA",
+  "name": "Cité d'acier",
+  "family": "Mondes artificiels",
+  "base": "ECT",
+  "patch": {
+   "city": {
+    "layout": 5,
+    "density": 0.85,
+    "greenery": 0.0,
+    "lights": 0.75,
+    "color": "#474d55",
+    "color2": "#1b1f24",
+    "accent": "#5b636b",
+    "light_warm": "#ffe6c4",
+    "light_cool": "#b4dcff",
+    "monuments": 0.4,
+    "light_monument": "#e4f0ff"
+   },
+   "clouds": {
+    "coverage": 0.3
+   }
+  }
  }
 ]

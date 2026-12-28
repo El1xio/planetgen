@@ -178,10 +178,17 @@ pub enum Style {
     Racks = 2,
     /// The yards: plates of steel set on edge, prows, gantries, stacks.
     Yards = 3,
+    /// The towns of glass: sheer towers on podiums, signs, screens, lines of light. (4 to 6: styles that were
+    /// only drawn, tools/ville/styles.py.)
+    Panes = 7,
+    /// The towns to come: pale shells over terraces planted with gardens, streets like gorges of light.
+    Shells = 8,
+    /// The towns of steel: tall blind plated masses in a cold mist, few windows, few lights.
+    Steel = 9,
 }
 
 impl Style {
-    pub const ALL: [Style; 4] = [Style::Cleft, Style::Carried, Style::Racks, Style::Yards];
+    pub const ALL: [Style; 7] = [Style::Cleft, Style::Carried, Style::Racks, Style::Yards, Style::Panes, Style::Shells, Style::Steel];
 
     /// That of a world, by its kind.
     pub fn of(p: &Preset) -> Style {
@@ -189,6 +196,9 @@ impl Style {
             "ECI" => Style::Yards,
             "ECM" => Style::Carried,
             "ECN" => Style::Racks,
+            "ECV" => Style::Panes,
+            "ECF" => Style::Shells,
+            "ECA" => Style::Steel,
             _ => Style::Cleft,
         }
     }
@@ -200,6 +210,9 @@ impl Style {
             Style::Carried => include_bytes!("assets/ville-beton.bin"),
             Style::Racks => include_bytes!("assets/ville-neon.bin"),
             Style::Yards => include_bytes!("assets/ville-consortium.bin"),
+            Style::Panes => include_bytes!("assets/ville-verre.bin"),
+            Style::Shells => include_bytes!("assets/ville-utopie.bin"),
+            Style::Steel => include_bytes!("assets/ville-acier.bin"),
         }
     }
 }

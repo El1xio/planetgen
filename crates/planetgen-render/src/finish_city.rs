@@ -34,6 +34,8 @@ pub struct Town<'a> {
     pub dust: f32,
     /// How much of a town of neon it is, wet and rose, 0 to 1.
     pub neon: f32,
+    /// The number of its style (flora_city::Style): the towns of glass and those to come have an air of their own.
+    pub style: f32,
     /// Radius of the sphere its streets are laid on, metres.
     pub sphere: f64,
     /// The same view drawn as from orbit, how much of it there is, and how near the ground is without it.
@@ -279,7 +281,7 @@ impl City {
             [s[0], s[1], s[2], town.sun.as_dvec3().dot(up) as f32],
             [jitter[0], jitter[1], 0.35 + 0.65 * town.built, p.show],
             [town.over.map_or(0.0, |o| o.1), town.over.map_or(0.0, |o| o.2), town.dust, town.neon],
-            [here[0], here[1], here[2], 0.0],
+            [here[0], here[1], here[2], town.style],
             axis(sees.right),
             axis(sees.up),
             axis(sees.fore),

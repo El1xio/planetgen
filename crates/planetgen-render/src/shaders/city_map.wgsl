@@ -36,7 +36,7 @@ fn dice(s: u32) -> vec4f {
     return vec4f(v >> vec4u(8u)) / 16777216.0;
 }
 fn tone_of(zone: vec2f, r: vec4f) -> vec3f {
-    if (Q.rock.w > 1.5 && Q.rock.w < 3.5) { return vec3f(zone, r.y); }
+    if (Q.rock.w > 1.5) { return vec3f(zone, r.y); }
     let c = mix(Q.rock.rgb, Q.beach.rgb, clamp(0.06 + 0.34 * zone.x * zone.x + 0.22 * r.x * r.x * r.x, 0.0, 1.0));
     return mix(c, Q.trop.rgb, 0.16 * zone.y * zone.y) * (0.84 + 0.30 * r.y);
 }
@@ -62,6 +62,11 @@ fn carried_roof(own: vec2f) -> vec3f {
 fn roof_of(tone: vec3f, own: vec2f) -> vec3f {
     if (Q.rock.w > 0.5 && Q.rock.w < 1.5) { return carried_roof(own); }
     if (Q.rock.w > 1.5 && Q.rock.w < 2.5) { return racks_roof(own, tone.xy) * 0.95; }
+    if (Q.rock.w > 8.5) { return steel_roof(own, tone.xy); }
+    if (Q.rock.w > 7.5) {
+        return planted(shells_roof(own, tone.xy) * 0.95, own);
+    }
+    if (Q.rock.w > 6.5) { return mix(panes_roof(own, tone.xy) * 0.92, Q.rock.rgb, 0.35); }
     if (Q.rock.w > 2.5) { return yards_roof(own, tone.xy); }
     let c = city_stone(tone);
     let g = dot(c, vec3f(0.30, 0.55, 0.15));

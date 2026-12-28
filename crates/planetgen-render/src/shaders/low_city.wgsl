@@ -11,7 +11,7 @@ struct City {
     look: vec4f,
     more: vec4f,    // how much of the view from orbit lies over this one; how near the ground is without it; the dust
                     // the works of the town fill its air with; how much the town is one of neon, wet and rose
-    here: vec4f,    // the ground under the eye, on the lattice of 32768 m of the planet; metres of the sphere
+    here: vec4f,    // the ground under the eye, on the lattice of 32768 m of the planet; the style of the town
     right: vec4f,   // the axes of the view, planet-fixed
     above: vec4f,
     ahead: vec4f,
@@ -29,7 +29,15 @@ fn town_night(mus: f32) -> f32 { return u.city.w * (1.0 - smoothstep(-0.10, 0.16
 // What they colour the air with: embers, whatever the hue of the lamps.
 // The dust of the works; less of its colour where the star is an ember already.
 fn dust() -> f32 { return C.more.z * mix(1.0, 0.25, smoothstep(1.15, 1.9, u.sun_color.r / max(u.sun_color.b, 0.05))); }
-fn embers() -> vec3f { return mix(mix(u.city.rgb, u.city2.rgb, 0.22), vec3f(1.0, 0.50, 0.17), 0.60); }
+// (Style 7, of glass: blue. Style 8, the towns to come: gold over blue-green.)
+fn glassy() -> bool { return C.here.w > 6.5 && C.here.w < 7.5; }
+fn steely() -> bool { return C.here.w > 8.5; }
+fn embers() -> vec3f {
+    if (glassy()) { return vec3f(0.24, 0.50, 0.78); }
+    if (steely()) { return vec3f(0.46, 0.60, 0.70); }
+    if (C.here.w > 7.5) { return vec3f(0.72, 0.62, 0.40); }
+    return mix(mix(u.city.rgb, u.city2.rgb, 0.22), vec3f(1.0, 0.50, 0.17), 0.60);
+}
 
 // How much longer the picture is exposed as the day goes down.
 fn longer(mus: f32, near: f32) -> f32 { return mix(1.0, 1.0 + 1.4 * smoothstep(0.35, 0.0, mus) + 3.4 * smoothstep(0.02, -0.12, mus), near); }
@@ -127,7 +135,7 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
     // Banks of it, thicker here than there.
     let mid = spin(ro + rd * (min(t1, 9000.0) * 0.6 / R), -u.ring_color.w) * R;
     let bank = textureSampleLevel(fluff, soft, mid / 21000.0, 0.0).r;
-    let sigma = C.look.z * m * (1.0 + 0.6 * C.more.z + 0.9 * C.more.w * smoothstep(0.10, -0.10, mus)) * mix(0.6, 1.45, smoothstep(0.35, 0.75, bank)) / mix(9500.0, 14500.0, smoothstep(0.08, 0.40, mus));
+    let sigma = C.look.z * m * (1.0 + 0.6 * C.more.z + 0.9 * C.more.w * smoothstep(0.10, -0.10, mus) + select(0.0, 0.75, glassy()) + select(0.0, 1.1, steely())) * mix(0.6, 1.45, smoothstep(0.35, 0.75, bank)) / mix(9500.0, 14500.0, smoothstep(0.08, 0.40, mus));
     var tau = 0.0;
     var was = 0.0;
     var h = h0;
@@ -160,6 +168,17 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
     let lamps = town_night(mus);
     // (Over the racks rose, and blue-green in banks.)
     let rose = mix(vec3f(1.0, 0.22, 0.60), vec3f(0.20, 0.52, 0.86), smoothstep(0.54, 0.80, textureSampleLevel(fluff, soft, mid / 9000.0 + 0.37, 0.0).r)) * (0.75 + 0.5 * bank);
+    if (glassy()) {
+        // (Over the glass blue, teal in banks, here and there a stain of rose.)
+        let k = textureSampleLevel(fluff, soft, mid / 7000.0 + 0.37, 0.0).r;
+        light += mix(mix(vec3f(0.16, 0.40, 0.72), vec3f(0.10, 0.62, 0.66), smoothstep(0.50, 0.72, k)), vec3f(0.62, 0.24, 0.62), smoothstep(0.42, 0.28, k) * 0.7) * lamps * (0.014 + 0.012 * bank) * exp(-hm / 330.0);
+    }
+    if (steely()) {
+        // (Over the steel a grey mist that floodlights whiten from place to place, one bank in five green or amber.)
+        let k = textureSampleLevel(fluff, soft, mid / 5200.0 + 0.61, 0.0);
+        let hue = mix(vec3f(0.36, 0.50, 0.60), mix(vec3f(0.24, 0.62, 0.54), vec3f(0.72, 0.60, 0.36), step(0.5, k.b)), smoothstep(0.62, 0.78, k.g) * 0.6);
+        light += hue * lamps * (0.010 + 0.040 * smoothstep(0.52, 0.80, k.r)) * exp(-hm / 420.0);
+    }
     light += mix(embers(), rose, C.more.w) * lamps * (0.0085 + 0.0028 * C.more.z + 0.0180 * C.more.w) * exp(-hm / mix(170.0, 260.0, C.more.w)) + e * vec3f(0.0010, 0.0024, 0.0046) * smoothstep(0.04, -0.18, mus) * (1.0 - 0.85 * exp(-hm / 170.0));
     return Smog(light, left, far);
 }
@@ -575,7 +594,7 @@ fn fs_city(in: ScreenOut) -> @location(0) vec4f {
             return vec4f(h.rgb * u.sun_color.w, -1.0);
         }
         col = mix(hdr.rgb, col, near);
-        if (C.more.w > 0.0 && t_hit < 900.0) { col = in_the_wet(px, vec3f(r.ndc * C.lens.xy, 1.0) * z, normalize(f.xyz + vec3f(0.0, 0.0, 1e-6)), col); }
+        if ((C.more.w > 0.0 || glassy() || steely()) && t_hit < 900.0) { col = in_the_wet(px, vec3f(r.ndc * C.lens.xy, 1.0) * z, normalize(f.xyz + vec3f(0.0, 0.0, 1e-6)), col); }
         if (C.more.x > 0.0) {
             let o = textureLoad(from_orbit, px, 0);
             // (Each as bright as it would be on its own: they are not exposed alike by night.)

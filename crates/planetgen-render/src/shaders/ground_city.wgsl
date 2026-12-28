@@ -103,6 +103,10 @@ fn frost_world() -> f32 { return smoothstep(-0.45, -0.68, u.clim.y); }
 fn ember_at(deep: f32) -> vec3f {
     // (Rose, then violet, under the racks.)
     if (city_style() == 2) { return mix(vec3f(0.58, 0.13, 0.30), vec3f(0.24, 0.11, 0.56), smoothstep(90.0, 1100.0, deep)); }
+    // (Ice blue, then violet, under the glass; blue-green, then gold, under the shells.)
+    if (city_style() == 7) { return mix(vec3f(0.20, 0.46, 0.66), vec3f(0.30, 0.17, 0.62), smoothstep(120.0, 1300.0, deep)); }
+    if (city_style() == 8) { return mix(vec3f(0.16, 0.56, 0.62), vec3f(0.90, 0.46, 0.16), smoothstep(150.0, 1000.0, deep)); }
+    if (city_style() == 9) { return mix(vec3f(0.42, 0.52, 0.60), vec3f(0.62, 0.42, 0.24), smoothstep(200.0, 1500.0, deep)); }
     // (Paler and cooler under the ice.)
     let warm = mix(mix(u.city.rgb, vec3f(1.0, 0.52, 0.20), 0.55), u.city2.rgb, 0.55 * frost_world());
     return mix(warm, warm * vec3f(1.0, 0.62, 0.42), smoothstep(200.0, 2600.0, deep));

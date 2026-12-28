@@ -35,3 +35,31 @@ fn racks_roof(own: vec2f, zone: vec2f) -> vec3f {
     }
     return c;
 }
+
+// The roofs of the towns of glass: gravel, pale pavers, green membranes, now and then black or white.
+fn panes_roof(own: vec2f, zone: vec2f) -> vec3f {
+    let h = fract(own.y * 12.7 + own.x);
+    let k = fract(own.x * 21.3 + zone.x * 2.0);
+    var c = mix(vec3f(0.185, 0.185, 0.182), vec3f(0.262, 0.255, 0.240), h);
+    if (k > 0.52) { c = vec3f(0.128, 0.172, 0.150) * (0.85 + 0.4 * h); }
+    if (k > 0.68) { c = vec3f(0.092, 0.094, 0.098) * (0.8 + 0.5 * h); }
+    if (k > 0.84) { c = vec3f(0.380, 0.380, 0.372); }
+    if (k > 0.95) { c = vec3f(0.250, 0.120, 0.085); }
+    return c;
+}
+// The decks of the towns of steel: plates one a shade off the other.
+fn steel_roof(own: vec2f, zone: vec2f) -> vec3f {
+    let h = fract(own.y * 12.7 + own.x);
+    var c = mix(vec3f(0.050, 0.063, 0.079), vec3f(0.090, 0.109, 0.130), h) * (0.80 + 0.4 * zone.x);
+    if (h > 0.86) { c = vec3f(0.066, 0.072, 0.080); }
+    return c;
+}
+// How much of a roof of theirs is planted, seen from so far that no tree shows.
+fn planted(c: vec3f, own: vec2f) -> vec3f { return mix(c, vec3f(0.060, 0.092, 0.032), 0.14 + 0.62 * fract(own.y * 6.1)); }
+// The terraces of the towns to come: pale paving, sand or grey by districts.
+fn shells_roof(own: vec2f, zone: vec2f) -> vec3f {
+    let h = fract(own.y * 12.7 + own.x);
+    var c = mix(vec3f(0.400, 0.392, 0.372), vec3f(0.430, 0.385, 0.315), clamp(zone.y + 0.5 * (h - 0.5), 0.0, 1.0));
+    if (h > 0.80) { c = vec3f(0.255, 0.262, 0.268); }
+    return c * (0.86 + 0.25 * fract(own.x * 21.3));
+}

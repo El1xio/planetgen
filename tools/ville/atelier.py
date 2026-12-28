@@ -377,7 +377,7 @@ def main():
         t.append(time.time())
         made.append(a)
         check(ob, a, sort)
-        if job["style"] == "neon":
+        if job["style"] in ("neon", "verre", "utopie", "acier"):
             signs(a, sort["large"])
         blob, corners, tris = encode(a, lod, sort, style["numero"])
         blobs.append(blob)

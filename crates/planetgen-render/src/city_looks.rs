@@ -24,6 +24,9 @@ fn own(style: Style) -> Option<&'static [u8]> {
         Style::Carried => Some(include_bytes!("assets/matieres-beton.bin")),
         Style::Racks => Some(include_bytes!("assets/matieres-neon.bin")),
         Style::Yards => Some(include_bytes!("assets/matieres-consortium.bin")),
+        Style::Panes => Some(include_bytes!("assets/matieres-verre.bin")),
+        Style::Shells => Some(include_bytes!("assets/matieres-utopie.bin")),
+        Style::Steel => Some(include_bytes!("assets/matieres-acier.bin")),
     }
 }
 

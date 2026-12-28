@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 
 use crate::finish::Sees;
 use crate::flora::{self, Flora, KINDS};
-use crate::flora_city::Style;
+use crate::flora_city::{CityForm, Style};
 use crate::town::{self, Streets, Town};
 use crate::looks::Looks;
 use crate::waves::{Laid, TILES, Waves, Weather};
@@ -61,7 +61,7 @@ const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
 const CASTS: &str = include_str!("shaders/ground_casts.wgsl");
 const TREES: &str = include_str!("shaders/ground_trees.wgsl");
-const CITY_PLAN: [&str; 4] = [include_str!("shaders/ground_city.wgsl"), include_str!("shaders/ground_city_land.wgsl"), concat!(include_str!("shaders/city_taste.wgsl"), include_str!("shaders/city_wet.wgsl"), include_str!("shaders/ground_city_styles.wgsl"), include_str!("shaders/ground_city_neon.wgsl"), include_str!("shaders/ground_city_tones.wgsl")), include_str!("shaders/ground_city_sow.wgsl")];
+const CITY_PLAN: [&str; 4] = [include_str!("shaders/ground_city.wgsl"), include_str!("shaders/ground_city_land.wgsl"), concat!(include_str!("shaders/city_taste.wgsl"), include_str!("shaders/city_wet.wgsl"), include_str!("shaders/ground_city_styles.wgsl"), include_str!("shaders/ground_city_neon.wgsl"), include_str!("shaders/ground_city_towns.wgsl"), include_str!("shaders/ground_city_tones.wgsl")), include_str!("shaders/ground_city_sow.wgsl")];
 pub(crate) const CITY_MAPPED: &str = include_str!("shaders/city_mapped.wgsl");
 const NO_CITY: [&str; 4] = [include_str!("shaders/ground_no_city.wgsl"), include_str!("shaders/ground_no_city_land.wgsl"), include_str!("shaders/ground_no_city_tones.wgsl"), include_str!("shaders/ground_no_city_sow.wgsl")];
 /// How much of the height of its relief a city keeps: it levels the ground it stands on.
@@ -397,6 +397,8 @@ struct Programs {
     stand: Option<wgpu::RenderPipeline>,
     /// Its buildings that pass from one mesh to the next.
     fade: Option<wgpu::RenderPipeline>,
+    /// The near squares of the towns whose trees are cut out leaf by leaf.
+    leafy: Option<wgpu::RenderPipeline>,
     shadows: [wgpu::RenderPipeline; SHADOWS],
     sow: wgpu::ComputePipeline,
     /// The same from further away, fewer of them. (None in a city, which has a plan.)
@@ -1194,7 +1196,14 @@ impl Ground {
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             let x = std::env::var("PGX").unwrap_or_default();
-            for list in (0..5).flat_map(ranked).filter(|&l| !x.contains(&format!("r{}", rank(l)))) {
+            // (Kind and level of the near squares, where there are trees on them.)
+            let square = programs.leafy.as_ref().filter(|_| matches!(Style::of(p), Style::Panes | Style::Shells)).map(|l| (l, CityForm::Plaza as usize * 4));
+            for list in (0..5).flat_map(ranked).filter(|&l| !x.contains(&format!("r{}", rank(l))) && square.is_none_or(|s| s.1 != l)) {
+                pass.set_vertex_buffer(1, stock.plants.slice(firsts[list] as u64 * 48..));
+                pass.draw_indexed_indirect(&stock.args, list as u64 * 20);
+            }
+            if let Some((leafy, list)) = square {
+                pass.set_pipeline(leafy);
                 pass.set_vertex_buffer(1, stock.plants.slice(firsts[list] as u64 * 48..));
                 pass.draw_indexed_indirect(&stock.args, list as u64 * 20);
             }
@@ -1682,6 +1691,7 @@ impl Programs {
                 tree: render("ground plants", lit, &tree_m, "vs_plant", if city { "fs_house" } else { "fs_plant" }, true, &plant_buffers),
                 stand: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "", true, &plant_buffers)),
                 fade: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_fade", true, &plant_buffers)),
+                leafy: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_leafy", true, &plant_buffers)),
                 shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, "fs_shadow", false, &cast_buffers)),
                 sow: compute_p(if city { "sow_city" } else { "sow" }),
                 sow_far: (!city).then(|| compute_p("sow_far")),
