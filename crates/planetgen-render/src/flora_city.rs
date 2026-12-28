@@ -93,9 +93,34 @@ pub enum CityForm {
     Palace,
     Arena,
     Park2,
+    // More megablocks, towers and masses, for the styles that have them (`has_more`).
+    Block13,
+    Block14,
+    Block15,
+    Block16,
+    Block17,
+    Block18,
+    Block19,
+    Block20,
+    Block21,
+    Block22,
+    Block23,
+    Block24,
+    Tower11,
+    Tower12,
+    Tower13,
+    Tower14,
+    Tower15,
+    Tower16,
+    Tower17,
+    Tower18,
+    Mass5,
+    Mass6,
+    Mass7,
+    Mass8,
 }
 
-pub const CITY_KINDS: usize = 64;
+pub const CITY_KINDS: usize = 88;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -104,6 +129,8 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Plaza, Cascade, Ledge, Steps, Block1, Block2, Block3, Block4, Block5, Block6, Block7, Block8, Block9, Block10, Block11, Block12, Tower1, Tower2, Tower3,
         Tower4, Tower5, Tower6, Tower7, Tower8, Tower9, Tower10, Mass1, Mass2, Mass3, Mass4,
         Pads, Hangars, Tanks, Old1, Old2, Park, Watch, Power, Stacks, Belfry, Hive, Palace, Arena, Park2,
+        Block13, Block14, Block15, Block16, Block17, Block18, Block19, Block20, Block21, Block22, Block23, Block24,
+        Tower11, Tower12, Tower13, Tower14, Tower15, Tower16, Tower17, Tower18, Mass5, Mass6, Mass7, Mass8,
     ]
 };
 
@@ -114,7 +141,7 @@ impl CityForm {
 /// (By number, as the plan and the lists have them; the same in ground_city_sow.wgsl.)
 /// Whether it is a megablock of the crust, or a square.
 pub fn is_block(kind: usize) -> bool {
-    matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63)
+    matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63..=75)
 }
 /// Whether it is small: ships, bridges, what hangs on walls or stands on the squares.
 pub fn is_small(kind: usize) -> bool {
@@ -122,13 +149,15 @@ pub fn is_small(kind: usize) -> bool {
 }
 /// Whether it is as wide as several blocks.
 pub fn is_mass(kind: usize) -> bool {
-    matches!(kind, 46..=49)
+    matches!(kind, 46..=49 | 84..=87)
 }
 /// The old one whose place it takes.
 pub fn cousin(kind: usize) -> usize {
     match kind {
         24..=35 => (kind - 24) / 3,
         36..=45 => [4, 4, 5, 5, 6, 6, 7, 9, 10, 21][kind - 36],
+        64..=75 => (kind - 64) / 3,
+        76..=83 => [4, 4, 5, 6, 7, 9, 10, 21][kind - 76],
         _ => kind,
     }
 }
@@ -137,10 +166,15 @@ pub fn cousin(kind: usize) -> usize {
 fn elder(kind: usize) -> CityForm {
     use CityForm::*;
     match kind {
-        46..=49 => Cascade,
+        46..=49 | 84..=87 => Cascade,
         50..=63 => [Works, Works, Works, Terrace, Terrace, Terrace, Lantern, Cascade, Deco, Arch, Cascade, Assembly, Shell, Terrace][kind - 50],
         _ => CITY_FORMS[cousin(kind)],
     }
+}
+
+/// Whether a style builds a kind at all.
+pub fn is_built(kind: usize, style: Style) -> bool {
+    kind < 64 || style.has_more()
 }
 
 /// How wide and tall each stands, metres (tools/ville/sortes.py).
@@ -202,6 +236,22 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Hive => [240.0, 290.0],
         CityForm::Palace => [360.0, 190.0],
         CityForm::Arena => [320.0, 95.0],
+        CityForm::Block13 | CityForm::Block14 | CityForm::Block15 => natural(CityForm::Court),
+        CityForm::Block16 | CityForm::Block17 | CityForm::Block18 => natural(CityForm::Terrace),
+        CityForm::Block19 | CityForm::Block20 | CityForm::Block21 => natural(CityForm::Works),
+        CityForm::Block22 | CityForm::Block23 | CityForm::Block24 => natural(CityForm::Vaults),
+        CityForm::Tower11 => [170.0, 940.0],
+        CityForm::Tower12 => [210.0, 640.0],
+        CityForm::Tower13 => [180.0, 700.0],
+        CityForm::Tower14 => [130.0, 980.0],
+        CityForm::Tower15 => [140.0, 420.0],
+        CityForm::Tower16 => [150.0, 480.0],
+        CityForm::Tower17 => [220.0, 300.0],
+        CityForm::Tower18 => [240.0, 360.0],
+        CityForm::Mass5 => [260.0, 700.0],
+        CityForm::Mass6 => [320.0, 380.0],
+        CityForm::Mass7 => [280.0, 900.0],
+        CityForm::Mass8 => [300.0, 540.0],
     }
 }
 
@@ -240,6 +290,11 @@ impl Style {
             "ECA" => Style::Steel,
             _ => Style::Cleft,
         }
+    }
+
+    /// Whether it has the kinds from 64 on, besides those every style has.
+    pub fn has_more(self) -> bool {
+        matches!(self, Style::Panes | Style::Steel)
     }
 
     /// Its meshes.
@@ -298,9 +353,9 @@ pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
     [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")))
 }
 
-/// All of them.
-pub fn all(style: Style) -> Vec<[CityMesh; 3]> {
-    CITY_FORMS.map(|kind| meshes(kind, style)).into()
+/// All of them; nothing for those it does not build.
+pub fn all(style: Style) -> impl Iterator<Item = Option<[CityMesh; 3]>> {
+    CITY_FORMS.into_iter().map(move |kind| is_built(kind as usize, style).then(|| meshes(kind, style)))
 }
 
 #[cfg(test)]
@@ -327,11 +382,11 @@ mod tests {
     /// Most triangles of its three meshes.
     fn budget(kind: CityForm) -> [usize; 3] {
         match kind as u32 {
-            0..=3 | 24..=35 | 50..=55 | 63 => [16000, 2000, 220],
+            0..=3 | 24..=35 | 50..=55 | 63..=75 => [16000, 2000, 220],
             20 => [19000, 2000, 220],
             22 => [3000, 260, 44],
-            4..=10 | 21 | 36..=45 | 56..=59 => [14000, 2000, 220],
-            46..=49 | 60 => [18000, 2400, 260],
+            4..=10 | 21 | 36..=45 | 56..=59 | 76..=83 => [14000, 2000, 220],
+            46..=49 | 60 | 84..=87 => [18000, 2400, 260],
             11..=13 | 61 | 62 => [26000, 3000, 300],
             _ => [1600, 230, 24],
         }
@@ -352,7 +407,7 @@ mod tests {
     #[test]
     fn sound() {
         for style in Style::ALL {
-            assert!(style.pack().len() < 32 << 20, "{style:?}: {} bytes", style.pack().len());
+            assert!(style.pack().len() < 44 << 20, "{style:?}: {} bytes", style.pack().len());
         }
         for (style, kind, forms) in every() {
             // (People stand on these, at 1; what they bear is above.)

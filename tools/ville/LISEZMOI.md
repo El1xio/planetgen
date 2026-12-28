@@ -31,6 +31,8 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `recettes_<style>.py` | les recettes à lui d'un style : `ville-<style>.bin` |
 | `recettes_<style>_blocs.py`, `recettes_<style>_tours.py` | ses douze mégablocs, ses dix tours et ses quatre grandes tours de plus |
 | `recettes_<style>_quartiers.py` | ses quatorze bâtiments propres aux quartiers |
+| `recettes_<style>_plus_blocs.py`, `recettes_<style>_plus_tours.py` | acier et verre : douze mégablocs, huit tours et quatre grandes tours de plus |
+| `sans_vert.py` | retire des bâtiments ce qui pousse, sauf dans les parcs et le style utopie |
 | `silhouette.py` | la règle des tours : du plus large, en bas, au plus fin, en haut |
 | `grammaire.py` | les mots des recettes : façades, toits, édicules, morceaux de tours |
 | `kit.py` | les outils du maçon : solides fermés, matières, uv |
@@ -58,7 +60,11 @@ Chaque lot de la ville, entre deux avenues, a un métier (`Trade` dans `town/pla
 résidences, industrie, port, siège du pouvoir, vieille ville, jardins, jeux, ou de tout. Leur part dépend du monde (`Temper::trades`).
 `port1`, `port2`, `cuves`, `vieux1`, `vieux2`, `parc`, `parc2` y forment la croûte ; `vigie`, `centrale`, `cheminees`, `campanile`, `ruche`,
 `palais` et `arene` y sont posés seuls. Dans les parcs, tout ce qui pousse est en SHELL et rien d'autre : le programme le peint en vert.
-Les 64 numéros de sortes sont tous pris : pour en ajouter une, il faudra élargir leur place dans les sites (`plan.rs`, `pack`).
+Les sortes 64 à 87 n'existent que pour l'acier et le verre (`has_more` dans `flora_city.rs`) ; il y a de la place jusqu'à 255. Pour
+en ajouter une : `CITY_KINDS`, `MOST_LISTS` (ground.rs) et les tableaux de même taille des shaders.
+
+Pas de verdure dans les villes : elle ne vient que là où la planète en demande (« Parcs et ceintures vertes », zéro d'office sauf pour
+la Cité du futur et la Cité-jardin). Les arbres et pelouses d'une recette sont ôtés par `sans_vert.py`.
 Un point au cœur de chaque quartier d'un monde :
 
     AT=ECT-00000001 NEAR=24,176 cargo test --release -p planetgen-render --lib -- plan::tests::trades --ignored --nocapture

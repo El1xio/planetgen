@@ -785,6 +785,19 @@ def shops(k, a, b, z, r, h=4.2, deep=1.6, step=(7, 12), signs=True):
             x += w
 
 
+def paved(k, q, z):
+    """The bare deck of a quarter in great squares. (Alone it has corners only under its rail, and the shade there would
+    darken all of it.)"""
+    if k.far:
+        return
+    n = k.by(8, 4, 1)
+    with laid(k):
+        for i in range(n):
+            for j in range(n):
+                o = rect(lerp(q[0] + .5, q[1] - .5, i / n), lerp(q[0] + .5, q[1] - .5, (i + 1) / n), lerp(q[2] + .5, q[3] - .5, j / n), lerp(q[2] + .5, q[3] - .5, (j + 1) / n))
+                raw(k, [(*p, z + .035) for p in o], [((0, 1, 2, 3), CAST if (i * 3 + j) % 5 == 0 else ROOF, 0, None)])
+
+
 def podium(k, q, z, tall, r, wall=PLATES, hue=None, top=ROOF, skirts=True):
     """What a quarter stands on. Its foot goes down in the streets; its walls: piers, ribbon windows, slots of plant,
     lit storeys, screens; a rail and a line of light round its roof."""
@@ -849,6 +862,7 @@ def court(k, p, s):
     sell; in the garden a pool, trees, the glass roof of what is under it."""
     r, z = random.Random(s * 7 + 1), 44
     podium(k, (-49.4, 49.4, -49.4, 49.4), z, 90, r, PLATES, ICE)
+    paved(k, (-49.4, 49.4, -49.4, 49.4), z)
     with laid(k):
         houses(k, r, [
             ("flats", (-48.5, -22.5, 21, 48.5), 86), ("office", (-15.5, 5, 25, 48.5), 76, "fins", ("plant", "light")),
@@ -943,6 +957,7 @@ def terrace(k, p, s):
         k.box(*q[1], z[0] - 9, z[1], BANDS, ROOF)
         k.box(*q[2], z[1] - 9, z[2], PLATES, ROOF)
     podium(k, q[0], z[0], 100, r, BANDS, TEAL)
+    paved(k, q[0], z[0])
     with laid(k):
         houses(k, r, [("office", (-48, -27, -48.5, -26), 58, "steps"), ("flats", (-20, 4, -48.5, -35), 56, "slab"), ("office", (13, 30, -48.5, -28), 50, "bands", ("garden",)), ("old", (36, 48.8, -48.8, -28), 54)], z[0])
         houses(k, r, [("flats", (-48.5, -26, -16, 7), 84, "cross"), ("park", (-17, 6, -14, 8), 60), ("office", (13, 47, -16, 6), 70, "split")], z[1])
@@ -1064,6 +1079,7 @@ def works(k, p, s):
     stacks with red lights, a tower of cars; on the one free roof somebody plays ball."""
     r, z = random.Random(s * 3 + 4), 40
     podium(k, (-49.4, 49.4, -49.4, 49.4), z, 85, r, PLATES, TEAL)
+    paved(k, (-49.4, 49.4, -49.4, 49.4), z)
     with laid(k):
         for q, top in (((-48.5, -12, -48.5, -24), 60), ((-48.5, -26, -17, 14), 66), ((22, 48.5, 22, 48.5), 63)):
             racks(k, q, z, top, r)
@@ -1100,6 +1116,7 @@ def vaults(k, p, s):
     offices, dwellings, a clock house; its forecourt hangs over the street."""
     r, z = random.Random(s * 9 + 5), 46
     podium(k, (-49.4, 49.4, -49.4, 49.4), z, 95, r, BANDS, WHITE)
+    paved(k, (-49.4, 49.4, -49.4, 49.4), z)
     with laid(k):
         for i, (y, w, x0, x1, h) in enumerate(((-14, 20, -36, 48.5, 15), (6.5, 19, -44, 48.5, 18), (26, 18, -30, 48.5, 14))):
             n = k.by(12, 6, 4)

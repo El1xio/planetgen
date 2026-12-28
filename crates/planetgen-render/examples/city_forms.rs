@@ -203,7 +203,7 @@ fn main() -> anyhow::Result<()> {
     let (device, queue) = (&gpu.device, &gpu.queue);
     let begun = std::time::Instant::now();
     let style = Style::ALL.into_iter().find(|s| std::env::args().any(|a| a == format!("{s:?}").to_lowercase())).unwrap_or(Style::Cleft);
-    let all = planetgen_render::flora_city::all(style);
+    let all = planetgen_render::flora_city::all(style).map(Option::unwrap_or_default).collect::<Vec<_>>();
     println!("all 24 kinds: {:.0} ms", begun.elapsed().as_secs_f32() * 1e3);
     if std::env::args().any(|a| a == "stats") {
         for &kind in &CityForm::ALL {

@@ -28,21 +28,30 @@ fn panes_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     let worn = 0.86 + 0.28 * fract(own.y * 5.3);
     // Tiles of the flats: cream, pink, grey, sea green, washed out by the rain.
     var tile = vec3f(0.42, 0.395, 0.345);
-    if (k > 0.26) { tile = vec3f(0.385, 0.300, 0.255); }
-    if (k > 0.44) { tile = vec3f(0.360, 0.365, 0.360); }
-    if (k > 0.70) { tile = vec3f(0.245, 0.300, 0.285); }
-    if (k > 0.82) { tile = vec3f(0.480, 0.470, 0.445); }
+    if (k > 0.18) { tile = vec3f(0.385, 0.300, 0.255); }
+    if (k > 0.30) { tile = vec3f(0.360, 0.365, 0.360); }
+    if (k > 0.44) { tile = vec3f(0.245, 0.300, 0.285); }
+    if (k > 0.53) { tile = vec3f(0.560, 0.552, 0.530); }
+    // (And of late: brick, ochre, the blue of the bay, coral.)
+    if (k > 0.70) { tile = vec3f(0.330, 0.130, 0.082); }
+    if (k > 0.79) { tile = vec3f(0.460, 0.300, 0.120); }
+    if (k > 0.87) { tile = vec3f(0.165, 0.255, 0.330); }
+    if (k > 0.94) { tile = vec3f(0.480, 0.215, 0.165); }
     tile = mix(tile, c, 0.15) * worn;
     // Cladding: pale stone, grey granite, now and then a dark one.
     var clad = mix(vec3f(0.44, 0.43, 0.41), vec3f(0.31, 0.31, 0.32), h);
-    if (h > 0.84) { clad = vec3f(0.115, 0.112, 0.115); }
+    if (h > 0.60) { clad = vec3f(0.590, 0.585, 0.570); }
+    if (h > 0.78) { clad = vec3f(0.420, 0.330, 0.235); }
+    if (h > 0.88) { clad = vec3f(0.115, 0.112, 0.115); }
     if (h < 0.10) { clad = vec3f(0.340, 0.235, 0.170); }
     clad = mix(clad, c, 0.20) * worn;
     // Metal of the frames: bare, white, bronze or black by houses.
     var frame = vec3f(0.36, 0.38, 0.40);
     if (k > 0.40) { frame = vec3f(0.62, 0.63, 0.64); }
     if (k > 0.62) { frame = vec3f(0.070, 0.074, 0.082); }
-    if (k > 0.88) { frame = vec3f(0.235, 0.175, 0.115); }
+    if (k > 0.74) { frame = vec3f(0.340, 0.225, 0.095); }
+    if (k > 0.85) { frame = vec3f(0.300, 0.120, 0.070); }
+    if (k > 0.92) { frame = vec3f(0.095, 0.150, 0.146); }
     let steel = vec3f(0.33, 0.345, 0.36) * worn;
     var alb = clad;
     switch (id) {
@@ -60,7 +69,7 @@ fn panes_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     return Made(clad, vec3f(0.12, 0.125, 0.13), vec3f(0.42, 0.43, 0.44), alb, 0.0);
 }
 
-// Of the towns of steel: one grey, blue in the cold, that each house has a little lighter or darker.
+// Of the towns of steel: a grey, blue in the cold, that each house has a little lighter or darker, or another metal.
 fn steel_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     let c = city_stone(G.rock.rgb);
     let h = fract(own.x * 7.7 + own.y * 3.1);
@@ -68,12 +77,14 @@ fn steel_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     var plate = mix(vec3f(0.056, 0.073, 0.094), c * vec3f(0.48, 0.55, 0.63), 0.22) * (0.62 + 0.60 * worn);
     if (h > 0.80) { plate *= vec3f(0.58, 0.58, 0.60); }
     if (h < 0.12) { plate *= 1.35; }
+    let metal = steel_metal(own, tone.xy);
+    plate = mix(plate, metal.rgb * (0.80 + 0.36 * worn), metal.w);
     let bare = vec3f(0.30, 0.315, 0.33);
     var alb = plate;
     switch (id) {
         case 0: { alb = plate * 0.94; }
         case 2: { alb = plate * 1.08; }
-        case 3: { alb = plate * 0.90; }
+        case 3: { alb = mix(plate, vec3f(0.066, 0.080, 0.096), 0.45 * metal.w) * 0.90; }
         case 4: { alb = steel_roof(own, tone.xy); }
         case 5: { alb = mix(plate, vec3f(0.135, 0.140, 0.146), 0.6) * 0.85; }
         case 6: { alb = plate * 0.86; }
@@ -85,14 +96,21 @@ fn steel_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     return Made(plate * 1.2, plate * 0.5, bare, alb, 0.0);
 }
 
-// What coated glass sends back, by houses: blue, grey, green, bronze, silver. (`f0` of a mirror.)
-fn pane_coat(own: vec2f) -> vec3f {
-    let h = fract(own.x * 17.7 + own.y * 5.9);
-    if (h < 0.34) { return vec3f(0.115, 0.165, 0.215); }
-    if (h < 0.60) { return vec3f(0.150, 0.160, 0.170); }
-    if (h < 0.74) { return vec3f(0.095, 0.150, 0.150); }
-    if (h < 0.84) { return vec3f(0.200, 0.150, 0.100); }
-    return vec3f(0.250, 0.275, 0.300);
+// What coated glass sends back, by houses, a third of them as their district likes it: blue, silver, grey, sea
+// green, bronze, gold, rose, emerald, violet, nearly white. (`f0` of a mirror.)
+fn pane_coat(own: vec2f, zone: vec2f) -> vec3f {
+    var h = fract(own.x * 17.7 + own.y * 5.9);
+    if (fract(own.y * 41.3 + own.x * 7.7) < 0.34) { h = fract(zone.x * 9.0 + zone.y * 4.0); }
+    if (h < 0.20) { return vec3f(0.115, 0.165, 0.215); }
+    if (h < 0.34) { return vec3f(0.290, 0.315, 0.335); }
+    if (h < 0.42) { return vec3f(0.150, 0.160, 0.170); }
+    if (h < 0.53) { return vec3f(0.105, 0.180, 0.190); }
+    if (h < 0.62) { return vec3f(0.240, 0.160, 0.090); }
+    if (h < 0.71) { return vec3f(0.370, 0.275, 0.135); }
+    if (h < 0.79) { return vec3f(0.290, 0.190, 0.165); }
+    if (h < 0.87) { return vec3f(0.095, 0.170, 0.130); }
+    if (h < 0.93) { return vec3f(0.150, 0.145, 0.200); }
+    return vec3f(0.430, 0.450, 0.460);
 }
 
 fn shells_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
@@ -195,18 +213,19 @@ fn glass_wall(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, dist: f
     let n = normalize(N + (pane - 0.5) * 0.016 * near_);
     let nv = clamp(dot(n, v), 0.02, 1.0);
     let open = 0.30 + 0.70 * i.part.y / (1.0 - 0.45 * (1.0 - i.part.y));
-    let coat = pane_coat(own);
+    let coat = pane_coat(own, fract(i.tone.xy));
     let fr = coat + (1.0 - coat) * pow(1.0 - nv, 5.0);
     // Behind the pane: rooms one hardly makes out by day, blinds here and there, the edge of each floor.
     let floor_ = smoothstep(0.95 + fv, 0.95 - fv, q.y);
     let blind = step(0.72, pane.z) * smoothstep(3.9 - 2.6 * pane.x, 4.0 - 2.6 * pane.x, q.y) * near_;
     let within = mix(vec3f(0.016, 0.021, 0.025), vec3f(0.15, 0.15, 0.145), 0.55 * blind) + vec3f(0.018) * floor_;
-    var c = within * around(n, L) * open;
+    // (The coat itself is seen, too: not all that comes back is a mirror.)
+    var c = (within + coat * 0.13) * around(n, L) * open;
     c += city_seen(reflect(-v, n), L, 0.06) * fr * open * mix(1.0, 0.86, floor_);
     let nl = dot(n, G.sun.xyz);
     if (nl > 0.0 && L.sun.r > 1e-5) {
         let s = i.look.w * tree_shade(i.at + N * 0.4 + G.sun.xyz * 0.3, N);
-        c += L.sun * s * (glint_of(n, v, G.sun.xyz, 0.022 + 0.05 * smoothstep(0.1, 2.0, f), coat) * 0.8 + within / PI * nl);
+        c += L.sun * s * (glint_of(n, v, G.sun.xyz, 0.022 + 0.05 * smoothstep(0.1, 2.0, f), coat) * 0.8 + (within + coat * 0.13) / PI * nl);
     }
     // Mullions; every tenth floor or so a band of louvres.
     let line = min(min(q.x, side - q.x), min(q.y, 4.0 - q.y));
@@ -399,6 +418,8 @@ fn leaves(i: PlantOut, N: vec3f, own: vec2f, fw: vec2f, L: Light, night: f32) ->
     var green = mix(vec3f(0.040, 0.070, 0.022), vec3f(0.105, 0.125, 0.040), h.x);
     if (h.y > 0.86) { green = vec3f(0.150, 0.085, 0.028); }
     if (h.y > 0.96) { green = vec3f(0.230, 0.110, 0.120); }
+    // (Under the cold mist of the towns of steel it grows darker, and never lush.)
+    if (of_steel()) { green = mix(green, vec3f(dot(green, vec3f(0.30, 0.55, 0.15))), 0.35) * vec3f(0.70, 0.76, 0.80); }
     let alb = max(green * (1.0 + 1.3 * lump), vec3f(0.006));
     let bump = vec3f(a.y + b.y + c.y, 0.0, a.z + b.z + c.z) * 0.45;
     let n = normalize(N - bump + vec3f(0.0, 0.10, 0.0));
@@ -503,7 +524,7 @@ fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32,
         }
         // (By day hardly more than the dark glass it hangs on.)
         let nv = clamp(dot(N, v), 0.02, 1.0);
-        let glass_ = city_seen(reflect(-v, N), L, 0.12) * (pane_coat(own) + 0.8 * pow(1.0 - nv, 5.0)) + vec3f(0.012, 0.014, 0.016) * around(N, L);
+        let glass_ = city_seen(reflect(-v, N), L, 0.12) * (pane_coat(own, fract(i.tone.xy)) + 0.8 * pow(1.0 - nv, 5.0)) + vec3f(0.012, 0.014, 0.016) * around(N, L);
         return glass_ + light_net(i.uv, which, own, f, which >= 12) * (0.010 * u.sun.w + 0.70 * night);
     }
     if (which < 8 && !to_come()) { return neon_sign(code, i.uv, fw, own, fixed_) * strong * 0.55; }

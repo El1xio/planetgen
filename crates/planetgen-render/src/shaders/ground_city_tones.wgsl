@@ -351,10 +351,10 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         let hv = normalize(G.sun.xyz - rel / dist);
         col += L.sun * s * nl * 0.05 * pow(max(dot(N, hv), 0.0), 24.0) * (0.3 + 3.0 * a.a);
     }
-    if (of_steel() && id < 9) { col += city_seen(reflect(rel / dist, N), L, 0.45) * vec3f(0.115, 0.140, 0.167) * open; }
+    if (of_steel() && id < 9) { col += city_seen(reflect(rel / dist, N), L, 0.45) * mix(vec3f(0.115, 0.140, 0.167), 0.06 + 0.75 * made.alb, 0.7 * steel_metal(own, fract(i.tone.xy)).w) * open; }
     if (of_glass() && a.a > 0.02) {
         let nv = clamp(-dot(N, rel) / dist, 0.02, 1.0);
-        let coat = pane_coat(own);
+        let coat = pane_coat(own, fract(i.tone.xy));
         col += city_seen(reflect(rel / dist, N), L, 0.15) * (coat + (1.0 - coat) * pow(1.0 - nv, 5.0)) * a.a * open;
     }
     let night = city_night();
@@ -431,7 +431,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     }
 
     // (In the gardens the shells are what grows.)
-    let grown = ((kind == 55 || kind == 63) && id == 6) || (kind == 61 && id == 10 && city_style() == 3);
+    let grown = (kind == 55 || kind == 63) && id == 6;
     if (grown) { id = 4; }
     if (max(length(uv_x), length(uv_y)) > 5.0 && !ship) { return house_afar(i, uv_x, uv_y, rel, dist, id, own, deep, small, grown); }
 
@@ -556,7 +556,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         if (to_come() && !ship) { alb = shells_paint(own) * 1.3; }
         if ((of_glass() || of_steel()) && !ship) {
             // (White or pale grey for the most part; what stands on a square always.)
-            let k = select(fract(own.x * 13.7), 0.0, (kind >= 16 && kind < 24) || kind == 59 || kind == 61);
+            let k = select(fract(own.x * 13.7), 0.0, (kind >= 16 && kind < 24) || kind == 59 || kind == 61 || (kind >= 64 && kind < 76 && of_glass()));
             alb = vec3f(0.60, 0.61, 0.62) * 1.3;
             if (k > 0.66) { alb = vec3f(0.27, 0.115, 0.080); }
             if (k > 0.76) { alb = vec3f(0.46, 0.27, 0.050); }
@@ -740,10 +740,11 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // Mirrors: sharp glass, dull metal, polished floors.
     let nv = clamp(dot(nn, v), 0.02, 1.0);
     var f0 = mix(vec3f(select(0.035, 0.05, id == 5)), alb, metal);
-    f0 = mix(f0, select(vec3f(0.07, 0.075, 0.085), pane_coat(own), of_glass()), max(glass, panes));
+    f0 = mix(f0, select(vec3f(0.07, 0.075, 0.085), pane_coat(own, fract(i.tone.xy)), of_glass()), max(glass, panes));
     // (Bare steel: each plate has the sky or the towers across in it, dimly, duller where it is stained.)
     if (of_steel() && !ship && id != 5 && id != 9 && id != 10) {
-        f0 = mix(f0, vec3f(0.140, 0.168, 0.200) * clamp(0.30 + 1.4 * tone_, 0.25, 1.6), (1.0 - glass) * (1.0 - snow));
+        let own_ = steel_metal(own, fract(i.tone.xy)).w;
+        f0 = mix(f0, mix(vec3f(0.140, 0.168, 0.200), 0.07 + 0.95 * made.alb, 0.75 * own_) * clamp(0.30 + 1.4 * tone_, 0.25, 1.6), (1.0 - glass) * (1.0 - snow));
         rough = clamp(rough * 0.62 + 0.05, 0.16, 0.60);
     }
     // (What the pixel no longer shows of the relief spreads the shine.)

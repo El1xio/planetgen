@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 import menage
+import sans_vert
 import silhouette
 from sortes import SORTES, TOURS
 
@@ -45,7 +46,7 @@ def noms_des_styles():
 
 def recettes_de(style, nom):
     """Le texte où est la recette : recettes_<style>.py si elle y est, ou _blocs.py, _tours.py, _quartiers.py, sinon celles de la ville."""
-    for propre in (f"recettes_{style}.py", f"recettes_{style}_blocs.py", f"recettes_{style}_tours.py", f"recettes_{style}_quartiers.py"):
+    for propre in (f"recettes_{style}.py", f"recettes_{style}_blocs.py", f"recettes_{style}_tours.py", f"recettes_{style}_quartiers.py", f"recettes_{style}_plus_blocs.py", f"recettes_{style}_plus_tours.py"):
         if os.path.exists(os.path.join(ICI, propre)):
             texte = lire(propre)
             if any(isinstance(n, ast.FunctionDef) and n.name == nom for n in ast.parse(texte).body):
@@ -114,6 +115,8 @@ def empreinte(nom, graine, style):
     ecrit = recettes_et_mots(lire("atelier.py"), "encode")
     mots = "\n".join(recettes_et_mots(lire("grammaire.py"), m) for m in sorted({m.id for m in ast.walk(ast.parse(recette)) if isinstance(m, ast.Name)}))
     morceaux = [lire("kit.py"), lire("finish.py"), mots, ecrit, recette, style, dit_du_style(style), json.dumps(SORTES[nom], sort_keys=True), str(graine)]
+    if sans_vert.touche(style, nom, recette):
+        morceaux.append(lire("sans_vert.py"))
     return hashlib.sha256("\0".join(m.replace("\r\n", "\n") for m in morceaux).encode()).hexdigest()[:16]
 
 

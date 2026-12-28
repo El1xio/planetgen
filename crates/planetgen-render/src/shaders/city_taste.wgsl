@@ -36,23 +36,47 @@ fn racks_roof(own: vec2f, zone: vec2f) -> vec3f {
     return c;
 }
 
-// The roofs of the towns of glass: gravel, pale pavers, green membranes, now and then black or white.
+// The roofs of the towns of glass: gravel, pale pavers, slabs, sheets that drink the sun, brick, boards. A
+// district has two of them it likes best.
 fn panes_roof(own: vec2f, zone: vec2f) -> vec3f {
     let h = fract(own.y * 12.7 + own.x);
-    let k = fract(own.x * 21.3 + zone.x * 2.0);
-    var c = mix(vec3f(0.185, 0.185, 0.182), vec3f(0.262, 0.255, 0.240), h);
-    if (k > 0.52) { c = vec3f(0.128, 0.172, 0.150) * (0.85 + 0.4 * h); }
-    if (k > 0.68) { c = vec3f(0.092, 0.094, 0.098) * (0.8 + 0.5 * h); }
-    if (k > 0.84) { c = vec3f(0.380, 0.380, 0.372); }
-    if (k > 0.95) { c = vec3f(0.250, 0.120, 0.085); }
-    return c;
+    var k = fract(own.x * 21.3 + zone.x * 2.0);
+    let mine = fract(own.y * 27.1 + own.x * 3.7);
+    if (mine < 0.34) { k = fract(zone.x * 7.0 + zone.y * 3.0); } else if (mine < 0.52) { k = fract(zone.y * 11.0); }
+    if (k < 0.20) { return mix(vec3f(0.185, 0.185, 0.182), vec3f(0.262, 0.255, 0.240), h); }
+    if (k < 0.40) { return vec3f(0.440, 0.436, 0.424) * (0.80 + 0.30 * h); }
+    if (k < 0.58) { return mix(vec3f(0.150, 0.146, 0.142), vec3f(0.330, 0.318, 0.300), h); }
+    if (k < 0.67) { return vec3f(0.040, 0.058, 0.096) * (0.85 + 0.5 * h); }
+    if (k < 0.75) { return vec3f(0.092, 0.094, 0.098) * (0.8 + 0.5 * h); }
+    if (k < 0.84) { return vec3f(0.300, 0.140, 0.088) * (0.75 + 0.4 * h); }
+    if (k < 0.93) { return vec3f(0.330, 0.245, 0.150) * (0.75 + 0.4 * h); }
+    return vec3f(0.105, 0.170, 0.168) * (0.8 + 0.4 * h);
 }
-// The decks of the towns of steel: plates one a shade off the other.
+
+// The metals of the towns of steel. Half the houses are of the grey they all once were; of the others most
+// have that of their district: brushed, rusted to the core, black from the fire, blue from the heat, bronze,
+// copper gone green, or enamelled white.
+fn steel_metal(own: vec2f, zone: vec2f) -> vec4f {
+    let k = fract(own.y * 23.7 + own.x * 5.1);
+    var t = fract(zone.x * 5.0 + zone.y * 3.0);
+    if (k > 0.80) { t = fract(k * 29.0 + own.x); } else if (k > 0.44) { t = 0.0; }
+    // (w: how much of it is its own colour.)
+    if (t < 0.24) { return vec4f(0.074, 0.092, 0.113, 0.0); }
+    if (t < 0.40) { return vec4f(0.245, 0.258, 0.272, 0.92); }
+    if (t < 0.55) { return vec4f(0.150, 0.076, 0.044, 0.92); }
+    if (t < 0.65) { return vec4f(0.026, 0.028, 0.033, 0.90); }
+    if (t < 0.76) { return vec4f(0.056, 0.078, 0.118, 0.88); }
+    if (t < 0.86) { return vec4f(0.178, 0.132, 0.074, 0.90); }
+    if (t < 0.94) { return vec4f(0.092, 0.132, 0.117, 0.88); }
+    return vec4f(0.420, 0.425, 0.420, 0.92);
+}
+// The decks of the towns of steel: plates one a shade off the other, half of them of the metal of the house.
 fn steel_roof(own: vec2f, zone: vec2f) -> vec3f {
     let h = fract(own.y * 12.7 + own.x);
     var c = mix(vec3f(0.050, 0.063, 0.079), vec3f(0.090, 0.109, 0.130), h) * (0.80 + 0.4 * zone.x);
     if (h > 0.86) { c = vec3f(0.066, 0.072, 0.080); }
-    return c;
+    let m = steel_metal(own, zone);
+    return mix(c, m.rgb * (0.70 + 0.35 * h), m.w * select(0.45, 0.88, fract(own.x * 9.7) > 0.45));
 }
 // How much of a roof of theirs is planted, seen from so far that no tree shows.
 fn planted(c: vec3f, own: vec2f) -> vec3f { return mix(c, vec3f(0.060, 0.092, 0.032), 0.14 + 0.62 * fract(own.y * 6.1)); }

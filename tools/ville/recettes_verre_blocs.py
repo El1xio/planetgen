@@ -6,7 +6,7 @@ from kit import BANDS, HULL, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU
 from mathutils import Matrix
 from recettes_neon import LETTERS, SCREEN, SHEET, STALL, SUNK, TUBE, board, cable, laid, less, panel, stand, tube
 from recettes_verre import AMBER, BLUE, CAST, FIRE, FLOOD, GOLD, GREEN, HALL, HOUSE, ICE, NET, PALE, PINK, POOL, RED, ROSE, TEAL, VIOLET, WHITE
-from recettes_verre import aerial, arc, ball, bed, belt, billboard, blinker, bridge_to, cap_light, carstack, cooler, deck, dish, drum, duct, fins, flats, grown_, hall, hem, houses, inset, kerb, ledge_round, line, lit, name_on, net, office, old, pad, park, podium, pool, racks, rod, roof, sheet, shops, sides, skin, slab_, strip, transformers, tree
+from recettes_verre import aerial, arc, ball, bed, belt, billboard, blinker, bridge_to, cap_light, carstack, cooler, deck, dish, drum, duct, fins, flats, grown_, hall, hem, houses, inset, kerb, ledge_round, line, lit, name_on, net, office, old, pad, park, paved, podium, pool, racks, rod, roof, sheet, shops, sides, skin, slab_, strip, transformers, tree
 
 E = 49.4
 ALL = (-E, E, -E, E)
@@ -28,6 +28,7 @@ def bloc1(k, p, s):
     a low school, laundries."""
     r, z = random.Random(s * 13 + 1), 42
     podium(k, ALL, z, 90, r, PIERS, WHITE)
+    paved(k, ALL, z)
     with laid(k):
         houses(k, r, [("flats", (-48.5, -23, -48.5, -22), 84), ("flats", (-14, 11, -48.5, -23), 77), ("flats", (22, 48.5, -40, -13), 86), ("flats", (-48.5, -22, 21, 48.5), 72), ("flats", (20, 46, 20, 47), 80)], z)
         q = (-15, 13, 30, 48.5)
@@ -50,6 +51,7 @@ def bloc2(k, p, s):
     is all screen."""
     r, z = random.Random(s * 13 + 2), 48
     podium(k, ALL, z, 90, r, WATER, ICE)
+    paved(k, ALL, z)
     with laid(k):
         houses(k, r, [("office", (-48.5, -14, 10, 48.5), 86, "sheer", ("pad", "plant", "plant", "dishes"), 1), ("office", (8, 48.5, 22, 48.5), 78, "bands", ("garden", "plant", "panels")), ("office", (-48.5, -22, -48.5, -14), 74, "net", ("pool", "plant")), ("old", (-15, 2, -48.5, -34), 60)], z)
         q = (14, 48.5, -48.5, -18)
@@ -76,6 +78,7 @@ def bloc3(k, p, s):
     out of the midst of it one thin hotel, all glass."""
     r, z = random.Random(s * 13 + 3), 38
     podium(k, ALL, z, 90, r, STONE, ROSE)
+    paved(k, ALL, z)
     k.cap = 68.5  # (No mast of the old roofs goes over that.)
     xs, ys = (-48.8, -31, -13.5, 3, 19, 33, 48.8), (-48.8, -29, -8, 13, 31, 48.8)
     with laid(k):
@@ -131,6 +134,7 @@ def bloc4(k, p, s):
     open side a round tower and a low market."""
     r, z = random.Random(s * 13 + 4), 40
     podium(k, ALL, z, 100, r, BANDS, AMBER)
+    paved(k, ALL, z)
     with laid(k):
         n = k.by(8, 8, 4)
         a0, a1 = -.25, PI + .55
@@ -171,6 +175,7 @@ def bloc5(k, p, s):
     ramp of cars wound at its corner; on it a hotel as thin as a card."""
     r, z = random.Random(s * 13 + 5), 56
     podium(k, ALL, z, 100, r, PLATES, HOUSE)
+    paved(k, ALL, z)
     with laid(k):
         n = k.by(28, 14, 8)
         R = 21
@@ -202,6 +207,7 @@ def bloc6(k, p, s):
     lawn one can lie on."""
     r, z = random.Random(s * 13 + 6), 36
     podium(k, ALL, z, 100, r, BANDS, GREEN)
+    paved(k, ALL, z)
     with laid(k):
         tops = (76, 90, 66)
         for i, (x, how) in enumerate(((-41.5, "fins"), (-17, "bands"), (7.5, "steps"))):
@@ -229,6 +235,7 @@ def bloc7(k, p, s):
     roofs that nobody needs, grounds to play on, in colours."""
     r, z = random.Random(s * 13 + 7), 38
     podium(k, ALL, z, 85, r, STONE, AMBER)
+    paved(k, ALL, z)
     with laid(k):
         for i, (q, h) in enumerate((((-48, -30, 26, 48), 80), ((-22, -4, 30, 48), 70), ((32, 48.5, -48, -28), 76))):
             carstack(k, q, z, h, r)
@@ -265,6 +272,7 @@ def bloc8(k, p, s):
     to bottom, long houses of machines."""
     r, z = random.Random(s * 13 + 8), 42
     podium(k, ALL, z, 85, r, PLATES, ICE)
+    paved(k, ALL, z)
     with laid(k):
         for q, h in (((-48.5, -20, -48.5, -28), 58), ((-14, 10, -48.5, -30), 54), ((24, 48.5, -48.5, -14), 62)):
             racks(k, q, z, h, r)
@@ -322,6 +330,7 @@ def bloc9(k, p, s):
     may get up; a green sign."""
     r, z = random.Random(s * 13 + 9), 36
     podium(k, ALL, z, 85, r, STONE, WHITE)
+    paved(k, ALL, z)
     with laid(k):
         wings = [((-48.5, 12, 6, 22), 66), ((-26, -10, -30, 48.5), 78), ((20, 36, -20, 48.5), 72), ((-48.5, -34, -48.5, -4), 58), ((-2, 48.5, -48.5, -34), 62)]
         for i, (q, h) in enumerate(wings):
@@ -356,6 +365,7 @@ def bloc10(k, p, s):
     like a book set on edge, a wall of light at the other."""
     r, z = random.Random(s * 13 + 10), 44
     podium(k, ALL, z, 95, r, WATER, TEAL)
+    paved(k, ALL, z)
     with laid(k):
         x0, x1, h = -48.5, 26, 14
         for i in range(k.by(6, 6, 3)):
@@ -388,6 +398,7 @@ def bloc11(k, p, s):
     houses hold the corners, each another."""
     r, z = random.Random(s * 13 + 11), 44
     podium(k, ALL, z, 95, r, PLATES, VIOLET)
+    paved(k, ALL, z)
     with laid(k):
         n = k.by(40, 20, 9)
         R, c = 31, (0, 0)
@@ -417,6 +428,7 @@ def bloc12(k, p, s):
     a hotel with a well of light; it is never quite finished, a crane says so."""
     r, z = random.Random(s * 13 + 12), 40
     podium(k, ALL, z, 95, r, BANDS, ROSE)
+    paved(k, ALL, z)
     with laid(k):
         for cx, cy, h, n in ((-30, -26, 82, 3), (30, 26, 74, 3)):
             k.box(cx - 5, cx + 5, cy - 5, cy + 5, z, h + 3, STONE, ROOF)

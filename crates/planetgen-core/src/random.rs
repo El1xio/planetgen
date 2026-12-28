@@ -610,8 +610,8 @@ fn urbanize(p: &mut Preset, arch: &Archetype, r: &mut Rng) {
         c.mega_shape = shape.parse().unwrap_or(0);
         c.hex_grid = if rs.chance(if total { 0.3 } else { 0.1 }) { rs.range(3.0, 26.0) as u32 } else { 0 };
     }
-    if total {
-        // Nothing left of nature: no parks.
+    if !matches!(arch.prefix, "ECF" | "ECJ") {
+        // Nothing left of nature: no parks, but in the town to come and in the garden town.
         c.greenery = 0.0;
     }
     c.lights = (c.lights * r.range(0.8, 1.3)).clamp(0.2, 3.0);
@@ -1183,6 +1183,8 @@ mod tests {
         let t = Preset::from_code("ECT-00000005").unwrap();
         assert_eq!(t.city.oceans, 1.0);
         assert_eq!(t.city.greenery, 0.0);
+        assert!(["ECU", "ECC", "ECM", "ECG", "ECV", "ECA"].iter().all(|c| Preset::from_code(&format!("{c}-00000003")).unwrap().city.greenery == 0.0));
+        assert!(["ECF", "ECJ"].iter().all(|c| Preset::from_code(&format!("{c}-00000003")).unwrap().city.greenery > 0.2));
         assert!(t.city.monuments > 0.5);
         assert!(Preset::from_code("ECM-00000001").unwrap().city.coverage < 0.5);
         // Other worlds have no city, and their codes are unchanged.

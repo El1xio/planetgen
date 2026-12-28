@@ -14,6 +14,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 import finish
 import recettes
+import sans_vert
 import silhouette
 from kit import ENGINE, LAMP, STOREYS, WATER, Mason
 from sortes import SORTES, TOURS
@@ -330,7 +331,7 @@ def whole(ob, most, fine, wide, crust):
 
 def recipe(style, name):
     """That of the style's own (recettes_<style>.py, _blocs.py, _tours.py, _quartiers.py), or else the city's said with its table."""
-    for m in (f"recettes_{style}", f"recettes_{style}_blocs", f"recettes_{style}_tours", f"recettes_{style}_quartiers"):
+    for m in (f"recettes_{style}", f"recettes_{style}_blocs", f"recettes_{style}_tours", f"recettes_{style}_quartiers", f"recettes_{style}_plus_blocs", f"recettes_{style}_plus_tours"):
         if importlib.util.find_spec(m) and hasattr(importlib.import_module(m), name):
             return getattr(importlib.import_module(m), name)
     return getattr(recettes, name)
@@ -350,7 +351,9 @@ def main():
         t = [time.time()]
         k = Mason(lod, job["graine"], style)
         k.scale = min(1.0, sort["large"] / 40)
+        sans_vert.guetter(k, job["style"], job["nom"])
         recipe(job["style"], job["nom"])(k, sort["params"], job["graine"])
+        sans_vert.tailler(k, job["style"], job["nom"])
         most, spent = sort["triangles"][lod], sum(k.spent.values())
         for turn in range(12):
             ob = finish.shell(k, f"{job['nom']}-{lod}")

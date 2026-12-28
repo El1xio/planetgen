@@ -32,10 +32,10 @@ pub const LISTS: usize = CITY_KINDS * LODS;
 fn room(kind: usize) -> [u32; LODS] {
     match kind {
         // (Four look alike in the place of one, unevenly: together they hold more than all there are.)
-        0..=3 | 24..=35 => [500, 3_500, 42_000, 90_000],
+        0..=3 | 24..=35 | 64..=75 => [500, 3_500, 42_000, 90_000],
         20 => [1_000, 8_000, 60_000, 60_000],
-        36..=45 => [300, 2_000, 10_000, 20_000],
-        46..=49 | 60 => [200, 1_000, 4_000, 8_000],
+        36..=45 | 76..=83 => [300, 2_000, 10_000, 20_000],
+        46..=49 | 60 | 84..=87 => [200, 1_000, 4_000, 8_000],
         50..=55 | 63 => [500, 3_500, 26_000, 50_000],
         56..=59 => [200, 1_000, 4_000, 8_000],
         61 | 62 => [100, 400, 2_000, 4_000],
@@ -53,9 +53,9 @@ fn room(kind: usize) -> [u32; LODS] {
 /// the other.
 fn passing(kind: usize) -> [u32; LODS] {
     match kind {
-        0..=3 | 24..=35 | 50..=55 | 63 => [150, 1_100, 11_000, 11_000],
+        0..=3 | 24..=35 | 50..=55 | 63..=75 => [150, 1_100, 11_000, 11_000],
         20 => [300, 2_500, 10_000, 10_000],
-        36..=49 | 56..=62 => [100, 500, 2_500, 2_500],
+        36..=49 | 56..=62 | 76..=87 => [100, 500, 2_500, 2_500],
         4..=13 | 21 => [150, 1_000, 5_000, 5_000],
         _ => [0; LODS],
     }
@@ -150,9 +150,15 @@ impl Town {
         let mut lamps = Lamps::default();
         use wgpu::util::DeviceExt;
         let (mut v, mut i, mut parts) = (Vec::<Vertex>::new(), Vec::<u32>::new(), Vec::new());
-        let all = flora_city::all(style);
-        let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| &forms[0])));
+        let all: Vec<_> = flora_city::all(style).collect();
+        // (No mesh for those it does not build: the plan has none of them.)
+        let none = CityMesh::default();
+        let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
         for (kind, forms) in all.into_iter().enumerate() {
+            let Some(forms) = forms else {
+                parts.extend([(0, 0, 0); LODS]);
+                continue;
+            };
             // (Towers and ships keep the same mesh up to the horizon.)
             let far = is_block(kind).then(|| outline(&forms[2]));
             for m in forms.iter().chain(&far) {
@@ -165,6 +171,8 @@ impl Town {
                 parts.push(parts[parts.len() - 1]);
             }
         }
+        let room = |kind: usize| if flora_city::is_built(kind, style) { room(kind) } else { [1; LODS] };
+        let passing = |kind: usize| if flora_city::is_built(kind, style) { passing(kind) } else { [0; LODS] };
         let wanted: u64 = (0..CITY_KINDS).flat_map(|k| room(k).into_iter().chain(passing(k))).map(|n| n as u64).sum();
         let fit = |n: u32| if wanted <= most as u64 { n } else { ((n as u64 * most as u64 / wanted) as u32).max(n.min(1)) };
         let (mut firsts, mut rooms, mut total) = (Vec::new(), Vec::new(), 0);
