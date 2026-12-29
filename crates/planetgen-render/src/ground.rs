@@ -574,6 +574,10 @@ pub(crate) struct Ground {
     floors: Vec<(DVec3, Option<f64>)>,
     seen: Option<GroundCam>,
     quiet: u32,
+    /// The camera the height on its way was asked for, and that of the last one read: a GPU that is
+    /// late answers for where the camera was, sometimes hundreds of metres higher.
+    asked_cam: Option<GroundCam>,
+    heard_cam: Option<GroundCam>,
     reading: Reading,
     /// The anchor and the point under the camera when that was asked, and the radius of the planet.
     asked_at: Option<(DVec3, DVec3)>,
@@ -589,7 +593,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
+        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), seen: None, quiet: 0, asked_cam: None, heard_cam: None, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
     }
 
     /// Another planet: its patches go.
@@ -606,6 +610,8 @@ impl Ground {
         self.plate = None;
         self.floors.clear();
         self.standing = None;
+        self.asked_cam = None;
+        self.heard_cam = None;
     }
 
     /// Lets the textures go too (back in orbit).
@@ -642,7 +648,7 @@ impl Ground {
     /// there is work left.
     #[allow(clippy::too_many_arguments)]
     pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset, whole: [&wgpu::TextureView; 2], cam: &GroundCam, size: u32, rows: u32, dt: f32) -> bool {
-        self.listen(device, dt);
+        self.listen(device, dt, cam.altitude);
         let shown = std::mem::take(&mut self.shown);
         if self.seen == Some(*cam) {
             self.quiet = self.quiet.saturating_add(1);
@@ -724,11 +730,26 @@ impl Ground {
         }
         planning || self.job.is_some() || self.slots.iter().flatten().any(|s| s.fade < 1.0)
             // (Its height is found as it is drawn: not where the look from orbit has it all.)
-            || (city.is_none() || shown) && (!self.known || self.quiet < 6 || self.stand.is_none() && self.rest.is_none() && (self.heard_height - self.elevation).abs() > 0.3)
+            || (city.is_none() || shown) && (!self.known || self.quiet < 6 || self.stand.is_none() && self.rest.is_none() && ((self.heard_height - self.elevation).abs() > 0.3 || !self.heard_here(p, cam)))
+    }
+
+    /// Whether the last height read is that of the ground under this very camera.
+    fn heard_here(&self, p: &Preset, cam: &GroundCam) -> bool {
+        self.heard_cam.is_some_and(|h| {
+            let off = DVec3::from(h.dir).distance(DVec3::from(cam.dir)) * radius(p);
+            off <= (cam.altitude * 0.05).max(0.3) && (h.altitude / cam.altitude).ln().abs() < 0.2
+        })
+    }
+
+    /// How low the camera may go before the height of the ground is known any closer to it, metres.
+    pub fn safe_altitude(&self, p: &Preset, cam: &GroundCam) -> f64 {
+        let Some(h) = self.heard_cam else { return cam.altitude };
+        let off = DVec3::from(h.dir).distance(DVec3::from(cam.dir)) * radius(p);
+        (h.altitude * 0.45).max(off * 0.5)
     }
 
     /// The height of the ground under the camera, as the GPU found it a frame or two ago.
-    fn listen(&mut self, device: &wgpu::Device, dt: f32) {
+    fn listen(&mut self, device: &wgpu::Device, dt: f32, altitude: f64) {
         // The camera eases over the relief.
         if let Some(rest) = self.rest {
             self.elevation = rest;
@@ -744,6 +765,8 @@ impl Ground {
             self.elevation = self.level + stand;
         } else if self.known {
             self.elevation += (self.heard_height - self.elevation) * (1.0 - (-dt as f64 * 5.0).exp());
+            // (Never so slowly that the eye would go under it.)
+            self.elevation = self.elevation.max(self.heard_height - 0.6 * altitude);
         }
         let Some(pipes) = self.pipes.get() else { return };
         if self.reading == Reading::Recorded {
@@ -773,6 +796,7 @@ impl Ground {
                     }
                     let v = if v.is_finite() { v as f64 } else { 0.0 };
                     self.heard_height = v;
+                    self.heard_cam = self.asked_cam;
                     if !self.known {
                         self.level = v;
                         self.elevation = self.rest.unwrap_or(v + self.stand.unwrap_or(0.0));
@@ -865,7 +889,7 @@ impl Ground {
     pub fn settle(&mut self, device: &wgpu::Device) {
         self.known = false;
         for _ in 0..200 {
-            self.listen(device, 1.0);
+            self.listen(device, 1.0, f64::INFINITY);
             if self.known || self.reading == Reading::Idle {
                 break;
             }
@@ -1248,6 +1272,7 @@ impl Ground {
             self.asked_plate = self.plate.filter(|_| streets.is_some()).map(|l| l.0);
             self.asked_at = self.anchor.filter(|_| u.near_c[3] > 0.5).map(|a| (a, DVec3::from(cam.dir).normalize()));
             self.asked_radius = radius(p);
+            self.asked_cam = Some(*cam);
         }
         // Near and far plants lie in lists of their own: the finest map is all among the first, the
         // widest among the others.

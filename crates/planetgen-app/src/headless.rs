@@ -146,6 +146,8 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         if app.descent.is_some() {
             // (The shaders of the ground are compiled in real time, whatever the frames say.)
             std::thread::sleep(std::time::Duration::from_millis(12));
+            // (A screen holds the pictures back; here they would pile up, seconds ahead of the GPU.)
+            let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
         }
         let out = ctx.run_ui(input, |ui| app.frame_ui(ui, &rs));
         if std::env::var("PG_SYNC").is_ok() {

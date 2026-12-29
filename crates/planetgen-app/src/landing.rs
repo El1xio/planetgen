@@ -95,6 +95,8 @@ impl App {
         let rate = d.pace * if self.ground_busy && g.altitude < 40_000.0 { 0.75 } else { 1.7 } * (0.25 + left / 1.2).min(1.0);
         // (No lower than this before it knows where.)
         let floor = if d.picked { LOWEST } else { 400.0 };
+        // (Nor than the GPU has told of the ground: when it is late, one waits for it instead of going under.)
+        let floor = if g.altitude < 2000.0 { self.renderer.safe_altitude(&self.preset, &g).max(floor) } else { floor };
         g.altitude = (g.altitude * (-dt * rate).exp()).max(floor.min(g.altitude));
         let k = 1.0 - (-dt * 2.2).exp();
         let at = DVec3::from(g.dir);

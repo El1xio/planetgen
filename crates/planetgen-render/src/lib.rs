@@ -1393,6 +1393,11 @@ impl Renderer {
         self.ground.elevation
     }
 
+    /// How low the low camera may come before the GPU has told the height of the ground closer by, metres.
+    pub fn safe_altitude(&self, p: &Preset, cam: &GroundCam) -> f64 {
+        self.ground.safe_altitude(p, cam)
+    }
+
     /// Lets the planet's fields and patch go (their textures are freed once nothing holds
     /// them), before generating fine new ones; nothing is drawn until set_planet.
     pub fn release_fields(&mut self) {

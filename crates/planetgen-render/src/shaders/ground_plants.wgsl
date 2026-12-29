@@ -301,6 +301,15 @@ fn sound() {
         let h = max(relief(G.eye.xz + vec2f(cos(a), sin(a)) * r * k, fp).x, 0.0);
         top = max(top, h - r * k * 0.5);
     }
+    if (up_close() && G.eye.w < 12.0) {
+        // (Blocks of rock too small for that: as the mesh has them, under the feet and a step around.)
+        var near_ = relief(G.eye.xz, 0.12).x;
+        for (var i = 0; i < 6; i++) {
+            let a = f32(i) * 1.0472;
+            near_ = max(near_, relief(G.eye.xz + vec2f(cos(a), sin(a)) * 0.6, 0.12).x - 0.3);
+        }
+        top = max(top, near_);
+    }
     let floor_ = under_vault();
     if (floor_ >= 0.0) { top = floor_; }
     probe[0] = top;
