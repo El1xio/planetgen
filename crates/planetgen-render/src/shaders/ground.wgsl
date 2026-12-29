@@ -462,6 +462,9 @@ fn slope_normal(q: vec2f, g: vec2f) -> vec3f {
     return normalize(u - vec3f(g.x, 0.0, g.y));
 }
 
+// How well a plant holds on ground of that slope: soil and turf slide off well before the rock does.
+fn holds(slope: f32) -> f32 { return smoothstep(select(0.82, 0.95, up_close()), select(0.50, 0.6, up_close()), slope); }
+
 // ---------------------------------------------------------------- light
 
 fn sky_tint() -> vec3f {

@@ -125,7 +125,7 @@ fn sow_cell(id: vec2<i32>, small: bool, ring: i32) {
     let clump = wave_at(lp, 64.0).x * 0.6 + wave_at(lp + 7.0, 256.0).x * 0.7;
     let tc = soil.mat.w - 0.0;
     let m = soil.mat.z;
-    let alive = smoothstep(-8.0, -3.0, tc) * smoothstep(0.95, 0.6, slope) * smoothstep(1.0, 4.0, h) * smoothstep(0.35, 0.15, soil.mat.x);
+    let alive = smoothstep(-8.0, -3.0, tc) * holds(slope) * smoothstep(1.0, 4.0, h) * smoothstep(0.35, 0.15, soil.mat.x);
     let woods = smoothstep(0.12, 0.62, soil.make.x + clump * 0.45);
     let groves = smoothstep(0.12, 0.4, clump) * smoothstep(0.15, 0.6, m) * 0.35 + 0.012 * smoothstep(0.12, 0.4, m);
     let tree_p = alive * max(woods * 0.92, groves);
@@ -243,7 +243,7 @@ fn sow_underfoot(cell: vec2<i32>, q: vec2f, r: vec4f, away: f32) {
     let white = smoothstep(0.15, 0.55, max(cover, soil.mat.y));
     let patchy = wave_at(lp + 57.0, 4.0).x + 0.7 * wave_at(lp + 7.0, 16.0).x;
     let drift = wave_at(lp + 91.0, 8.0).x + 0.8 * wave_at(lp + 33.0, 32.0).x;
-    let stony = clamp(max(smoothstep(0.25, 0.75, soil.make.w), smoothstep(0.55, 0.95, slope)), 0.0, 1.0);
+    let stony = clamp(max(smoothstep(0.25, 0.75, soil.make.w), smoothstep(select(0.42, 0.55, up_close()), select(0.75, 0.95, up_close()), slope)), 0.0, 1.0);
     let wood = smoothstep(0.25, 0.65, soil.make.x);
     let warm = smoothstep(-6.0, 2.0, soil.mat.w) * (1.0 - white) * (1.0 - stony) * smoothstep(0.4, 1.6, at.x);
     var sand = 0.0;

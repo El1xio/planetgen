@@ -11,7 +11,7 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
     let patchy = wave_at(s.p + 57.0, 32.0).x;
     let z = s.make.z;
     // Nothing holds on the walls.
-    let still = smoothstep(0.95, 0.6, s.slope) * smoothstep(0.80, 0.45, s.make.w);
+    let still = holds(s.slope) * smoothstep(0.80, 0.45, s.make.w);
     let alive = s.alive * smoothstep(0.85, 0.45, s.make.w);
     if (s.water > 0.5) { return none; }
     let k2 = fract(s.k * 9.7);

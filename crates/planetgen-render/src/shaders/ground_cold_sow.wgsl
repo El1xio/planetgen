@@ -8,7 +8,7 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
     if (s.water > 0.45) { return none; }
     let grove = wave_at(s.p + 7.0, 128.0).x;
     let patchy = wave_at(s.p + 57.0, 32.0).x;
-    let still = smoothstep(0.95, 0.6, s.slope);
+    let still = holds(s.slope);
     let alive = s.alive * smoothstep(0.85, 0.45, s.make.w);
     let k2 = fract(s.k * 9.7);
     let woods = smoothstep(0.10, 0.60, s.woods + 0.25 * grove) * alive;

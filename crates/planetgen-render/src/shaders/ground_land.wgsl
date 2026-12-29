@@ -318,11 +318,11 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let close = near * smoothstep(1.2, 0.35, fp / max(soil.texel, 6.0) * 0.6);
     // On steep ground the patterns go round the rock in depth: laid from above, they would be
     // drawn out all the way down it.
-    let walls = !up_close() && slope > 0.75 && near > 0.0;
+    let walls = !up_close() && slope > 0.60 && near > 0.0;
     if (walls) {
         lp = G.base.xyz + to_fixed(p);
         // Nor its colour: that of the ground around, not of each texel drawn out.
-        alb = mix(alb, soil_at(q, max(fp, soil.texel * 10.0)).albedo, smoothstep(0.75, 1.2, slope) * near);
+        alb = mix(alb, soil_at(q, max(fp, soil.texel * 10.0)).albedo, smoothstep(0.60, 1.0, slope) * near);
     }
     let w64 = wave_at(lp, 64.0) * shows(64.0 / fp);
     let n64 = w64.x;
@@ -356,16 +356,42 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         own_g = fl.g * k;
     }
     // Steep ground sheds its soil: ledges of rock, scree at their foot.
-    var cliff = smoothstep(0.75, 1.15, slope + mott * 0.25) * near;
+    // (Up to thirty degrees the turf holds; beyond, it tears into patches; past forty, bare rock. Where
+    // the fields are coarse they smooth the slopes away: a gentler one tells of a steep one there.
+    // Worlds in steps show the weave of their own heights: later there.)
+    var cliff = 0.0;
+    var worn = 0.0;
+    if (up_close()) { cliff = smoothstep(0.75, 1.15, slope + mott * 0.25) * near; } else {
+        let lean = slope * (1.0 + 0.45 * smoothstep(20.0, 400.0, soil.texel)) + 0.16 * mott - select(0.0, 0.20, stepped(mono));
+        cliff = smoothstep(0.66, 0.86, lean) * near;
+        worn = smoothstep(0.42, 0.62, lean) * near;
+    }
     // (Sand slides off what is steeper than it can lie.)
-    if (DRY) { cliff *= 1.0 - (1.0 - wall_) * sandy(soil.make.z) * smoothstep(1.7, 1.0, length(big.yz + lift_g)); }
+    if (DRY) { cliff *= 1.0 - (1.0 - wall_) * sandy(soil.make.z) * smoothstep(1.7, 1.0, length(big.yz + lift_g)); worn *= 1.0 - sandy(soil.make.z); }
     // Debris heaped at its foot.
     cliff = max(cliff, wall_ * near) * (1.0 - 0.85 * wall_ * smoothstep(1.0, 0.3, over_foot / (9.0 + 16.0 * n64 + 5.0 * n16 + 4.0)));
-    let ledge = 0.8 + 0.35 * sin(h * 0.35 + n64 * 5.0) * smoothstep(3.0, 0.8, fp) + 0.3 * mott;
-    alb = mix(alb, G.rock.rgb * ledge, cliff * 0.9);
+    worn *= 1.0 - cliff;
+    if (up_close()) {
+        let ledge = 0.8 + 0.35 * sin(h * 0.35 + n64 * 5.0) * smoothstep(3.0, 0.8, fp) + 0.3 * mott;
+        alb = mix(alb, G.rock.rgb * ledge, cliff * 0.9);
+    } else if (cliff + worn > 0.0) {
+        // The rock itself, greyer than the ground it feeds; and the scree it sheds, paler, which
+        // thins the grass out before it is gone.
+        let grey = dot(G.rock.rgb, vec3f(0.30, 0.50, 0.20));
+        let stone = mix(G.rock.rgb, vec3f(grey) * vec3f(1.02, 1.0, 0.97), 0.45);
+        alb = mix(alb, stone * (1.02 + 0.25 * mott), 0.62 * worn);
+        alb = mix(alb, stone * (0.88 + 0.22 * mott), cliff * 0.95);
+    }
     // (At the height of the mesh: that of the fields leaps from texel to texel down a wall.)
     var wall = Wall(vec3f(1.0), vec3f(0.0), 0.0, h);
-    if (cliff > 0.01 && !up_close()) { wall = wall_of(lp, locate(p).z, fp); }
+    if (cliff > 0.01 && !up_close()) {
+        wall = wall_of(lp, locate(p).z, fp);
+        // (Its ledges and clefts are those of a wall: on a mere steep slope they would run round the
+        // mountain like the lines of a map.)
+        let sheer = max(wall_, smoothstep(0.95, 1.7, slope));
+        wall.dark *= mix(0.12, 1.0, sheer);
+        wall.g *= mix(0.40, 1.0, sheer);
+    }
     let wall_h = mix(h, locate(p).z, select(0.0, smoothstep(0.75, 1.1, slope), walls));
     if (mono >= CASCADE && near > 0.0) { 
         // (On most walls, the colours of its beds alone, at one point of the lattice where all its
@@ -391,7 +417,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     }
     // Under the trees, and the canopy itself where they are too far to be drawn one by one.
     let far_wood = smoothstep(G.flora.y * 0.65, G.flora.y * 0.95, dist);
-    let canopy = woods * near * (1.0 - cliff);
+    let canopy = woods * near * (1.0 - cliff) * (1.0 - 0.6 * worn);
     if (canopy > 0.0) {
         let c8 = wave_at(lp, 8.0);
         let c16 = wave_at(lp + 7.0, 16.0);
@@ -442,7 +468,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
             }
             // (Laid by the broad lie of the land: each ripple of a dune would turn the tile its way.)
             let lie_n = normalize(mix(slope_normal(q, big.yz + lift_g), mix(mesh_n, wall_n, smoothstep(0.10, 0.50, fp)), smoothstep(0.6, 1.0, slope)));
-            let m = dressed(alb, at, lie_n, vec4f(woods, grass, sand, soil.make.w), slope, cliff, clamp(snow, 0.0, 1.0), to_fixed(over_x), to_fixed(over_y), fp);
+            let m = dressed(alb, at, lie_n, vec4f(woods, grass, sand, soil.make.w), slope - select(0.0, 0.25, stepped(mono)), cliff, clamp(snow, 0.0, 1.0), to_fixed(over_x), to_fixed(over_y), fp);
             alb = mix(alb, m.alb, on);
             let g3 = m.g - to_fixed(n) * dot(m.g, to_fixed(n));
             n = normalize(n - vec3f(dot(g3, G.t1.xyz), dot(g3, G.up.xyz), dot(g3, G.t2.xyz)) * on * mix(0.85, 1.15, smoothstep(0.03, 0.01, fp)));

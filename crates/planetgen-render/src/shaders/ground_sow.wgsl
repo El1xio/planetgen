@@ -190,7 +190,7 @@ fn mono_pick(b: i32, s: Spot) -> Pick {
         }
         case PETRIFIED: {
             // Dead for ages: neither cold nor drought says where they stand.
-            let still = smoothstep(0.95, 0.6, s.slope);
+            let still = holds(s.slope);
             let t = max(smoothstep(0.1, 0.55, s.woods + 0.45 * grove) * 0.42, 0.012) * still;
             if (left < t) {
                 if (s.k < 0.42) { return Pick(0, 16.0); }

@@ -79,7 +79,7 @@ fn ocean_pick(b: i32, s: Spot, h: f32) -> Pick {
     let tide = strand_of(s.p, h);
     let green = smoothstep(0.0, 0.18, s.m) * s.alive;
     let woods = smoothstep(0.08, 0.5, s.woods + 0.35 * grove) * s.alive * (1.0 - tide);
-    let still = smoothstep(0.95, 0.6, s.slope);
+    let still = holds(s.slope);
     switch (b) {
         case CASCADE: {
             // Old rain forest: great conifers, their dead lying under them.

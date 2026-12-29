@@ -34,39 +34,219 @@ fn waves(p: vec3f, lam: f32) -> vec4f {
     return vec4f(n.x, n.yzw / lam);
 }
 
-// Furrows running down a slope, each cell of the lattice with its own: height -1..1, gradient.
-// `side`: along the contour.
-fn furrows(p: vec3f, lam: f32, side: vec3f) -> vec4f {
-    let q = p / lam;
+// ---------------------------------------------------------------- what the water cuts
+
+// Water cuts the mountains size after size: great valleys, then ravines down their sides, then
+// gullies down those of the ravines. Each size is worked out on a grid of its own, as fine as it
+// asks and a little wider than the next one, and runs down the ground as the wider sizes left it,
+// seen a little blurred: the way down turns gently round a spur, and the valleys fan out there.
+// Where it leaps from one side of a crest to the other they die out, or the ground would tear.
+struct Step {
+    half: f32,     // half-size of this grid, tangent
+    lam: f32,      // the size being cut, metres
+    prev: f32,     // half-size of the grid before
+    texel: f32,    // metres per texel of the patch itself
+}
+@group(0) @binding(7) var<uniform> S: Step;
+// What the mountains add and the lie of the land under them, metres; how much is left to cut.
+@group(0) @binding(8) var grid_tex: texture_2d<f32>;
+@group(0) @binding(9) var grid_out: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(11) var lie_tex: texture_2d<f32>;   // mean altitude of the country around, of its closest part, how much it varies, lakes
+@group(0) @binding(10) var way_tex: texture_2d<f32>;   // the way up, over the grid before, blurred
+
+// Radians a cell: valleys are 1.05 cells apart.
+const TURN: f32 = 6.0;
+
+struct Spot { d: vec3f, p: vec3f }
+
+// The point at `t` of the patch: its direction, and where it lies on the lattice (from the centre
+// of the patch, without losing the metres in the radius).
+fn spot_at(t: vec2f) -> Spot {
+    let v = K.t1.xyz * t.x + K.t2.xyz * t.y;
+    let s = dot(v, v);
+    let L = sqrt(1.0 + s);
+    return Spot(normalize(K.c.xyz + v), K.base.xyz + (v - K.c.xyz * (s / (1.0 + L))) * (K.c.w / L));
+}
+
+fn texel_of(t: vec2f, half: f32) -> vec2f { return (t / half * 0.5 + 0.5) * f32(textureDimensions(grid_tex).x) - 0.5; }
+
+fn way_at(t: vec2f, half: f32) -> vec2f {
+    let q = texel_of(t, half);
+    let i = vec2<i32>(floor(q));
+    let f = q - floor(q);
+    let hi = vec2<i32>(textureDimensions(grid_tex)) - 1;
+    let a = textureLoad(way_tex, clamp(i, vec2<i32>(0), hi), 0).xy;
+    let b = textureLoad(way_tex, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), hi), 0).xy;
+    let c = textureLoad(way_tex, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), hi), 0).xy;
+    let d = textureLoad(way_tex, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), hi), 0).xy;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+fn spline(f: f32) -> vec4f {
+    let g = 1.0 - f;
+    return vec4f(g * g * g, 4.0 - 6.0 * f * f + 3.0 * f * f * f, 4.0 - 6.0 * g * g + 3.0 * g * g * g, f * f * f) / 6.0;
+}
+
+fn grid_smooth(t: vec2f, half: f32) -> vec4f {
+    let q = texel_of(t, half);
+    let i = vec2<i32>(floor(q)) - 1;
+    let wx = spline(fract(q.x));
+    let wy = spline(fract(q.y));
+    let hi = vec2<i32>(textureDimensions(grid_tex)) - 1;
+    var out = vec4f(0.0);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) { out += wx[x] * wy[y] * textureLoad(grid_tex, clamp(i + vec2<i32>(x, y), vec2<i32>(0), hi), 0); }
+    }
+    return out;
+}
+
+// The same, over the lie of the land.
+fn lie_smooth(t: vec2f, half: f32) -> vec4f {
+    let q = (t / half * 0.5 + 0.5) * f32(textureDimensions(lie_tex).x) - 0.5;
+    let i = vec2<i32>(floor(q)) - 1;
+    let wx = spline(fract(q.x));
+    let wy = spline(fract(q.y));
+    let hi = vec2<i32>(textureDimensions(lie_tex)) - 1;
+    var out = vec4f(0.0);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) { out += wx[x] * wy[y] * textureLoad(lie_tex, clamp(i + vec2<i32>(x, y), vec2<i32>(0), hi), 0); }
+    }
+    return out;
+}
+
+// The ridges the water starts from. (Bent, or they would run in arcs.)
+fn ridges(p: vec3f) -> f32 {
+    let bent = p + 1800.0 * vec3f(waves(p + vec3f(1201.0), 8192.0).x, waves(p + vec3f(3407.0), 8192.0).x, waves(p + vec3f(7703.0), 8192.0).x);
+    let great = waves(bent, 16384.0).x;
+    let small = waves(bent + vec3f(5471.0), 8192.0).x;
+    let r = max(1.0 - 1.35 * sqrt(great * great + 0.0006), 0.0);
+    let r2 = 1.0 - 1.5 * sqrt(small * small + 0.0008);
+    return 3900.0 * (0.85 + 0.9 * waves(p + vec3f(9311.0), 32768.0).x) * r * (0.55 + 0.6 * r2);
+}
+
+// The broad lie of the land, on a grid of a texel or two of the whole planet: read any closer, it
+// would come in steps (the sampler knows but 256 places between two texels).
+@compute @workgroup_size(8, 8, 1)
+fn lie(@builtin(global_invocation_id) id: vec3u) {
+    let size = textureDimensions(grid_out);
+    if (any(id.xy >= size)) { return; }
+    let at = spot_at(((vec2f(id.xy) + 0.5) / vec2f(size) * 2.0 - 1.0) * S.half);
+    textureStore(grid_out, id.xy, around_at(at.d));
+}
+
+// The ground before any water.
+@compute @workgroup_size(8, 8, 1)
+fn stand(@builtin(global_invocation_id) id: vec3u) {
+    let size = textureDimensions(grid_out);
+    if (any(id.xy >= size)) { return; }
+    let t = ((vec2f(id.xy) + 0.5) / vec2f(size) * 2.0 - 1.0) * S.half;
+    textureStore(grid_out, id.xy, vec4f(ridges(spot_at(t).p), lie_smooth(t, S.prev).y, 1.0, 0.0));
+}
+
+// The way up for valleys of S.lam: the slope of the ground over a sixth of their size. Along x
+// first (blurred height, its slope along x), then along y.
+fn texel_wide() -> f32 { return 2.0 * S.half * K.c.w / f32(textureDimensions(grid_tex).x); }
+
+@compute @workgroup_size(8, 8, 1)
+fn soften_x(@builtin(global_invocation_id) id: vec3u) {
+    let hi = vec2<i32>(textureDimensions(grid_out)) - 1;
+    let c = vec2<i32>(id.xy);
+    if (any(c > hi)) { return; }
+    let wide = 0.156 * S.lam / texel_wide();
+    let reach = min(i32(ceil(2.5 * wide)), 12);
+    let mid = dot(textureLoad(grid_tex, c, 0).xy, vec2f(1.0));
+    var sum = vec3f(0.0);
+    for (var k = -reach; k <= reach; k++) {
+        let x = f32(k) / wide;
+        let w = exp(-0.5 * x * x);
+        let h = dot(textureLoad(grid_tex, clamp(c + vec2<i32>(k, 0), vec2<i32>(0), hi), 0).xy, vec2f(1.0)) - mid;
+        sum += vec3f(w * h, w * x * h, w);
+    }
+    textureStore(grid_out, c, vec4f(mid + sum.x / sum.z, sum.y / sum.z / (wide * texel_wide()), 0.0, 0.0));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn soften_y(@builtin(global_invocation_id) id: vec3u) {
+    let hi = vec2<i32>(textureDimensions(grid_out)) - 1;
+    let c = vec2<i32>(id.xy);
+    if (any(c > hi)) { return; }
+    let wide = 0.156 * S.lam / texel_wide();
+    let reach = min(i32(ceil(2.5 * wide)), 12);
+    let mid = textureLoad(grid_tex, c, 0).x;
+    var sum = vec3f(0.0);
+    for (var k = -reach; k <= reach; k++) {
+        let y = f32(k) / wide;
+        let w = exp(-0.5 * y * y);
+        let h = textureLoad(grid_tex, clamp(c + vec2<i32>(0, k), vec2<i32>(0), hi), 0).xy;
+        sum += vec3f(w * h.y, w * y * (h.x - mid), w);
+    }
+    textureStore(grid_out, c, vec4f(sum.x / sum.z, sum.y / sum.z / (wide * texel_wide()), 0.0, 0.0));
+}
+
+// One size of valleys: from their beds to the spurs between them, in a straight line but for the
+// last metres. Each cell lays its own waves, down its own slope; what is kept of them together is
+// where one stands between a spur and a stream: so streams meet, part and die out.
+@compute @workgroup_size(8, 8, 1)
+fn cut(@builtin(global_invocation_id) id: vec3u) {
+    let size = textureDimensions(grid_out);
+    if (any(id.xy >= size)) { return; }
+    let t = ((vec2f(id.xy) + 0.5) / vec2f(size) * 2.0 - 1.0) * S.half;
+    let at = spot_at(t);
+    let was = grid_smooth(t, S.prev);
+    let lam = S.lam;
+    let q = at.p / lam;
     let n = i32(FAR_PERIOD / lam);
     let c = vec3<i32>(floor(q));
-    var sum = 0.0;
-    var slope = 0.0;
+    var x = 0.0;
+    var y = 0.0;
     var all_ = 0.0;
     for (var k = 0; k < 27; k++) {
         let o = c + vec3<i32>(k % 3, (k / 3) % 3, k / 9) - 1;
-        let v = q - (vec3f(o) + 0.5 + 0.3 * hash_u(o + vec3<i32>(17, 5, 31), n));
+        let v = q - (vec3f(o) + 0.5 + 0.4 * hash_u(o + vec3<i32>(17, 5, 31), n));
         // (Nothing left of a cell where it is no longer looked at: else, a step in the ground.)
-        let near = max(1.0 - dot(v, v) / 1.44, 0.0);
+        let near = 1.0 - dot(v, v) / 1.44;
+        if (near <= 0.0) { continue; }
+        // Its slope is asked between here and its centre.
+        let to = t - vec2f(dot(v, K.t1.xyz), dot(v, K.t2.xyz)) * (0.2 * lam / K.c.w);
+        let on = way_at(to, S.prev);
+        let steep = length(on);
         let w = near * near * near;
-        let a = dot(v, side) * 7.5;
-        sum += w * cos(a);
-        slope -= w * sin(a) * 7.5;
+        let way = (K.t1.xyz * on.x + K.t2.xyz * on.y) / max(steep, 1e-5);
+        let a = dot(v, cross(at.d, way)) * TURN;
+        x += w * steep / (steep + 0.05) * cos(a);
+        y += w * steep / (steep + 0.05) * sin(a);
         all_ += w;
     }
-    return vec4f(sum, side * slope / lam) / max(all_, 1e-4);
+    let l = max(sqrt(x * x + y * y), 1e-6);
+    let sure = smoothstep(0.15, 0.60, l / max(all_, 1e-4));
+    let f = asin(0.985 * x / l) / 1.3974;
+    // Their sides lean by so much.
+    let steep = length(way_at(t, S.prev));
+    let lean = 1.0 * steep / (steep + 0.28) * smoothstep(0.02, 0.16, steep);
+    let deep = smoothstep(3.0, 7.0, lam / S.texel) * sure * was.z * lean * lam * 0.2618;
+    textureStore(grid_out, id.xy, vec4f(was.x + deep * f, was.y, was.z * (1.0 - 0.7 * f * f * sure), 0.0));
 }
 
+// Beds of rock: the hard ones hold in walls, over the gentler ground of the soft ones. What they
+// add at altitude z (in beds), -1..0.
+fn beds(z: f32) -> f32 {
+    let b = floor(z);
+    let r = fract(sin(b * 12.9898 + 4.1) * 43758.547);
+    return -sin(3.14159265 * pow(z - b, 1.8)) * smoothstep(0.25, 0.9, r);
+}
+
+// The ledges show where a patch is fine enough to hold them.
+fn show_tiers(texel: f32) -> f32 { return smoothstep(26.0, 13.0, texel); }
+
 // The country around: mean altitude (and that of the closest part), how much it varies (metres),
-// its broad slope, the share of it under lakes. All from the whole planet: the same for every patch.
-struct Around { mean: f32, close: f32, spread: f32, slope: vec3f, lakes: f32 }
+// the share of it under lakes. All from the whole planet: the same for every patch.
 
 // Water that is no sea, `h` being the altitude there.
 fn lake_at(d: vec3f, lod: f32, h: f32) -> f32 {
     return textureSampleLevel(whole_ground, smp, d, lod).r * smoothstep(20.0, 80.0, h * K.t2.w);
 }
 
-fn around_at(d: vec3f) -> Around {
+fn around_at(d: vec3f) -> vec4f {
     let R = K.c.w;
     let texel = R * 1.5708 / f32(textureDimensions(whole_tex).x);
     let lod = max(log2(9000.0 / texel), 0.0);
@@ -77,7 +257,6 @@ fn around_at(d: vec3f) -> Around {
     var m = textureSampleLevel(whole_tex, smp, d, lod).w;
     var m2 = m * m;
     var close = m;
-    var g = vec3f(0.0);
     var lakes = lake_at(d, lod, m);
     for (var k = 0; k < 16; k++) {
         let a = f32(k) * 0.7853982 + select(0.0, 0.3927, k > 7);
@@ -88,10 +267,10 @@ fn around_at(d: vec3f) -> Around {
         lakes += lake_at(to, lod, h);
         m += h;
         m2 += h * h;
-        if (k < 8) { close += h; g += e * h * 0.25 / 16000.0; }
+        if (k < 8) { close += h; }
     }
     m /= 17.0;
-    return Around(m * K.t2.w, close / 9.0 * K.t2.w, sqrt(max(m2 / 17.0 - m * m, 0.0)) * K.t2.w, g * K.t2.w, lakes / 17.0);
+    return vec4f(m * K.t2.w, close / 9.0 * K.t2.w, sqrt(max(m2 / 17.0 - m * m, 0.0)) * K.t2.w, lakes / 17.0);
 }
 
 fn water_near(uv: vec2f, texel: f32) -> f32 {
@@ -114,71 +293,41 @@ fn raise(@builtin(global_invocation_id) id: vec3u) {
     let alt = (raw - K.base.w - K.more.x) * K.t2.w;
     if (alt <= 0.0 || K.more.z <= 0.0) { textureStore(out_tex, id.xy, layer, vec4f(raw, 0.0, 0.0, 0.0)); return; }
 
-    // From the centre of the patch, without losing the metres in the radius.
-    let v = K.t1.xyz * t.x + K.t2.xyz * t.y;
-    let s = dot(v, v);
-    let L = sqrt(1.0 + s);
-    let d = normalize(K.c.xyz + v);
-    let p = K.base.xyz + (v - K.c.xyz * (s / (1.0 + L))) * (R / L);
+    let here = spot_at(t);
+    let d = here.d;
+    let p = here.p;
     let texel = 2.0 * K.t1.w * R / f32(size);
 
-    let near = around_at(d);
+    let near = lie_smooth(t, S.prev);
+    let mean = near.x;
+    let close = near.y;
+    let spread = near.z;
     // High ground stands higher (the same in `unraised`, ground.wgsl). By the lie of the land, not
     // each point of it: a cliff grows no taller, a river keeps its bed.
-    var gain = 2600.0 * smoothstep(500.0, 4500.0, min(near.close, alt + 400.0)) * smoothstep(40.0, 900.0, alt);
+    var gain = 2600.0 * smoothstep(500.0, 4500.0, min(close, alt + 400.0)) * smoothstep(40.0, 900.0, alt);
     // Mountains: what goes up and down, and what stands high.
-    var rugged = clamp(smoothstep(50.0, 300.0, near.spread) * smoothstep(250.0, 1000.0, near.mean + near.spread) + 0.6 * smoothstep(1300.0, 2800.0, near.close), 0.0, 1.0);
+    var rugged = clamp(smoothstep(50.0, 300.0, spread) * smoothstep(250.0, 1000.0, mean + spread) + 0.6 * smoothstep(1300.0, 2800.0, close), 0.0, 1.0);
     // Lands full of lakes lie flat, but for true mountains. (The finest patches alone know the small
     // lakes: ground raised between them there would not be the ground of the wider patches.)
-    rugged *= 1.0 - smoothstep(0.02, 0.10, near.lakes) * smoothstep(1200.0, 600.0, near.spread);
+    rugged *= 1.0 - smoothstep(0.02, 0.10, near.w) * smoothstep(1200.0, 600.0, spread);
     let dry = 1.0 - smoothstep(0.02, 0.22, water_near(uv, texel));
     // Less on the floor of the great valleys than on what stands over them. (Nothing here goes by
     // the height of the point itself, or each ledge would turn into a wall.)
-    let over = mix(0.3, 1.0, smoothstep(-0.9, 0.4, (near.close - near.mean) / max(near.spread, 30.0)));
+    let over = mix(0.3, 1.0, smoothstep(-0.9, 0.4, (close - mean) / max(spread, 30.0)));
     let k = K.more.z * rugged * dry * over * smoothstep(60.0, 600.0, alt);
     if (k > 0.001) {
-        var h = 0.0;
-        var g = near.slope;
-        var broad = g;
-        // Ridges: each size gathers on the crests of the one before.
-        var lam = 8192.0;
-        var amp = 1500.0 * (0.85 + 0.9 * waves(p + vec3f(9311.0), 32768.0).x);
-        var w = 1.0;
-        for (var i = 0; i < 3; i++) {
-            let show = smoothstep(2.5, 6.0, lam / texel);
-            if (show <= 0.0) { break; }
-            let n = waves(p + vec3f(f32(i) * 5471.0), lam);
-            let a = sqrt(n.x * n.x + 0.0009);
-            let r = max(1.0 - 2.1 * a, 0.0);
-            let f = r * r;
-            h += show * amp * w * f;
-            g += show * amp * w * 2.0 * r * (-2.1 * n.x / a) * n.yzw;
-            w *= clamp(0.15 + 1.5 * f, 0.0, 1.0);
-            if (i == 1) { broad = g; }
-            lam *= 0.5;
-            amp *= 0.46;
+        var h = grid_smooth(t, S.half).x;
+        var tier = show_tiers(texel) * smoothstep(-0.05, 0.30, waves(p + vec3f(8111.0), 2048.0).x);
+        if (tier > 0.0) {
+            // (On the steep sides of the valleys alone.)
+            let e = 60.0 / R;
+            let a = grid_smooth(t + vec2f(e, 0.0), S.half) - grid_smooth(t - vec2f(e, 0.0), S.half);
+            let b = grid_smooth(t + vec2f(0.0, e), S.half) - grid_smooth(t - vec2f(0.0, e), S.half);
+            tier *= smoothstep(0.45, 0.85, length(vec2f(a.x + a.y, b.x + b.y)) / 120.0);
         }
-        // Gullies down their sides, and gullies down the sides of those (what is smaller than
-        // those is the business of fine_relief).
-        lam = 2048.0;
-        var cut = 0.085;
-        for (var i = 0; i < 6; i++) {
-            let show = smoothstep(3.0, 7.0, lam / texel);
-            if (show <= 0.0) { break; }
-            // (They follow a slope much wider than they are: along one that turns at each step they
-            // would break up into trenches.)
-            var way = select(g, broad, i == 0);
-            way -= d * dot(way, d);
-            let steep = length(way);
-            if (steep > 1e-4) {
-                let f = furrows(p, lam, cross(d, way / steep));
-                // (Ground already steep is worn no deeper.)
-                let deep = show * lam * cut * steep / (steep + 0.30) / (1.0 + 0.8 * steep * steep);
-                h += deep * f.x;
-                g += 0.3 * deep * f.yzw;
-            }
-            lam *= 0.5;
-            cut *= 0.8;
+        if (tier > 0.0) {
+            let z = (alt + gain + k * h + 260.0 * waves(p + vec3f(607.0), 4096.0).x + 24.0 * waves(p + vec3f(211.0), 256.0).x) / 110.0;
+            h += tier * 20.0 * beds(z);
         }
         gain += k * h;
     }

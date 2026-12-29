@@ -13,7 +13,7 @@ fn tropic_pick(b: i32, s: Spot, h: f32) -> Pick {
     let patchy = wave_at(s.p + 57.0, 32.0).x;
     let z = s.make.z;
     let sand = sandy(z);
-    let still = smoothstep(0.95, 0.6, s.slope);
+    let still = holds(s.slope);
     let edge = smoothstep(0.02, 0.1, s.water) * smoothstep(0.75, 0.45, s.water);
     if (s.water > 0.5) { return none; }
     let k2 = fract(s.k * 9.7);

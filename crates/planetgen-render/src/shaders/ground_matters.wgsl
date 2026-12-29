@@ -343,7 +343,7 @@ fn dressed(alb: vec3f, p: vec3f, n: vec3f, cover: vec4f, slope: f32, cliff: f32,
     let hue = on_w * (wide.a - 0.5) + on_s * (small.a - 0.5);
 
     let stone = clamp(max(cliff, smoothstep(0.45, 0.9, cover.w + 0.5 * patches)), 0.0, 1.0);
-    let loose = (1.0 - stone) * clamp(smoothstep(0.42, 0.80, slope + 0.4 * patches) * 0.8 + smoothstep(0.15, 0.5, cover.w + 0.6 * patches) * 0.75, 0.0, 1.0);
+    let loose = (1.0 - stone) * clamp(smoothstep(0.40, 0.66, slope + 0.4 * patches) * 0.95 + smoothstep(0.15, 0.5, cover.w + 0.6 * patches) * 0.75, 0.0, 1.0);
     let sand = (1.0 - stone) * cover.z;
     let leaves = (1.0 - stone) * smoothstep(0.25, 0.6, cover.x);
     let grass = (1.0 - stone) * (1.0 - leaves) * smoothstep(0.10, 0.45, cover.y + 0.7 * patches);

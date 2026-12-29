@@ -135,6 +135,10 @@ const MOST_CELLS: i32 = 2400;
 const PERIOD: f64 = 32768.0;
 /// The same for the mountains (FAR_PERIOD in ground_raise.wgsl).
 const FAR_PERIOD: f64 = 524_288.0;
+/// How far apart the greatest valleys cut in the mountains are, metres.
+const WIDEST_VALLEYS: f32 = 4096.0;
+/// How finely the broad lie of the land under them is read, metres.
+const LIE: f32 = 1500.0;
 
 /// A camera flying over the ground, carried along by the planet.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -452,6 +456,11 @@ struct Pipes {
     flora_indices: wgpu::Buffer,
     /// Raises the mountains of a patch (ground_raise.wgsl).
     raise: wgpu::ComputePipeline,
+    /// The ground before any water, the way down it, and one size of valleys cut in it.
+    lie: wgpu::ComputePipeline,
+    stand: wgpu::ComputePipeline,
+    soften: [wgpu::ComputePipeline; 2],
+    cut: wgpu::ComputePipeline,
     raise_sampler: wgpu::Sampler,
     probe: wgpu::Buffer,
     probe_read: wgpu::Buffer,
@@ -1693,25 +1702,89 @@ impl Arrays {
         let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("raised patch"), contents: bytemuck::cast_slice(&raise), usage: wgpu::BufferUsages::UNIFORM });
         let array = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let (raw, material, out) = (array(&t.height), array(&t.material), array(&self.tex[3]));
-        let resources = [
-            uniforms.as_entire_binding(),
-            wgpu::BindingResource::TextureView(&raw),
-            wgpu::BindingResource::TextureView(&material),
-            wgpu::BindingResource::TextureView(whole[0]),
-            wgpu::BindingResource::Sampler(&pipes.raise_sampler),
-            wgpu::BindingResource::TextureView(&out),
-            wgpu::BindingResource::TextureView(whole[1]),
-        ];
-        let entries: Vec<_> = resources.into_iter().enumerate().map(|(k, resource)| wgpu::BindGroupEntry { binding: k as u32, resource }).collect();
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("raised patch"), layout: &pipes.raise.get_bind_group_layout(0), entries: &entries });
-        {
+        // One pass over a grid `n` texels a side: what it reads and writes, by binding.
+        let mut run = |pipe: &wgpu::ComputePipeline, n: u32, step: [f32; 4], own: Vec<(u32, &wgpu::TextureView)>| {
+            let step = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("raised patch"), contents: bytemuck::cast_slice(&step), usage: wgpu::BufferUsages::UNIFORM });
+            let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() }, wgpu::BindGroupEntry { binding: 7, resource: step.as_entire_binding() }];
+            if own.iter().any(|(k, _)| *k == 2 || *k == 3) {
+                entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&pipes.raise_sampler) });
+            }
+            entries.extend(own.into_iter().map(|(binding, view)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) }));
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("raised patch"), layout: &pipe.get_bind_group_layout(0), entries: &entries });
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("raised patch"), timestamp_writes: crate::clock::worked("raised patch") });
-            pass.set_pipeline(&pipes.raise);
+            pass.set_pipeline(pipe);
             pass.set_bind_group(0, &bg, &[]);
-            pass.dispatch_workgroups(self.size.div_ceil(8), self.size.div_ceil(8), 1);
+            pass.dispatch_workgroups(n.div_ceil(8), n.div_ceil(8), 1);
+        };
+        let grid = |n: u32| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("worn ground"),
+                size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                view_formats: &[],
+            }).create_view(&Default::default())
+        };
+        let texel = 2.0 * t.spec.half_tan * r as f32 / self.size as f32;
+        // The lie of the land, the ridges on it, then what the water cuts, size after size.
+        let reach = t.spec.half_tan * r as f32;
+        let steps = if strength > 0.0 { wearing(reach, texel) } else { Vec::new() };
+        let widest = steps.first().map_or(reach, |s| s.half) + 2.0 * LIE;
+        let (lie_half, lie_side) = (widest / r as f32, (2.0 * widest / LIE).ceil() as u32);
+        let lie = grid(if strength > 0.0 { lie_side } else { 1 });
+        let (mut worn, mut half, mut side) = (None, t.spec.half_tan, 0);
+        if strength > 0.0 {
+            run(&pipes.lie, lie_side, [lie_half, 0.0, lie_half, texel], vec![(3, whole[0]), (6, whole[1]), (9, &lie)]);
         }
+        for s in steps {
+            let to = grid(s.side);
+            let now = s.half / r as f32;
+            match &worn {
+                None => run(&pipes.stand, s.side, [now, 0.0, lie_half, texel], vec![(9, &to), (11, &lie)]),
+                Some(from) => {
+                    let (half_way, way) = (grid(side), grid(side));
+                    run(&pipes.soften[0], side, [half, s.lam, half, texel], vec![(8, from), (9, &half_way)]);
+                    run(&pipes.soften[1], side, [half, s.lam, half, texel], vec![(8, &half_way), (9, &way)]);
+                    run(&pipes.cut, s.side, [now, s.lam, half, texel], vec![(8, from), (9, &to), (10, &way)]);
+                }
+            }
+            (worn, half, side) = (Some(to), now, s.side);
+        }
+        let worn = worn.unwrap_or_else(|| grid(1));
+        run(&pipes.raise, self.size, [half, 0.0, lie_half, texel], vec![(1, &raw), (2, &material), (5, &out), (8, &worn), (11, &lie)]);
+        drop(run);
         queue.submit([enc.finish()]);
     }
+}
+
+/// A grid on which the water wears the mountains of a patch (ground_raise.wgsl): the size of what it
+/// cuts there, metres (0: nothing yet), half-size in metres, texels a side.
+struct Wear {
+    lam: f32,
+    half: f32,
+    side: u32,
+}
+
+/// The grids of a patch, from the widest valleys to the finest ravines it can hold. Each spreads past
+/// the next one by as far as that one looks.
+fn wearing(half: f32, texel: f32) -> Vec<Wear> {
+    let sizes: Vec<f32> = (0..7).map(|k| WIDEST_VALLEYS / (1 << k) as f32).filter(|lam| lam / texel > 3.0).collect();
+    let mut out = Vec::new();
+    let mut wide = half + 4.0 * texel;
+    for (k, &lam) in sizes.iter().enumerate().rev() {
+        let fine = (lam / 32.0).max(texel);
+        out.push(Wear { lam, half: wide, side: (2.0 * wide / fine).ceil() as u32 });
+        wide += 0.70 * lam + 4.0 * (lam / 16.0).max(texel);
+        if k == 0 {
+            // The ridges the water starts from.
+            out.push(Wear { lam: 0.0, half: wide, side: (2.0 * wide / (lam / 32.0).max(texel)).ceil() as u32 });
+        }
+    }
+    out.reverse();
+    out
 }
 
 impl Stock {
@@ -2003,7 +2076,7 @@ impl Pipes {
         let caves = buffer("caves", 16 + 48 * 32 + 4096 * 4, U::STORAGE | U::COPY_DST);
         let raise_text = format!("{LATTICE_NOISE}\n{RAISE}");
         let raise_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("raised patch"), source: wgpu::ShaderSource::Wgsl(raise_text.as_str().into()) });
-        let raise = planetgen_core::pipelines::compute(device, "ground-raise", &raise_text, &raise_module, None, "raise");
+        let [raise, lie, stand, soften_x, soften_y, cut] = [("ground-raise", "raise"), ("ground-lie", "lie"), ("ground-stand", "stand"), ("ground-soften-x", "soften_x"), ("ground-soften-y", "soften_y"), ("ground-cut", "cut")].map(|(name, entry)| planetgen_core::pipelines::compute(device, name, &raise_text, &raise_module, None, entry));
         let raise_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("raised patch"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -2046,6 +2119,10 @@ impl Pipes {
             flora_vertices: buffer_init(device, "flora vertices", bytemuck::cast_slice(&f.vertices), U::VERTEX),
             flora_indices: buffer_init(device, "flora indices", bytemuck::cast_slice(&f.indices), U::INDEX),
             raise,
+            lie,
+            stand,
+            soften: [soften_x, soften_y],
+            cut,
             raise_sampler,
             probe,
             probe_read,
