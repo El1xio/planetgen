@@ -4,6 +4,46 @@
 
 const NEONS: array<vec3f, 4> = array<vec3f, 4>(vec3f(1.0, 0.035, 0.36), vec3f(0.035, 0.70, 1.0), vec3f(1.0, 0.56, 0.025), vec3f(1.0, 0.065, 0.025));
 
+// How much neon a house has: 0 none at all, as most; 1 one or two of its signs; 2 all of it. So few that one looks at
+// them. (A square always has some: it is where people go to see them.)
+fn rack_neon(own: vec2f, kind: i32) -> i32 {
+    let h = fract(own.x * 43.7 + own.y * 91.3);
+    if (kind == 20) { return select(1, 2, h > 0.70); }
+    return select(select(0, 1, h > 0.82), 2, h > 0.96);
+}
+// Whether one of its signs is lit (`code`: neon_sign). A stall always is, that is a room.
+fn rack_shines(code: i32, own: vec2f, neon: i32) -> bool {
+    if (code / 17 >= 4) { return true; }
+    if (neon == 0) { return false; }
+    let h = fract(f32(code) * 0.618 + own.x * 17.0);
+    if (neon == 1) { return (code >= 17) && (h < 0.40); }
+    return h < 0.60;
+}
+// One that is not: a pipe, a painted board with its letters, a dark pane.
+fn rack_unlit(i: PlantOut, N: vec3f, v: vec3f, code: i32, own: vec2f, fw: vec2f, L: Light) -> vec3f {
+    let what = code / 17;
+    let which = code % 17;
+    var alb = vec3f(0.052, 0.053, 0.060);
+    var pane = 0.0;
+    if (what == 1 || what == 2) {
+        alb = mix(vec3f(0.075), rack_paint(fract(own.x * 31.0 + f32(which) * 0.37)), 0.75) * 0.75;
+        let f = max(max(fw.x, fw.y), 1e-4);
+        let c = i.uv;
+        let h = grain3(vec3f(floor(c), f32(which) * 7.0 + floor(own.x * 61.0)));
+        let p = select(c - floor(c), (c - floor(c)).yx, which >= 8);
+        let ink = clamp((0.055 - letter(p, h)) / f + 0.5, 0.0, 1.0);
+        alb = mix(alb, vec3f(0.36, 0.33, 0.28), mix(0.17, ink, smoothstep(1.4, 0.45, f)) * 0.8);
+    } else if (what == 3 || which == 16) {
+        alb = vec3f(0.012, 0.014, 0.018);
+        pane = 1.0;
+    }
+    var c = alb * around(N, L) * 0.8;
+    let nl = dot(N, G.sun.xyz);
+    if (nl > 0.0 && L.sun.r > 1e-5) { c += alb / PI * L.sun * nl * i.look.w * tree_shade(i.at + N * 0.4 + G.sun.xyz * 0.3, N); }
+    if (pane > 0.0) { c += city_seen(reflect(-v, N), L, 0.15) * (0.05 + 0.95 * pow(1.0 - clamp(dot(N, v), 0.02, 1.0), 5.0)) * 0.7; }
+    return c;
+}
+
 // The paint of a district and of a house (`tone`: the numbers of its district).
 fn rack_paint(h: f32) -> vec3f {
     if (h < 0.22) { return vec3f(0.045, 0.165, 0.170); }
@@ -37,18 +77,18 @@ fn rack_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     return Made(concrete, steel, bare, alb, 0.0);
 }
 
-// Warm rooms for the most part, some white, some of all colours.
+// Warm rooms for the most part, some white, hardly any of a colour.
 fn rack_window(h: f32) -> vec3f {
-    if (h < 0.44) { return vec3f(1.0, 0.66, 0.34); }
-    if (h < 0.66) { return vec3f(1.0, 0.84, 0.62); }
-    if (h < 0.80) { return vec3f(0.62, 0.86, 1.0); }
-    if (h < 0.92) { return vec3f(1.0, 0.20, 0.52); }
+    if (h < 0.55) { return vec3f(1.0, 0.66, 0.34); }
+    if (h < 0.83) { return vec3f(1.0, 0.84, 0.62); }
+    if (h < 0.960) { return vec3f(0.62, 0.86, 1.0); }
+    if (h < 0.982) { return vec3f(1.0, 0.20, 0.52); }
     return vec3f(0.16, 0.90, 0.86);
 }
 // Few sleep, and hardly anybody by the streets.
 fn rack_lights(id: i32, own: vec2f, high: f32) -> vec2f {
     let h = fract(own.y * 7.9 + own.x * 3.3);
-    let awake = select(select(0.26, 0.55, h > 0.80), 0.07, h < 0.30);
+    let awake = select(select(0.17, 0.46, h > 0.82), 0.035, h < 0.34);
     let low = mix(0.80, 1.7, smoothstep(DECK_AT + 60.0, DECK_AT - 60.0, high)) * mix(1.0, 1.25, smoothstep(250.0, 700.0, high));
     if (id == 9) { return vec2f(0.75, 0.30); }
     if (id == 4) { return vec2f(0.34, 0.13); }
@@ -148,7 +188,7 @@ fn neon_sign(code: i32, c: vec2f, fw: vec2f, own: vec2f, fixed_: bool) -> vec3f 
     // The inside of a stall: its back wall lit from above, shelves, what is on them.
     let bay = floor(c.x / 2.6);
     let k = grain3(vec3f(bay, f32(which), floor(own.x * 61.0)));
-    let light = mix(mix(vec3f(1.0, 0.52, 0.22), vec3f(1.0, 0.80, 0.55), k.x), hue + 0.12, step(0.72, k.y) * 0.7);
+    let light = mix(mix(vec3f(1.0, 0.52, 0.22), vec3f(1.0, 0.80, 0.55), k.x), hue + 0.12, step(0.72, k.y) * select(0.7, 0.0, city_style() == 2 && rack_neon(own, 0) == 0));
     let row = floor(c.y / 0.55);
     let y = c.y - row * 0.55;
     let item = grain3(vec3f(floor(c.x / 0.21), row, f32(which) + 40.0));
@@ -180,14 +220,15 @@ fn neon_square(p: vec3f, n: vec3f) -> vec3f {
 }
 
 // Lanterns and signs. (`what`: on the plaza their colours are fixed, for what they throw is told by place.)
-fn rack_lamp(sign_: bool, i: PlantOut, own: vec2f, fw: vec2f, kind: i32, night: f32) -> vec3f {
+fn rack_lamp(sign_: bool, i: PlantOut, N: vec3f, v: vec3f, L: Light, own: vec2f, fw: vec2f, kind: i32, night: f32) -> vec3f {
     if (!sign_) { return mix(vec3f(1.0, 0.44, 0.14), vec3f(1.0, 0.68, 0.36), fract(own.y * 9.7)) * (0.10 * u.sun.w + 0.60 * night); }
     let code = i32(i.part.y * 85.0 + 0.5);
+    if (!rack_shines(code, own, rack_neon(own, kind))) { return rack_unlit(i, N, v, code, own, fw, L); }
     return neon_sign(code, i.uv, fw, own, kind == 20) * (0.10 * u.sun.w + 0.62 * night);
 }
 
-// What they throw on the things round them: on a square lamp by lamp; elsewhere rose from below and blue from
-// above, or the other way, by houses.
+// What they throw on the things round them: on a square lamp by lamp; elsewhere, where a house has some, rose from
+// below and blue from above, or the other way. The others have but the lamps of the street.
 fn rack_glow(i: PlantOut, n: vec3f, alb: vec3f, open: f32, kind: i32, high: f32, own: vec2f, night: f32) -> vec3f {
     if (night <= 0.0) { return vec3f(0.0); }
     if (kind == 20) {
@@ -196,10 +237,13 @@ fn rack_glow(i: PlantOut, n: vec3f, alb: vec3f, open: f32, kind: i32, high: f32,
         let d = sin(i.look.x);
         let p = vec3f(i.model.x / s, i.model.y - DECK_AT, i.model.z / s);
         if (p.y < -12.0) { return vec3f(0.0); }
-        return alb * neon_square(p, vec3f(c * n.x + d * n.z, n.y, c * n.z - d * n.x)) * open * (0.35 + 0.65 * i.part.y) * night * 0.13;
+        return alb * neon_square(p, vec3f(c * n.x + d * n.z, n.y, c * n.z - d * n.x)) * open * (0.35 + 0.65 * i.part.y) * night * select(0.05, 0.10, rack_neon(own, kind) == 2);
     }
     let a = NEONS[i32(own.x * 7.0) & 1];
     let b = NEONS[1 - (i32(own.x * 7.0) & 1)];
+    if (rack_neon(own, kind) == 0) {
+        return alb * vec3f(1.0, 0.58, 0.30) * open * (0.3 + 0.7 * i.part.y) * night * 0.010 * exp(-max(high - 60.0, 0.0) / 90.0);
+    }
     let side = 0.5 + 0.5 * n.x * cos(own.y * 6.28) + 0.5 * n.z * sin(own.y * 6.28);
     return alb * mix(a, b, clamp(side, 0.0, 1.0)) * open * (0.3 + 0.7 * i.part.y) * night * 0.016 * exp(-max(high - 60.0, 0.0) / 160.0);
 }
@@ -233,7 +277,7 @@ fn monolith(i: PlantOut, N: vec3f, v: vec3f, fw: vec2f, own: vec2f, L: Light, ni
         let seen_ = smoothstep(9.0, 3.0, fw.y);
         let on = step(0.945, row.x) * step(row.y * 0.7, grain3(vec3f(floor(cell.x / 5.0), cell.y, 7.0)).x);
         let tall = smoothstep(0.0, 0.3, q.y - 0.7) * smoothstep(0.0, 0.3, 3.5 - q.y);
-        c += mix(vec3f(0.75, 0.88, 1.0), vec3f(1.0, 0.82, 0.6), step(0.7, row.z)) * mix(0.026, on * mix(0.65, tall, smoothstep(2.0, 0.6, fw.y)), seen_) * 0.20 * night;
+        c += mix(vec3f(0.75, 0.88, 1.0), vec3f(1.0, 0.82, 0.6), step(0.7, row.z)) * mix(0.004, on * mix(0.65, tall, smoothstep(2.0, 0.6, fw.y)), seen_) * 0.20 * night;
     }
     return c;
 }

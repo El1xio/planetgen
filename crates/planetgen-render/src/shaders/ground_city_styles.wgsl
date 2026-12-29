@@ -11,9 +11,9 @@ fn yards_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     let worn = fract(own.y * 5.3);
     // (Each district has seen more or less sun.)
     let age = 1.0 + 0.35 * quarter;
-    var steel = mix(vec3f(0.098, 0.093, 0.088), vec3f(0.128, 0.104, 0.082), h) * (0.80 + 0.45 * worn) * age;
-    if (h > 0.90) { steel = vec3f(0.150, 0.062, 0.036) * age; }
-    if (h < 0.10) { steel = vec3f(0.070, 0.082, 0.088) * age; }
+    var steel = mix(vec3f(0.128, 0.127, 0.126), vec3f(0.166, 0.142, 0.118), h) * (0.80 + 0.45 * worn) * age;
+    if (h > 0.90) { steel = vec3f(0.180, 0.076, 0.045) * age; }
+    if (h < 0.10) { steel = vec3f(0.092, 0.114, 0.126) * age; }
     var pale = mix(vec3f(0.255, 0.238, 0.212), vec3f(0.215, 0.180, 0.142), fract(own.x * 13.1)) * (0.80 + 0.35 * worn) * age;
     pale = mix(pale, c * 1.05, 0.25);
     let bare = vec3f(0.27, 0.245, 0.215);

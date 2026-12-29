@@ -72,7 +72,8 @@ fn city_seen(r: vec3f, L: Light, rough: f32) -> vec3f {
 
 // A light of its own colour behind each window: most warm, some white, now and then a coloured one.
 // (On the worlds of neon, pinks and blues by halves.)
-fn neon_world() -> f32 { return smoothstep(0.0, 0.10, u.city.b - u.city.g); }
+// (The racks are of them whatever the colour of their streets.)
+fn neon_world() -> f32 { return select(smoothstep(0.0, 0.10, u.city.b - u.city.g), 1.0, city_style() == 2); }
 fn lamp_tone(h0: f32) -> vec3f {
     if (city_style() == 1) { return carried_window(h0); }
     if (city_style() == 2) { return rack_window(h0); }
@@ -458,7 +459,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         var c = vec3f(0.0);
         if (city_style() == 3 && !ship) { c = yards_lamp(id == 12, N.y, own, i.model, night); }
         else if (city_style() == 1 && id == 11 && !ship) { c = carried_lamp(own, night); }
-        else if (city_style() == 2 && !ship) { c = rack_lamp(id == 12, i, own, max(abs(uv_x), abs(uv_y)), kind, night); }
+        else if (city_style() == 2 && !ship) { c = rack_lamp(id == 12, i, N, v, L, own, max(abs(uv_x), abs(uv_y)), kind, night); }
         else if (city_style() > 6 && id == 12 && !ship) { c = town_shine(i, N, v, own, max(abs(uv_x), abs(uv_y)), dist, L, kind, night); }
         else if (city_style() > 6 && id == 11 && !ship) { c = town_lamp(own, night); }
         else if (id == 12) { c = vec3f(0.45, 0.72, 1.0) * (0.10 * u.sun.w + 0.25 * night); }
@@ -830,7 +831,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         let far_down = smoothstep(150.0, 2200.0, deep);
         var hue = ember_at(deep);
         // (Under the racks each level has lamps of its own: rose, blue, a few of them amber.)
-        if (city_style() == 2 || city_style() > 6) { hue = mix(hue, select(vec3f(0.07, 0.34, 0.62), vec3f(0.70, 0.34, 0.12), level.w > 0.72), select(0.0, 0.85, level.x > 0.45)); }
+        if (city_style() == 2 || city_style() > 6) { hue = mix(hue, select(vec3f(0.07, 0.34, 0.62), vec3f(0.70, 0.34, 0.12), level.w > 0.72), select(0.0, 0.85, level.x > select(0.45, 0.80, city_style() == 2))); }
         let busy = select(0.4, level.y * level.y * level.y * 2.6, below);
         let up_ = 0.55 + 0.45 * smoothstep(tall_, 0.0, e) * f32(below);
         col += alb * hue * lamps * on * a.g * (0.010 + 0.075 * busy * smoothstep(90.0, 330.0, deep)) * up_ * (1.0 - 0.5 * under_ledge) * mix(1.0, 0.45, far_down);
@@ -876,7 +877,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
             let pool = textureSampleLevel(walls, soft, uv / size, 5, 6.0).a + 0.5 * textureSampleLevel(walls, soft, uv / size, 5, 7.0).a;
             col += alb * mix(u.city.rgb, vec3f(1.0, 0.80, 0.55), 0.6) * pool * night * 1.6;
             // (The mesh of a square is 110 m wide and 90 tall.)
-            if (city_style() == 2) { col += alb * NEONS[i32(own.x * 7.0) & 1] * pool * night * 0.8; }
+            if (city_style() == 2 && rack_neon(own, kind) > 0) { col += alb * NEONS[i32(own.x * 7.0) & 1] * pool * night * 0.5; }
             if (city_style() == 3 && kind == 20) { col += alb * yards_quay(i.uv / max(i.look.z * 90.0 / 110.0, 0.2)) * a.g * i.part.y * night * 0.20; }
         }
         // Great glass roofs glow from the halls under them, dimly, some of them.
@@ -893,7 +894,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
             let share = lights.x;
             let strong = lights.y;
             var lit = windows_lit(uv, glass, b.a, place, own, fu, fv, clamp(share, 0.0, 0.95), eve) * strong * power;
-            if (id == 9) {
+            if (id == 9 && !(city_style() == 2 && rack_neon(own, kind) == 0)) {
                 // Neon of all colours.
                 let c = grain3(vec3f(floor(b.a * 255.0 + 0.5), place + 3.0));
                 let neon = mix(mix(u.city.rgb, u.city2.rgb, step(0.45, c.x)), vec3f(1.0, 0.16, 0.42), step(0.82, c.x));
@@ -914,7 +915,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
             let lane = floor(uv.x / 12.0);
             let h = grain3(vec3f(lane, floor(uv.y / 88.0), own.x * 511.0));
             let g = grain3(vec3f(floor(uv.y / 44.0), own.y * 377.0, 9.0));
-            let house_ = step(fract(own.y * 23.7), select(mix(0.02, 0.60, bold), 0.30, city_style() == 2)) * select(1.0, 0.0, city_style() > 6);
+            let house_ = select(step(fract(own.y * 23.7), mix(0.02, 0.60, bold)), f32(rack_neon(own, kind) == 2), city_style() == 2) * select(1.0, 0.0, city_style() > 6);
             // (Never thinner than a pixel, dimmer instead.)
             let wu = max(0.16, fu * 0.6);
             let wv = max(0.16, fv * 0.6);

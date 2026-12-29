@@ -18,7 +18,7 @@ fn yards_deck(own: vec2f, zone: vec2f) -> vec3f {
 fn yards_plate(steel: vec3f, pale: vec3f, own: vec2f, zone: vec2f) -> vec3f {
     let share = mix(0.88, 0.40, fract(zone.y * 5.0 + zone.x));
     let hue = mix(vec3f(0.92, 1.0, 1.06), vec3f(1.14, 0.98, 0.80), fract(zone.x * 11.0));
-    return mix(steel * 0.82, pale * 0.62, step(share, fract(own.y * 12.7 + own.x))) * hue;
+    return mix(steel * 0.82, pale * 0.62, step(share, fract(own.y * 12.7 + own.x))) * hue * 1.18;
 }
 
 // The roofs of the racks: tar, sheets of old paint, some of the colour of the district.

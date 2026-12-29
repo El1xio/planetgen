@@ -636,8 +636,8 @@ fn urbanize(p: &mut Preset, arch: &Archetype, r: &mut Rng) {
             p.clouds.color = Rgb::hex(0xf6f4f0);
             p.atmosphere.scattering = [ra.range(0.2, 0.25), ra.range(0.37, 0.42), 0.85];
         }
-        p.atmosphere.haze = p.atmosphere.haze.min(if arch.prefix == "ECI" { 2.2 } else { 0.42 });
-        p.atmosphere.density = p.atmosphere.density.clamp(0.38, if arch.prefix == "ECI" { 1.3 } else { 0.5 });
+        p.atmosphere.haze = p.atmosphere.haze.min(if arch.prefix == "ECI" { 0.85 } else { 0.42 });
+        p.atmosphere.density = p.atmosphere.density.clamp(0.38, if arch.prefix == "ECI" { 0.7 } else { 0.5 });
     }
     // Few clouds, thin and drawn out, over a world that makes its own weather.
     p.clouds.coverage = p.clouds.coverage.min(0.3);

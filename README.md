@@ -452,7 +452,7 @@ et des canyons sans fond sur 4 km de profondeur. Le plan de la ville se lit déj
 | --- | --- |
 | Faille | `ECU`, `ECT` et les autres : failles éclairées, nervures de bronze, bassins et lanternes |
 | Consortium | `ECI`, la forge : plaques d'acier, proues ocre, grues et hauts fourneaux |
-| Néons | `ECN` : enseignes, places mouillées, brume violette |
+| Néons | `ECN` : logements empilés, places mouillées, et de rares pâtés de maisons couverts d'enseignes au néon |
 | Béton | `ECM`, les mégalopoles : brutalisme, et une campagne autour |
 | Verre | `ECV` : gratte-ciel de verre, écrans, brume bleue |
 | Utopie | `ECF` : colosses clairs, toits-jardins, gorges éclairées |

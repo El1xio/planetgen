@@ -1260,7 +1260,7 @@ impl Maker {
             Trade::Industry => Zone { kinds: [(WORKS, 1.0), (TANKS, 1.0), (VAULTS, 0.08), (HANGARS, 0.08)], high: d.range(0.78, 0.98), rough: 0.16, grain: d.range(82.0, 124.0), most: 120.0, ..usual },
             Trade::Port => Zone { kinds: [(PADS, 1.0), (HANGARS, 0.62), (WORKS, 0.07), (TANKS, 0.07)], high: d.range(0.92, 1.05), rough: 0.05, grain: d.range(122.0, 158.0), least: 46.0, most: 96.0, ..usual },
             Trade::Seat => Zone { kinds: [(COURT, 1.0), (VAULTS, 0.22), (COURT, 0.5), if t.green { (PARK2, 0.16) } else { (TERRACE, 0.10) }], high: d.range(0.94, 1.02), rough: 0.02, grain: d.range(118.0, 146.0), most: 108.0, ..usual },
-            Trade::Slopes => Zone { kinds: [(SLOPE, 1.0), (SLOPE2, 0.8), (SLOPE, 0.4), (SLOPE2, 0.4)], high: d.range(1.0, 1.26), rough: 0.15, grain: d.range(112.0, 146.0), least: 60.0, most: 124.0, ..usual },
+            Trade::Slopes => Zone { kinds: [(SLOPE, 1.0), (SLOPE2, 0.8), (SLOPE, 0.4), (SLOPE2, 0.4)], high: d.range(1.0, 1.26), rough: 0.15, grain: d.range(122.0, 158.0), least: 60.0, most: 130.0, ..usual },
             Trade::Gardens => Zone { kinds: [(PARK, 1.0), (PARK2, 1.0), (TERRACE, 0.17), (PARK2, 0.1)], high: d.range(0.96, 1.04), rough: 0.03, grain: d.range(112.0, 168.0), most: 118.0, ..usual },
             Trade::Games => Zone { kinds: [(VAULTS, 1.0), (COURT, 0.7), (VAULTS, 0.25), (TERRACE, 0.2)], high: d.range(0.78, 0.98), rough: 0.12, grain: d.range(104.0, 142.0), lone: 1.6, ..usual },
             Trade::Mixed => match what {

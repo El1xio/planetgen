@@ -135,7 +135,7 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
     // Banks of it, thicker here than there.
     let mid = spin(ro + rd * (min(t1, 9000.0) * 0.6 / R), -u.ring_color.w) * R;
     let bank = textureSampleLevel(fluff, soft, mid / 21000.0, 0.0).r;
-    let sigma = C.look.z * m * (1.0 + 0.6 * C.more.z + 0.9 * C.more.w * smoothstep(0.10, -0.10, mus) + select(0.0, 0.75, glassy()) + select(0.0, 1.1, steely())) * mix(0.6, 1.45, smoothstep(0.35, 0.75, bank)) / mix(9500.0, 14500.0, smoothstep(0.08, 0.40, mus));
+    let sigma = C.look.z * m * (1.0 + 0.5 * C.more.w * smoothstep(0.10, -0.10, mus) + select(0.0, 0.75, glassy()) + select(0.0, 1.1, steely())) * mix(0.6, 1.45, smoothstep(0.35, 0.75, bank)) / mix(9500.0, 14500.0, smoothstep(0.08, 0.40, mus));
     var tau = 0.0;
     var was = 0.0;
     var h = h0;
@@ -163,7 +163,7 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
     let round_ = mix(sunny, vec3f(0.80, 0.98, 1.22) * luma3(sunny), 0.55 * smoothstep(0.30, 0.02, mus) * smoothstep(0.95, 0.10, nu)) * day;
     let cool = mix(vec3f(1.0, 0.96, 0.92), vec3f(0.68, 0.92, 1.28), smoothstep(0.05, 0.40, mus));
     var light = e * (sun * phase * open + round_ * cool * 0.085);
-    light *= mix(vec3f(1.0), vec3f(1.12, 0.97, 0.78), dust()) * mix(vec3f(1.0), vec3f(1.05, 0.95, 1.08), C.more.w);
+    light *= mix(vec3f(1.0), vec3f(1.06, 0.985, 0.88), dust()) * mix(vec3f(1.0), vec3f(1.05, 0.95, 1.08), C.more.w);
     // By night, the town below: embers low down, and the blue of the sky over them.
     let lamps = town_night(mus);
     // (Over the racks rose, and blue-green in banks.)
@@ -179,7 +179,7 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
         let hue = mix(vec3f(0.36, 0.50, 0.60), mix(vec3f(0.24, 0.62, 0.54), vec3f(0.72, 0.60, 0.36), step(0.5, k.b)), smoothstep(0.62, 0.78, k.g) * 0.6);
         light += hue * lamps * (0.010 + 0.040 * smoothstep(0.52, 0.80, k.r)) * exp(-hm / 420.0);
     }
-    light += mix(embers(), rose, C.more.w) * lamps * (0.0085 + 0.0028 * C.more.z + 0.0180 * C.more.w) * exp(-hm / mix(170.0, 260.0, C.more.w)) + e * vec3f(0.0010, 0.0024, 0.0046) * smoothstep(0.04, -0.18, mus) * (1.0 - 0.85 * exp(-hm / 170.0));
+    light += mix(embers(), rose, 0.45 * C.more.w) * lamps * (0.0085 + 0.0028 * C.more.z + 0.0035 * C.more.w) * exp(-hm / mix(170.0, 260.0, C.more.w)) + e * vec3f(0.0010, 0.0024, 0.0046) * smoothstep(0.04, -0.18, mus) * (1.0 - 0.85 * exp(-hm / 170.0));
     return Smog(light, left, far);
 }
 
@@ -463,7 +463,7 @@ fn fs_veil(in: ScreenOut) -> Both {
     }
     // (Ochre by day, all of it, up to the clouds.)
     let dusty = dust() * u.occl_n.w * smoothstep(-0.12, 0.10, dot(r.up, r.l));
-    col.light *= mix(vec3f(1.0), vec3f(1.20, 0.945, 0.72), dusty);
+    col.light *= mix(vec3f(1.0), vec3f(1.10, 0.97, 0.85), dusty);
     return Both(vec4f(col.left, 1.0), vec4f(min(col.light, vec3f(6.0e4)), 1.0));
 }
 

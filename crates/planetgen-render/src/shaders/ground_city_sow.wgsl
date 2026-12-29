@@ -17,6 +17,8 @@ const BATCHES: u32 = 7000u;
 
 // (As flora_city::is_block, without the squares, and is_small.)
 fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36) || (kind > 49 && kind < 56) || (kind > 62 && kind < 76) || kind > 94; }
+// The homes in steps: so finely cut that a coarser mesh looks the same sooner.
+fn is_slope(kind: i32) -> bool { return kind == 53 || kind == 54 || kind > 94; }
 fn is_small(kind: i32) -> bool { return (kind > 13 && kind < 20) || kind == 22 || kind == 23 || is_plate(kind); }
 // (The plates that hover beside the towers.)
 fn is_plate(kind: i32) -> bool { return kind > 88 && kind < 95; }
@@ -74,7 +76,7 @@ fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: ve
     let away = length(rel + vec3f(0.0, min(tall, max(-rel.y, 0.0)), 0.0));
     var part = max(wide, 0.35 * tall);
     if (is_small(kind)) { part = max(size * select(2.2, 3.2, kind == 14), 4.0); }
-    let k = away * P.count.z / (part * (0.88 + 0.24 * r.x));
+    let k = away * P.count.z / (part * (0.88 + 0.24 * r.x)) * select(1.0, 1.25, is_slope(kind));
     var lod = select(select(select(3u, 2u, k < 62.0), 1u, k < 18.0), 0u, k < 3.6);
     if (is_small(kind)) { lod = min(lod, 2u); }
     let list = u32(kind) * 4u + lod;

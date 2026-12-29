@@ -118,7 +118,7 @@ fn may_snow(d: vec3f) -> bool {
 // What lights the depths: the ember of the lower city, redder and redder.
 fn ember_of(style: i32, deep: f32) -> vec3f {
     // (Rose, then violet, under the racks.)
-    if (style == 2) { return mix(vec3f(0.58, 0.13, 0.30), vec3f(0.24, 0.11, 0.56), smoothstep(90.0, 1100.0, deep)); }
+    if (style == 2) { return mix(vec3f(0.56, 0.20, 0.28), vec3f(0.26, 0.16, 0.46), smoothstep(90.0, 1100.0, deep)); }
     // (Ice blue, then violet, under the glass; blue-green, then gold, under the shells.)
     if (style == 7) { return mix(vec3f(0.20, 0.46, 0.66), vec3f(0.30, 0.17, 0.62), smoothstep(120.0, 1300.0, deep)); }
     if (style == 8) { return mix(vec3f(0.16, 0.56, 0.62), vec3f(0.90, 0.46, 0.16), smoothstep(150.0, 1000.0, deep)); }
@@ -159,6 +159,7 @@ fn share_of(s: i32) -> f32 {
     if (s == 2) { return 0.60; }
     if (s == 8) { return 0.42; }
     if (s == 1) { return 0.68; }
+    if (s == 3) { return 0.42; }
     return 1.0;
 }
 fn fill_of(s: i32, up_: f32) -> vec3f {

@@ -3091,8 +3091,8 @@
     "color": "#5f646d",
     "color2": "#262a31",
     "accent": "#6c7a8c",
-    "light_warm": "#ff5ab4",
-    "light_cool": "#4ae0ff",
+    "light_warm": "#ffae76",
+    "light_cool": "#ff6abc",
     "monuments": 0.5,
     "light_monument": "#c890ff"
    },
