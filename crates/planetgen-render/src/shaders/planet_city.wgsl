@@ -6,6 +6,8 @@
 var<private> charted: f32 = 0.0;
 var<private> planned: f32 = 0.0;
 var<private> streets: f32 = 0.0;
+// How much of a great cleft it is, down to where the depths glow.
+var<private> clefts: f32 = 0.0;
 
 // Whether there is a town at all (built_at in ground_city.wgsl). `sea`: how much of the pixel is water;
 // `trench`: how deep it lies (cleft_of: the fields keep their great clefts, and their light).
@@ -23,7 +25,11 @@ fn on_chart(d: vec3f, footprint: f32, sea: f32, trench: f32) -> Mapped {
     // From high up its streets are too thin for it: the plan itself takes over.
     let up = (length(u.cam.xyz) - 1.0) * chart.more.z;
     o.there *= (1.0 - smoothstep(170000.0, 330000.0, up)) * (1.0 - smoothstep(170.0, 330.0, fp));
-    if (o.there > 0.0) { o.there *= town_there(d, sea, trench); }
+    if (o.there > 0.0) {
+        o.there *= town_there(d, sea, trench);
+        // (Over a hundred metres and more: in the narrow streets the roofs hide it.)
+        clefts = o.there * smoothstep(0.050, 0.0, mapped(d, max(fp, 130.0)).high);
+    }
     return o;
 }
 
@@ -37,6 +43,7 @@ fn from_plan(d: vec3f, footprint: f32, sea: f32, trench: f32) -> vec3f {
     planned = o.there;
     if (planned > 0.0) { planned *= town_there(d, sea, trench); }
     streets = o.street;
+    clefts = mix(planned * smoothstep(0.45, 1.0, o.street), clefts, charted);
     // (As high as a sheet of the map would have it: snow lies on the roofs alone.)
     return town_above(d, d * chart.more.z, Mapped(o.colour * chart.accord.rgb, 0.03 + 0.095 * (1.0 - min(1.6 * o.street, 1.0)), 1.0), fp);
 }
@@ -75,7 +82,9 @@ fn city_shown(c: vec3f, mu: f32) -> vec3f {
     let up = (length(u.cam.xyz) - 1.0) * chart.more.z;
     let k = chart.middle.w * (1.0 - smoothstep(60000.0, 330000.0, up));
     let red = mix(vec3f(1.0), vec3f(1.10, 0.96, 0.84), smoothstep(0.42, 0.05, mu) * smoothstep(-0.10, 0.02, mu));
+    // (And in its clefts the glow of the depths, as abyss_air in ground_city.wgsl shows it; lost from far up.)
+    let well = clefts * (1.0 - smoothstep(40000.0, 330000.0, up)) * u.city.w * u.sun.w * 0.20 * mix(WELL_NIGHT, WELL_DAY, smoothstep(-0.10, 0.20, mu)) * well_of(i32(chart.rock.w + 0.5), 1200.0);
     // (Down in its streets hangs the blue of the air.)
     let air = charted * k * u.sun.w * vec3f(0.0011, 0.0014, 0.0034) * smoothstep(-0.12, 0.25, mu);
-    return (c * mix(vec3f(1.0), vec3f(1.22), k * smoothstep(0.35, 0.05, mu) * smoothstep(-0.12, 0.0, mu)) + air) * mix(vec3f(1.0), red * (1.0 + 1.4 * smoothstep(0.35, 0.0, mu) + 3.4 * smoothstep(0.02, -0.12, mu)), k);
+    return (c * mix(vec3f(1.0), vec3f(1.22), k * smoothstep(0.35, 0.05, mu) * smoothstep(-0.12, 0.0, mu)) + air + well) * mix(vec3f(1.0), red * (1.0 + 1.4 * smoothstep(0.35, 0.0, mu) + 3.4 * smoothstep(0.02, -0.12, mu)), k);
 }

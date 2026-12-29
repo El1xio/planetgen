@@ -365,6 +365,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         let h = grain3(vec3f(floor(high / 36.0), own * 411.0)).x;
         let level = mix(1.0, 0.15 + 3.4 * h * h * h, smoothstep(26.0, 9.0, fv));
         col += alb * ember_at(deep) * lower_lights() * 0.035 * level * smoothstep(70.0, 190.0, deep) * mix(1.0, 0.45, smoothstep(150.0, 2200.0, deep));
+        col += alb * well_hue(deep) * lower_lights() * wall_welling(deep);
     }
     if (night > 0.0 && id == 7 && !small && high > 0.0 && city_style() == 0) { col += cleft_light(i.part.y * 0.8, N, high, own, 0.0) * (alb * 1.3 + 0.022) * night * 1.4; }
     if (night > 0.0 && a.a > 0.004 && high > 0.0) {
@@ -377,7 +378,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     if (deep > 0.0 && dist < 7000.0) { col = abyss_air(col, rel, dist, deep, L); } else if (deep > 0.0) {
         // (Further off the mist at its simplest, of the same mean.)
         let tau = mist_to(deep) * min(dist / max(deep + G.eye.w, 1.0), 6.0);
-        col = mix(L.sky * 0.050 * exp(-deep / 460.0) + ember_at(deep) * lower_lights() * 0.0006, col, exp(-tau));
+        col = mix(L.sky * 0.050 * exp(-deep / 460.0) + lower_lights() * (ember_at(deep) * 0.0006 + well_hue(deep) * afar_welling(deep)), col, exp(-tau));
     }
     return vec4f(max(col, vec3f(0.0)), max(dist * 1e-3, 1e-6));
 }
@@ -792,6 +793,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         let busy = select(0.4, level.y * level.y * level.y * 2.6, below);
         let up_ = 0.55 + 0.45 * smoothstep(tall_, 0.0, e) * f32(below);
         col += alb * hue * lamps * on * a.g * (0.010 + 0.075 * busy * smoothstep(90.0, 330.0, deep)) * up_ * (1.0 - 0.5 * under_ledge) * mix(1.0, 0.45, far_down);
+        col += alb * well_hue(deep) * lamps * a.g * wall_welling(deep);
         if (glass > 0.004 && below) {
             let share = clamp((0.08 + 0.75 * level.z * level.z) * mix(1.0, 0.16, smoothstep(100.0, 1500.0, deep)), 0.0, 0.95);
             var lit = windows_lit(uv, glass, b.a, place, own, fu, fv, share, 1.0) * lamps * 0.17;

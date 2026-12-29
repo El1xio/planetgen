@@ -39,3 +39,26 @@ fn may_snow(d: vec3f) -> bool {
     if (u.simu.x < 0.5 || u.clim2.z < 0.5) { return false; }
     return textureSampleLevel(sim_a, lin, d, 2, 0.0).x < 0.30;
 }
+
+// What lights the depths: the ember of the lower city, redder and redder.
+fn ember_of(style: i32, deep: f32) -> vec3f {
+    // (Rose, then violet, under the racks.)
+    if (style == 2) { return mix(vec3f(0.58, 0.13, 0.30), vec3f(0.24, 0.11, 0.56), smoothstep(90.0, 1100.0, deep)); }
+    // (Ice blue, then violet, under the glass; blue-green, then gold, under the shells.)
+    if (style == 7) { return mix(vec3f(0.20, 0.46, 0.66), vec3f(0.30, 0.17, 0.62), smoothstep(120.0, 1300.0, deep)); }
+    if (style == 8) { return mix(vec3f(0.16, 0.56, 0.62), vec3f(0.90, 0.46, 0.16), smoothstep(150.0, 1000.0, deep)); }
+    if (style == 9) { return mix(vec3f(0.42, 0.52, 0.60), vec3f(0.62, 0.42, 0.24), smoothstep(200.0, 1500.0, deep)); }
+    // (Paler and cooler under the ice.)
+    let warm = mix(mix(u.city.rgb, vec3f(1.0, 0.52, 0.20), 0.55), u.city2.rgb, 0.55 * frost_world());
+    return mix(warm, warm * vec3f(1.0, 0.62, 0.42), smoothstep(200.0, 2600.0, deep));
+}
+
+// The glow that wells up from the lowest quarters: the same lamps day and night, but an eye used to
+// the day needs far more of it to see any. Shown from the ground (ground_city.wgsl) and from orbit (planet_city.wgsl).
+const WELL_DAY: f32 = 0.085;
+const WELL_NIGHT: f32 = 0.0045;
+// Its colour: the ember of the town, and the gold of furnaces under the steel.
+fn well_of(style: i32, deep: f32) -> vec3f {
+    if (style == 9) { return mix(vec3f(0.62, 0.36, 0.17), vec3f(1.0, 0.43, 0.14), smoothstep(150.0, 1100.0, deep)); }
+    return ember_of(style, deep);
+}

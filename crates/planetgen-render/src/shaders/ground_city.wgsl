@@ -116,20 +116,17 @@ fn city_shut(q: vec2f) -> f32 {
 
 // ---------------------------------------------------------------- the abyss
 
-// What lights the depths: the ember of the lower city, redder and redder.
-fn ember_at(deep: f32) -> vec3f {
-    // (Rose, then violet, under the racks.)
-    if (city_style() == 2) { return mix(vec3f(0.58, 0.13, 0.30), vec3f(0.24, 0.11, 0.56), smoothstep(90.0, 1100.0, deep)); }
-    // (Ice blue, then violet, under the glass; blue-green, then gold, under the shells.)
-    if (city_style() == 7) { return mix(vec3f(0.20, 0.46, 0.66), vec3f(0.30, 0.17, 0.62), smoothstep(120.0, 1300.0, deep)); }
-    if (city_style() == 8) { return mix(vec3f(0.16, 0.56, 0.62), vec3f(0.90, 0.46, 0.16), smoothstep(150.0, 1000.0, deep)); }
-    if (city_style() == 9) { return mix(vec3f(0.42, 0.52, 0.60), vec3f(0.62, 0.42, 0.24), smoothstep(200.0, 1500.0, deep)); }
-    // (Paler and cooler under the ice.)
-    let warm = mix(mix(u.city.rgb, vec3f(1.0, 0.52, 0.20), 0.55), u.city2.rgb, 0.55 * frost_world());
-    return mix(warm, warm * vec3f(1.0, 0.62, 0.42), smoothstep(200.0, 2600.0, deep));
-}
+fn ember_at(deep: f32) -> vec3f { return ember_of(city_style(), deep); }
 // How strong the lamps down there are to the eye: it is never day.
 fn lower_lights() -> f32 { return u.city.w * u.sun.w * mix(0.75, 1.0, smoothstep(0.16, -0.10, G.sun.y)); }
+
+// The glow that wells up from the lowest quarters (city_tint.wgsl): of the mist, and of the walls it lights.
+fn eye_of_day() -> f32 { return smoothstep(-0.10, 0.20, G.sun.y); }
+fn welling() -> f32 { return mix(WELL_NIGHT, WELL_DAY, eye_of_day()); }
+fn wall_welling(deep: f32) -> f32 { return 4.5 * welling() * smoothstep(60.0, 800.0, deep) * exp(-deep / 2600.0); }
+fn well_hue(deep: f32) -> vec3f { return well_of(city_style(), deep); }
+// (The same in the mist seen from kilometres away, at its simplest: its mean on the way down.)
+fn afar_welling(deep: f32) -> f32 { return 0.6 * welling() * smoothstep(150.0, 1400.0, deep) * exp(-deep / 3200.0); }
 
 // Where along its step each pixel looks into the mist (set from `turned`, ground_shade.wgsl).
 var<private> mist_at: f32 = 0.5;
@@ -184,7 +181,8 @@ fn abyss_air(col: vec3f, rel: vec3f, dist: f32, deep: f32, L: Light) -> vec3f {
     let lamps = lower_lights();
     let sky = (L.sky + L.sun * 0.05 * max(G.sun.y, 0.0)) * vec3f(0.92, 0.98, 1.05);
     // (Seen with day in one's eyes, ember is but a warm brown.)
-    let pale = mix(vec3f(1.0), vec3f(0.70, 0.95, 1.5), 0.6 * smoothstep(-0.10, 0.20, G.sun.y));
+    let pale = mix(vec3f(1.0), vec3f(0.70, 0.95, 1.5), 0.6 * eye_of_day());
+    let well = welling();
     var nets = array<f32, 6>(760.0, 1060.0, 1400.0, 1780.0, 2200.0, 2660.0);
     let steps = select(3, 8, deep > 420.0);
     let on = G.base.xyz + to_fixed(vec3f(G.eye.x, 0.0, G.eye.z));
@@ -225,7 +223,10 @@ fn abyss_air(col: vec3f, rel: vec3f, dist: f32, deep: f32, L: Light) -> vec3f {
             let spot = textureSampleLevel(fluff, soft, (at - G.up.xyz * d * 0.45) / 4096.0 + 0.31 + vec3f(0.00012 * u.cam.w), 0.0).g;
             let pool = smoothstep(0.50, 0.86, spot) * smoothstep(0.40, 0.62, big);
             let glow = (0.00016 + 0.034 * pool * pool) * smoothstep(120.0, 700.0, d) * exp(-d / 2100.0);
-            let source = sky * vec3f(1.05, 0.98, 0.92) * 0.070 * exp(-d / 230.0) + ember_at(d) * pale * lamps * glow;
+            // (Everywhere a little, more over the busy quarters.)
+            let fine = textureSampleLevel(fluff, soft, (at - G.up.xyz * d * 0.45) / 1300.0 + 0.67, 0.0).g;
+            let up_ = well * (0.22 + 0.5 * smoothstep(0.30, 0.70, spot) + 1.3 * smoothstep(0.42, 0.85, fine) * smoothstep(0.30, 0.65, big + 0.3 * spot)) * smoothstep(150.0, 1100.0, d) * exp(-d / 3200.0);
+            let source = sky * vec3f(1.05, 0.98, 0.92) * 0.070 * exp(-d / 230.0) + lamps * (ember_at(d) * pale * glow + well_hue(d) * up_);
             out += left * (1.0 - through) * source;
         }
         left *= through;

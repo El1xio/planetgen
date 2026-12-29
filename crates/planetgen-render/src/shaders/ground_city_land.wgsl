@@ -411,7 +411,7 @@ fn street_ground(q: vec2f, p: vec3f, rel: vec3f, n0: vec3f, soil: Soil, L0: Ligh
     var afar_ = vec3f(0.0);
     if (mist_ > 0.0) {
         let tau = mist_to(deep) * min(dist / max(deep + G.eye.w, 1.0), 6.0);
-        afar_ = (L.sky * 0.050 * exp(-deep / 460.0) + ember_at(deep) * lower_lights() * 0.0006) * (1.0 - exp(-tau));
+        afar_ = (L.sky * 0.050 * exp(-deep / 460.0) + lower_lights() * (ember_at(deep) * 0.0006 + well_hue(deep) * afar_welling(deep))) * (1.0 - exp(-tau));
     }
     if (beyond < 1.0 && !misty) {
         // Where the point lies on the lattice of the city, metres: it runs along the streets.
