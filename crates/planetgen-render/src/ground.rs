@@ -921,8 +921,7 @@ impl Ground {
         let (right, up, fwd) = (local(right), local(up), local(fwd));
         let ty = (cam.fov() * 0.5).tan();
         let tx = ty * aspect;
-        // (Towers stand close to one who flies between them.)
-        let near = (cam.altitude * 0.04).clamp(0.06, if p.is_city_world() { 4.0 } else { 5000.0 });
+        let near = near_plane(p, cam.altitude);
         // Infinite, reversed depth: precise from the nearest branch to the horizon.
         let row = |v: DVec3, k: f64| (v * k).as_vec3().extend(0.0);
         let vp = Mat4::from_cols(row(right, 1.0 / tx) + row(fwd, jitter[0]), row(up, 1.0 / ty) + row(fwd, jitter[1]), Vec4::new(0.0, 0.0, 0.0, near as f32), row(fwd, 1.0)).transpose();
@@ -1476,6 +1475,11 @@ fn source(parts: &[&str], variant: usize) -> String {
         .replace("let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);", "let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.9) * (1.0 - 0.85 * swept(soil.mat.z) * near) * (1.0 - 0.9 * snow_free(soil.make.y) * near);")
         .replace("fp < soil.texel * 2.0)", "fp < soil.texel * pool_reach())")
         .replace("vec3f(0.82, 0.85, 0.9) * mix(1.0, 0.8 + 0.14 * mott, near), snow)", "snow_tone(lp, mott, near), snow)")
+}
+
+/// The nearest that is drawn, metres. (Towers stand close to one who flies between them.)
+pub fn near_plane(p: &Preset, altitude: f64) -> f64 {
+    (altitude * 0.04).clamp(0.06, if p.is_city_world() { 4.0 } else { 5000.0 })
 }
 
 /// The draw commands of a world's plants, none sown yet: list by list, the mesh of its flora.

@@ -5,7 +5,7 @@
 use glam::{DVec3, Vec3};
 use planetgen_core::pipelines;
 
-const OCCLUSION: &str = include_str!("shaders/low_occlusion.wgsl");
+pub(crate) const OCCLUSION: &str = include_str!("shaders/low_occlusion.wgsl");
 const BLOOM: &str = include_str!("shaders/low_bloom.wgsl");
 const CITY: &str = include_str!("shaders/low_city.wgsl");
 const WET: &str = include_str!("shaders/city_wet.wgsl");
@@ -113,13 +113,13 @@ fn text(low: &str) -> String {
     format!("{}\n{WET}\n{CITY}", low.replace(a, b))
 }
 
-type Buffers<'a> = &'a [wgpu::BindingResource<'a>];
+pub(crate) type Buffers<'a> = &'a [wgpu::BindingResource<'a>];
 
-fn view(t: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
+pub(crate) fn view(t: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
     wgpu::BindingResource::TextureView(t)
 }
 
-fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, r: Buffers) -> wgpu::BindGroup {
+pub(crate) fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, r: Buffers) -> wgpu::BindGroup {
     let entries: Vec<_> = r.iter().enumerate().map(|(k, r)| wgpu::BindGroupEntry { binding: k as u32, resource: r.clone() }).collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("city picture"), layout, entries: &entries })
 }

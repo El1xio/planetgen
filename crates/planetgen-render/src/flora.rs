@@ -431,29 +431,7 @@ impl Mesh {
     /// A cone frustum between two points.
     fn limb(&mut self, a: V3, b: V3, ra: f32, rb: f32, n: u32) {
         if n >= 5 && a[1] < 0.0 && ra >= 0.02 && !ROUGH.get() && !BLOB.get() {
-            // The trunk itself, seen from its foot: roots spread in the ground, then it tapers and
-            // sways a little on its way up.
-            let sides = if SPARE.get() { 8 } else { 14 };
-            let base = self.v.len() as u32;
-            let steps = [(0.0f32, 1.75f32), (0.115, 1.22), (0.19, 0.98), (0.34, 0.86), (0.60, 0.74), (1.0, rb / ra)];
-            for (j, &(t, wide)) in steps.iter().enumerate() {
-                let sway = ra * 0.35 * (t * 7.0 + ra * 90.0).sin() * (t * (1.0 - t) * 4.0);
-                let at = [a[0] + (b[0] - a[0]) * t + sway, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t - sway * 0.6];
-                for k in 0..sides {
-                    let (s, c) = (k as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
-                    // Buttresses at the foot, dying out.
-                    let root = 1.0 + (rnd(17, k) - 0.35) * if j == 0 { 0.75 } else if j == 1 { 0.26 } else { 0.07 };
-                    let r = ra * 0.68 * wide * root;
-                    self.v.push(Vertex { pos: [at[0] + c * r, at[1], at[2] + s * r], normal: norm([c, if j < 2 { 0.35 } else { 0.06 }, s]), part: [0.0, [0.55, 0.65, 0.75, 0.70, 0.40, 0.18][j]], ..NONE });
-                }
-            }
-            for j in 0..steps.len() as u32 - 1 {
-                for k in 0..sides {
-                    let l = (k + 1) % sides;
-                    let (p, q) = (j * sides, (j + 1) * sides);
-                    self.i.extend([p + k, p + l, q + k, p + l, q + l, q + k].map(|x| x + base));
-                }
-            }
+            self.trunk(a, b, ra, rb);
             return;
         }
         let n = rough(n, 3);
@@ -467,6 +445,75 @@ impl Mesh {
         for k in 0..n {
             let j = (k + 1) % n;
             self.i.extend([k, j, k + n, j, j + n, k + n].map(|x| x + base));
+        }
+    }
+
+    /// A trunk, seen from its foot: roots that spread over the ground and into it, then it tapers and
+    /// sways a little on its way up. (Heights at the foot go by its girth, from the ground on: what is
+    /// under it only fills the slopes.)
+    fn trunk(&mut self, a: V3, b: V3, ra: f32, rb: f32) {
+        use std::f32::consts::TAU;
+        let sides = if SPARE.get() { 14 } else { 24 };
+        let base = self.v.len() as u32;
+        let high = b[1];
+        // Height, girth, how far the roots stand out of it, light.
+        let foot = [(a[1], 1.45, 1.65, 0.40), (0.0, 1.30, 1.25, 0.42), (ra * 0.30, 1.18, 0.72, 0.52), (ra * 0.85, 1.09, 0.36, 0.62), (ra * 1.8, 1.02, 0.18, 0.72), (ra * 3.4, 0.98, 0.09, 0.75)];
+        let from = (ra * 3.4).min(high * 0.4);
+        let end = rb / ra;
+        let up = [0.22f32, 0.46, 0.72, 1.0].map(|t| (from + (high - from) * t, 0.98 + (end - 0.98) * t.powf(1.25), 0.05, 0.70 - 0.54 * t.powf(0.6)));
+        let steps: Vec<_> = foot.iter().map(|&(y, w, r, l)| (y.min(from), w, r, l)).chain(up).collect();
+        let seed = (ra * 9000.0) as u32;
+        // Five roots, none like the next.
+        let roots = [0, 1, 2, 3, 4].map(|k| ((k as f32 + 0.62 * (rnd(seed + 17, k) - 0.5)) / 5.0 * TAU, 0.55 + 0.75 * rnd(seed + 18, k), 0.22 + 0.10 * rnd(seed + 19, k)));
+        let stands = |turn: f32| {
+            roots.iter().map(|&(at, long, wide)| {
+                let d = ((turn - at + TAU * 1.5).rem_euclid(TAU) - TAU * 0.5) / wide;
+                long * (-d * d).exp()
+            }).sum::<f32>()
+        };
+        let radius = |j: usize, turn: f32| {
+            let (y, wide, root, _) = steps[j];
+            let knots = 0.035 * (turn * 3.0 + y * 31.0).sin() + 0.025 * (turn * 5.0 - y * 47.0 + 1.3).sin();
+            ra * 0.68 * (wide * (1.0 + knots) + root * stands(turn))
+        };
+        for (j, &(y, _, _, light)) in steps.iter().enumerate() {
+            let t = ((y - a[1]) / (b[1] - a[1])).clamp(0.0, 1.0);
+            let sway = ra * 0.30 * ((t * 7.0 + ra * 90.0).sin() + 0.4 * (t * 17.0).sin()) * (t * (1.0 - t) * 4.0);
+            let at = [a[0] + (b[0] - a[0]) * t + sway, y, a[2] + (b[2] - a[2]) * t - sway * 0.6];
+            let (k0, k1) = (j.saturating_sub(1), (j + 1).min(steps.len() - 1));
+            for k in 0..=sides {
+                let turn = (k % sides) as f32 / sides as f32 * TAU;
+                let (s, c) = turn.sin_cos();
+                let r = radius(j, turn);
+                let bend = (radius(j, turn + 0.08) - radius(j, turn - 0.08)) / 0.16 / r;
+                let rise = (radius(k0, turn) - radius(k1, turn)) / (steps[k1].0 - steps[k0].0).max(1e-4);
+                let normal = norm([c + s * bend, rise.clamp(-0.5, 2.0), s - c * bend]);
+                // (Darker between two roots.)
+                let shut = if j < 4 { 0.72 + 0.28 * stands(turn).min(1.0) } else { 1.0 };
+                self.v.push(Vertex { pos: [at[0] + c * r, y, at[2] + s * r], normal, part: [0.0, light * shut], uv: wound(k as f32 / sides as f32 * TAU * ra * 0.72, y) });
+            }
+        }
+        for j in 0..steps.len() as u32 - 1 {
+            for k in 0..sides {
+                let (p, q) = (j * (sides + 1) + k, (j + 1) * (sides + 1) + k);
+                self.i.extend([p, p + 1, q, p + 1, q + 1, q].map(|x| x + base));
+            }
+        }
+    }
+
+    /// A branch that bends on its way: out of the trunk first, then up into the leaves.
+    fn arm(&mut self, a: V3, b: V3, ra: f32, rb: f32, n: u32, light: f32, seed: u32) {
+        let steps = if ROUGH.get() || BLOB.get() { 1 } else if SPARE.get() { 2 } else { 4 };
+        let long = (0..3).map(|k| (b[k] - a[k]).powi(2)).sum::<f32>().sqrt();
+        // (Hardly down: it would come out of the trunk as a knot seen from below.)
+        let bow = [(rnd(seed, 1) - 0.5) * 0.34 * long, -0.05 * long, (rnd(seed, 2) - 0.5) * 0.34 * long];
+        let at = |t: f32| {
+            let kink = 0.05 * long * (t * 9.0 + seed as f32).sin() * t * (1.0 - t) * 2.0;
+            [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t + bow[k] * 4.0 * t * (1.0 - t) + kink)
+        };
+        for k in 0..steps {
+            let (t0, t1) = (k as f32 / steps as f32, (k + 1) as f32 / steps as f32);
+            self.bough(at(t0), at(t1), ra + (rb - ra) * t0.sqrt(), ra + (rb - ra) * t1.sqrt(), n, 0.0, light + (0.70 - light) * (1.0 - t0) * (1.0 - t0));
         }
     }
 
@@ -525,6 +572,12 @@ impl Mesh {
     }
 }
 
+/// Where the bark lies on a piece of wood: round it and along it (heights). The shader tells it from
+/// wood that has none by the 8 (`vs_plant`).
+fn wound(round: f32, along: f32) -> [f32; 2] {
+    [round, 8.0 + along]
+}
+
 /// How many sides or steps a piece is cut into: `few` at most where it is drawn roughly.
 fn rough(n: u32, few: u32) -> u32 {
     if ROUGH.get() { n.min(few) } else { n }
@@ -550,16 +603,17 @@ impl Mesh {
         let (u, w) = across(way);
         // (One runs a little into the next, or they would gape at the elbows.)
         let (a, b) = if part == 0.0 { (add(a, scale(way, -0.45 * ra)), add(b, scale(way, 0.45 * rb))) } else { (a, b) };
-        for (p, r) in [(a, ra), (b, rb)] {
-            for k in 0..n {
-                let (s, c) = (k as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+        let long = (0..3).map(|k| (b[k] - a[k]).powi(2)).sum::<f32>().sqrt();
+        for (p, r, y) in [(a, ra, 0.0), (b, rb, long)] {
+            for k in 0..=n {
+                let (s, c) = ((k % n) as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
                 let normal = add(scale(u, c), scale(w, s));
-                self.v.push(Vertex { pos: add(p, scale(normal, r)), normal, part: [part, light], ..NONE });
+                let uv = if part == 0.0 { wound(k as f32 / n as f32 * std::f32::consts::TAU * ra, a[1] + y) } else { [0.0; 2] };
+                self.v.push(Vertex { pos: add(p, scale(normal, r)), normal, part: [part, light], uv });
             }
         }
         for k in 0..n {
-            let j = (k + 1) % n;
-            self.i.extend([k, j, k + n, j, j + n, k + n].map(|x| x + base));
+            self.i.extend([k, k + 1, k + n + 1, k + 1, k + n + 2, k + n + 1].map(|x| x + base));
         }
     }
 
@@ -2433,24 +2487,39 @@ fn fernlet() -> Mesh {
 
 /// A stone one could pick up, or sit on: worn faces, sunk in the ground.
 fn pebble() -> Mesh {
-    stone(2, 741)
+    stone(3, 741)
 }
 
+/// Broken along planes, its edges worn round.
 fn stone(sub: u32, seed: u32) -> Mesh {
     let mut m = Mesh::default();
     m.ball([0.0; 3], [1.0; 3], sub, 0.0, 2.0, 1);
-    let cuts: Vec<(V3, f32)> = (0..9).map(|k| (norm([rnd(seed, k) - 0.5, rnd(seed + 1, k) - 0.42, rnd(seed + 2, k) - 0.5]), 0.66 + 0.26 * rnd(seed + 3, k))).collect();
+    let cuts: Vec<(V3, f32)> = (0..13).map(|k| (norm([rnd(seed, k) - 0.5, rnd(seed + 1, k) - 0.40, rnd(seed + 2, k) - 0.5]), 0.46 + 0.30 * rnd(seed + 3, k))).collect();
+    const WORN: f32 = 0.012;
+    let wide = [0.95f32, 0.70, 0.80];
+    let mut faces = Vec::with_capacity(m.v.len());
     for v in &mut m.v {
         let d = norm(v.pos);
-        let mut r = 1.0f32;
+        // The nearest plane, melting into the next at the edge.
+        let mut sum = (-1.0f32 / WORN).exp();
+        let mut face = scale(d, sum);
         for (n, h) in &cuts {
             let c = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
-            if c > 0.05 { r = r.min(h / c); }
+            if c > 0.05 {
+                let w = (-(h / c) / WORN).exp();
+                sum += w;
+                face = add(face, scale(*n, w));
+            }
         }
-        r *= 1.0 + 0.06 * bumps(scale(d, 2.7), 15) + 0.03 * bumps(scale(d, 7.1), 16);
-        v.pos = [d[0] * r * 0.95, d[1] * r * 0.66 + 0.26, d[2] * r * 0.78];
+        let mut r = -WORN * sum.ln();
+        r *= 1.0 + 0.045 * bumps(scale(d, 2.7), 15) + 0.030 * bumps(scale(d, 7.1), 16);
+        v.pos = [d[0] * r * wide[0], d[1] * r * wide[1] + 0.20, d[2] * r * wide[2]];
+        faces.push(norm([face[0] / wide[0], face[1] / wide[1], face[2] / wide[2]]));
     }
     m.smooth();
+    for (v, f) in m.v.iter_mut().zip(faces) {
+        v.normal = norm(add(scale(v.normal, 0.25), scale(f, 0.75)));
+    }
     m.one_high()
 }
 
@@ -2491,7 +2560,7 @@ fn oak_close(far: bool) -> Mesh {
 /// Mastic, myrtle, rosemary: small leaves on twigs that show.
 fn shrub_close(far: bool) -> Mesh {
     if far { return shrub(true); }
-    let mut m = dressed(Leaves { n: 1500, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.04, crown: false }, || shrub(false));
+    let mut m = dressed(Leaves { n: 830, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.04, crown: false }, || shrub(false));
     for k in 0..12 {
         let (s, c) = (k as f32 * 2.4).sin_cos();
         let out = 0.18 + 0.30 * rnd(461, k);
@@ -2632,7 +2701,8 @@ fn broadleaf(far: bool, tall: bool) -> Mesh {
         let r = wide * (0.3 + 0.2 * rnd(3, k));
         let at = [a.cos() * ring, y, a.sin() * ring];
         if k % 2 == 0 {
-            m.limb([0.0, low * 0.9, 0.0], scale(at, 1.0), 0.012, 0.004, 3);
+            // (The lowest leave the trunk first.)
+            m.arm([0.0, low * (0.62 + 0.75 * t), 0.0], at, 0.014 - 0.005 * t, 0.004, 5, 0.42, 1300 + k);
         }
         m.ball(at, [r, flat * (0.42 + 0.25 * rnd(4, k)), r], 1, 0.16, 1.0, 100 + k);
     }
@@ -2651,7 +2721,7 @@ fn acacia(far: bool) -> Mesh {
         let a = k as f32 * 2.4 + 0.4;
         let ring = if k == 0 { 0.05 } else { 0.24 + 0.16 * rnd(8, k) };
         let at = [a.cos() * ring, 0.8 + 0.12 * rnd(9, k), a.sin() * ring];
-        m.limb([0.03, 0.4, 0.0], at, 0.018, 0.006, 4);
+        m.arm([0.03, 0.38, 0.0], at, 0.018, 0.006, 5, 0.55, 1330 + k);
         m.ball(at, [0.25 + 0.08 * rnd(10, k), 0.075, 0.25 + 0.08 * rnd(11, k)], 1, 0.16, 1.0, 200 + k);
     }
     m
@@ -2663,10 +2733,15 @@ fn shrub(far: bool) -> Mesh {
         m.ball([0.0, 0.42, 0.0], [0.6, 0.55, 0.6], 0, 0.2, 1.0, 7);
         return m;
     }
-    for k in 0..5 {
-        let a = k as f32 * 2.4;
-        let ring = if k == 0 { 0.0 } else { 0.36 };
-        m.ball([a.cos() * ring, 0.42 + 0.12 * rnd(12, k), a.sin() * ring], [0.36, 0.42, 0.36], 1, 0.2, 1.0, 300 + k);
+    // Clumps of every size at every height, on stems that show between them: no ball.
+    for k in 0..9 {
+        let a = k as f32 * 2.4 + 0.9 * rnd(14, k);
+        let ring = if k == 0 { 0.06 } else { 0.24 + 0.30 * rnd(15, k) };
+        let y = if k == 0 { 0.68 } else { 0.24 + 0.44 * rnd(12, k) * (1.35 - ring) };
+        let r = 0.17 + 0.15 * rnd(13, k);
+        let at = [a.cos() * ring, y, a.sin() * ring];
+        m.arm([a.cos() * 0.05, -0.05, a.sin() * 0.05], at, 0.022, 0.007, 4, 0.40, 1350 + k);
+        m.ball(at, [r * 1.12, r * (0.80 + 0.45 * rnd(16, k)), r], 1, 0.2, 1.0, 300 + k);
     }
     m
 }

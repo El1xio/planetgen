@@ -84,6 +84,8 @@ fn vs_plant(i: PlantIn) -> PlantOut {
     o.model = i.pos * i.at.w;
     o.tone = i.tone;
     o.uv = i.uv;
+    // Bark wound round the wood (flora.rs, wound): metres, told by the hundred.
+    if (i.part.x < 0.5 && i.uv.y > 4.0) { o.uv = vec2f(100.0 + i.uv.x * i.at.w, (i.uv.y - 8.0) * i.at.w); }
     if (i.part.x > 19.5) {
         // On a building, metres along the wall and up it (flora_city.rs).
         o.model = built(i, ABYSS);
@@ -409,6 +411,18 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         let b1 = pieces(7, i.model.zy / 1.6 + shift, model_x.zy / 1.6, model_y.zy / 1.6, 4096, 0.03);
         let b2 = pieces(7, i.model.xy / 1.6 + shift + vec2f(0.37, 0.0), model_x.xy / 1.6, model_y.xy / 1.6, 4096, 0.03);
         let on = smoothstep(260.0, 120.0, dist);
+        if (i.uv.x > 50.0) {
+            let skin = vec2f(1.0 / 2.1, 1.0 / 3.0);
+            // Wound round it: no side is the mirror of the next.
+            let b = pieces(7, i.uv * skin + shift, uv_x * skin, uv_y * skin, 4096, 0.03);
+            alb *= mix(1.0, 0.30 + 1.02 * b.r, on);
+            let s_ = sign(uv_x.x * uv_y.y - uv_x.y * uv_y.x + 1e-20);
+            let round_ = normalize((at_x * uv_y.y - at_y * uv_x.y) * s_ + vec3f(1e-9));
+            let along = normalize((at_y * uv_x.x - at_x * uv_y.x) * s_ + vec3f(1e-9));
+            n = normalize(n - (round_ * b.b + along * b.a) * 2.0 * on);
+            let damp = smoothstep(0.35, 0.8, i.tone.w) * smoothstep(3.5, 0.0, i.model.y) * smoothstep(0.1, 0.6, 0.5 - 0.4 * dot(normalize(i.normal), G.sun.xyz) + 0.5 * (b.g - 0.5));
+            alb = mix(alb, underfoot(8, 0.0, i.tone) * (0.4 + b.r), damp * 0.45 * on);
+        } else {
         alb *= mix(1.0, 0.36 + 0.90 * (b1.r * w.x + b2.r * w.y), on);
         let l1 = b1.ba * 1.5 * on * w.x;
         let l2 = b2.ba * 1.5 * on * w.y;
@@ -416,6 +430,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         // Moss at the foot, on the side the sun leaves.
         let damp = smoothstep(0.35, 0.8, i.tone.w) * smoothstep(3.5, 0.0, i.model.y) * smoothstep(0.1, 0.6, 0.5 - 0.4 * dot(normalize(i.normal), G.sun.xyz) + 0.5 * (b1.g * w.x + b2.g * w.y - 0.5));
         alb = mix(alb, underfoot(8, 0.0, i.tone) * (0.4 + b1.r * w.x + b2.r * w.y), damp * 0.45 * on);
+        }
     }
     if (!up_close() && part > 1.5 && part < 2.5 && dist < 200.0) {
         // Stones of the matter of the rock around.
@@ -434,11 +449,15 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             if (w.z > 0.05) { let q = pieces(2, i.model.xy * k + shift, model_x.xy * k, model_y.xy * k, 4096, 1.0); tone += (q.r - 0.42) * w.z * show; high += q.g * w.z; bump += vec3f(q.z, q.w, 0.0) * w.z * show; }
         }
         let on = smoothstep(200.0, 90.0, dist);
-        alb *= max(1.0 + 1.5 * tone * on, 0.25);
+        alb *= max(1.0 + 2.3 * tone * on, 0.22);
         n = normalize(n - (bump - n * dot(bump, n)) * 2.2 * on);
         let a = vec2f(tone, high * 0.5);
         // Lichen in blots.
         alb = mix(alb, mix(alb, vec3f(0.34, 0.35, 0.27), 0.6), smoothstep(0.50, 0.62, a.g) * 0.30 * on * max(n.y, 0.0));
+        // Earth at the foot; in the woods, moss where the rain stays.
+        alb = mix(alb, i.tone.rgb * 0.55, 0.75 * smoothstep(0.45, 0.0, i.part.y + 0.8 * tone) * on);
+        let moss = smoothstep(0.25, 0.8, i.tone.w) * smoothstep(0.62, 0.92, n.y * 0.62 + 1.1 * tone + 0.55 * noised(i.model * 1.7 + tint * 19.0, 1024).x + 0.22);
+        alb = mix(alb, underfoot(8, 0.0, i.tone) * (0.34 + high * 0.55), moss * 0.75 * on);
     }
     if (up_close() && part > 1.5 && part < 2.5) {
         // The same stone as the cliffs.
@@ -470,7 +489,10 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         ambient += L.sun / PI * vec3f(1.05, 1.15, 0.38) * (max(-nl, 0.0) * 0.45 + 0.55 * pow(max(dot(-v, G.sun.xyz), 0.0), 5.0)) * shade * i.part.y * select(1.0, 0.35, tile == 13);
     }
     // (The trunks stand under all those leaves.)
-    if (!up_close() && part < 0.5) { ambient *= 1.0 - 0.45 * i.tone.w * smoothstep(400.0, 100.0, dist); }
+    if (!up_close() && (part < 0.5 || (part > 1.5 && part < 2.5))) { ambient *= mix(vec3f(1.0), vec3f(0.50, 0.57, 0.42), i.tone.w * smoothstep(400.0, 100.0, dist)); }
+    // (And go up into the dark of the crown: cut off against it, they would look broken.)
+    if (!up_close() && part < 0.5 && i.uv.x > 50.0) { ambient *= mix(1.0, smoothstep(0.10, 0.74, i.part.y), 0.85 * smoothstep(400.0, 100.0, dist)); }
+    if (on_card && kind < 8) { ambient *= 1.0 + 0.55 * foot * (1.0 - i.part.y); }
     if (up_close()) {
         ambient = around(n, L) * (0.50 + 0.50 * i.part.y) * 1.25;
         if (part > 5.5 && part < 6.5) {

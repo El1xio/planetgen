@@ -29,6 +29,7 @@ mod clock;
 mod flora;
 mod finish;
 mod finish_city;
+mod finish_wild;
 mod ground;
 pub mod flora_city;
 mod town;
@@ -2002,7 +2003,7 @@ impl Renderer {
                     sphere: ground::radius(preset),
                     over: over.as_ref().map(|o| (o, orbit, ground::nearness(preset, cam))),
                 });
-                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, town);
+                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, finish_wild::Depth { view: &t.depth_view, near: ground::near_plane(preset, cam.altitude) as f32 }, town);
                 clock::stop(encoder);
                 return;
             }

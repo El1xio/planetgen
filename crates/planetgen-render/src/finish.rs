@@ -9,6 +9,7 @@ use planetgen_core::NOISE_WGSL;
 use planetgen_core::pipelines::with_cache;
 
 use crate::finish_city::{City, Town};
+use crate::finish_wild::{self, Depth, Wild};
 use crate::looks::Looks;
 use crate::{COMMON_WGSL, COMPOSITE_WGSL};
 
@@ -64,6 +65,7 @@ struct Targets {
 pub struct Finish {
     pipes: OnceLock<Pipes>,
     city: City,
+    wild: Wild,
     targets: Option<Targets>,
     /// The frame before: what it saw, and all else it was drawn from.
     before: Option<(Sees, Vec<u8>)>,
@@ -159,13 +161,13 @@ impl Finish {
         use wgpu::TextureViewDimension::{D2, D3};
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("low picture"),
-            entries: &[wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(0, tex(false, D2)) }, entry(1, tex(true, D3)), entry(2, sampler), wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(3, uniform) }],
+            entries: &[wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(0, tex(false, D2)) }, entry(1, tex(true, D3)), entry(2, sampler), wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(3, uniform) }, entry(4, tex(false, D2)), entry(5, tex(false, D2))],
         });
         let settle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("settle"),
             entries: &[entry(0, uniform), entry(1, tex(false, D2)), entry(2, tex(true, D2)), entry(3, tex(false, D2)), entry(4, sampler), entry(5, tex(false, D2))],
         });
-        let text = low_text();
+        let text = finish_wild::picture_text(&low_text());
         let module = |label, text: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) });
         let make = |name: &str, text: &str, module: &wgpu::ShaderModule, layouts: &[Option<&wgpu::BindGroupLayout>], vs: &str, fs: &str, format: wgpu::TextureFormat| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(name), bind_group_layouts: layouts, ..Default::default() });
@@ -232,10 +234,12 @@ impl Finish {
     /// Draws the picture into `target`. `frame`: everything it is drawn from besides the camera
     /// (`busy`: and more that changes by itself). `town`: on a city world.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat, size: [u32; 2], layout0: &wgpu::BindGroupLayout, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, looks: &Looks, sees: Sees, clouds: f32, foot: f32, near: f32, frame: &[u8], busy: bool, town: Option<Town>) {
+    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat, size: [u32; 2], layout0: &wgpu::BindGroupLayout, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, looks: &Looks, sees: Sees, clouds: f32, foot: f32, near: f32, frame: &[u8], busy: bool, depth: Depth, town: Option<Town>) {
         self.prepare(device, layout0, output);
         if town.is_some() {
             self.city.prepare(device, layout0, low_text);
+        } else {
+            self.wild.prepare(device);
         }
         self.targets(device, size);
         let jitter = self.jitter();
@@ -284,13 +288,17 @@ impl Finish {
         };
         let (was, into) = (&t.past[self.tick as usize % 2], &t.past[(self.tick as usize + 1) % 2]);
         let smooth = wgpu::BindingResource::Sampler(&pipes.sampler);
-        let low_bg = bind(&pipes.layout, &[view(hdr), view(&looks.puffs), wgpu::BindingResource::Sampler(&looks.sampler), pipes.low.as_entire_binding()]);
         let settle_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth.clone(), view(&t.now)]);
         let show_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth, view(into)]);
         // (The city worlds have more to it.)
         if let Some(town) = &town {
             self.city.draw(device, queue, encoder, &t.now, size, planet_bg, hdr, &looks.puffs, &looks.sampler, &pipes.low, &sees, jitter, self.tick, town);
         }
+        // (And the others: what lies in the shade of what grows there.)
+        let low_bg = town.is_none().then(|| {
+            let [open, deep] = self.wild.draw(device, queue, encoder, size, &sees, jitter, self.tick, depth);
+            bind(&pipes.layout, &[view(hdr), view(&looks.puffs), wgpu::BindingResource::Sampler(&looks.sampler), pipes.low.as_entire_binding(), view(open), view(deep)])
+        });
         let mut pass = |label, to: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline, groups: &[&wgpu::BindGroup]| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
@@ -303,8 +311,8 @@ impl Finish {
             }
             pass.draw(0..3, 0..1);
         };
-        if town.is_none() {
-            pass("low picture", &t.now, &pipes.composite, &[planet_bg, &low_bg]);
+        if let Some(low_bg) = &low_bg {
+            pass("low picture", &t.now, &pipes.composite, &[planet_bg, low_bg]);
         }
         pass("settle", into, if town.is_some() { &pipes.settle_city } else { &pipes.settle }, &[&settle_bg]);
         pass("show", target, if town.is_some() { &pipes.show_city } else { &pipes.show }, &[&show_bg]);
