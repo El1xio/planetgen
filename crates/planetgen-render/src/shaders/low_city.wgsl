@@ -222,7 +222,9 @@ fn clouds_over(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f32
     if (h0 < cloud_low()) { a = low_.y; } else if (low_.x > 0.0) { b = min(b, low_.x); }
     b = min(b, min(t_hit, a + 60000.0));
     if (a >= b || a > 170000.0) { return out; }
-    let steps = i32(mix(28.0, 60.0, smoothstep(0.5, 1.0, u.bio2.w)));
+    // (Fewer while the view moves, but only on a short way: on a long one the shape and the light of the
+    // clouds would change each time it sets off and stops.)
+    let steps = i32(mix(28.0, 60.0, max(smoothstep(0.5, 1.0, u.bio2.w), smoothstep(4000.0, 8000.0, b - a))));
     let up0 = normalize(ro);
     let mu = dot(rd, up0);
     let nu = dot(rd, l);
@@ -394,7 +396,8 @@ fn fs_veil(in: ScreenOut) -> Both {
     let under = low_u.jitter.w;
     let R = u.occl_n.z;
     let r = ray_at(pos);
-    let grain = fract(52.9829189 * fract(dot(pos, vec2f(0.06711056, 0.00583715))) + low_u.jitter.z * 0.61803399);
+    // (Told from one pixel of this smaller picture to the next: any nine of them side by side even out.)
+    let grain = fract(52.9829189 * fract(dot(in.pos.xy, vec2f(0.06711056, 0.00583715))) + low_u.jitter.z * 0.61803399);
     let z = textureLoad(deep, px, 0).r;
     let on_ground = z < 1e8;
     let t_hit = select(1e9, z * length(vec3f(r.ndc * C.lens.xy, 1.0)), on_ground);
