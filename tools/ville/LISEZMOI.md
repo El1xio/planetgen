@@ -49,6 +49,9 @@ mesure la largeur de ce qu'il a fait, tranche par tranche, et refuse la tour qui
 qu'elle a eu de plus fin (une corniche, un balcon, un collier passent ; une tête, non). Il refuse de même le bâtiment dont
 les maillages de loin ont perdu une partie du corps. Une sorte de tour ajoutée dans `sortes.py` y est soumise d'office.
 
+Une tour ne pend jamais dans le vide : si ce qui descend sous elle est plus étroit que son corps, le programme met à la place,
+en la chargeant, un socle à son contour (`footed` dans `flora_city.rs`).
+
 ## Des cousins
 
 Les sortes `bloc1` à `bloc12`, `tour1` à `tour10` prennent dans le plan la place d'une ancienne (`cousin` dans `sortes.py` et

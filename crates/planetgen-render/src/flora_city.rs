@@ -384,7 +384,170 @@ fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
 /// then those of the first style.
 pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
     let elder = elder(kind as usize);
-    [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")))
+    let forms = [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")));
+    if stands_alone(kind as usize) { footed(forms, natural(kind)[1]) } else { forms }
+}
+
+/// Whether what goes down under it must be as wide as itself: towers and landmarks. (Blocks have only their
+/// cornices over it; a starport has a hollow deck of its own.)
+fn stands_alone(kind: usize) -> bool {
+    !is_block(kind) && !is_small(kind) && kind != CityForm::Starport as usize
+}
+
+/// How far up over its foot the body of a tower is looked at to know how wide it is, metres: past the roofs round it.
+const BODY: f32 = 100.0;
+
+/// How far a set of points reaches in each of the ways round.
+type Reach = [f32; 32];
+fn way(k: usize) -> [f32; 2] {
+    let a = k as f32 * std::f32::consts::TAU / 32.0;
+    [a.cos(), a.sin()]
+}
+fn reach(points: &[[f32; 2]]) -> Reach {
+    std::array::from_fn(|k| points.iter().map(|p| p[0] * way(k)[0] + p[1] * way(k)[1]).fold(f32::MIN, f32::max))
+}
+
+/// The points of its triangles between two heights, seen from above. (Only of those that rise over the foot.)
+fn body(m: &CityMesh, high: f32) -> Vec<[f32; 2]> {
+    let mut out = Vec::new();
+    for t in m.i.chunks_exact(3).map(|t| [0, 1, 2].map(|k| m.v[t[k] as usize].pos)).filter(|t| t.iter().any(|p| p[1] > FOOT)) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if a[1] <= high {
+                out.push([a[0], a[2]]);
+            }
+            if (a[1] <= high) != (b[1] <= high) {
+                let s = (high - a[1]) / (b[1] - a[1]);
+                out.push([a[0] + (b[0] - a[0]) * s, a[2] + (b[2] - a[2]) * s]);
+            }
+        }
+    }
+    out
+}
+/// The points by which it goes down into the dark.
+fn under(m: &CityMesh) -> Vec<[f32; 2]> {
+    m.v.iter().filter(|v| v.pos[1] < -0.34).map(|v| [v.pos[0], v.pos[2]]).collect()
+}
+/// (What is no higher is of the foot.)
+const FOOT: f32 = 1e-4;
+
+/// The smallest convex outline round some points, counterclockwise, then of few sides: each that goes lets its
+/// neighbours meet further out, so that it still holds them all.
+fn round(mut p: Vec<[f32; 2]>, most: usize) -> Vec<[f32; 2]> {
+    let turn = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    p.dedup();
+    let mut half = |points: &mut dyn Iterator<Item = [f32; 2]>| {
+        let mut h: Vec<[f32; 2]> = Vec::new();
+        for q in points {
+            while h.len() > 1 && turn(h[h.len() - 2], h[h.len() - 1], q) <= 1e-9 {
+                h.pop();
+            }
+            h.push(q);
+        }
+        h.pop();
+        h
+    };
+    let mut h = half(&mut p.iter().copied());
+    h.extend(half(&mut p.iter().rev().copied()));
+    while h.len() > 4 {
+        let n = h.len();
+        let cheapest = (0..n).filter_map(|k| {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|j| h[(k + j) % n]);
+            let (u, v) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+            let over = u[0] * v[1] - u[1] * v[0];
+            if over < 1e-9 {
+                return None;
+            }
+            let s = ((c[0] - b[0]) * v[1] - (c[1] - b[1]) * v[0]) / over;
+            let at = [b[0] + u[0] * s, b[1] + u[1] * s];
+            Some((turn(b, at, c).abs(), k, at))
+        }).min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((more, k, at)) = cheapest else { break };
+        if n <= most && more > 1e-4 {
+            break;
+        }
+        h[(k + 1) % n] = at;
+        h.remove((k + 2) % n);
+    }
+    h
+}
+
+/// No tower hangs over the void: where what goes down under one is narrower than its body, a plinth as wide as
+/// the body takes its place, all the way down, the same for its three meshes.
+fn footed(mut forms: [CityMesh; 3], tall: f32) -> [CityMesh; 3] {
+    let high = (BODY / tall).min(1.0);
+    let under = forms.each_ref().map(under);
+    let mut points: Vec<[f32; 2]> = forms.iter().flat_map(|m| body(m, high)).collect();
+    let own = reach(&points);
+    if under.iter().map(|u| reach(u)).all(|below| (0..32).all(|k| own[k] < below[k] + 0.012)) {
+        return forms;
+    }
+    // (What was there and is wider on one side stays covered.)
+    points.extend(under.iter().flatten());
+    for (m, most) in forms.iter_mut().zip([20, 16, 12]) {
+        plinth(m, &round(points.clone(), most), tall);
+    }
+    forms
+}
+
+/// Puts a plinth in the place of all that is under the foot.
+fn plinth(m: &mut CityMesh, outline: &[[f32; 2]], tall: f32) {
+    let open = |y: fn(f32) -> bool| {
+        let some: Vec<f32> = m.v.iter().filter(|v| y(v.pos[1]) && v.normal[1].abs() < 0.5).map(|v| v.part[1]).collect();
+        if some.is_empty() { 0.3 } else { some.iter().sum::<f32>() / some.len() as f32 }
+    };
+    let (low, up) = (open(|y| y < -0.34), open(|y| (-0.01..=FOOT).contains(&y)));
+    m.i = m.i.chunks_exact(3).filter(|t| t.iter().any(|&k| m.v[k as usize].pos[1] > FOOT)).flatten().copied().collect();
+    // (A little wider than the walls it carries, not to lie in their plane; within its box all the same.)
+    let p: Vec<[f32; 2]> = outline.iter().map(|q| q.map(|x| (x * 1.004).clamp(-0.4999, 0.4999))).collect();
+    let n = p.len();
+    let side = |k: usize| {
+        let (a, b) = (p[k % n], p[(k + 1) % n]);
+        let (x, z) = (b[0] - a[0], b[1] - a[1]);
+        let long = (x * x + z * z).sqrt().max(1e-6);
+        ([z / long, -x / long], long)
+    };
+    // Its top, just over the foot: a ledge where it is wider than what stands on it.
+    let top = 0.8 / tall;
+    let first = m.v.len() as u32;
+    m.v.extend(p.iter().map(|q| Vertex { pos: [q[0], top, q[1]], normal: [0.0, 1.0, 0.0], part: [34.0, up], uv: *q }));
+    for k in 1..n as u32 - 1 {
+        m.i.extend([first, first + k + 1, first + k]);
+    }
+    let mut along = 0.0;
+    for k in 0..n {
+        let (own, long) = side(k);
+        // (Round where it turns little, sharp at its corners.)
+        let bent = |other: [f32; 2]| {
+            if own[0] * other[0] + own[1] * other[1] < 0.85 {
+                return [own[0], 0.0, own[1]];
+            }
+            let (x, z) = (own[0] + other[0], own[1] + other[1]);
+            let l = (x * x + z * z).sqrt();
+            [x / l, 0.0, z / l]
+        };
+        let (from, to) = (bent(side(k + n - 1).0), bent(side(k + 1).0));
+        let first = m.v.len() as u32;
+        for (q, normal, u) in [(p[k], from, along), (p[(k + 1) % n], to, along + long)] {
+            for (y, sky) in [(-0.35, low), (top, up)] {
+                m.v.push(Vertex { pos: [q[0], y, q[1]], normal, part: [39.0, sky], uv: [u, y] });
+            }
+        }
+        m.i.extend([first, first + 1, first + 3, first, first + 3, first + 2]);
+        along += long;
+    }
+    // (The corners nothing uses any more.)
+    let mut to = vec![u32::MAX; m.v.len()];
+    let mut v = Vec::with_capacity(m.v.len());
+    for i in &mut m.i {
+        let k = *i as usize;
+        if to[k] == u32::MAX {
+            to[k] = v.len() as u32;
+            v.push(m.v[k]);
+        }
+        *i = to[k];
+    }
+    m.v = v;
 }
 
 /// All of them; nothing for those it does not build.
@@ -457,7 +620,8 @@ mod tests {
             for (lod, m) in forms.iter().enumerate() {
                 let what = format!("{style:?} {kind:?} {lod}");
                 assert!(!m.i.is_empty() && m.i.len() % 3 == 0, "{what}: nothing");
-                assert!(m.i.len() / 3 <= budget(kind)[lod], "{what}: {} triangles", m.i.len() / 3);
+                // (And the plinth some are given here.)
+                assert!(m.i.len() / 3 <= budget(kind)[lod] + if stands_alone(kind as usize) { 60 } else { 0 }, "{what}: {} triangles", m.i.len() / 3);
                 for v in &m.v {
                     assert!((len(v.normal) - 1.0).abs() < 1e-3, "{what}: normal {:?}", v.normal);
                     assert!(v.uv.iter().all(|x| x.is_finite() && x.abs() < 60.0), "{what}: uv {:?}", v.uv);
@@ -470,6 +634,19 @@ mod tests {
                 // (But for those no wider than the grid their corners are packed on.)
                 let wrong = triangles(kind, m).iter().filter(|(p, n)| { let f = cross(sub(p[1], p[0]), sub(p[2], p[0])); let long = (0..3).map(|k| len(sub(p[k], p[(k + 1) % 3]))).fold(0.0, f32::max); len(f) > long * (natural(kind)[0] * 6e-5).max(1e-3) && n.iter().any(|&n| dot(norm(f), n) < -0.02) }).count();
                 assert!(wrong * 500 <= m.i.len() / 3, "{what}: {wrong} faces against their normals");
+            }
+        }
+    }
+
+    /// No tower hangs over the void: seen from above, what goes down under it holds all of its body, near and far.
+    #[test]
+    fn towers_stand_on_their_foot() {
+        for (style, kind, forms) in every().filter(|f| stands_alone(f.1 as usize)) {
+            for (lod, m) in forms.iter().enumerate() {
+                let own = reach(&body(m, (BODY / natural(kind)[1]).min(1.0)));
+                let below = reach(&under(m));
+                let over = (0..32).map(|k| own[k] - below[k]).fold(f32::MIN, f32::max);
+                assert!(over < 0.02, "{style:?} {kind:?} {lod}: hangs over by {:.1} m", over * natural(kind)[0]);
             }
         }
     }
