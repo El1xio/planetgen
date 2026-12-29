@@ -384,7 +384,8 @@ fn sim_clouds(n: vec3f, w: vec2f, lod: f32, na: vec3f, nb: vec3f) -> vec2f {
     // (A tall top over a thin cover would stand as a sheer wall, seen edge-on as a bright
     // blade: only the vigorous storm clusters tower.)
     let top_c = mix(0.22, 0.95, smoothstep(0.55, 1.0, ca) * smoothstep(0.3, 0.7, cumu));
-    var top = select(top_l, top_c, cumu > layer);
+    // (One kind passes into the other: switched, the deck stood in plates with sheer edges.)
+    var top = mix(top_l, top_c, smoothstep(-0.22, 0.22, cumu - layer));
     if (veil > dens) { top = mix(top, 0.95, smoothstep(0.0, 0.08, veil - dens)); }
     dens = max(dens, veil);
     return vec2f(clamp(dens, 0.0, 1.0), top);

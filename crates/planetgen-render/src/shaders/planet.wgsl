@@ -216,6 +216,72 @@ fn combed(n: vec3f, c: f32) -> f32 {
     return c * smoothstep(-0.12, 0.75, s + 0.75 * (c - 0.60)) * 0.9;
 }
 
+// ---------------------------------------------------------------- relief and matter, solid worlds
+//
+// The height fields read as a landscape at the size of a pixel and up: hollows see less of the
+// sky, and what stands towards a low sun throws a soft shadow, longer as it sinks.
+
+// Height at `p` (planet-fixed), planet radii, averaged over `size` radians.
+fn height_over(p: vec3f, size: f32) -> f32 {
+    let tc = 1.5708 / f32(textureDimensions(surface_tex).x);
+    var h = textureSampleLevel(surface_tex, lin, p, max(log2(size / tc), 0.0)).w;
+    if (u.patch_t1.w > 0.5) {
+        let pu = patch_uv(p);
+        if (pu.z > 0.0) {
+            let tp = 2.0 * u.patch_c.w / f32(textureDimensions(patch_surface).x);
+            h = mix(h, textureSampleLevel(patch_surface, lin, pu.xy, 0, max(log2(size / tp), 0.0)).w, pu.z);
+        }
+    }
+    return h * u.planet.y;
+}
+
+// How open to the sky the point is (x), how much of the sun reaches it past the relief (y), and
+// how rugged the land is around it (z). `lp`: the sun, planet-fixed.
+fn relief_shade(d: vec3f, footprint: f32, lp: vec3f) -> vec3f {
+    let s0 = max(footprint * 1.2, 1.0e-5);
+    let h0 = height_over(d, s0);
+    var shut = 0.0;
+    var rough = 0.0;
+    var s = s0 * 4.0;
+    for (var i = 0; i < 4; i++) {
+        let up = (height_over(d, s) - h0) / s;
+        shut += clamp(up * 7.0, -0.25, 1.0);
+        rough = max(rough, abs(up));
+        s *= 3.0;
+    }
+    let ao = 1.0 / (1.0 + 0.75 * max(shut, 0.0)) * (1.0 + 0.10 * clamp(-shut, 0.0, 1.0));
+    let c = dot(lp, d);
+    var lit = 1.0;
+    if (c > -0.03 && c < 0.75) {
+        let side = lp - d * c;
+        let sl = max(length(side), 1e-3);
+        let tl = side / sl;
+        let rise = max(c, 0.0) / sl;
+        var t = s0 * 1.6;
+        var shade = 0.0;
+        for (var i = 0; i < 13; i++) {
+            let up = 1.35 * (height_over(normalize(d + tl * t), t * 0.22) - h0) / t - t * 0.5;
+            shade = max(shade, smoothstep(-0.01, 0.045 + 0.30 * rise, up - rise));
+            t *= 1.42;
+            if (t > 0.12) { break; }
+        }
+        lit = 1.0 - 0.92 * shade * smoothstep(0.75, 0.55, c);
+    }
+    return vec3f(ao, lit, clamp(rough * 9.0, 0.0, 1.0));
+}
+
+// What is left of the star's light, from its height over the horizon, once through the air: warm,
+// then red, at the edge of the night. (As low_sun in composite.wgsl.)
+fn dusk(mu: f32) -> vec3f {
+    if (u.atm2.y < 0.5) { return vec3f(1.0); }
+    let c = u.atm.xyz * u.atm.w * 0.15;
+    let g = dot(c, vec3f(0.3, 0.4, 0.3));
+    let blue = smoothstep(0.1, 0.6, (c.z - c.x) / max(c.z, 1e-6));
+    let tau = mix(vec3f(0.45, 1.0, 1.75) * g, c, blue * 0.6) + u.atm2.x * u.atm.w * 0.06 * vec3f(0.5, 0.8, 1.15);
+    let m = 1.0 / (max(mu, 0.0) + 0.055) - 0.95;
+    return exp(-min(tau, vec3f(1.2)) * max(m, 0.0) * 0.8 * mix(1.0, 0.28, smoothstep(0.04, 0.30, (min(c.x, c.z) - c.y) / max(max(c.x, c.z), 1e-6))) * smoothstep(0.42, 0.04, mu));
+}
+
 @fragment
 fn fs_main(in: VOut) -> @location(0) vec4f {
     let d = normalize(in.dir);
@@ -314,7 +380,11 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
             let h0 = micro_height(d, land_oct);
             let hx = micro_height(normalize(d + t1 * eps), land_oct);
             let hy = micro_height(normalize(d + t2 * eps), land_oct);
-            let grad = vec2f(hx - h0, hy - h0) / eps * u.detail.y * detail_on;
+            // Rough on broken ground, nearly smooth over plains, ice sheets and dunes: spread
+            // evenly it wrapped the whole planet in one leather.
+            let steep = smoothstep(0.02, 0.30, length(s.xyz - d));
+            let some = mix(0.22, 1.15, steep) * mix(0.55, 1.35, smoothstep(-0.45, 0.45, snoise(d * 23.0 + u.seed.yzx) + 0.4 * snoise(d * 71.0)));
+            let grad = vec2f(hx - h0, hy - h0) / eps * u.detail.y * detail_on * select(some, 1.0, u.city.w > 0.0);
             n = normalize(n - t1 * grad.x - t2 * grad.y);
             albedo *= 1.0 + 0.15 * h0 * detail_on;
         } else if (liquid >= 0.5 && wave_oct > 0.0) {
@@ -324,6 +394,20 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
             let grad = vec2f(hx - h0, hy - h0) / eps * u.detail.w * detail_on;
             n = normalize(n - t1 * grad.x - t2 * grad.y);
         }
+    }
+
+    // Solid worlds without cities: matter and light of their own from here on.
+    let wild = u.detail.z > 0.5 && u.city.w <= 0.0;
+    let molten = u.planet.z > 0.0;
+    if (wild && !molten && liquid > 0.0) {
+        // From orbit the sea is smooth and dark: its waves only spread the glint. What tints it is
+        // broad: currents, plankton, the wind.
+        n = normalize(mix(n, d, 0.85 * liquid));
+        let q = d * 5.0 + u.seed.zxy;
+        let w = snoise(q) * 0.5;
+        let tide = snoise(q * vec3f(2.3, 3.4, 2.3) + w) * 0.6 + snoise(q * vec3f(7.1, 10.3, 7.1) + w * 3.0) * 0.4;
+        let deep = 1.0 - smoothstep(0.05, 0.22, dot(albedo, vec3f(0.30, 0.55, 0.15)));
+        albedo *= mix(1.0, mix(0.9, 0.72, deep) * (1.0 + 0.16 * tide), liquid * (1.0 - cover.y));
     }
 
     // Normals of the flattened ellipsoid: (x, y / b, z) for a point (x, b y, z).
@@ -345,8 +429,16 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     var shadow = 1.0;
     if (u.cloud.y > 0.0) {
         let p = dw * (1.0 + u.cloud.w) + l * u.cloud.w * 1.5;
-        let pn = to_planet(normalize(p));
-        shadow = 1.0 - 0.7 * u.cloud.y * combed(pn, cloud_density(pn, weather_lod(footprint)));
+        var pn = to_planet(normalize(p));
+        var soft_ = 0.0;
+        if (wild) {
+            // Where the way to the sun meets the deck: far off under a low sun, and blurred.
+            let way = ray_sphere(dw, l, 1.0 + u.cloud.w).y;
+            pn = to_planet(normalize(dw + l * min(way, 0.16)));
+            soft_ = 1.0 + smoothstep(0.02, 0.14, way);
+        }
+        let over_ = combed(pn, cloud_density(pn, weather_lod(footprint) + soft_));
+        shadow = 1.0 - 0.7 * u.cloud.y * select(over_, smoothstep(0.02, 0.85, over_) * 1.15, wild);
     }
     // Giants: the upper deck shades the bands below it, offset towards the star.
     if (u.seed.w > 0.0 && u.detail.z < 0.5) {
@@ -358,10 +450,41 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     if (rh.x > 0.0) {
         shadow *= 1.0 - ring_density(rh.y);
     }
-    shadow *= crust.y * mix(ranges.lit, 1.0, liquid);
+    var open_sky = 1.0;
+    var lit_by = ranges.lit;
+    var sun_c = vec3f(1.0);
+    if (wild) {
+        let r = relief_shade(d, footprint, to_planet(l));
+        open_sky = mix(r.x, 1.0, liquid);
+        lit_by = min(lit_by, r.y);
+        sun_c = dusk(dot(dw, l));
+    }
+    shadow *= crust.y * mix(lit_by, 1.0, liquid);
     let ndl = max(dot(n, l), 0.0);
 
     var col = albedo / PI * e * ndl * day * shadow;
+    if (wild) {
+        col *= sun_c * mix(1.0, open_sky, 0.55);
+        let ndv = max(dot(n, v), 0.0);
+        let airless = u.atm2.y < 0.5;
+        // Dust with no air over it sends light back evenly: its disc hardly darkens to the edge.
+        if (airless) { col *= mix(1.0, clamp(1.7 / (ndl + ndv + 0.25), 0.6, 1.6), 0.45 * (1.0 - liquid)); }
+        if (!airless) {
+            // The sky fills the shadows, less down the valleys.
+            let c = u.atm.xyz * u.atm.w;
+            let sky = mix(vec3f(dot(c, vec3f(0.3, 0.4, 0.3))), c, 0.75);
+            col += albedo / PI * e * min(sky, vec3f(1.2)) * 0.050 * open_sky * smoothstep(-0.12, 0.45, dot(dw, l)) * mix(1.0, shadow, 0.35);
+        }
+        if (liquid < 0.99 && !molten) {
+            // Matter: ice and old snow glaze under the sun, rock and gravel hardly, sand less.
+            let lo = min(albedo.r, min(albedo.g, albedo.b));
+            let icy = smoothstep(0.38, 0.66, lo);
+            let blue_ice = icy * smoothstep(0.0, 0.10, albedo.b - albedo.r);
+            let rough = mix(0.66, mix(0.58, 0.44, blue_ice), icy);
+            let spec = ggx_specular(n, v, l, rough, mix(0.030, 0.034, icy));
+            col += (1.0 - liquid) * spec * e * sun_c * ndl * day * shadow * open_sky * mix(0.55, 1.0, icy);
+        }
+    }
     if (built) {
         // Down in the canyons the walls hide the sky, and take their share of the sun's light too.
         col *= mix(1.0, crust.x, 0.6);
@@ -399,7 +522,9 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
             col += liquid * spec * e * ndl * day * shadow;
         } else {
             // A sea: the sun spread by the waves, and the sky it mirrors towards the edge.
-            col += liquid * sea_glint(n, v, l, d, footprint) * e * day * shadow;
+            col += liquid * sea_glint(n, v, l, d, footprint) * e * day * shadow * sun_c;
+            // The far slopes of the swell carry it on, faint, over half a sea.
+            if (wild) { col += liquid * ggx_specular(n, v, l, 0.62, 0.02) * e * ndl * day * shadow * sun_c * 0.8; }
             let rim = 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0) * 0.45;
             let sky = u.atm.xyz / max(max(u.atm.x, u.atm.y), max(u.atm.z, 1e-3));
             col += liquid * rim * e * ndl * day * shadow * mix(vec3f(0.6), sky, 0.7) * 0.10 * min(u.atm2.y, 1.0);

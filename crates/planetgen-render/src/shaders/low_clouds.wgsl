@@ -21,7 +21,9 @@ fn cloud_body(P: vec3f, h: f32, cover: f32) -> f32 {
     let q = P + cloud_drift();
     let wide = textureSampleLevel(fluff, soft, q / 32768.0, 0.0).r;
     let a = textureSampleLevel(fluff, soft, q / 7168.0, 0.0);
-    let c = clamp(cover + (wide - 0.56) * 1.5, 0.0, 1.0);
+    var c = clamp(cover + (wide - 0.56) * 1.5, 0.0, 1.0);
+    // (Where there is hardly enough for one there is none: only crumbs came of it.)
+    c *= smoothstep(0.24, 0.42, c);
     // Flat below, heaped above, higher where there is more of it.
     let top = mix(0.16, 1.0, smoothstep(0.15, 0.95, c) * (0.35 + 0.65 * smoothstep(0.35, 0.8, a.r)));
     let shape = smoothstep(0.0, 0.05, h) * (1.0 - smoothstep(top * 0.35, top, h));

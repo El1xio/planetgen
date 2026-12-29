@@ -405,6 +405,8 @@ struct Programs {
     beacon: Option<wgpu::RenderPipeline>,
     /// What its works breathe out (plumes.rs).
     plume: Option<wgpu::RenderPipeline>,
+    /// The mist over the land of the other worlds (low_mist.wgsl).
+    mist: Option<wgpu::RenderPipeline>,
     shadows: [wgpu::RenderPipeline; SHADOWS],
     sow: wgpu::ComputePipeline,
     /// The same from further away, fewer of them. (None in a city, which has a plan.)
@@ -418,10 +420,12 @@ struct Pipes {
     /// By `variant`, compiled when needed.
     programs: [OnceLock<Programs>; 2 + BIOTAS.len() + 1 - TROPICAL as usize],
     /// Pipeline layouts: lit by the shadows, bare, compute, the same with the streets of a city,
-    /// the first with its map, the first with the picture its plumes are drawn over.
-    layouts: [wgpu::PipelineLayout; 6],
+    /// the first with its map, the first with the picture its plumes are drawn over, the first with the one the mist is laid on.
+    layouts: [wgpu::PipelineLayout; 7],
     /// That picture (plumes.rs).
     sight: wgpu::BindGroupLayout,
+    /// What the mist knows of it: colours and distances.
+    misty: wgpu::BindGroupLayout,
     streets: wgpu::BindGroupLayout,
     /// Of what is drawn (`Stock`): lit by the shadows, casting them, sown.
     stock_layouts: [wgpu::BindGroupLayout; 3],
@@ -536,6 +540,8 @@ pub(crate) struct Ground {
     shown: bool,
     /// The maps of the shadows as last drawn.
     maps: [Option<Drawn>; SHADOWS],
+    /// What `mist` has drawn, and its size.
+    mist: Option<([u32; 2], wgpu::TextureView)>,
     tick: u32,
     anchor: Option<DVec3>,
     /// Where the waves lie around it.
@@ -574,7 +580,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
+        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), seen: None, quiet: 0, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
     }
 
     /// Another planet: its patches go.
@@ -1069,6 +1075,46 @@ impl Ground {
         Some(&s.map.bg)
     }
 
+    /// Marches through the mist of a world without cities, once `draw` has drawn what stands in it: its light, and
+    /// what it lets through, at half the `size` of the picture.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mist(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, p: &Preset, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, size: [u32; 2]) -> Option<wgpu::TextureView> {
+        if cam.altitude > 25_000.0 {
+            return None;
+        }
+        let (Some(pipes), Some(arrays), Some(stock)) = (self.pipes.get(), &self.arrays, &self.stock) else { return None };
+        let pipe = pipes.programs(device, variant(p)).mist.as_ref()?;
+        let half = size.map(|s| s.div_ceil(2));
+        if self.mist.as_ref().is_none_or(|m| m.0 != half) {
+            let t = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("mist"),
+                size: wgpu::Extent3d { width: half[0], height: half[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            self.mist = Some((half, t.create_view(&Default::default())));
+        }
+        let to = &self.mist.as_ref()?.1;
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("mist"), layout: &pipes.misty, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(hdr) }] });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("mist"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+            timestamp_writes: crate::clock::drawn("mist"),
+            ..Default::default()
+        });
+        pass.set_pipeline(pipe);
+        for (k, g) in [planet_bg, &arrays.bg, &stock.shadow_bg, &bg].into_iter().enumerate() {
+            pass.set_bind_group(k as u32, g, &[]);
+        }
+        pass.draw(0..3, 0..1);
+        drop(pass);
+        Some(to.clone())
+    }
+
     /// Draws what the works of a city breathe out over its picture, `scene`, for the buildings `draw` has just set up.
     #[allow(clippy::too_many_arguments)]
     pub fn plumes(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, planet_bg: &wgpu::BindGroup, scene: &wgpu::TextureView, depth: &wgpu::TextureView, air: [&wgpu::TextureView; 2], sight: plumes::Sight) {
@@ -1451,6 +1497,15 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     ]
 }
 
+/// The shader of the mist over a world: its ground without its colours nor its plants.
+fn mist_source(variant: usize) -> String {
+    let mist = crate::finish::mist_text();
+    let mut parts: Vec<&str> = parts(variant)[0].clone();
+    parts.pop();
+    parts.push(&mist);
+    source(&parts, variant)
+}
+
 /// Whether a variant is that of the world seen up close (`up_close`).
 fn with_caves(variant: usize) -> bool {
     variant as u32 + TROPICAL == planetgen_core::PROVENCE + 1
@@ -1773,11 +1828,14 @@ impl Casts {
 }
 
 impl Programs {
-    fn new(device: &wgpu::Device, [lit, bare, wild, streets, mapped, over]: &[wgpu::PipelineLayout; 6], variant: usize) -> Self {
+    fn new(device: &wgpu::Device, [lit, bare, wild, streets, mapped, over, misty]: &[wgpu::PipelineLayout; 7], variant: usize) -> Self {
         let city = variant as u32 + TROPICAL > flora::CITY;
         let compute = if city { streets } else { wild };
         let [land, trees, plants] = parts(variant);
-        let texts = [land, trees, plants].map(|p| source(&p, variant));
+        let mut texts = [land, trees, plants].map(|p| source(&p, variant)).to_vec();
+        if !city {
+            texts.push(mist_source(variant));
+        }
         let module = |label, text: &str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -1787,6 +1845,7 @@ impl Programs {
         let land_m = module("ground land", &texts[0]);
         let tree_m = module("ground trees", &texts[1]);
         let plants_m = module("ground plants", &texts[2]);
+        let mist_m = texts.get(3).map(|t| module("mist", t));
         planetgen_core::pipelines::with_cache(device, &format!("ground-{variant}"), &texts.concat(), |cache| {
             let mesh = wgpu::VertexBufferLayout {
                 array_stride: 40,
@@ -1849,6 +1908,19 @@ impl Programs {
                         cache,
                     })
                 }),
+                mist: mist_m.as_ref().map(|m| {
+                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some("mist"),
+                        layout: Some(misty),
+                        vertex: wgpu::VertexState { module: m, entry_point: Some("vs_mist"), compilation_options: Default::default(), buffers: &[] },
+                        fragment: Some(wgpu::FragmentState { module: m, entry_point: Some("fs_mist"), compilation_options: Default::default(), targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())] }),
+                        primitive: Default::default(),
+                        depth_stencil: None,
+                        multisample: Default::default(),
+                        multiview_mask: None,
+                        cache,
+                    })
+                }),
                 shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, "fs_shadow", false, &cast_buffers)),
                 sow: compute_p(if city { "sow_city" } else { "sow" }),
                 sow_far: (!city).then(|| compute_p("sow_far")),
@@ -1903,6 +1975,11 @@ impl Pipes {
         let planned = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("city"), bind_group_layouts: &[Some(&layout0), Some(&layout), Some(&plants_layout), Some(&streets)], ..Default::default() });
         let sight = plumes::layout(device);
         let over = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("plumes"), bind_group_layouts: &[Some(&layout0), Some(&layout), Some(&shadow_layout), Some(&sight)], ..Default::default() });
+        let misty = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mist"),
+            entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })],
+        });
+        let under_mist = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("mist"), bind_group_layouts: &[Some(&layout0), Some(&layout), Some(&shadow_layout), Some(&misty)], ..Default::default() });
         let f: Flora = flora::flora();
         let mut firsts = Vec::new();
         let mut lists = Vec::new();
@@ -1949,8 +2026,9 @@ impl Pipes {
         let both = [&grid[..], &flat[..]].concat();
         Pipes {
             programs: std::array::from_fn(|_| Default::default()),
-            layouts: [lit, bare, compute, planned, mapped, over],
+            layouts: [lit, bare, compute, planned, mapped, over, under_mist],
             sight,
+            misty,
             streets,
             stock_layouts: [shadow_layout, cast_layout, plants_layout],
             casts: CastPrograms::new(device),
@@ -2001,6 +2079,13 @@ mod tests {
         use wgpu::naga::{front::wgsl, valid};
         let city = BIOTAS.len() + 2 - TROPICAL as usize;
         for v in [0, 1, 1 + (DESERT - TROPICAL) as usize, 1 + (ARID - TROPICAL) as usize, 1 + (GRASS - TROPICAL) as usize, BIOTAS.len() + 1 - TROPICAL as usize, city] {
+          if v != city {
+              let text = mist_source(v);
+              let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("mist: {}", e.emit_to_string(&text)));
+              if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
+                  panic!("mist: {}", e.emit_to_string(&text));
+              }
+          }
           for (name, parts) in ["land", "trees", "plants"].into_iter().zip(parts(v)) {
             // (The lines of a city are written in for it alone.)
             let text = source(&parts, if v == city { v } else { 0 });

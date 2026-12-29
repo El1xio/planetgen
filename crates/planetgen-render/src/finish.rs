@@ -15,6 +15,8 @@ use crate::{COMMON_WGSL, COMPOSITE_WGSL};
 
 const CLOUDS: &str = include_str!("shaders/low_clouds.wgsl");
 const LOW: &str = include_str!("shaders/low_composite.wgsl");
+/// What hangs in the air near the ground: the march (ground.rs), then how the picture takes it.
+const MIST: &str = include_str!("shaders/low_mist.wgsl");
 const SETTLE: &str = include_str!("shaders/low_settle.wgsl");
 const PICTURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Frames that make up a still picture.
@@ -86,6 +88,29 @@ pub(crate) fn low_text() -> String {
     let above = COMPOSITE_WGSL.replace("\r\n", "\n");
     debug_assert!(above.contains(entry));
     format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{}\n{CLOUDS}\n{LOW}", above.replace(entry, "fn vs_fullscreen(i: u32)"))
+}
+
+/// The two parts of low_mist.wgsl.
+fn mist_parts() -> [String; 2] {
+    let text = MIST.replace("\r\n", "\n");
+    let line = format!("// {}\n", "=".repeat(64));
+    let (march, picture) = text.split_once(&line).expect("two parts");
+    [march.to_string(), picture.to_string()]
+}
+
+/// The march through the mist, to go after the shader of the ground: with the air of the picture.
+pub(crate) fn mist_text() -> String {
+    let low = LOW.replace("\r\n", "\n");
+    let (from, to) = (low.find("const AIR_H"), low.find("// Light the air adds along"));
+    format!("{}\n{}", &low[from.expect("the air")..to.expect("the air")], mist_parts()[0])
+}
+
+/// The picture of the worlds without cities, with it.
+fn wild_text() -> String {
+    let text = finish_wild::picture_text(&low_text());
+    let (a, b) = ("let mist = vec4f(0.0, 0.0, 0.0, 1.0);", "let mist = mist_at(px, d);");
+    debug_assert!(text.contains(a));
+    format!("{}\n{}", text.replace(a, b), mist_parts()[1])
 }
 
 /// The settling of the pictures of a city: more of the past in each, and what the past may be is told
@@ -165,13 +190,13 @@ impl Finish {
         use wgpu::TextureViewDimension::{D2, D3};
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("low picture"),
-            entries: &[wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(0, tex(false, D2)) }, entry(1, tex(true, D3)), entry(2, sampler), wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(3, uniform) }, entry(4, tex(false, D2)), entry(5, tex(false, D2))],
+            entries: &[wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(0, tex(false, D2)) }, entry(1, tex(true, D3)), entry(2, sampler), wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ..entry(3, uniform) }, entry(4, tex(false, D2)), entry(5, tex(false, D2)), entry(6, tex(false, D2))],
         });
         let settle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("settle"),
             entries: &[entry(0, uniform), entry(1, tex(false, D2)), entry(2, tex(true, D2)), entry(3, tex(false, D2)), entry(4, sampler), entry(5, tex(false, D2))],
         });
-        let text = finish_wild::picture_text(&low_text());
+        let text = wild_text();
         let module = |label, text: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) });
         let make = |name: &str, text: &str, module: &wgpu::ShaderModule, layouts: &[Option<&wgpu::BindGroupLayout>], vs: &str, fs: &str, format: wgpu::TextureFormat| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(name), bind_group_layouts: layouts, ..Default::default() });
@@ -238,7 +263,7 @@ impl Finish {
     /// Draws the picture into `target`. `frame`: everything it is drawn from besides the camera
     /// (`busy`: and more that changes by itself). `town`: on a city world.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat, size: [u32; 2], layout0: &wgpu::BindGroupLayout, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, looks: &Looks, sees: Sees, clouds: f32, foot: f32, near: f32, frame: &[u8], busy: bool, depth: Depth, town: Option<Town>) {
+    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat, size: [u32; 2], layout0: &wgpu::BindGroupLayout, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, looks: &Looks, sees: Sees, clouds: f32, foot: f32, near: f32, frame: &[u8], busy: bool, depth: Depth, mist: Option<&wgpu::TextureView>, town: Option<Town>) {
         self.prepare(device, layout0, output);
         if town.is_some() {
             self.city.prepare(device, layout0, low_text);
@@ -255,7 +280,7 @@ impl Finish {
             let t = ((near - 0.55) / 0.40).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        queue.write_buffer(&pipes.low, 0, bytemuck::cast_slice(&[jitter[0], jitter[1], (self.tick % 64) as f32, under, clouds, foot, 0.0, 0.0]));
+        queue.write_buffer(&pipes.low, 0, bytemuck::cast_slice(&[jitter[0], jitter[1], (self.tick % 64) as f32, under, clouds, foot, mist.is_some() as u32 as f32, town.is_none() as u32 as f32]));
         // (All the frames of a still count the same, what was seen on the way there for a few.)
         self.worth = (self.worth + 1).min(if same { STILL * 2 } else if town.is_some() { 26 } else { 12 });
         // (On the way to the view from orbit, which has no past, less and less is kept of it: as far as
@@ -301,7 +326,7 @@ impl Finish {
         // (And the others: what lies in the shade of what grows there.)
         let low_bg = town.is_none().then(|| {
             let [open, deep] = self.wild.draw(device, queue, encoder, size, &sees, jitter, self.tick, depth);
-            bind(&pipes.layout, &[view(hdr), view(&looks.puffs), wgpu::BindingResource::Sampler(&looks.sampler), pipes.low.as_entire_binding(), view(open), view(deep)])
+            bind(&pipes.layout, &[view(hdr), view(&looks.puffs), wgpu::BindingResource::Sampler(&looks.sampler), pipes.low.as_entire_binding(), view(open), view(deep), view(mist.unwrap_or(hdr))])
         });
         let mut pass = |label, to: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline, groups: &[&wgpu::BindGroup]| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -332,7 +357,7 @@ mod tests {
     #[test]
     fn shaders_are_valid() {
         use wgpu::naga::{front::wgsl, valid};
-        for text in [SETTLE.to_string(), settle_city(), low_text()] {
+        for text in [SETTLE.to_string(), settle_city(), low_text(), wild_text()] {
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
                 panic!("{}", e.emit_to_string(&text));

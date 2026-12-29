@@ -17,6 +17,9 @@ fn hollows_text() -> String {
         ("const WIDE: f32 = 140.0;", "fn wide_at(z: f32) -> f32 { return clamp(z * 0.16, 2.2, 45.0); }"),
         ("min(WIDE * per_m, 0.34 * C.size.y)", "min(wide_at(z) * per_m, 0.22 * C.size.y)"),
         ("d > WIDE * (", "d > wide_at(z) * ("),
+        // (Two lines a pixel, each a little shorter: less grain in what stands under the trees.)
+        ("const LINES: i32 = 1;", "const LINES: i32 = 2;"),
+        ("const STEPS: i32 = 11;", "const STEPS: i32 = 8;"),
         // (Leaves and blades are thin, trunks are not.)
         ("let thick = 0.25 + 0.55 * d;", "let thick = 0.06 + 0.60 * d;"),
         ("let c = textureLoad(source, clamp(vec2i(to) / 2, vec2i(0), vec2i(textureDimensions(source)) - 1), 0).rgb;", "let c = vec3f(0.0);"),
@@ -29,9 +32,15 @@ fn hollows_text() -> String {
 
 /// The picture of the other worlds, with it.
 pub fn picture_text(low: &str) -> String {
-    let (a, b) = ("let shut = mix(1.0, hollows(px, d), smoothstep(0.008, 0.070, d));", "let shut = shut_at(px, d, hdr.rgb);");
-    debug_assert!(low.contains(a));
-    format!("{}\n{WILD}", low.replace(a, b))
+    let mut text = low.to_string();
+    for (a, b) in [
+        ("let shut = mix(1.0, hollows(px, d), smoothstep(0.008, 0.070, d));", "let shut = shut_at(px, d, hdr.rgb);"),
+        ("hdr.rgb * mix(1.0, shut, near)", "hdr.rgb * mix(vec3f(1.0), shut, near)"),
+    ] {
+        debug_assert!(text.contains(a), "{a}");
+        text = text.replace(a, b);
+    }
+    format!("{text}\n{WILD}")
 }
 
 const WILD: &str = include_str!("shaders/low_wild.wgsl");

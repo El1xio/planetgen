@@ -106,7 +106,7 @@ fn through_water(p: vec3f, body: vec3f, depth: f32, v: vec3f, bend: vec2f, fp: f
     let path = depth * (1.0 + 1.0 / max(-r.y, 0.3));
     let left = exp(-path * (0.030 + 0.170 * (1.0 - hue)));
     // Ink over the deeps, and richer than paint.
-    let own = max(mix(vec3f(dot(body, vec3f(0.30, 0.45, 0.25))), body, 1.08), vec3f(0.0)) * mix(1.0, 0.68, smoothstep(6.0, 90.0, depth));
+    let own = max(mix(vec3f(dot(body, vec3f(0.30, 0.45, 0.25))), body, select(0.76, 1.08, urban())), vec3f(0.0)) * mix(select(0.72, 1.0, urban()), select(0.55, 0.68, urban()), smoothstep(6.0, 90.0, depth));
     return a * left * 0.75 + own * (1.0 - left * left);
 }
 
@@ -152,13 +152,20 @@ fn sun_path(n: vec3f, v: vec3f, left_out: f32) -> f32 {
 var<private> sky_from: vec3f;
 fn sea_sky(r: vec3f, l: Light) -> vec3f {
     let z = clamp(r.y, 0.0, 1.0);
-    let e = l.sun + l.sky;
+    // (The light of the whole dome, whiter than a low sun; without what `light_at` gives the open.)
+    let all = l.sun + l.sky;
+    let e = mix(all, vec3f(dot(all, vec3f(0.30, 0.45, 0.25))), select(0.72, 0.0, urban())) * select(0.86, 1.0, urban());
     let sun = pow(max(dot(r, G.sun.xyz), 0.0), 8.0);
     var low = vec3f(0.66, 0.74, 0.84);
     var high = vec3f(0.20, 0.36, 0.66);
     if (!up_close()) {
-        low = mix(vec3f(0.78), sky_tint(), 0.42);
-        high = sky_tint() * mix(vec3f(0.42), sky_tint(), 0.5) + 0.05;
+        // (As pale as the air of low_composite.wgsl where that sky is not blue.)
+        let own = sky_tint();
+        let blue = smoothstep(0.1, 0.6, (own.b - own.r) / max(own.b, 1e-3));
+        let hue = select(mix(vec3f(dot(own, vec3f(0.3, 0.4, 0.3))), own, mix(0.22, 1.0, blue)), own, urban());
+        low = mix(vec3f(0.78), hue, 0.42) * select(0.74, 1.0, urban());
+        high = hue * mix(vec3f(0.42), hue, 0.5) + 0.05;
+        if (!urban()) { high = mix(high, vec3f(0.19, 0.33, 0.54), 0.65 * blue); }
     }
     var c = mix(low, high, pow(z, 0.42)) * 0.150;
     if (u.cloud.y > 0.0 && closeness() > 0.6 && dot(sky_from, sky_from) > 1.0) {
@@ -174,9 +181,16 @@ fn sea_sky(r: vec3f, l: Light) -> vec3f {
 fn mirrored(p: vec3f, r: vec3f, L: Light, sky: vec3f) -> vec3f {
     let d = normalize(vec3f(r.x, max(r.y, 0.03), r.z));
     var t = 4.0;
+    // (A pond may lie under the broad relief the ray is marched over: that far under it nothing
+    // stands in the way, or half a lake would mirror its own bed.)
+    let own = locate(p);
+    let woody = !up_close() && !urban();
+    var trees = vec3f(0.0);
+    var gone = 0.0;
+    let sunk_ = select(max(macro_height(own.xy) - own.z, 0.0) * 1.3, 0.0, urban());
     for (var i = 0; i < 15; i++) {
         var c = locate(p + d * t);
-        var ground = macro_height(c.xy);
+        var ground = macro_height(c.xy) - sunk_;
         if (ground > c.z && ground > 0.4) {
             // Where exactly, or the steps of the march would show as bands.
             var a = t / 1.42;
@@ -184,19 +198,31 @@ fn mirrored(p: vec3f, r: vec3f, L: Light, sky: vec3f) -> vec3f {
             for (var j = 0; j < 4; j++) {
                 let m = 0.5 * (a + b);
                 let k = locate(p + d * m);
-                let g = macro_height(k.xy);
+                let g = macro_height(k.xy) - sunk_;
                 if (g > k.z) { b = m; c = k; ground = g; } else { a = m; }
             }
             // Rock or scrub, lit or not, roughly.
             let soil = soil_at(c.xy, max(t * 0.05, 4.0));
             let e = max(t * 0.06, 3.0);
-            let g = vec2f(macro_height(c.xy + vec2f(e, 0.0)) - ground, macro_height(c.xy + vec2f(0.0, e)) - ground) / e;
+            let g = vec2f(macro_height(c.xy + vec2f(e, 0.0)) - sunk_ - ground, macro_height(c.xy + vec2f(0.0, e)) - sunk_ - ground) / e;
             let n = slope_normal(c.xy, g);
             let steep = smoothstep(0.7, 1.3, length(g));
-            return mix(soil.albedo, select(G.rock.rgb, soil.albedo, up_close()), steep) * (L.sun / PI * max(dot(n, G.sun.xyz), 0.0) * 0.8 + around(n, L));
+            return trees + (1.0 - gone) * mix(soil.albedo, select(G.rock.rgb, soil.albedo, up_close()), steep) * (L.sun / PI * max(dot(n, G.sun.xyz), 0.0) * 0.8 + around(n, L));
+        }
+        // The woods on the bank, which the relief does not have: where a ray passes among the crowns,
+        // it ends in them, more surely the lower it is.
+        let over = c.z - max(ground, own.z);
+        if (woody && gone < 0.97 && t > 7.0 && over < 18.0) {
+            let soil = soil_at(c.xy, max(t * 0.05, 8.0));
+            let crowns = 12.0 + 5.0 * wave_at(lattice(c.xy), 16.0).x + 3.0 * wave_at(lattice(c.xy) + 5.0, 8.0).x;
+            let k = (1.0 - gone) * smoothstep(0.12, 0.45, soil.make.x) * smoothstep(0.35, 0.15, soil.mat.x) * smoothstep(crowns, crowns - 3.5, over);
+            // (Their colour from further in: the fields mix that of the edge with the water's.)
+            let leaf = soil_at(c.xy + normalize(d.xz + vec2f(1e-5)) * 30.0, 8.0).albedo;
+            trees += k * leaf * mix(0.35, 0.80, smoothstep(0.0, 12.0, over)) * (L.sun / PI * (0.20 + 0.45 * max(dot(-d, G.sun.xyz), 0.0)) * max(G.sun.y + 0.1, 0.0) + around(-d, L) * 0.6);
+            gone += k;
         }
         if (c.z > 420.0) { break; }
         t *= 1.42;
     }
-    return sky;
+    return trees + sky * (1.0 - gone);
 }

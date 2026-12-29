@@ -2010,6 +2010,7 @@ impl Renderer {
                 }
                 let j = self.finish.jitter();
                 self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, aspect, [2.0 * j[0] as f64 / width as f64, -2.0 * j[1] as f64 / height as f64]);
+                let mist = if preset.is_city_world() { None } else { self.ground.mist(device, encoder, preset, cam, low_bg, &t.hdr_view, [width, height]) };
                 let sees = self.ground.sees(preset, cam, aspect as f64);
                 let plumes = |encoder: &mut wgpu::CommandEncoder, scene: &wgpu::TextureView, air: [&wgpu::TextureView; 2], sight: plumes::Sight| self.ground.plumes(device, queue, encoder, preset, low_bg, scene, &t.depth_view, air, sight);
                 let town = preset.is_city_world().then(|| finish_city::Town {
@@ -2028,7 +2029,7 @@ impl Renderer {
                     over: over.as_ref().map(|o| (o, orbit, ground::nearness(preset, cam))),
                     plumes: Some(&plumes),
                 });
-                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, finish_wild::Depth { view: &t.depth_view, near: ground::near_plane(preset, cam.altitude) as f32 }, town);
+                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, finish_wild::Depth { view: &t.depth_view, near: ground::near_plane(preset, cam.altitude) as f32 }, mist.as_ref(), town);
                 clock::stop(encoder);
                 return;
             }

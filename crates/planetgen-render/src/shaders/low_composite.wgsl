@@ -6,7 +6,9 @@
 @group(1) @binding(2) var soft: sampler;
 struct Low {
     jitter: vec4f,   // of this frame, pixels; its number; how much of the clouds are those from below
-    place: vec4f,    // how high the clouds begin, metres above the sphere; 1: standing on the ground
+    // How high the clouds begin, metres above the sphere; 1: standing on the ground; 1: with mist
+    // (low_mist.wgsl); 1: on a world without cities.
+    place: vec4f,
 }
 @group(1) @binding(3) var<uniform> low_u: Low;
 
@@ -28,6 +30,22 @@ fn air_of() -> Air {
     // (Under a sky that is not blue the clouds would turn the other colour: they stay nearly white.)
     let blue = smoothstep(0.1, 0.6, (c.b - c.r) / max(c.b, 1e-9));
     return Air(mix(mix(vec3f(dot(c, vec3f(0.3, 0.4, 0.3))), c, 0.42) * vec3f(0.92, 1.0, 1.12), c, blue), mix(vec3f(dot(c, vec3f(0.35, 0.40, 0.25))), c, mix(0.25, 1.0, blue)), clamp(m, 0.15, 2.5) * 0.85e-5, vec3f(0.0125, 0.0400, 0.0022) * blue);
+}
+
+// The same on the worlds without cities: a sky that deepens overhead whatever its hue, and a low sun
+// that reddens under any of them, for the dust and the drops always take the blue first.
+fn air_wild() -> Air {
+    var a = air_of();
+    let r = u.atm.xyz * u.atm.w / 1.55;
+    let blue = smoothstep(0.1, 0.6, (r.b - r.r) / max(r.b, 1e-9));
+    let grey = dot(a.r, vec3f(0.3, 0.4, 0.3));
+    // (Thick air that is not blue turned the whole sky to one flat veil.)
+    let thin = mix(min(1.0, 1.25e-5 / max(grey, 1e-9)), 1.0, blue);
+    let t = dot(a.t, vec3f(0.35, 0.40, 0.25));
+    a.r = max(mix(vec3f(grey), a.r, mix(1.30, 1.06, blue)), vec3f(0.1 * grey)) * thin;
+    a.t = mix(mix(a.t, t * vec3f(0.60, 0.97, 1.42), 0.65), a.t, blue) * thin;
+    a.o = mix(vec3f(0.004, 0.016, 0.004), a.o, blue);
+    return a;
 }
 
 // Height above the ground's sphere after `t` metres, starting at `h0`; mu: cosine to the vertical.
@@ -56,8 +74,12 @@ fn mie(mu: f32) -> f32 {
 // Light the air adds along `t1` metres of the ray and what it lets through. `shafts`: the shadows
 // of the clouds stand in it. ro: planet radii, in the planet's axes; l the sun there.
 fn air_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, steps: i32, e: vec3f, jitter: f32, shafts: bool) -> Scatter {
+    return air_through(air_of(), ro, rd, l, t1, steps, e, jitter, shafts, 0.0);
+}
+
+// `wild`: 1 on the worlds without cities.
+fn air_through(a: Air, ro: vec3f, rd: vec3f, l: vec3f, t1: f32, steps: i32, e: vec3f, jitter: f32, shafts: bool, wild: f32) -> Scatter {
     var out = Scatter(vec3f(0.0), vec3f(1.0));
-    let a = air_of();
     let R = u.occl_n.z;
     let up0 = normalize(ro);
     let h0 = (length(ro) - 1.0) * R;
@@ -65,7 +87,8 @@ fn air_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, steps: i32, e: vec3f, jitt
     let nu = dot(rd, l);
     let mus0 = dot(up0, l);
     let ph_r = 3.0 / (16.0 * PI) * (1.0 + nu * nu);
-    let ph_m = mie(nu);
+    // (A narrow glory close round the sun, on top of the wide glow.)
+    let ph_m = mix(mie(nu), 0.70 * mie(nu) + 0.06 * hg(nu, 0.94), wild);
     var last = 0.0;
     var trans = vec3f(1.0);
     var cover = 0.0;
@@ -90,7 +113,7 @@ fn air_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, steps: i32, e: vec3f, jitt
         if (shafts && h < cloud_low() && t < 30000.0) {
             let p = ro + rd * (t / R);
             let pp = spin(p, -u.ring_color.w);
-            sun *= mix(0.15, 1.0, cloud_shadow(pp * R, normalize(pp), sun_p, cover));
+            sun *= mix(mix(0.15, 0.03, wild), 1.0, cloud_shadow(pp * R, normalize(pp), sun_p, cover));
         }
         // Light come round by other ways: from the whole sky and off the ground.
         let round = (sr * 0.040 + vec3f(sm) * 0.030) * sunlight(max(h, 200.0), max(mus0, mus) + 0.05, a) * smoothstep(-0.16, 0.25, mus);
@@ -114,6 +137,22 @@ fn air_ends(ro: vec3f, rd: vec3f) -> f32 {
 
 struct Clouds { light: vec3f, left: f32, far: f32 }
 
+// The heaps of low_clouds.wgsl, firmer: without the thin skirts and the crumbs where there is hardly any,
+// and worked by billows down to thirty metres, that stand out round the heads and hang in shreds below.
+fn heap(b: f32) -> f32 { return clamp((b - 0.08) / 0.55, 0.0, 1.0); }
+fn heap_fine(P: vec3f, h: f32, cover: f32, near_: f32) -> f32 {
+    let b = heap(cloud_body(P, h, cover));
+    if (b <= 0.0) { return 0.0; }
+    let q = P + cloud_drift() * 1.15;
+    let d = textureSampleLevel(fluff, soft, q / 1792.0, 0.0);
+    let e = textureSampleLevel(fluff, soft, q / 448.0, 0.0);
+    var grain = d.g * 0.50 + d.b * 0.24 + e.g * 0.17 + e.b * 0.09;
+    if (near_ > 0.0) { grain += (textureSampleLevel(fluff, soft, q / 160.0, 0.0).g - 0.45) * 0.24 * near_; }
+    let worn = mix(1.0 - grain, grain, smoothstep(0.04, 0.22, h));
+    let k = (1.0 - worn) * mix(1.25, 0.88, b);
+    return smoothstep(0.02, 0.60, (b - k) / max(1.0 - k, 0.05));
+}
+
 fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f32) -> Clouds {
     var out = Clouds(vec3f(0.0), 1.0, 0.0);
     let R = u.occl_n.z;
@@ -127,7 +166,7 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
     b = min(b, min(t_hit, a + 60000.0));
     if (a >= b || a > 160000.0) { return out; }
     let steps = i32(mix(28.0, 60.0, smoothstep(0.5, 1.0, u.bio2.w)));
-    let air = air_of();
+    let air = air_wild();
     let up0 = normalize(ro);
     let mu = dot(rd, up0);
     let nu = dot(rd, l);
@@ -136,7 +175,7 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
     let ca = low_cover(normalize(spin(ro + rd * a / R, -u.ring_color.w)));
     let cb = low_cover(normalize(spin(ro + rd * b / R, -u.ring_color.w)));
     // Forward through thin edges, a little back, and even in their depth.
-    let ph0 = 0.72 * hg(nu, 0.75) + 0.28 * hg(nu, -0.15);
+    let ph0 = 0.60 * hg(nu, 0.72) + 0.14 * hg(nu, 0.93) + 0.26 * hg(nu, -0.18);
     let ph1 = 0.6 * hg(nu, 0.40) + 0.4 * hg(nu, -0.08);
     let ph2 = 1.0 / (4.0 * PI);
     let sun = e * sunlight(cloud_low() + 0.5 * CLOUD_DEEP, mus, air);
@@ -144,6 +183,7 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
     let sky_ = e * day * mix(vec3f(0.55), sky_hue(), 0.55) * 0.115;
     let ground = e * day * max(mus, 0.0) * vec3f(0.040, 0.038, 0.030);
     let sigma = 0.030 * clamp(u.haze.w, 0.4, 2.0);
+    let up_p = spin(up0, -u.ring_color.w);
     // Steps grow with the distance, the more the longer the way.
     var last = 0.0;
     let clear_ = mix(1600.0, 6500.0, smoothstep(cloud_low() - 900.0, cloud_low() - 100.0, h0) * (1.0 - smoothstep(cloud_low() + 0.5 * CLOUD_DEEP, cloud_low() + 1.1 * CLOUD_DEEP, h0)));
@@ -162,8 +202,8 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
         let cover = mix(ca, cb, clamp((t - a) / max(b - a, 1.0), 0.0, 1.0));
         var d = 0.0;
         let plain = smoothstep(350.0, 1100.0, dt);
-        if (plain < 1.0) { d = cloud_full(P, h, cover); }
-        if (plain > 0.0) { d = mix(d, cloud_body(P, h, cover) * 0.7, plain); }
+        if (plain < 1.0) { d = heap_fine(P, h, cover, smoothstep(9000.0, 3000.0, t)); }
+        if (plain > 0.0) { d = mix(d, heap(cloud_body(P, h, cover)) * 0.8, plain); }
         // (One flies between them, not blindly through.)
         d *= smoothstep(150.0, clear_, t);
         if (d <= 0.002) { continue; }
@@ -171,17 +211,21 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
         var od = 0.0;
         var at = 0.0;
         var hop = 55.0;
+        // (The first look sees the billows too: it is they that shade one another.)
         for (var j = 0; j < 5; j++) {
             let s = at + hop * 0.5;
-            od += cloud_body(P + lp * s, h + s * mus / CLOUD_DEEP, cover) * hop;
+            if (j == 0 && plain < 0.5) { od += heap_fine(P + lp * s, h + s * mus / CLOUD_DEEP, cover, 0.0) * hop * 1.3; }
+            else { od += heap(cloud_body(P + lp * s, h + s * mus / CLOUD_DEEP, cover)) * hop * 1.2; }
             at += hop;
             hop *= 1.9;
         }
         od *= sigma;
         let ext = d * sigma;
         let powder = 1.0 - 0.75 * exp(-ext * 140.0) * smoothstep(0.6, -0.4, nu);
-        let lit = sun * (exp(-od) * ph0 * powder + exp(-od * 0.36) * ph1 * 0.62 + exp(-od * 0.12) * ph2 * 0.70) * 2.5;
-        let amb = sky_ * (0.30 + 0.70 * smoothstep(0.0, 0.9, h)) + ground * (1.0 - h) * 0.9;
+        let lit = sun * (exp(-od) * ph0 * powder + exp(-od * 0.40) * ph1 * 0.62 + exp(-od * 0.13) * ph2 * 0.60) * 3.3;
+        // Dark below, where all that lies over it keeps the sky out.
+        let over = cloud_body(P + up_p * 260.0, h + 260.0 / CLOUD_DEEP, cover) * 260.0 + d * 90.0;
+        let amb = sky_ * (0.16 + 0.84 * exp(-over * sigma * 0.55)) * (0.45 + 0.55 * smoothstep(0.0, 0.7, h)) + ground * (1.0 - h) * 0.7;
         let gone = 1.0 - exp(-ext * dt);
         out.light += out.left * gone * (lit + amb);
         w_far += out.left * gone * t;
@@ -205,11 +249,14 @@ fn cirrus(ro: vec3f, rd: vec3f, l: vec3f, e: vec3f) -> vec4f {
     let q = vec3f(P.x * 0.35, P.y * 1.6, P.z * 0.8) + bend * 30000.0;
     let a = textureSampleLevel(fluff, soft, q / 52000.0, 0.0).r;
     let b = textureSampleLevel(fluff, soft, q / 13000.0, 0.0).r;
-    let d = smoothstep(0.50, 1.0, a * 0.72 + b * 0.32 + 0.22 * (c - 0.35)) * smoothstep(0.42, 0.62, bend) * 0.42;
+    // (Combed finer still, or they would be smears.)
+    let comb = textureSampleLevel(fluff, soft, vec3f(P.x * 0.16, P.y * 1.7, P.z * 0.5) / 3600.0 + bend * 6.0, 0.0).r;
+    let d = smoothstep(0.55, 1.02, (a * 0.72 + b * 0.32 + 0.22 * (c - 0.35)) + (comb - 0.5) * 0.26 * smoothstep(60000.0, 14000.0, t)) * smoothstep(0.42, 0.62, bend) * 0.42;
     let up = normalize(ro);
     let nu = dot(rd, l);
-    let lit = e * sunlight(9000.0, dot(up, l), air_of()) * (0.35 * hg(nu, 0.8) + 0.65 * hg(nu, 0.2)) * 2.3;
-    return vec4f(lit + e * 0.012, d * exp(-t / 160000.0) * smoothstep(0.02, 0.12, dot(rd, up)));
+    let sun = sunlight(9000.0, dot(up, l), air_wild());
+    let lit = mix(e, vec3f(luma3(e)), 0.5) * sun * (0.35 * hg(nu, 0.8) + 0.65 * hg(nu, 0.12)) * 4.2;
+    return vec4f(lit + e * 0.034 * mix(vec3f(0.8), sky_hue(), 0.5) * smoothstep(-0.14, 0.2, dot(up, l)), d * exp(-t / 160000.0) * smoothstep(0.02, 0.12, dot(rd, up)));
 }
 
 fn sky_hue() -> vec3f { return u.atm.xyz / max(max(u.atm.x, u.atm.y), max(u.atm.z, 1e-3)); }
@@ -249,7 +296,10 @@ fn used_to_it(mus: f32) -> f32 {
         sum += w * clamp(l, open_ - 5.0, open_ + 1.0);
         weight += w;
     } }
-    return exp2(clamp((open_ - 2.1 - sum / weight) * 0.90, 0.0, 2.7));
+    let seen_ = sum / weight;
+    // (Before snow and white sand they close: on the worlds without cities, which `fs_low` reads.)
+    let bright = clamp((seen_ - open_ + 0.45) * 0.60, 0.0, 0.42) * low_u.place.w * mix(0.45, 1.0, smoothstep(0.1, 0.5, mus));
+    return exp2(clamp((open_ - 2.1 + 0.20 * low_u.place.w - seen_) * 0.90, 0.0, 2.7 + 0.7 * low_u.place.w) - bright);
 }
 
 @vertex
@@ -259,7 +309,8 @@ fn vs_low(@builtin(vertex_index) i: u32) -> ScreenOut {
     let mus = dot(normalize(tilt_inv(u.cam.xyz)), tilt_inv(normalize(u.sun.xyz)));
     // (Carried with whether the first star is before the camera.)
     let more = log2(used_to_it(mus)) * smoothstep(-0.10, 0.04, mus) * low_u.place.y;
-    o.at0.z = select(-more, 1.0 + more, o.at0.z > 0.5);
+    let wild = 8.0 * low_u.place.w;
+    o.at0.z = select(-more - wild, 1.0 + more + wild, o.at0.z > 0.5);
     return o;
 }
 
@@ -303,6 +354,9 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     }
     let e = u.sun.w * u.sun_color.rgb * ecl_view;
     let own = u.atm2.y > 0.5;
+    let air = air_wild();
+    // What hangs over the ground: its light, and what it lets through.
+    let mist = vec4f(0.0, 0.0, 0.0, 1.0);
 
     // The view from orbit, as long as some of it is left.
     var high = col;
@@ -334,18 +388,20 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
             }
         }
         // Behind the clouds, then before them.
-        let all = air_along(ro, rd, l, t_air, select(12, 20, full), e, grain, under > 0.5 && u.cloud.y > 0.0);
+        if (on_ground) { col = col * mist.a + mist.rgb; }
+        let all = air_through(air, ro, rd, l, t_air, select(12, 20, full), e, grain, under > 0.5 && u.cloud.y > 0.0, 1.0);
         var seen_ = col * all.transmittance + all.inscatter;
         if (u.cloud.y > 0.0 && under > 0.0) {
             let c = clouds_along(ro, rd, l, t_hit, e, grain);
             if (c.left < 0.999) {
-                let before = air_along(ro, rd, l, min(c.far, t_air), 7, e, grain, false);
+                let before = air_through(air, ro, rd, l, min(c.far, t_air), 7, e, grain, false, 1.0);
                 let shown = c.light * before.transmittance + before.inscatter * (1.0 - c.left);
                 // (The furthest melt into the air at the horizon.)
                 let k = under * exp(-max(c.far - 25000.0, 0.0) / 45000.0);
                 seen_ = mix(seen_, seen_ * c.left + shown, k);
             }
         }
+        if (!on_ground) { seen_ = seen_ * mist.a + mist.rgb; }
         // The air is never quite dark by night.
         let dark = smoothstep(0.02, -0.18, mus) * (1.0 - exp(-min(t_hit, 60000.0) / 22000.0));
         seen_ += e * vec3f(0.0004, 0.0007, 0.0014) * dark * (1.0 - 0.45 * smoothstep(0.0, 0.7, dot(rd, up)));
@@ -380,13 +436,16 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     col += spill(px) * 0.10 * near;
 
     // Exposed for the light there is: longer as the day goes down.
-    let open = mix(1.0, 1.0 + 1.4 * smoothstep(0.35, 0.0, mus) + select(3.4, 0.0, u.bio.w > 0.0) * smoothstep(0.02, -0.12, mus), near) * exp2(select(-in.at0.z, in.at0.z - 1.0, in.at0.z > 0.5));
+    let open = mix(1.0, 1.0 + 1.4 * smoothstep(0.35, 0.0, mus) + select(3.4, 0.0, u.bio.w > 0.0) * smoothstep(0.02, -0.12, mus), near) * exp2(select(-in.at0.z, in.at0.z - 1.0, in.at0.z > 0.5) - 8.0 * low_u.place.w);
     // In the dark one hardly sees colours, but for what shines.
     let dim = near * smoothstep(0.0, -0.22, mus) * smoothstep(0.10, 0.012, luma3(col) * u.sun_color.w * open);
     col = mix(col, luma3(col) * vec3f(0.62, 0.92, 1.55), 0.72 * dim);
     let was = aces(col * u.sun_color.w * 0.5);
     // (Half of each curve: the depth of the one in the shadows, the soft whites of the other.)
-    let lit = col * u.sun_color.w * open;
+    // (Eyes made to the dark of a forest: the spots of sun keep their matter.)
+    let used = max(select(-in.at0.z, in.at0.z - 1.0, in.at0.z > 0.5) - 8.0 * low_u.place.w, 0.0) * low_u.place.w;
+    let bold = luma3(col) * u.sun_color.w * open;
+    let lit = col * u.sun_color.w * open * pow(min(0.75 / max(bold, 1e-4), 1.0), 0.55 * smoothstep(0.2, 1.6, used) * near);
     var shown = mix(was, mix(agx(lit * 0.74), aces(lit * 0.49), 0.60), near);
     if (u.view2.x > 0.5 && on_ground && u.detail.z > 0.5) {
         let nf = spin(normalize(ro + rd * t_hit / R), -u.ring_color.w);

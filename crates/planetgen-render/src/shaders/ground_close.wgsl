@@ -245,8 +245,13 @@ fn earth(P: vec3f, base: vec3f, litter: f32, green: f32, fp: f32) -> Skin {
         if (k <= 0.0) { break; }
         let s = blocks_at(fine_at + 5.0 * f32(i), size);
         let here = step(0.70 + 0.18 * litter, s.id.x) * smoothstep(0.10, 0.22, s.x) * k;
-        a = mix(a, mix(vec3f(0.400, 0.370, 0.310), vec3f(0.600, 0.560, 0.480), s.id.y), here * 0.85);
-        g = mix(g, -s.o * 1.7, here);
+        // Half sunk: dark where they meet the earth, broken faces, a skin of their own.
+        let lies = step(0.70 + 0.18 * litter, s.id.x) * k;
+        a *= 1.0 - 0.38 * lies * smoothstep(0.20, 0.08, s.x) * smoothstep(0.0, 0.06, s.x);
+        let skin_ = noised(fine_at / (size * 0.25), i32(FINE_PERIOD / (size * 0.25)));
+        let face = vec3f(s.id, fract(s.id.x * 7.0 + s.id.y * 3.0)) - 0.5;
+        a = mix(a, mix(vec3f(0.340, 0.310, 0.255), vec3f(0.560, 0.520, 0.440), s.id.y) * (1.0 + 0.45 * skin_.x) * mix(0.70, 1.05, smoothstep(0.10, 0.45, s.x)), here * 0.88);
+        g = mix(g, face * 1.1 + skin_.yzw * 0.35 - s.o * 2.4 * smoothstep(0.55, 0.15, s.x), here);
         size *= 0.25;
         size = max(size, 0.03125);
     }

@@ -127,7 +127,10 @@ fn fs_shadow(i: CastOut) {
 fn cast_by(i: CastIn, k: i32) -> CastOut {
     let s = sown[i.which];
     let p = PlantIn(i.pos, i.normal, i.part, s.at, s.look, s.tone, i.uv);
-    return CastOut(casts(p) * (G.shadow[k] * vec4f(stand(p, min(ABYSS, 600.0))[0], 1.0)), i.uv, step(9.5, i.part.x) * step(i.part.x, 19.5));
+    // (What is a hand high casts from a little higher: shadows are looked for a texel and a half off
+    // the ground, and its own would start beside it, as if it floated.)
+    let lift = vec3f(0.0, select(0.0, 0.09, k == 0 && s.look.x >= 80.0 && i.part.x < 19.5), 0.0);
+    return CastOut(casts(p) * (G.shadow[k] * vec4f(stand(p, min(ABYSS, 600.0))[0] + lift, 1.0)), i.uv, step(9.5, i.part.x) * step(i.part.x, 19.5));
 }
 
 @vertex
@@ -165,6 +168,62 @@ fn petals(patch_: f32, tint: f32) -> vec3f {
     return vec3f(0.62, 0.06, 0.03);
 }
 
+// What a surface of that roughness mirrors of the sun (`sun`: how much of it gets there), and of
+// what lies around (`open`).
+fn sheen(n: vec3f, v: vec3f, rough: f32, L: Light, sun: f32, open: f32) -> vec3f {
+    // (Leaves and bark have no clean edge to shine along: never quite grazing.)
+    let nv = clamp(abs(dot(n, v)), 0.30, 1.0);
+    let nl = max(dot(n, G.sun.xyz), 0.0);
+    let hv = normalize(v + G.sun.xyz + vec3f(1e-6));
+    let nh = max(dot(n, hv), 0.0);
+    let a2 = rough * rough * rough * rough;
+    let d = nh * nh * (a2 - 1.0) + 1.0;
+    let k = rough * rough * 0.5;
+    let vis = 0.25 / ((nv * (1.0 - k) + k) * (nl * (1.0 - k) + k));
+    let f = 0.04 + 0.40 * pow(1.0 - max(dot(v, hv), 0.0), 5.0);
+    let back = (0.012 + 0.12 * pow(1.0 - nv, 5.0)) * (1.0 - rough);
+    // (Of the sky, its light more than its blue: in the woods it is green all round.)
+    let sky = around(reflect(-v, n), L);
+    return L.sun * nl * sun * f * vis * a2 / (PI * d * d) + mix(sky, vec3f(dot(sky, vec3f(0.30, 0.55, 0.15))), 0.7) * back * open;
+}
+
+// Bark at `at` metres round the trunk and up it. x: height, 0 at the bottom of the crevices, 1 on
+// the plates; yz: its slope that way; w: tone. The ridges of the wide patterns (looks.wgsl, tile
+// 8), drawn out along the wood: long plates, small ones in them, fibres down to the millimetre.
+// (Askew: the noise is woven on rows, which would run round the trunk as belts.)
+fn plates(p: vec2f, dx: vec2f, dy: vec2f, k: vec2f) -> f32 {
+    return 1.0 - textureSampleGrad(looks, soft, (p + vec2f(0.0, 1.9 * p.x)) * k, 8, (dx + vec2f(0.0, 1.9 * dx.x)) * k, (dy + vec2f(0.0, 1.9 * dy.x)) * k).g;
+}
+fn bark(at: vec2f, dx: vec2f, dy: vec2f, fp: f32, tint: f32) -> vec4f {
+    let wide = vec2f(1.0 / 0.52, 1.0 / 2.7);
+    let fine = vec2f(1.0 / 0.19, 1.0 / 0.80);
+    // (Pushed this way and that, or the tile would show from one trunk to the next.)
+    let bent = textureSampleLevel(looks, soft, at * vec2f(0.21, 0.13) + tint * 3.7, 8, 3.0);
+    let p = at + vec2f(0.16, 0.60) * (bent.ra - 0.5) + tint * vec2f(7.3, 11.9);
+    let a = plates(p, dx, dy, wide);
+    let show = smoothstep(0.045, 0.010, fp);
+    var h = vec3f(a);
+    let e = max(0.0022, fp);
+    if (fp < 0.09) {
+        h.y = plates(p + vec2f(e, 0.0), dx, dy, wide);
+        h.z = plates(p + vec2f(0.0, e * 3.0), dx, dy, wide);
+    }
+    var o = smoothstep(vec3f(0.12), vec3f(0.58), h) * (0.55 + 0.45 * h) * 1.25;
+    // (The small plates take their share from afar too.)
+    let far_o = o * 0.84;
+    var tone = bent.r;
+    if (show <= 0.0) { o = far_o; }
+    if (show > 0.0) {
+        let q = p + 0.31;
+        let b = vec3f(plates(q, dx, dy, fine), plates(q + vec2f(e, 0.0), dx, dy, fine), plates(q + vec2f(0.0, e * 3.0), dx, dy, fine));
+        // (Down in the crevices the small plates are lost.)
+        o = mix(far_o, o * (0.55 + 0.55 * b), show);
+        tone += (b.x - 0.5) * 0.5 * show;
+    }
+    let lean = vec2f(o.y - o.x, (o.z - o.x) / 3.0) / e * 0.016 * smoothstep(0.09, 0.03, fp);
+    return vec4f(clamp(o.x, 0.0, 1.0), clamp(lean, vec2f(-1.6), vec2f(1.6)), tone);
+}
+
 @fragment
 fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     let uv_x = dpdx(i.uv);
@@ -183,7 +242,14 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         tile = i32(floor(i.uv.x * 0.5));
         let uv = vec2f(i.uv.x - 2.0 * f32(tile), i.uv.y);
         picture = textureSampleGrad(looks, soft, uv, tile, uv_x, uv_y);
-        if (picture.a < leaf_cut(lod_of(uv_x, uv_y))) { discard; }
+        // (Its edges melt over the frames: no leaf is cut out with scissors.)
+        let grain = fract(52.9829189 * fract(dot(floor(i.pos.xy), vec2f(0.06711056, 0.00583715))) + G.flora.w * 0.61803399);
+        let lod = lod_of(uv_x, uv_y);
+        if (picture.a < leaf_cut(lod) + (grain - 0.5) * 0.30 * smoothstep(3.0, 0.5, lod)) { discard; }
+        // (A card seen by its edge is but a line.)
+        if ((tile == 9 || tile == 10 || tile == 14) && lod < 2.0) {
+            if (abs(dot(normalize(cross(at_x, at_y)), normalize(i.at - G.eye.xyz))) < 0.20 * grain) { discard; }
+        }
         part = 1.0;
     }
     turn_shade(i.pos.xy);
@@ -196,6 +262,11 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     var n = normalize(i.normal);
     var alb: vec3f;
     var through = 0.0;
+    // How much light gets down to it between its own leaves, or into its cracks; how rough it is
+    // (over 1: it mirrors nothing), and how much of the sun goes through.
+    var open = 1.0;
+    var rough_ = 2.0;
+    var thin = 1.0;
     let cave = up_close() && part > 2.15 && part < 2.45;
     if (cave) {
         // Only what lies in the rock: before it there is air.
@@ -256,15 +327,29 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             through = 0.5;
         } else if (part < 5.5) {
             let c = noised(i.model * 1.7 + tint * 11.0, 1024) * smoothstep(0.8, 0.15, fp);
-            alb *= 1.0 + 0.9 * a.x + 1.1 * c.x + 0.9 * b.x;
-            n = normalize(n - a.yzw * 0.45 - c.yzw * 0.4 - b.yzw * 0.25);
-            through = 0.15;
+            // (Heads close together, dark between them; old ones brown.)
+            let d = noised(i.model * 9.0 + tint * 5.0, 1024) * smoothstep(0.11, 0.03, fp);
+            let high = 0.5 + 0.9 * a.x + 0.8 * c.x + 0.7 * b.x + 0.5 * d.x;
+            alb *= clamp(0.35 + 1.25 * high, 0.25, 2.0);
+            alb = mix(alb, vec3f(dot(alb, vec3f(0.36, 0.50, 0.14))) * vec3f(1.25, 1.0, 0.62), smoothstep(0.0, 0.45, a.x - 0.4 * c.x) * 0.55);
+            open = mix(0.40, 1.0, smoothstep(0.05, 0.65, high));
+            n = normalize(n - a.yzw * 0.45 - c.yzw * 0.4 - b.yzw * 0.25 - d.yzw * 0.12);
+            through = 0.10;
         } else if (part < 6.5) {
             if (dot(n, v) < 0.0) { n = -n; }
             // Thin blades glow through: never as dark as an underside.
             if (mono >= CASCADE && n.y < 0.0) { n = -n; }
             alb *= 0.8 + 0.5 * i.part.y;
             through = 0.45;
+            if (!up_close()) {
+                // Veins and scars along the blade, no two of one tone; a skin of wax.
+                let c = noised(i.model * vec3f(3.0, 1.1, 3.0) + tint * 29.0, 1024).x * smoothstep(0.35, 0.08, fp);
+                alb *= clamp(1.0 + 0.40 * a.x + 0.45 * c + 0.45 * b.x, 0.45, 1.6);
+                alb = mix(alb, alb * vec3f(1.35, 1.05, 0.66), smoothstep(0.05, 0.40, c - 0.4 * b.x) * 0.6);
+                n = normalize(n - a.yzw * 0.10 - b.yzw * 0.10);
+                through = 0.28;
+                rough_ = mix(0.58, 0.85, smoothstep(0.02, 0.15, fp));
+            }
             if (up_close()) {
                 // Across the leaf, -1 to 1 (flora.rs, foliage).
                 let s = (part - 6.0) * 2.5;
@@ -301,7 +386,8 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     } else if (part < 0.5 && mono > 0) {
         alb = mono_wood(mono, kind, tint, i.model, fp) * (0.45 + 0.55 * i.part.y);
     } else if (part < 0.5) {
-        alb = vec3f(0.13, 0.095, 0.065);
+        // Browner or greyer from one tree to the next.
+        alb = mix(vec3f(0.112, 0.084, 0.060), vec3f(0.104, 0.090, 0.071), fract(tint * 9.7));
     } else if (part < 1.5) {
         // The world's own flora: conifers darker and colder, savanna trees dustier.
         var leaf = G.wood.rgb;
@@ -353,7 +439,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         // (No leaf is as green as a colour of the palette, in the light of so much sky.)
         // (Gold and blossom keep theirs.)
         alb = mix(vec3f(dot(alb, vec3f(0.30, 0.55, 0.15))), alb, mix(1.0, 0.76, smoothstep(0.0, 0.22, (alb.g - max(alb.r, alb.b)) / max(alb.g, 1e-4))));
-        through = select(0.45, 0.26, on_card);
+        through = select(0.45, 0.16, on_card);
         if (on_card) {
             let lean = picture.gb * 2.0 - 1.0;
             // Which way across and down the card lie.
@@ -361,14 +447,32 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             let s_ = sign(det + 1e-20);
             let across = normalize((at_x * uv_y.y - at_y * uv_x.y) * s_ + vec3f(1e-9));
             let down = normalize((at_y * uv_x.x - at_x * uv_y.x) * s_ + vec3f(1e-9));
-            n = normalize(n + (across * lean.x - down * lean.y) * 0.75);
+            let grass_ = tile == 12 || tile == 15 || tile == 16;
+            let close_ = smoothstep(0.10, 0.02, fp) * select(1.0, 0.0, tile == 13);
+            n = normalize(n + (across * lean.x - down * lean.y) * mix(0.75, 1.0, close_));
+            // The leaf itself: those on top thin and bright, those behind in their shade.
+            thin = smoothstep(0.14, 0.52, picture.r);
+            open = mix(1.0, mix(0.50, 1.0, thin), smoothstep(0.35, 0.05, fp));
+            rough_ = select(0.44 + 0.16 * fract(tint * 5.3), 0.62, tile == 11 || tile == 14 || grass_);
+            if (tile == 11) { rough_ = 0.80; }
+            rough_ = mix(rough_, 0.85, smoothstep(0.012, 0.12, fp));
+            if (tile == 13 || fp > 0.06) { rough_ = 2.0; }
+            // (At the foot of a tuft it is night: it grows out of the ground, it is not laid on it.)
+            if (grass_ || kind >= 8) { open *= mix(0.38, 1.0, smoothstep(0.40, 0.72, i.part.y)); }
             // Each plant its own green, each leaf its own tone: old ones, young ones.
             let own = fract(tint * 13.7);
-            let grass_ = tile == 12 || tile == 15 || tile == 16;
             let head = grass_ && lean.y < 0.12 && i.part.y > 0.62;
             if (tile == 15 && !head) { alb = mix(G.wood.rgb, i.tone.rgb, 0.6) * 0.9; }
             if (kind == 9) { alb = select(i.tone.rgb * 1.05, petals(i.tone.w, tint), head); }
             alb *= mix(vec3f(0.80, 0.88, 0.76), vec3f(1.12, 1.04, 0.88), own);
+            if (close_ > 0.0) {
+                // From spray to spray, and from leaf to leaf (the way each leans is its own).
+                let spray_ = 1.6 * (textureSampleLevel(looks, soft, (i.model.xz + i.model.yy * vec2f(0.7, -0.5)) * select(0.16, 0.8, kind >= 8) + tint * 3.0, 8, 2.0).r - 0.5);
+                let each = lean.x * 0.55 + lean.y * 0.35;
+                alb *= 1.0 + close_ * (vec3f(0.42, 0.16, -0.12) * spray_ + vec3f(0.26, 0.05, -0.22) * each);
+                // Twigs are of wood.
+                if (tile == 9 || tile == 10 || tile == 11 || tile == 14) { alb = mix(alb, vec3f(0.095, 0.070, 0.048), 0.8 * close_ * smoothstep(0.24, 0.15, picture.r)); }
+            }
             let t = picture.r * 1.9;
             alb *= mix(vec3f(0.68, 0.69, 0.60), vec3f(1.10, 1.09, 0.94), clamp(t * 0.8 - 0.25, 0.0, 1.0)) * (0.12 + 0.88 * t);
             // Stands of one kind, or of one age: no forest is even.
@@ -379,8 +483,14 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
             alb *= mix(vec3f(1.0), vec3f(1.20, 1.02, 0.72), clamp(1.6 * (stand_.a - 0.5), -0.12, 0.7) * seen_far);
             // From the inside of a crown to its rim there is more light than on a ball.
             alb *= select(0.94, 0.68, up_close());
+            // (Great fronds hang one under the other: deeper green, the young ones on top paler.)
+            if (tile == 17 && kind < 8) { alb *= vec3f(0.50, 0.46, 0.46) * mix(0.75, 1.25, i.part.y); }
             // (Needles are dark enough by themselves: young ones at the tips, lit along the boughs.)
-            if (tile == 11) { alb *= mix(vec3f(1.55, 1.60, 1.50), vec3f(2.60, 2.70, 2.05), i.part.y * i.part.y); }
+            if (tile == 11) {
+                alb *= mix(vec3f(1.55, 1.60, 1.50), vec3f(2.60, 2.70, 2.05), i.part.y * i.part.y);
+                // (Their green is a dull one.)
+                alb = mix(vec3f(dot(alb, vec3f(0.30, 0.55, 0.15))) * vec3f(1.05, 1.0, 0.86), alb, 0.96) * 1.25;
+            }
         }
         if (mono == GIANT && kind == 2 && !card && !on_card) {
             // Clumps the size of ordinary trees make up a crown this wide.
@@ -405,32 +515,37 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     }
     if (part < 0.5 && dist < 260.0) {
         // Bark, laid on from two sides that melt into one another: ridges, furrows, the light along them.
-        let w0 = pow(abs(normalize(i.normal).xz), vec2f(4.0));
-        let w = w0 / max(w0.x + w0.y, 1e-4);
-        let shift = tint * 7.0;
-        let b1 = pieces(7, i.model.zy / 1.6 + shift, model_x.zy / 1.6, model_y.zy / 1.6, 4096, 0.03);
-        let b2 = pieces(7, i.model.xy / 1.6 + shift + vec2f(0.37, 0.0), model_x.xy / 1.6, model_y.xy / 1.6, 4096, 0.03);
         let on = smoothstep(260.0, 120.0, dist);
+        var b = vec4f(0.0);
+        var bump = vec3f(0.0);
         if (i.uv.x > 50.0) {
-            let skin = vec2f(1.0 / 2.1, 1.0 / 3.0);
             // Wound round it: no side is the mirror of the next.
-            let b = pieces(7, i.uv * skin + shift, uv_x * skin, uv_y * skin, 4096, 0.03);
-            alb *= mix(1.0, 0.30 + 1.02 * b.r, on);
+            b = bark(i.uv - vec2f(100.0, 0.0), uv_x, uv_y, fp, tint);
             let s_ = sign(uv_x.x * uv_y.y - uv_x.y * uv_y.x + 1e-20);
             let round_ = normalize((at_x * uv_y.y - at_y * uv_x.y) * s_ + vec3f(1e-9));
             let along = normalize((at_y * uv_x.x - at_x * uv_y.x) * s_ + vec3f(1e-9));
-            n = normalize(n - (round_ * b.b + along * b.a) * 2.0 * on);
-            let damp = smoothstep(0.35, 0.8, i.tone.w) * smoothstep(3.5, 0.0, i.model.y) * smoothstep(0.1, 0.6, 0.5 - 0.4 * dot(normalize(i.normal), G.sun.xyz) + 0.5 * (b.g - 0.5));
-            alb = mix(alb, underfoot(8, 0.0, i.tone) * (0.4 + b.r), damp * 0.45 * on);
+            bump = round_ * b.y + along * b.z;
         } else {
-        alb *= mix(1.0, 0.36 + 0.90 * (b1.r * w.x + b2.r * w.y), on);
-        let l1 = b1.ba * 1.5 * on * w.x;
-        let l2 = b2.ba * 1.5 * on * w.y;
-        n = normalize(n - vec3f(l2.x, (l1.y + l2.y) * 0.5, l1.x));
-        // Moss at the foot, on the side the sun leaves.
-        let damp = smoothstep(0.35, 0.8, i.tone.w) * smoothstep(3.5, 0.0, i.model.y) * smoothstep(0.1, 0.6, 0.5 - 0.4 * dot(normalize(i.normal), G.sun.xyz) + 0.5 * (b1.g * w.x + b2.g * w.y - 0.5));
-        alb = mix(alb, underfoot(8, 0.0, i.tone) * (0.4 + b1.r * w.x + b2.r * w.y), damp * 0.45 * on);
+            let w0 = pow(abs(normalize(i.normal).xz), vec2f(4.0)) + 1e-4;
+            let w = w0 / (w0.x + w0.y);
+            if (w.x > 0.08) { let c = bark(i.model.zy, model_x.zy, model_y.zy, fp, tint); b += vec4f(c.x, 0.0, 0.0, c.w) * w.x; bump += vec3f(0.0, c.z, c.y) * w.x; }
+            if (w.y > 0.08) { let c = bark(i.model.xy + 0.37, model_x.xy, model_y.xy, fp, tint); b += vec4f(c.x, 0.0, 0.0, c.w) * w.y; bump += vec3f(c.y, c.z, 0.0) * w.y; }
         }
+        n = normalize(n - bump * on);
+        // Weathered grey on the plates, dark and warm between them.
+        let grey = vec3f(dot(alb, vec3f(0.34, 0.46, 0.20)));
+        // (From afar, the mean of the two.)
+        alb *= mix(vec3f(0.80, 0.77, 0.74), mix(vec3f(0.60, 0.53, 0.46), mix(alb, grey, 0.26) / max(alb, vec3f(1e-3)) * 0.98, b.x) * (0.80 + 0.36 * b.w), on);
+        open = mix(1.0, mix(0.42, 1.0, smoothstep(0.05, 0.75, b.x)), on * smoothstep(0.14, 0.04, fp));
+        rough_ = mix(0.97, 0.80, b.x);
+        // Moss at the foot, on the side the sun leaves, first where the rain stays; lichen in blots.
+        let side_ = 0.5 - 0.4 * dot(normalize(i.normal), G.sun.xyz);
+        let blot = noised(i.model * 2.3 + tint * 13.0, 1024).x + 0.5 * noised(i.model * 7.9, 1024).x * smoothstep(0.10, 0.03, fp);
+        let damp = smoothstep(0.35, 0.8, i.tone.w) * smoothstep(0.35, 0.75, side_ + 0.55 * smoothstep(3.0, 0.0, i.model.y) - 0.25 + 0.55 * blot + 0.2 * (b.w - 0.5)) * smoothstep(5.0, 1.0, i.model.y);
+        alb = mix(alb, underfoot(8, 0.0, i.tone) * (0.35 + 0.45 * b.x), damp * 0.70 * on);
+        rough_ = mix(rough_, 1.2, damp);
+        let crust = smoothstep(0.30, 0.42, blot * 0.9 + 0.35 * (b.w - 0.5) + 0.10 * side_) * b.x * (1.0 - damp);
+        alb = mix(alb, mix(grey * 1.5, vec3f(0.17, 0.185, 0.14), 0.5), crust * 0.36 * on);
     }
     if (!up_close() && part > 1.5 && part < 2.5 && dist < 200.0) {
         // Stones of the matter of the rock around.
@@ -440,9 +555,9 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         var tone = 0.0;
         var high = 0.0;
         var bump = vec3f(0.0);
-        for (var j = 0; j < 2; j++) {
-            let k = select(1.0 / 0.8, 1.0 / 3.4, j == 0);
-            let show = smoothstep(0.10, 0.02, fp * k) * select(0.75, 1.0, j == 0);
+        for (var j = 0; j < 3; j++) {
+            let k = select(select(1.0 / 0.21, 1.0 / 0.8, j == 1), 1.0 / 3.4, j == 0);
+            let show = smoothstep(select(0.10, 0.03, j == 2), select(0.02, 0.006, j == 2), fp * k) * select(select(0.55, 0.85, j == 1), 1.0, j == 0);
             if (show <= 0.0) { continue; }
             if (w.x > 0.05) { let q = pieces(2, i.model.zy * k + shift, model_x.zy * k, model_y.zy * k, 4096, 1.0); tone += (q.r - 0.42) * w.x * show; high += q.g * w.x; bump += vec3f(0.0, q.w, q.z) * w.x * show; }
             if (w.y > 0.05) { let q = pieces(2, i.model.xz * k + shift, model_x.xz * k, model_y.xz * k, 4096, 1.0); tone += (q.r - 0.42) * w.y * show; high += q.g * w.y; bump += vec3f(q.z, 0.0, q.w) * w.y * show; }
@@ -451,9 +566,14 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         let on = smoothstep(200.0, 90.0, dist);
         alb *= max(1.0 + 2.3 * tone * on, 0.22);
         n = normalize(n - (bump - n * dot(bump, n)) * 2.2 * on);
-        let a = vec2f(tone, high * 0.5);
-        // Lichen in blots.
-        alb = mix(alb, mix(alb, vec3f(0.34, 0.35, 0.27), 0.6), smoothstep(0.50, 0.62, a.g) * 0.30 * on * max(n.y, 0.0));
+        // Little light in its cracks and hollows; worn smooth where it stands out.
+        open = mix(1.0, mix(0.42, 1.0, smoothstep(-0.16, 0.06, tone)) * mix(0.45, 1.0, smoothstep(0.05, 0.42, i.part.y)), on);
+        rough_ = mix(0.90, 0.66, clamp(high * 0.7, 0.0, 1.0));
+        // Lichen in round crusts, pale ones and a few of rust, on what sees the sky.
+        let spot = textureSampleGrad(looks, soft, (i.model.xz + 0.4 * i.model.yy) / 1.7 + shift, 8, (model_x.xz + 0.4 * model_x.yy) / 1.7, (model_y.xz + 0.4 * model_y.yy) / 1.7);
+        let crust = smoothstep(0.66, 0.74, spot.b + 0.35 * tone) * smoothstep(0.44, 0.56, spot.r) * smoothstep(-0.1, 0.5, normalize(i.normal).y) * on;
+        let light_ = dot(alb, vec3f(0.30, 0.55, 0.15));
+        alb = mix(alb, mix(vec3f(0.36, 0.38, 0.30), vec3f(0.42, 0.24, 0.07), step(0.62, spot.a)) * (0.35 + 1.6 * light_), crust * 0.55);
         // Earth at the foot; in the woods, moss where the rain stays.
         alb = mix(alb, i.tone.rgb * 0.55, 0.75 * smoothstep(0.45, 0.0, i.part.y + 0.8 * tone) * on);
         let moss = smoothstep(0.25, 0.8, i.tone.w) * smoothstep(0.62, 0.92, n.y * 0.62 + 1.1 * tone + 0.55 * noised(i.model * 1.7 + tint * 19.0, 1024).x + 0.22);
@@ -474,7 +594,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     alb = mix(alb, vec3f(0.82, 0.85, 0.9), snow);
     let L = light_at(vec3f(0.0, 1.0, 0.0));
     let nl = dot(n, G.sun.xyz);
-    let lit = max((nl + through) / (1.0 + through), 0.0) + through * 0.35 * pow(max(dot(-v, G.sun.xyz), 0.0), 3.0);
+    var lit = max((nl + through) / (1.0 + through), 0.0) + through * 0.35 * pow(max(dot(-v, G.sun.xyz), 0.0), 3.0);
     var shade = i.look.w * tree_shade(i.at + G.sun.xyz * 0.3, normalize(i.normal));
     // Weed lying on the water: too thin for the shadow maps.
     if (mono >= CASCADE && part > 5.5 && i.look.w > 0.0 && locate(i.at).z < 1.5) { shade = i.look.w; }
@@ -486,12 +606,18 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     if (on_card) { ambient *= mix(0.22 + 0.78 * i.part.y, 0.40 + 0.60 * i.part.y, foot) * mix(0.50 + 0.50 * smoothstep(-0.5, 0.7, n.y), 0.72 + 0.28 * smoothstep(-0.5, 0.7, n.y), foot) * 0.92; }
     if (!up_close() && part > 0.5 && part < 1.5) {
         // Leaves with the sun behind them glow, yellower than it came.
-        ambient += L.sun / PI * vec3f(1.05, 1.15, 0.38) * (max(-nl, 0.0) * 0.45 + 0.55 * pow(max(dot(-v, G.sun.xyz), 0.0), 5.0)) * shade * i.part.y * select(1.0, 0.35, tile == 13);
+        ambient += L.sun / PI * vec3f(1.12, 1.15, 0.34) * (max(-nl, 0.0) * 0.55 + 1.05 * pow(max(dot(-v, G.sun.xyz), 0.0), 4.0)) * shade * i.part.y * mix(0.25, 1.15, thin) * select(1.0, 0.35, tile == 13);
+        // (What comes down from leaf to leaf, under a crown the sun is on.)
+        if (kind < 8) { ambient += L.sun / PI * vec3f(0.42, 0.52, 0.15) * 0.16 * max(G.sun.y, 0.0) * i.look.w * thin * (0.35 + 0.65 * i.part.y) * foot; }
     }
     // (The trunks stand under all those leaves.)
     if (!up_close() && (part < 0.5 || (part > 1.5 && part < 2.5))) { ambient *= mix(vec3f(1.0), vec3f(0.50, 0.57, 0.42), i.tone.w * smoothstep(400.0, 100.0, dist)); }
     // (And go up into the dark of the crown: cut off against it, they would look broken.)
-    if (!up_close() && part < 0.5 && i.uv.x > 50.0) { ambient *= mix(1.0, smoothstep(0.10, 0.74, i.part.y), 0.85 * smoothstep(400.0, 100.0, dist)); }
+    if (!up_close() && part < 0.5 && i.uv.x > 50.0) { ambient *= mix(1.0, smoothstep(0.02, 0.62, i.part.y), 0.90 * smoothstep(400.0, 100.0, dist)); }
+    ambient *= open;
+    lit *= mix(1.0, open, 0.6);
+    // (In the woods the sun comes to the trunks through more leaves than the crowns are drawn with.)
+    if (!up_close() && part < 0.5) { lit *= mix(1.0, 0.55, i.tone.w); }
     if (on_card && kind < 8) { ambient *= 1.0 + 0.55 * foot * (1.0 - i.part.y); }
     if (up_close()) {
         ambient = around(n, L) * (0.50 + 0.50 * i.part.y) * 1.25;
@@ -518,6 +644,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         alb *= mix(vec3f(0.42, 0.46, 0.34), vec3f(0.85), smoothstep(0.2, 2.2, z + 0.5 * noised(i.model * 0.7, 1024).x));
     }
     var col = alb / PI * L.sun * lit * shade + alb * ambient;
+    if (rough_ < 1.0) { col += sheen(n, v, rough_, L, shade * open * select(select(1.0, 0.25, part < 0.5), 0.40, on_card || (part > 5.5 && part < 6.5)), open * i.part.y * select(1.0, select(0.45, 0.10, kind >= 8 || tile == 12 || tile > 14), on_card)) * smoothstep(260.0, 120.0, dist) * select(1.0, smoothstep(0.06, 0.03, fp), on_card) * (1.0 - 0.8 * snow); }
     if (mono == GLASS && (part > 6.5 || kind == 5)) { col += glass_shine(n, v, L, 1.0 - snow, shade); }
     let night = night_life(mono);
     if (night > 0.0) { col += alb * u.bio.rgb * night * 0.012; col += plant_glow(mono, kind, part, i.part.y, tint, i.model) * night; }

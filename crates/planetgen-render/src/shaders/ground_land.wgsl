@@ -52,6 +52,21 @@ fn sky_towards(r: vec3f, l: Light) -> vec3f {
     return e * mix(mix(vec3f(0.8), sky_tint(), 0.35), sky_tint() * vec3f(0.55, 0.6, 0.7), pow(z, 0.45)) * 0.16 * u.atm2.y;
 }
 
+// How much of a wall it is, and which way that faces.
+var<private> stood: f32 = 0.0;
+var<private> stood_out: vec3f = vec3f(0.0, 1.0, 0.0);
+// How much of the sun gets to the ground past the relief and the trees.
+// From the relief of the fields, the one the shadows are looked for in: a hollow of the fine
+// relief alone would seem buried.
+fn sun_at(q: vec2f, p: vec3f, up_l: vec3f, base_h: f32, fp: f32, near: f32) -> f32 {
+    // (On a wall, from in front of the mesh: the height of the fields beats there from texel to texel.)
+    var from_ = place(q, base_h + select(4.0, 0.7 + fp * 2.0, up_close()));
+    if (stood > 0.0) { from_ = mix(from_, p + stood_out * 8.0, stood); }
+    var s = mix(1.0, relief_shade(from_, fp), near);
+    if (near > 0.5) { s *= tree_shade(p, up_l); }
+    return s;
+}
+
 // How far the next pixels are (known to the first stage of the fragment alone).
 var<private> dpdx_rel: vec3f;
 var<private> dpdy_rel: vec3f;
@@ -261,15 +276,38 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     // finer than their slope is known): there the mesh itself tells.
     var stands_ = 0.0;
     let mesh_n = normalize(face) * select(-1.0, 1.0, face.y >= 0.0);
+    // The same for its true walls, and which way they face; how high over their foot.
+    var wall_ = 0.0;
+    var wall_n = mesh_n;
+    var over_foot = 1e3;
     if (!up_close() && near > 0.0) {
         let real = min(length(mesh_n.xz) / max(mesh_n.y, 0.05), 6.0);
         // (Frayed, and well over it: a lone triangle that happens to lean is no cliff.)
         stands_ = smoothstep(0.75, 1.5, real - slope + 0.8 * wave_at(lp, 4.0).x * shows(4.0 / fp) + 0.6 * wave_at(lp, 16.0).x) * near;
         slope = mix(slope, real, stands_);
+        wall_ = smoothstep(0.85, 1.4, real) * smoothstep(40.0, 15.0, fp);
+        if (wall_ > 0.0) {
+            // On a wall the fields beat from texel to texel, and the triangles from one to the next:
+            // upright stripes. Which way it faces, and where its foot lies, are read more widely.
+            let e = max(soil.texel * 3.0, G.base.w * f32(1u << level) * 2.5);
+            let gw = vec2f(macro_height(q + vec2f(e, 0.0)) - macro_height(q - vec2f(e, 0.0)), macro_height(q + vec2f(0.0, e)) - macro_height(q - vec2f(0.0, e))) / (2.0 * e);
+            let l = max(length(gw), 1e-3);
+            // (Never the other side of a blade of rock thinner than that.)
+            let agree = smoothstep(0.15, 0.55, dot(-gw / l, mesh_n.xz / max(length(mesh_n.xz), 1e-3)));
+            wall_n = normalize(mix(mesh_n, normalize(vec3f(-gw / l * max(l, 2.8), 1.0).xzy), smoothstep(0.15, 0.5, l) * agree));
+            over_foot = locate(p).z - macro_height(q + normalize(wall_n.xz + vec2f(1e-4, 0.0)) * e * 1.3);
+            slope = max(slope, 1.6 * wall_);
+        }
     }
 
     // The generated colours, then what they are made of as it shows from closer and closer.
     var alb = soil.albedo;
+    // The dark under the ledges of a wall; the sun that gets here.
+    var pent = 0.0;
+    var reached = 0.0;
+    stood = wall_;
+    stood_out = wall_n;
+    if (!up_close()) { reached = cs * sun_at(q, p, up_l, base_h, fp, near); }
     if (foot) { alb = G.rock.rgb; }
     // The foot of a far wall, over what the fields hold for sea: rock, not water.
     if (up_close()) {
@@ -319,12 +357,24 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     }
     // Steep ground sheds its soil: ledges of rock, scree at their foot.
     var cliff = smoothstep(0.75, 1.15, slope + mott * 0.25) * near;
-    if (DRY) { cliff *= 1.0 - sandy(soil.make.z); }
+    // (Sand slides off what is steeper than it can lie.)
+    if (DRY) { cliff *= 1.0 - (1.0 - wall_) * sandy(soil.make.z) * smoothstep(1.7, 1.0, length(big.yz + lift_g)); }
+    // Debris heaped at its foot.
+    cliff = max(cliff, wall_ * near) * (1.0 - 0.85 * wall_ * smoothstep(1.0, 0.3, over_foot / (9.0 + 16.0 * n64 + 5.0 * n16 + 4.0)));
     let ledge = 0.8 + 0.35 * sin(h * 0.35 + n64 * 5.0) * smoothstep(3.0, 0.8, fp) + 0.3 * mott;
     alb = mix(alb, G.rock.rgb * ledge, cliff * 0.9);
-    if (mono >= CASCADE && near > 0.0) { alb = mix(alb, ocean_cliff(mono, alb, lp, h, slope, cliff, fp), near); }
+    // (At the height of the mesh: that of the fields leaps from texel to texel down a wall.)
+    var wall = Wall(vec3f(1.0), vec3f(0.0), 0.0, h);
+    if (cliff > 0.01 && !up_close()) { wall = wall_of(lp, locate(p).z, fp); }
+    let wall_h = mix(h, locate(p).z, select(0.0, smoothstep(0.75, 1.1, slope), walls));
+    if (mono >= CASCADE && near > 0.0) { 
+        // (On most walls, the colours of its beds alone, at one point of the lattice where all its
+        // other patterns are still: what the wall is broken into, and stained with, is `wall_of`.)
+        let still = walls && ((mono >= 34 && mono <= 44) || (mono >= 47 && mono <= 58) || mono >= 62);
+        alb = mix(alb, ocean_cliff(mono, alb, select(lp, vec3f(8192.0), still), select(wall_h, wall.y, still), slope, cliff, fp), near);
+    }
     if (mono > 0) { n = slope_normal(q, g + lift_g + own_g * (1.0 - cliff)); }
-    n = normalize(mix(n, mesh_n, stands_));
+    n = normalize(mix(n, wall_n, max(stands_, wall_)));
     if (!up_close()) {
         // The grain of the ground takes the light too: clods and tufts, and more so bare rock.
         let grain = w16.yzw * 0.05 + w4.yzw * 0.06 + w1.yzw * 0.04;
@@ -332,10 +382,11 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         n = normalize(n - vec3f(dot(grain, G.t1.xyz), 0.0, dot(grain, G.t2.xyz)) * k);
         if (cliff > 0.0) {
             // Rock: spurs, blocks and cracks, and beds that stand out one over the other.
-            let rock = w64.yzw * 0.34 + w16.yzw * 0.36 + w4.yzw * 0.24 + w1.yzw * 0.10;
-            let bed = cos(locate(p).z * 0.42 + n64 * 4.0 + n16 * 2.0) * smoothstep(4.0, 1.0, fp);
-            n = normalize(n - (vec3f(dot(rock, G.t1.xyz), dot(rock, G.up.xyz), dot(rock, G.t2.xyz)) + vec3f(0.0, 0.22 * bed, 0.0)) * cliff * near);
-            alb *= 1.0 + cliff * near * (0.10 * bed + 0.45 * n16 + 0.30 * n4);
+            let rock = w16.yzw * 0.22 + w4.yzw * 0.20 + w1.yzw * 0.10;
+            let lean = rock + wall.g - to_fixed(n) * dot(rock + wall.g, to_fixed(n));
+            n = normalize(n - vec3f(dot(lean, G.t1.xyz), dot(lean, G.up.xyz), dot(lean, G.t2.xyz)) * cliff * near);
+            alb *= mix(vec3f(1.0), wall.tone * (1.0 - 0.62 * wall.dark) * (1.0 + 0.24 * n16 + 0.16 * n4), cliff * near);
+            pent = wall.dark * cliff * near;
         }
     }
     // Under the trees, and the canopy itself where they are too far to be drawn one by one.
@@ -359,43 +410,81 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let snow = max(cover.x, soil.mat.y * near) * (1.0 - cliff * 0.8);
     // Fresh and wind-packed snow.
     alb = mix(alb, vec3f(0.82, 0.85, 0.9) * mix(1.0, 0.8 + 0.14 * mott, near), snow);
+    // (A little darker than it is, or the light would leave nothing of its shapes.)
+    alb *= 1.0 - 0.20 * snow * near;
     // What it is made of.
     var open = 1.0;
     var blades = 0.0;
+    // How it shines: roughness, water lying on it, and the sun left by its own relief.
+    var rough = 0.9;
+    var film = 0.0;
+    var own_lit = 1.0;
+    // Wet near the pools and the shore, and where the rains are heavy.
+    var soaked = 0.0;
+    if (near > 0.0 && fp < 0.35) {
+        soaked = max(smoothstep(0.02, 0.30, soil.mat.x), smoothstep(1.6, 0.3, at_h) * step(0.0, h) * select(0.0, 1.0, big.x < 2.0));
+        if (!DRY) { soaked = max(soaked, 0.55 * smoothstep(0.55, 0.95, soil.mat.z)); }
+        soaked *= near * smoothstep(0.35, 0.15, fp);
+    }
     if (!up_close() && near > 0.0) {
         let on = near * (1.0 - far_wood * canopy);
         if (on > 0.02) {
             var sand = 0.0;
             if (DRY) { sand = sandy(soil.make.z); } else if (!TROPIC && mono == 0) { sand = smoothstep(0.15, 0.6, soil.make.z); }
+            sand *= 1.0 - wall_;
             let at = select(lp, G.base.xyz + to_fixed(p), walls);
-            lay_matter(select(place(q, 0.0), p, walls));
-            let m = dressed(alb, at, n, vec4f(woods, grass, sand, soil.make.w), slope, cliff, clamp(snow, 0.0, 1.0), to_fixed(over_x), to_fixed(over_y), fp);
+            lay_matter(select(place(q, 0.0), p, walls || slope > 0.45));
+            if (fp < 0.35) {
+                sunlit = reached > 0.02;
+                // (In the shade of the woods only what lies at one's feet.)
+                delve = 1.0 - select(0.0, smoothstep(0.004, 0.010, fp), !sunlit || canopy > 0.5);
+                look_along(v, soaked);
+            }
+            // (Laid by the broad lie of the land: each ripple of a dune would turn the tile its way.)
+            let lie_n = normalize(mix(slope_normal(q, big.yz + lift_g), mix(mesh_n, wall_n, smoothstep(0.10, 0.50, fp)), smoothstep(0.6, 1.0, slope)));
+            let m = dressed(alb, at, lie_n, vec4f(woods, grass, sand, soil.make.w), slope, cliff, clamp(snow, 0.0, 1.0), to_fixed(over_x), to_fixed(over_y), fp);
             alb = mix(alb, m.alb, on);
             let g3 = m.g - to_fixed(n) * dot(m.g, to_fixed(n));
-            n = normalize(n - vec3f(dot(g3, G.t1.xyz), dot(g3, G.up.xyz), dot(g3, G.t2.xyz)) * on * 0.85);
-            open = mix(1.0, m.open, on);
+            n = normalize(n - vec3f(dot(g3, G.t1.xyz), dot(g3, G.up.xyz), dot(g3, G.t2.xyz)) * on * mix(0.85, 1.15, smoothstep(0.03, 0.01, fp)));
+            open = mix(1.0, m.open, on) * (1.0 - 0.45 * pent);
             blades = m.turf * on;
+            rough = mix(rough, m.rough, on);
+            film = m.wet * on;
+            own_lit = mix(1.0, m.lit, on);
         }
     }
 
+    if (up_close() && near > 0.0) { rough = mix(0.80, 0.34, smoothstep(0.55, 0.15, at_h)); }
+    if (film > 0.0) { n = normalize(mix(n, up_l, film)); }
     let ndl = max(dot(n, G.sun.xyz), 0.0);
-    // From the relief of the fields, the one the shadows are looked for in: a hollow of the fine
-    // relief alone would seem buried.
-    var shade = 0.0;
     // (What is turned away from the sun has no use for shadows.)
-    if (ndl > 0.0 || !up_close()) {
-        shade = cs * mix(1.0, relief_shade(place(q, base_h + select(4.0, 0.7 + fp * 2.0, up_close())), fp), near);
-        if (near > 0.5) { shade *= tree_shade(p, up_l); }
-    }
+    var shade = reached;
+    if (up_close() && ndl > 0.0) { shade = sun_at(q, p, up_l, base_h, fp, near) * cs; }
     let ao = open * mix(1.0, 0.65 + 0.35 * clamp(dot(n, up_l), 0.0, 1.0), near) * (1.0 - 0.3 * canopy * (1.0 - far_wood));
+    shade *= own_lit;
     col = alb / PI * L.sun * ndl * shade * mix(1.0, open, 0.5);
     // Grass with the sun behind it glows.
     col += alb / PI * L.sun * vec3f(1.05, 1.10, 0.55) * shade * blades * (0.10 + 0.55 * pow(max(dot(-v, G.sun.xyz), 0.0), 4.0)) * max(G.sun.y + 0.1, 0.0);
     // (From high up, the flat light of the view from orbit.)
-    var round = around(n, L) * hemmed(q, base_h, near);
+    var round = around(n, L) * hemmed(q, mix(base_h, max(base_h, locate(p).z), stood), near);
     // (Under the trees little of the sky is left.)
     if (!up_close()) { round *= 1.0 - 0.45 * canopy * (1.0 - far_wood) * smoothstep(400.0, 100.0, dist); }
     col += alb * select(mix(L.sky, round, near), round, up_close()) * ao;
+    // What the surface itself throws back: the sun, and the sky at a grazing angle.
+    let shines = near * smoothstep(0.35, 0.12, fp) * (1.0 - far_wood * canopy);
+    // (Dry ground in the dark of the woods has nothing to mirror.)
+    if (shines > 0.02 && (reached > 0.02 || up_close() || canopy < 0.5 || film > 0.05)) {
+        let k = shines;
+        let f0 = mix(0.04, 0.02, max(film, snow));
+        let nv = clamp(dot(n, v), 0.02, 1.0);
+        var r = reflect(-v, n);
+        r.y = abs(r.y);
+        var sky = vec3f(0.0);
+        if (film > 0.3) { sky_from = dir_at(q) * G.t1.w; sky = sea_sky(r, L); } else { sky = sky_towards(normalize(r + up_l * rough * rough), L); sky = 0.28 * mix(sky, vec3f(dot(sky, vec3f(0.33))), 0.6); }
+        let hid = ao * ao * mix(1.0, 0.12, canopy) * mix(0.5, 1.0, own_lit);
+        col += k * (L.sun * shade * sun_shine(n, v, G.sun.xyz, rough, f0) + sky * hid * sky_share(nv, rough, f0) * (1.0 - 0.6 * smoothstep(0.6, 0.9, rough)));
+        if (snow > 0.4 && ndl > 0.0) { col += k * snow * L.sun * shade * sparkle(n, v, fp) * 1.6; }
+    }
     if (mono == GLASS) { col += glass_shine(n, v, L, smoothstep(0.3, 0.7, soil.make.z) * (1.0 - woods) * near * (1.0 - snow) * 0.8, shade); }
     let night = night_life(mono);
     if (night > 0.0) { col += alb * u.bio.rgb * night * 0.012; col += ground_glow(lp, soil, fp) * night * (1.0 - snow) * (1.0 - cliff); }

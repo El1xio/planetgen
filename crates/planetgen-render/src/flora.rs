@@ -335,13 +335,21 @@ std::thread_local! {
     /// The tile of the cards of the crowns.
     static TILE: std::cell::Cell<u32> = const { std::cell::Cell::new(looks::SPRAY) };
     static DRESS: std::cell::Cell<Option<Leaves>> = const { std::cell::Cell::new(None) };
+    /// Whether they are made to be seen from a few steps: wood is rounder then.
+    static NEAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether its heads of leaves are loose, sprays sticking out all round (`shrub`).
+    static LOOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The balls of leaves of the plant being made: middle and half-sizes (`shaded`).
+    static MASS: std::cell::RefCell<Vec<(V3, V3)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A plant with its leaves on.
 fn dressed(l: Leaves, plant: impl FnOnce() -> Mesh) -> Mesh {
     DRESS.set(Some(l));
-    let m = plant();
+    MASS.with_borrow_mut(Vec::clear);
+    let mut m = plant();
     DRESS.set(None);
+    if l.crown { m.shaded(); }
     m
 }
 
@@ -398,12 +406,13 @@ impl Mesh {
         let first = self.i.len();
         BALLS.set(BALLS.get() + (part == 1.0) as u32);
         if let Some(l) = DRESS.get().filter(|_| part == 1.0) {
+            MASS.with_borrow_mut(|b| b.push((at, r)));
             if l.crown { self.sprays(at, r, l, seed) } else { self.foliage(at, r, l, seed) }
             if l.heart <= 0.0 {
                 return;
             }
             // What is left behind the leaves: the dark heart of the crown.
-            r = r.map(|x| x * l.heart);
+            r = r.map(|x| x * l.heart * if LOOSE.get() { 0.66 } else { 1.0 });
         }
         let shade = match DRESS.get().filter(|_| part == 1.0) {
             Some(l) if l.crown => 0.34,
@@ -453,19 +462,24 @@ impl Mesh {
     /// under it only fills the slopes.)
     fn trunk(&mut self, a: V3, b: V3, ra: f32, rb: f32) {
         use std::f32::consts::TAU;
-        let sides = if SPARE.get() { 14 } else { 32 };
+        let sides = if SPARE.get() { 12 } else { 20 };
         let base = self.v.len() as u32;
         let high = b[1];
         // Height, girth, how far the roots stand out of it, light.
         let foot = [(a[1], 1.45, 1.65, 0.40), (0.0, 1.30, 1.25, 0.42), (ra * 0.30, 1.18, 0.72, 0.52), (ra * 0.85, 1.09, 0.36, 0.62), (ra * 1.8, 1.02, 0.18, 0.72), (ra * 3.4, 0.98, 0.09, 0.75)];
         let from = (ra * 3.4).min(high * 0.4);
         let end = rb / ra;
-        // (A tall one goes up into its leaves, a short one parts into boughs in the open.)
-        let dark = if high > 0.45 { 0.54 } else { 0.08 };
+        // (That of a conifer goes up into the dark of its boughs; the others: `shaded`.)
+        let lit = |y: f32| if BALLS.get() == 0 && high > 0.45 { 0.08 + 0.62 * (-(y - 0.05).max(0.0) * 11.0).exp() } else { 0.72 };
         // (Thick trunks do not spread as much more.)
         let spread = (0.034 / ra).min(1.0).powf(1.3);
-        let up = [0.22f32, 0.46, 0.72, 1.0].map(|t| (from + (high - from) * t, 0.98 + (end - 0.98) * t.powf(1.25), 0.05, 0.70 - dark * t.powf(0.6)));
-        let steps: Vec<_> = foot.iter().map(|&(y, w, r, l)| (y.min(from), w, r, l)).chain(up).collect();
+        let cuts = if SPARE.get() { 4 } else { 6 };
+        let up = (1..=cuts).map(|k| {
+            let t = k as f32 / cuts as f32;
+            let y = from + (high - from) * t;
+            (y, 0.98 + (end - 0.98) * t.powf(1.25), 0.09 * (1.0 - t), lit(y))
+        });
+        let steps: Vec<_> = foot.iter().map(|&(y, w, r, l)| (y.min(from), w, r, f32::min(l, lit(y)))).chain(up).collect();
         let seed = (ra * 9000.0) as u32;
         // Five roots, none like the next.
         let roots = [0, 1, 2, 3, 4].map(|k| ((k as f32 + 0.62 * (rnd(seed + 17, k) - 0.5)) / 5.0 * TAU, 0.55 + 0.75 * rnd(seed + 18, k), 0.22 + 0.10 * rnd(seed + 19, k)));
@@ -482,7 +496,7 @@ impl Mesh {
         };
         for (j, &(y, _, _, light)) in steps.iter().enumerate() {
             let t = ((y - a[1]) / (b[1] - a[1])).clamp(0.0, 1.0);
-            let sway = ra * 0.30 * ((t * 7.0 + ra * 90.0).sin() + 0.4 * (t * 17.0).sin()) * (t * (1.0 - t) * 4.0);
+            let sway = ra * 0.27 * ((t * 6.0 + ra * 90.0).sin() + 0.25 * (t * 11.0).sin()) * (t * (1.0 - t) * 4.0);
             let at = [a[0] + (b[0] - a[0]) * t + sway, y, a[2] + (b[2] - a[2]) * t - sway * 0.6];
             let (k0, k1) = (j.saturating_sub(1), (j + 1).min(steps.len() - 1));
             for k in 0..=sides {
@@ -601,7 +615,7 @@ fn cross(a: V3, b: V3) -> V3 {
 impl Mesh {
     /// A branch in any direction, round whatever way it leans.
     fn bough(&mut self, a: V3, b: V3, ra: f32, rb: f32, n: u32, part: f32, light: f32) {
-        let n = rough(n, 3);
+        let n = if NEAR.get() && part == 0.0 && n > 3 && ra >= 0.02 { n.max(9) } else { rough(n, 3) };
         let base = self.v.len() as u32;
         let way = norm(add(b, scale(a, -1.0)));
         let (u, w) = across(way);
@@ -625,6 +639,8 @@ impl Mesh {
     fn lathe(&mut self, at: V3, rings: &[(f32, f32, f32, f32)], n: u32, wobble: f32, seed: u32) {
         // (The caps of the fungi must stay round.)
         let n = rough(n, if rings.iter().any(|r| r.2 == 3.0) { 8 } else { 5 });
+        // (A stem one stands beside is round.)
+        let n = if NEAR.get() && n >= 6 && rings[0].2 == 0.0 { n.max(15) } else { n };
         let base = self.v.len() as u32;
         let m = rings.len();
         for (j, &(r, y, part, light)) in rings.iter().enumerate() {
@@ -951,12 +967,12 @@ fn cherry(far: bool) -> Mesh {
         m.limb([0.0, -0.08, 0.0], [0.0, 0.6, 0.0], 0.045, 0.02, 3);
         return m;
     }
-    m.limb([0.0, -0.08, 0.0], [0.03, 0.27, 0.0], 0.055, 0.04, 7);
+    m.limb([0.0, -0.08, 0.0], [0.03, 0.30, 0.0], 0.055, 0.047, 7);
     for k in 0..6 {
         let a = k as f32 * 1.05 + 0.4 * rnd(102, k);
         let (s, c) = a.sin_cos();
         let mid = [0.03 + c * 0.26, 0.5 + 0.1 * rnd(103, k), s * 0.26];
-        m.bough([0.03, 0.25, 0.0], mid, 0.028, 0.016, 5, 0.0, 0.6);
+        m.arm([0.03, 0.235 + 0.008 * k as f32, 0.0], mid, 0.027, 0.015, 6, 0.6, 1370 + k);
         for j in 0..4 {
             let b = a + (j as f32 - 1.5) * 0.42;
             let out = 0.36 + 0.24 * rnd(104, k * 4 + j);
@@ -2168,7 +2184,8 @@ impl Mesh {
             let (s, c) = (k as f32 * 2.399_963 + a(1)).sin_cos();
             let q = (1.0 - y * y).max(0.0).sqrt();
             let d = [c * q, y, s * q];
-            let depth = if l.n < 5 { 0.35 } else { 0.55 + 0.38 * a(2).sqrt() };
+            // (One in nine sticks out: no crown is a ball.)
+            let depth = if l.n < 5 { 0.35 } else if LOOSE.get() && a(9) < 0.34 { 0.95 + 0.42 * a(2) } else if a(9) < 0.11 { 0.96 + 0.12 * a(2) } else { 0.55 + 0.38 * a(2).sqrt() };
             let p = add(at, [d[0] * r[0] * depth, d[1] * r[1] * depth, d[2] * r[2] * depth]);
             // Facing out, askew.
             let any = [a(3) - 0.5, a(4) - 0.5, a(5) - 0.5];
@@ -2179,8 +2196,66 @@ impl Mesh {
             // (As flat as the ball is.)
             let fit = |v: V3| [0, 1, 2].map(|j| v[j] * half * (0.45 * r[j] + 0.55 * size));
             let (u, w) = (fit(add(scale(u, ct), scale(w, st))), fit(add(scale(w, ct), scale(u, -st))));
-            let light = (0.62 + 0.38 * d[1]) * (0.45 + 0.60 * depth);
+            let light = (0.62 + 0.38 * d[1]) * (0.45 + 0.60 * depth.min(0.95));
             self.card(p, u, w, at, r, light, a(8) < 0.5);
+        }
+    }
+
+    /// The light that finds its way through the leaves to each point: little to a trunk that goes up
+    /// into its crown, less between two heads of leaves than on them. The crown as a whole stays as
+    /// bright as it was.
+    fn shaded(&mut self) {
+        let balls = MASS.with_borrow_mut(std::mem::take);
+        if balls.is_empty() {
+            return;
+        }
+        let lo = balls.iter().fold([9.0f32; 3], |a, (c, r)| [0, 1, 2].map(|k| a[k].min(c[k] - r[k])));
+        let hi = balls.iter().fold([-9.0f32; 3], |a, (c, r)| [0, 1, 2].map(|k| a[k].max(c[k] + r[k])));
+        let size = (0..3).map(|k| hi[k] - lo[k]).sum::<f32>() / 3.0;
+        const WAYS: u32 = 18;
+        let ways: Vec<(V3, f32)> = (0..WAYS).map(|k| {
+            // Most of it comes from above.
+            let y = 1.0 - 1.5 * (k as f32 + 0.5) / WAYS as f32;
+            let (s, c) = (k as f32 * 2.399_963).sin_cos();
+            let q = (1.0 - y * y).sqrt();
+            ([c * q, y, s * q], 0.45 + 0.55 * y.max(0.0))
+        }).collect();
+        let all: f32 = ways.iter().map(|w| w.1).sum();
+        let open = |p: V3| ways.iter().map(|(d, w)| {
+            // How far it goes through the balls: they lie in one another, the longest way counts most.
+            let (mut sum, mut most) = (0.0f32, 0.0f32);
+            for (c, r) in &balls {
+                let (o, e) = ([0, 1, 2].map(|k| (p[k] - c[k]) / r[k]), [0, 1, 2].map(|k| d[k] / r[k]));
+                let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                let (a, b, g) = (dot(e, e), dot(o, e), dot(o, o) - 1.0);
+                let det = b * b - a * g;
+                if det <= 0.0 { continue; }
+                let long = ((-b + det.sqrt()) / a).max(0.0) - ((-b - det.sqrt()) / a).max(0.0);
+                sum += long;
+                most = most.max(long);
+            }
+            w * (-6.5 * (0.35 * sum + 0.65 * most) / size).exp()
+        }).sum::<f32>() / all;
+        let leaf = |v: &Vertex| v.part[0] == 10.0;
+        // (For the wood a little higher up: the lowest sprays hang down round it.)
+        let seen: Vec<f32> = self.v.iter().map(|v| open(if leaf(v) { v.pos } else { add(v.pos, [0.0, 0.05, 0.0]) })).collect();
+        let (mut n, mut mean, mut was, mut is) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for (v, s) in self.v.iter().zip(&seen).filter(|(v, _)| leaf(v)) {
+            (n, mean, was) = (n + 1.0, mean + s, was + v.part[1]);
+        }
+        mean /= n.max(1.0);
+        for (v, s) in self.v.iter_mut().zip(&seen) {
+            if v.part[0] == 0.0 {
+                let t = ((s - 0.45) / 0.37).clamp(0.0, 1.0);
+                v.part[1] *= 0.06 + 0.94 * t * t * (3.0 - 2.0 * t);
+            } else if leaf(v) {
+                v.part[1] = (v.part[1] * (0.45 + 0.55 * s / mean.max(0.05)).clamp(0.45, 1.5)).clamp(0.08, 1.0);
+                is += v.part[1];
+            }
+        }
+        let k = (was / is.max(1e-3)).clamp(0.8, 1.25);
+        for v in self.v.iter_mut().filter(|v| v.part[0] == 10.0) {
+            v.part[1] = (v.part[1] * k).min(1.0);
         }
     }
 
@@ -2455,8 +2530,12 @@ fn posy() -> Mesh {
 fn herbs() -> Mesh {
     TILE.set(looks::HERBS);
     let mut m = Mesh::default();
-    m.tussock([0.0, -0.08, 0.0], 1.06, 0.72, 4, 721);
-    m.tussock([-0.55, -0.08, 0.40], 0.74, 0.56, 3, 723);
+    // (Well into the ground: their lowest leaves lie on it.)
+    m.tussock([0.0, -0.24, 0.0], 1.22, 0.72, 4, 721);
+    m.tussock([-0.55, -0.22, 0.40], 0.88, 0.56, 3, 723);
+    // Leaves flat on the soil, in the shade of the others: none of it hangs in the air.
+    TILE.set(looks::SPRAY);
+    m.card([-0.10, 0.07, 0.08], [0.80, 0.03, 0.10], [-0.10, 0.02, 0.78], [-0.10, -0.6, 0.08], [1.0; 3], 0.52, false);
     m.one_high()
 }
 
@@ -2564,7 +2643,7 @@ fn oak_close(far: bool) -> Mesh {
 /// Mastic, myrtle, rosemary: small leaves on twigs that show.
 fn shrub_close(far: bool) -> Mesh {
     if far { return shrub(true); }
-    let mut m = dressed(Leaves { n: 830, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.04, crown: false }, || shrub(false));
+    let mut m = dressed(Leaves { n: 530, long: 0.045, wide: 0.0125, out: 0.8, heart: 0.04, crown: false }, || shrub(false));
     for k in 0..12 {
         let (s, c) = (k as f32 * 2.4).sin_cos();
         let out = 0.18 + 0.30 * rnd(461, k);
@@ -2738,15 +2817,20 @@ fn shrub(far: bool) -> Mesh {
         return m;
     }
     // Clumps of every size at every height, on stems that show between them: no ball.
-    for k in 0..9 {
+    LOOSE.set(true);
+    // Large ones low, small ones at the end of their stems, a few shoots above the rest.
+    for k in 0..14 {
         let a = k as f32 * 2.4 + 0.9 * rnd(14, k);
-        let ring = if k == 0 { 0.06 } else { 0.24 + 0.30 * rnd(15, k) };
-        let y = if k == 0 { 0.68 } else { 0.24 + 0.44 * rnd(12, k) * (1.35 - ring) };
-        let r = 0.17 + 0.15 * rnd(13, k);
+        let shoot = k % 5 == 3;
+        let ring = if k == 0 { 0.06 } else if shoot { 0.10 + 0.26 * rnd(15, k) } else { 0.20 + 0.42 * rnd(15, k) };
+        let y = if k == 0 { 0.52 } else if shoot { 0.74 + 0.16 * rnd(12, k) } else { 0.18 + 0.50 * rnd(12, k) * (1.35 - ring) };
+        let r = if shoot { 0.085 + 0.035 * rnd(13, k) } else { 0.11 + 0.15 * rnd(13, k) * rnd(13, k) + if k < 4 { 0.05 } else { 0.0 } };
         let at = [a.cos() * ring, y, a.sin() * ring];
-        m.arm([a.cos() * 0.05, -0.05, a.sin() * 0.05], at, 0.022, 0.007, 4, 0.40, 1350 + k);
+        // (Half of the stems are lost in the leaves.)
+        if shoot || k % 2 == 0 { m.arm([a.cos() * 0.05, -0.05, a.sin() * 0.05], at, 0.022, 0.007, 4, 0.40, 1350 + k); }
         m.ball(at, [r * 1.12, r * (0.80 + 0.45 * rnd(16, k)), r], 1, 0.2, 1.0, 300 + k);
     }
+    LOOSE.set(false);
     m
 }
 
@@ -2965,7 +3049,9 @@ pub fn flora() -> Flora {
         }
         let (from, count, base) = *out.parts.iter().rev().nth(1).expect("the near mesh");
         let around = out.indices[from as usize..(from + count) as usize].iter().map(|&i| out.vertices[(i as i32 + base) as usize].pos);
-        out.girth.push(around.filter(|p| p[1] < 0.30).map(|p| p[0].hypot(p[2])).fold(0.0, f32::max));
+        let girth = around.filter(|p| p[1] < 0.30).map(|p| p[0].hypot(p[2])).fold(0.0, f32::max);
+        // (With a little room to spare, but for the sheets of grass.)
+        out.girth.push(if girth < 1.5 { girth * 1.06 } else { girth });
         out.reach.push(out.vertices[first..].iter().map(|v| v.pos.iter().map(|x| x * x).sum::<f32>().sqrt()).fold(0.0, f32::max));
     }
     out
@@ -2976,6 +3062,7 @@ fn versions(form: Form) -> [Mesh; 4] {
     let made = [(false, false, false), (true, false, false), (false, true, false), (false, false, true)].map(|(far, spare, blob)| {
             SPARE.set(spare);
             BLOB.set(blob);
+            NEAR.set(!far && !spare && !blob);
             let plant = |far: bool| match form {
                 Form::Conifer => leafy(far, looks::BOUGH, conifer),
                 Form::Broadleaf => leafy(far, looks::FINE_SPRAY, |far| broadleaf(far, false)),

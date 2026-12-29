@@ -484,6 +484,13 @@ fn light_at(up_l: vec3f) -> Light {
     let night = e * vec3f(0.0024, 0.0034, 0.0056) * near * u.atm2.y * smoothstep(0.05, -0.20, mu);
     // A second sun lights the ground too (without shadows of its own).
     let other = second_sun(to_world(dir_at(vec2f(0.0)))) * 0.6;
+    if (!urban()) {
+        // Under a clear sky the open is five or six times as bright as the shade beside it; the sun
+        // low, when more and more of the light comes from the sky, only twice.
+        let high = smoothstep(0.05, 0.45, mu) * near * u.atm2.y;
+        let cool = mix(vec3f(1.0), vec3f(0.90, 1.0, 1.16), step(sky_tint().r, sky_tint().b));
+        return Light(e * day * red * mix(1.0, 1.32, high), (sky * cool * mix(0.96, 0.60, high) + night + e * 0.0015) * u.tune.x + other);
+    }
     return Light(e * day * red, (sky + night + e * 0.0015) * u.tune.x + other);
 }
 
