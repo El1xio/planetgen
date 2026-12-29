@@ -56,6 +56,9 @@ const PALACE: u8 = 61;
 const ARENA: u8 = 62;
 const PARK2: u8 = 63;
 const STARPORT: u8 = 88;
+/// Those that hover beside the towers: with cut corners, two in one, a small hexagon, a great disc, a long rectangle, a
+/// small round one.
+const PLATES: [u8; 6] = [89, 90, 91, 92, 93, 94];
 
 /// What a piece of the city lives on: what stands there, how high, how close, and the hue of its roofs
 /// (city_trade.wgsl, in the same order).
@@ -489,7 +492,7 @@ impl Quarter {
                 let a = (s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0;
                 let q = Square { c, half, way: Vec2::from_angle(a) };
                 let kind = (s[3] >> 24) as u8;
-                (!matches!(kind, BRIDGE | LEDGE | STEPS) && q.away(p) <= reach).then_some((q, (s[1] >> 16) as f32 * 0.1, kind))
+                (!matches!(kind, BRIDGE | LEDGE | STEPS) && !PLATES.contains(&kind) && q.away(p) <= reach).then_some((q, (s[1] >> 16) as f32 * 0.1, kind))
             })
         })
     }
@@ -791,6 +794,8 @@ struct Maker {
     clefts: Vec<Cleft>,
     /// Steps between squares.
     steps: Vec<Built>,
+    /// What hovers beside the towers.
+    plates: Vec<Built>,
     /// Streets inside the districts wide enough for a stream: from, to.
     streets: Vec<(Vec2, Vec2)>,
     /// Of a ringed quarter: its hub, rings and spokes (Layout).
@@ -1515,6 +1520,68 @@ impl Maker {
         Built { s: Square { c: b.s.c + way * (b.s.half + wide * 0.5 - 0.2) + off, half: wide * 0.5, way: -way.perp() }, tall, lift: lift - tall * 0.5, kind: LEDGE, seed, zone: b.zone, rim: 0.0 }
     }
 
+    /// Plates that hover beside the great towers, for ships to set down on and shuttles to go over from: a few, never
+    /// in the way of a stream or of another tower. The last of all to be laid out: nothing else changes for them.
+    fn landings(&mut self) {
+        const LEAST: f32 = 330.0;
+        /// From a tower that has some to the next, metres.
+        const APART: f32 = 300.0;
+        let alone = |b: &&Built| b.kind != PLAZA && b.kind != STARPORT && !is_block(b.kind) && b.lift == 0.0;
+        let mut hosts: Vec<Built> = self.great.iter().chain(&self.crust).filter(alone).filter(|b| b.tall >= LEAST).copied().collect();
+        hosts.sort_by(|a, b| b.tall.total_cmp(&a.tall));
+        let tall: Vec<Built> = self.great.iter().chain(&self.crust).filter(|b| b.lift == 0.0 && b.tall > 110.0).copied().collect();
+        let mut taken: Vec<Vec2> = Vec::new();
+        for h in hosts {
+            if taken.iter().any(|t| t.distance(h.s.c) < APART) || !self.d.chance(0.8) {
+                continue;
+            }
+            let many = self.d.pick(&[(1, 1.0), (2, if h.tall > 480.0 { 0.45 } else { 0.0 }), (3, if h.tall > 800.0 { 0.3 } else { 0.0 })]);
+            let near: Vec<Built> = tall.iter().filter(|b| b.s.c.distance(h.s.c) < 220.0 + 1.42 * (h.s.half + b.s.half) && b.s.c != h.s.c).copied().collect();
+            let first = self.plates.len();
+            for _ in 0..many {
+                for _ in 0..24 {
+                    let kind = self.d.pick(&[(PLATES[0], 0.8), (PLATES[1], 0.35), (PLATES[2], 0.7), (PLATES[3], 1.0), (PLATES[4], 1.0), (PLATES[5], 0.7)]);
+                    let [wide, high] = natural(kind);
+                    let out = turned(h.s.way, self.d.below(4));
+                    let c = h.s.c + out * (h.s.half + wide * 0.5 + self.d.range(6.0, 26.0)) + out.perp() * h.s.half * self.d.range(-0.55, 0.55);
+                    let lift = (h.tall * self.d.range(0.30, 0.74)).clamp(165.0, 1300.0);
+                    let s = Square { c, half: wide * 0.5, way: -out.perp() };
+                    if !self.ground.inside(c, wide)
+                        || near.iter().any(|b| b.tall + 30.0 > lift && b.s.meets(&s, 16.0))
+                        || self.plates[first..].iter().any(|p| (p.lift - lift).abs() < 60.0)
+                        || self.plates[..first].iter().any(|p| (p.lift - lift).abs() < 60.0 && p.s.meets(&s, 40.0))
+                        || self.crossed(c, wide * 0.71 + 16.0, lift - 14.0, lift + high + 14.0)
+                    {
+                        continue;
+                    }
+                    let seed = self.d.next() as u32;
+                    self.plates.push(Built { s, tall: high, lift, kind, seed, zone: h.zone, rim: 0.0 });
+                    break;
+                }
+            }
+            if self.plates.len() > first {
+                taken.push(h.s.c);
+            }
+        }
+    }
+
+    /// Whether a stream goes by within `reach` of a point between two heights.
+    fn crossed(&self, c: Vec2, reach: f32, low: f32, high: f32) -> bool {
+        self.lanes.iter().filter(|l| vec2(l.at[0], l.at[1]).distance(c) < l.at[2] + reach).any(|l| {
+            let ([x, y, _, lift], [turn, curve, _, space]) = (l.tone, l.lane);
+            // (What goes up or down is kept away from at any height.)
+            if l.what[3] >> 16 == 0 && !(low..=high).contains(&lift) {
+                return false;
+            }
+            let (from, way) = (vec2(x, y), Vec2::from_angle(turn));
+            if curve != 0.0 {
+                return ((from + way.perp() / curve).distance(c) - 1.0 / curve.abs()).abs() < reach;
+            }
+            let at = way.dot(c - from).clamp(l.what[0] as f32 * space, (l.what[0] as usize + TOGETHER) as f32 * space);
+            (from + way * at).distance(c) < reach
+        })
+    }
+
     /// Bridges from wall to wall over the streets, more and more seldom down into the depths, and
     /// galleries along the walls that face an open pit.
     fn bridges(&mut self) {
@@ -1802,7 +1869,7 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
         part(land.at - other, half);
     }
     let layout = d.unit();
-    let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], streets: vec![], web: None, hearts: vec![] };
+    let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], plates: vec![], streets: vec![], web: None, hearts: vec![] };
     let mut places = Vec::new();
     let mut marks: Vec<(Vec2, f32)> = Vec::new();
     let ringed = layout < t.rings;
@@ -2342,6 +2409,8 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         }
     }
 
+    m.landings();
+
     pack(m, at, x, z, places)
 }
 
@@ -2406,6 +2475,8 @@ fn pack(mut m: Maker, at: DVec3, x: DVec3, z: DVec3, places: Vec<Place>) -> Quar
     put(&deep, 1200.0, 3_000);
     m.steps.sort_by_key(|b| cell(b.s.c, 3000.0));
     put(&m.steps, 3000.0, 2_000);
+    m.plates.sort_by_key(|b| (b.zone, cell(b.s.c, 3000.0)));
+    put(&m.plates, 3000.0, 9_600);
     // What stands on the squares.
     for b in &squares {
         batches.push(Batch { at: [b.s.c.x, b.s.c.y, b.s.half * 1.5, DECK + 30.0], what: [b.seed, 0, 2, 900], tone: [b.s.half * 2.0, b.s.way.to_angle(), b.tall, 0.0], lane: [0.0; 4] });
@@ -2484,7 +2555,7 @@ mod tests {
             let all: Vec<_> = q.batches.iter().filter(|b| b.what[2] == 0).flat_map(|b| q.round(vec2(b.at[0], b.at[1]), 0.0).take(0).chain({
                 let o = vec2(b.at[0], b.at[1]);
                 q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().map(move |s| (Square { c: o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1, half: (s[1] & 0xffff) as f32 * 0.05, way: Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0) }, (s[1] >> 16) as f32 * 0.1, (s[3] >> 24) as u8)).collect::<Vec<_>>()
-            })).filter(|b| !matches!(b.2, BRIDGE | LEDGE | STEPS)).collect();
+            })).filter(|b| !matches!(b.2, BRIDGE | LEDGE | STEPS) && !PLATES.contains(&b.2)).collect();
             let mut cells: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
             for (k, b) in all.iter().enumerate() {
                 cells.entry(((b.0.c.x / 256.0).floor() as i32, (b.0.c.y / 256.0).floor() as i32)).or_default().push(k);
@@ -2506,6 +2577,47 @@ mod tests {
             for p in &q.places {
                 assert!(q.round(p.stand, 0.0).any(|b| b.2 == PLAZA) && !q.round(p.stand, 0.5).any(|b| b.2 != PLAZA && b.1 > DECK), "{p:?}");
             }
+        }
+    }
+
+    /// The plates that hover: some on every world, few of them, each beside a tower and clear of all the rest. With
+    /// AT=code (and NEAR): where they are, for a look at them.
+    #[test]
+    fn plates_hover_beside_towers() {
+        let at = std::env::var("AT").ok();
+        let [la, lo] = std::env::var("NEAR").map_or([12.0, 18.4], |s| [0, 1].map(|k| s.split(',').nth(k).unwrap().parse::<f64>().unwrap())).map(f64::to_radians);
+        for code in at.as_deref().map_or(vec!["ECT-00000001", "ECC-00000001", "ECR-00000001", "ECI-00000002", "ECN-00000001", "ECM-00000001", "ECV-00000001", "ECF-00000001", "ECA-00000001"], |c| vec![c]) {
+            let p = Preset::from_code(code).unwrap();
+            let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+            let (mut plates, mut quarters, mut talls, mut most) = (0, 0, 0, [0, 0]);
+            for (_, n) in near(&t, r, DVec3::new(la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()), 20_000.0) {
+                let q = plan(&t, r, n);
+                let all: Vec<(Square, f32, f32, u8)> = q.batches.iter().filter(|b| b.what[2] == 0).flat_map(|b| {
+                    let o = vec2(b.at[0], b.at[1]);
+                    q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().map(move |s| (Square { c: o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1, half: (s[1] & 0xffff) as f32 * 0.05, way: Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0) }, (s[1] >> 16) as f32 * 0.1, (s[2] >> 16) as i16 as f32 * 0.2, (s[3] >> 24) as u8))
+                }).collect();
+                let own: Vec<_> = all.iter().filter(|b| PLATES.contains(&b.3)).collect();
+                for (k, (s, tall, lift, _)) in own.iter().enumerate() {
+                    assert!(*lift > 160.0);
+                    let round: Vec<_> = all.iter().filter(|b| b.2 == 0.0 && b.1 > *lift).collect();
+                    assert!(!round.iter().any(|b| b.0.meets(s, 4.0)), "{code}: in a tower");
+                    assert!(round.iter().any(|b| b.0.meets(s, 30.0)), "{code}: by itself");
+                    assert!(!own[..k].iter().any(|b| b.0.meets(s, 5.0) && (b.2 - lift).abs() < tall + 20.0), "{code}: in another");
+                    if at.is_some() {
+                        // (From 110 m off, over its edge, the tower behind.)
+                        let (from, to) = (q.dir(s.c + s.way.perp() * 95.0 + s.way * 60.0, r), q.dir(s.c, r));
+                        let e = DVec3::Y.cross(from).normalize();
+                        let heading = (to - from).dot(e).atan2((to - from).dot(from.cross(e))).to_degrees();
+                        println!("{code}@{:.6},{:.6},{:.0},{heading:.0}: {:.0} m wide", from.y.asin().to_degrees(), from.x.atan2(from.z).to_degrees(), lift - DECK + 42.0, s.half * 2.0);
+                    }
+                }
+                plates += own.len();
+                quarters += 1;
+                talls += all.iter().filter(|b| b.2 == 0.0 && b.1 > 330.0).count();
+                most = [most[0].max(q.sites.len()), most[1].max(q.batches.len())];
+            }
+            println!("{code}: {plates} plates in {quarters} quarters, for {talls} towers over 330 m; most sites {}, batches {}", most[0], most[1]);
+            assert!(at.is_some() || plates > quarters && plates < talls, "{code}: {plates}");
         }
     }
 

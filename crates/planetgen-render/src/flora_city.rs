@@ -120,9 +120,17 @@ pub enum CityForm {
     Mass8,
     // A whole deck of the city, its ships out of sight below: every style has its own.
     Starport,
+    // Plates that hover beside the great towers: of concrete, two of metal together, a small one of steel;
+    // then a round one, a long rectangle, a small round one.
+    Plate1,
+    Plate2,
+    Plate3,
+    Plate4,
+    Plate5,
+    Plate6,
 }
 
-pub const CITY_KINDS: usize = 89;
+pub const CITY_KINDS: usize = 95;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -132,7 +140,7 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Tower4, Tower5, Tower6, Tower7, Tower8, Tower9, Tower10, Mass1, Mass2, Mass3, Mass4,
         Pads, Hangars, Tanks, Old1, Old2, Park, Watch, Power, Stacks, Belfry, Hive, Palace, Arena, Park2,
         Block13, Block14, Block15, Block16, Block17, Block18, Block19, Block20, Block21, Block22, Block23, Block24,
-        Tower11, Tower12, Tower13, Tower14, Tower15, Tower16, Tower17, Tower18, Mass5, Mass6, Mass7, Mass8, Starport,
+        Tower11, Tower12, Tower13, Tower14, Tower15, Tower16, Tower17, Tower18, Mass5, Mass6, Mass7, Mass8, Starport, Plate1, Plate2, Plate3, Plate4, Plate5, Plate6,
     ]
 };
 
@@ -145,9 +153,13 @@ impl CityForm {
 pub fn is_block(kind: usize) -> bool {
     matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63..=75)
 }
-/// Whether it is small: ships, bridges, what hangs on walls or stands on the squares.
+/// Whether it is small: ships, bridges, what hangs on walls or stands on the squares, the plates that hover.
 pub fn is_small(kind: usize) -> bool {
-    matches!(kind, 14..=19 | 22 | 23)
+    matches!(kind, 14..=19 | 22 | 23) || is_plate(kind)
+}
+/// Whether it hovers beside a tower, for ships to set down on.
+pub fn is_plate(kind: usize) -> bool {
+    matches!(kind, 89..=94)
 }
 /// Whether it is as wide as several blocks.
 pub fn is_mass(kind: usize) -> bool {
@@ -177,7 +189,7 @@ fn elder(kind: usize) -> CityForm {
 
 /// Whether a style builds a kind at all.
 pub fn is_built(kind: usize, style: Style) -> bool {
-    kind < 64 || kind == 88 || style.has_more()
+    kind < 64 || kind >= 88 || style.has_more()
 }
 
 /// How wide and tall each stands, metres (tools/ville/sortes.py).
@@ -256,6 +268,13 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Mass7 => [280.0, 900.0],
         CityForm::Mass8 => [300.0, 540.0],
         CityForm::Starport => [960.0, 300.0],
+        // (Its quay, at z = -0.5, looks at the tower.)
+        CityForm::Plate1 => [54.0, 20.0],
+        CityForm::Plate2 => [84.0, 20.0],
+        CityForm::Plate3 => [36.0, 14.0],
+        CityForm::Plate4 => [58.0, 20.0],
+        CityForm::Plate5 => [80.0, 20.0],
+        CityForm::Plate6 => [34.0, 14.0],
     }
 }
 
@@ -405,6 +424,12 @@ mod tests {
             46..=49 | 60 | 84..=87 => [18000, 2400, 260],
             11..=13 | 61 | 62 => [26000, 3000, 300],
             88 => [120000, 24000, 2600],
+            89 => [5000, 500, 60],
+            90 => [7000, 1000, 110],
+            91 => [3500, 420, 60],
+            92 => [6000, 800, 120],
+            93 => [6000, 700, 60],
+            94 => [4000, 600, 100],
             _ => [1600, 230, 24],
         }
     }

@@ -31,12 +31,14 @@ fn vs_beacon(i: LampIn) -> LampOut {
     let c = cos(i.look.x);
     let s = sin(i.look.x);
     let v = i.pos * shape.xyx;
-    var rel = i.at.xyz + vec3f(c * v.x - s * v.z, v.y + 1.2, s * v.x + c * v.z) - G.eye.xyz;
+    // (On the plates that hover, seen from close by, they are small.)
+    let plate = i.look.x > 890.0;
+    var rel = i.at.xyz + vec3f(c * v.x - s * v.z, v.y + select(1.2, 0.5, plate), s * v.x + c * v.z) - G.eye.xyz;
     let far = length(rel);
     let pixel = far * u.screen.z;
     // A lamp of a metre or so, never less than a dot; further off a dot stands for less and less light, and
     // there are fewer: thousands of towers would make the horizon red.
-    let real = select(0.7, 1.1, i.corner.z > 0.5);
+    let real = select(select(0.7, 1.1, i.corner.z > 0.5), 0.42, plate);
     let wide = max(real, 1.25 * pixel);
     let share = 1.0 / (1.0 + pow(far / 5000.0, 2.0));
     let less = share * smoothstep(0.0, 0.08, share * 1.4 + 0.02 - fract(i.look.y * 57.1));

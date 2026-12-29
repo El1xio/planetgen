@@ -461,6 +461,9 @@ et des canyons sans fond sur 4 km de profondeur. Le plan de la ville se lit déj
 **Des spatioports** de près d'un kilomètre de côté s'étendent au milieu des quartiers portuaires, un dessin par style : grandes
 dalles, portes de hangar fermées, terminal, lignes de lumière, et une tour de contrôle assortie, aussi posée à part parmi les pistes.
 
+**Des plateformes flottent** à côté de quelques grandes tours : une petite dalle de béton, de métal ou d'acier (ronde, rectangulaire, à pans coupés) où se poser, un quai du côté
+de la tour pour la navette, et des feux rouges anticollision aux coins et sous la coque.
+
 Chaque style a une soixantaine de sortes de bâtiments ou plus, modelés et texturés dans Blender par un générateur (`tools/ville`). Une ville
 posée au sol demande environ 4,8 Go de mémoire vidéo.
 

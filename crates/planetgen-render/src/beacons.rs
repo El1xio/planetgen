@@ -1,11 +1,12 @@
 //! The red lamps on the towers of the city worlds, so that nothing flies into them: one that flashes on
 //! each summit, steady ones lower down. They are placed on the meshes by themselves (`lamps`): a new
-//! building has its own without a word. Drawn on the instances of the towers, which the GPU has counted
+//! building has its own without a word. The plates that hover beside the towers flash at their corners
+//! and under their keel. Drawn on the instances of the towers, which the GPU has counted
 //! (ground_city_sow.wgsl): the counts are copied into draws of their own.
 
 use glam::Vec3;
 
-use crate::flora_city::{CITY_FORMS, CityForm, CityMesh, is_block, is_small, natural};
+use crate::flora_city::{CITY_FORMS, CityForm, CityMesh, is_block, is_plate, is_small, natural};
 
 pub const SHADER: &str = include_str!("shaders/ground_city_beacons.wgsl");
 
@@ -27,6 +28,9 @@ pub const LAYOUT: wgpu::VertexBufferLayout = wgpu::VertexBufferLayout { array_st
 /// Where the lamps of a building go: its highest point, then the highest ones well away from those
 /// already lit. Those about as high as the first flash with it; they come first.
 fn lamps(kind: CityForm, m: &CityMesh) -> Vec<(Vec3, bool)> {
+    if is_plate(kind as usize) {
+        return round(m);
+    }
     let [wide, tall] = natural(kind);
     if is_block(kind as usize) || is_small(kind as usize) || tall < LOWEST {
         return Vec::new();
@@ -45,6 +49,18 @@ fn lamps(kind: CityForm, m: &CityMesh) -> Vec<(Vec3, bool)> {
         }
     }
     out
+}
+
+/// Those of a plate, all of which flash together: at its four corners, on the edge, and at its lowest point, for who
+/// comes from below.
+fn round(m: &CityMesh) -> Vec<(Vec3, bool)> {
+    let points = || m.v.iter().map(|v| Vec3::from(v.pos));
+    let corner = |x: f32, z: f32| points().max_by(|a, b| (a.x * x + a.z * z + a.y * 0.02).total_cmp(&(b.x * x + b.z * z + b.y * 0.02)));
+    let low = points().map(|p| p.y).fold(f32::MAX, f32::min);
+    let keel = points().filter(|p| p.y < low + 0.02).min_by(|a, b| a.x.hypot(a.z).total_cmp(&b.x.hypot(b.z)));
+    // (A little under it: a lamp stands half a metre over its place.)
+    let keel = keel.map(|p| p - Vec3::Y * 0.06);
+    [corner(1.0, 0.8), corner(-0.8, 1.0), corner(-1.0, -0.8), corner(0.8, -1.0), keel].into_iter().flatten().map(|p| (p, true)).collect()
 }
 
 /// Those of a style, and their draws.
@@ -129,6 +145,11 @@ mod tests {
                 let m = &meshes(kind, style)[0];
                 let l = lamps(kind, m);
                 let what = format!("{style:?} {kind:?}");
+                if is_plate(kind as usize) {
+                    assert!(l.len() == MOST && l.iter().all(|l| l.1), "{what}: {l:?}");
+                    assert!(l[..4].iter().all(|(p, _)| p.x.abs().max(p.z.abs()) > 0.2 && p.y > 0.2), "{what}: {l:?}");
+                    continue;
+                }
                 if is_block(kind as usize) || is_small(kind as usize) || natural(kind)[1] < LOWEST {
                     assert!(l.is_empty(), "{what}");
                     continue;

@@ -1475,3 +1475,228 @@ def steps(k, p, s):
                 g = [lerp(u, v, t) for u, v in zip(a, b)]
                 k.box(x - 0.04, x + 0.04, g[1] - 0.04, g[1] + 0.04, max(g[2] - 1.15, 0.05), g[2], TRIM)
             k.bar(a, b, 0.10, 0.07, TRIM)
+
+
+# ---- The plates that hover beside the towers ----
+
+def thruster(k, x, y, r, top):
+    """What bears a plate up: a drum under it, light in its mouth."""
+    if k.far:
+        return
+    k.lathe([(r * 0.72, 0.5), (r, 1.5), (r, top - 2.0), (r * 0.74, top)] if k.near else [(r * 0.8, 0.5), (r * 0.8, top)], k.by(16, 7, 3), [TRIM, MACHINE, TRIM], (x, y))
+    k.lathe([(r * 0.56, 0.12), (r * 0.56, 0.7)], k.by(14, 5, 3), LAMP, (x, y), flags=(0,))
+    if k.near:
+        for i in range(4):
+            a = TAU * (i + 0.5) / 4
+            with k.at(x, y, 0, a):
+                k.box(r * 0.9, r * 1.22, -0.3, 0.3, 1.8, top - 1.2, TRIM)
+
+
+def plate_edge(k, o, z, open_=(), every=5.0):
+    """Round a plate: a rail but where ships and shuttles go by, lamps in its edge."""
+    for i, (a, b) in enumerate(zip(o, o[1:] + o[:1])):
+        l = math.dist(a, b)
+        with k.wall(a, b):
+            m = max(1, round(l / 11))
+            for j in range(m):
+                x = l * (j + 0.5) / m
+                k.box(x - 0.7, x + 0.7, z - 1.05, z - 0.65, -0.2, 0.10, LAMP)
+            if i in open_ or not k.near:
+                continue
+            n = max(1, round((l - 1.6) / every))
+            for j in range(n + 1):
+                x = lerp(0.8, l - 0.8, j / n)
+                k.box(x - 0.09, x + 0.09, z - SINK, z + 1.12, -0.85, -0.67, TRIM)
+            k.box(0.7, l - 0.7, z + 1.05, z + 1.2, -0.88, -0.64, TRIM)
+
+
+def quay(k, x, y0, y1, z, w=6.4):
+    """Where the shuttle of the tower comes alongside: a short tongue, two posts of light."""
+    k.box(x - w / 2, x + w / 2, y0, y1, z - 1.1, z - 0.12, TRIM, DECK)
+    if k.near:
+        for g in (-1, 1):
+            k.box(x + g * (w / 2 - 0.35) - 0.16, x + g * (w / 2 - 0.35) + 0.16, y1 - 0.6, y1 - 0.28, z - 0.3, z + 1.5, TRIM)
+            k.box(x + g * (w / 2 - 0.35) - 0.12, x + g * (w / 2 - 0.35) + 0.12, y1 - 0.56, y1 - 0.32, z + 1.45, z + 2.1, LAMP)
+
+
+def shelter(k, x0, x1, y0, y1, z, h):
+    """Where one waits: a low room with windows under a slab that juts out."""
+    k.box(x0, x1, y0, y1, z - SINK, z + h, BANDS, ROOF)
+    k.box(x0 - 0.9, x1 + 0.5, y0 - 1.5, y1 + 0.4, z + h - 0.1, z + h + 0.45, TRIM, ROOF, 0.1)
+    if k.near:
+        k.box(x0 + 0.4, x1 - 0.4, y0 - 0.12, y0 + 0.1, z + h - 0.75, z + h - 0.45, LAMP)
+        k.box(x0 + 1.0, x0 + 3.2, y0 + 0.8, y1 - 0.8, z + h + 0.3, z + h + 1.4, MACHINE, TRIM)
+        k.mast(x1 - 0.9, y1 - 0.9, z + h + 0.3, 0.16, 5.2)
+
+
+def pad_marks(c, r, n=28):
+    """Where to set down: a ring, a smaller one, four strokes that point at them."""
+    x, y = c
+    out = [(ring(x, y, r, n), TRIM), (ring(x, y, r - 0.9, n), DECK), (ring(x, y, r * 0.30, 16), TRIM), (ring(x, y, r * 0.30 - 0.6, 16), DECK)]
+    for i in range(4):
+        out.append((turned(rect(x + r * 0.52, x + r * 0.86, y - 0.4, y + 0.4), PI / 4 + i * PI / 2, c), TRIM))
+    return out
+
+
+def plaque1(k, p, s):
+    """A plate of concrete with cut corners on four thrusters, a shelter and a quay on the side of the tower."""
+    z, o = 9.0, soft(0, -1.5, 49, 49, 12, 1)
+    if k.far:
+        k.loft([(grown(o, -15), 2.6), (grown(o, -4), z - 1.8), (o, z - 1.6), (o, z)], [MACHINE, TRIM, STONE], DECK, TRIM)
+        return
+    with k.heap("body"):
+        c = 0.35 if k.near else 0.0
+        k.loft([(grown(o, -14), 4.2), (grown(o, -5), z - 2.3), (grown(o, -0.9), z - 2.0), (o, z - 1.5), (o, z - c)] + ([(grown(o, -c), z)] if c else []), [MACHINE, TRIM, TRIM, STONE, STONE], DECK, TRIM, (0, 0, 0, 0, 2))
+    for x, y in ((-14, -15.5), (14, -15.5), (-14, 12.5), (14, 12.5)):
+        thruster(k, x, y, 4.0, 7.4)
+    quay(k, 0, 22, 26.7, z)
+    shelter(k, 5.5, 15.5, 15.5, 21.5, z, 3.6)
+    plate_edge(k, o, z, (1, 5, 6))
+    if k.near:
+        k.inlay(z, DECK, [(grown(o, -1.4), TRIM), (grown(o, -1.8), DECK)] + pad_marks((0, -4.5), 14.5))
+        for i in range(8):
+            a = TAU * (i + 0.5) / 8
+            k.box(15.9 * math.cos(a) - 0.2, 15.9 * math.cos(a) + 0.2, 15.9 * math.sin(a) - 4.7, 15.9 * math.sin(a) - 4.3, z - SINK, z + 0.35, LAMP, TRIM)
+        k.box(-17, -13.5, 16.5, 20.5, z - SINK, z + 1.9, MACHINE, TRIM)
+        k.box(-12.6, -10.4, 18.2, 20.4, z - SINK, z + 1.2, PLATES, TRIM)
+
+
+def plaque2(k, p, s):
+    """Two plates of metal slid one under the other, a place to land on each, six thrusters."""
+    a, b = soft(-17, -1, 46, 44, 7, 1), soft(20, -5, 42, 38, 7, 1)
+    za, zb = 9.6, 7.6
+    if k.far:
+        k.prism(a, za - 1.8, za, PLATES, DECK)
+        k.prism(b, zb - 1.8, zb, PLATES, DECK)
+        k.prism(rect(-28, 30, -10, 6), 3.0, zb - 1.7, MACHINE, ROOF)
+        return
+    c = 0.3 if k.near else 0.0
+    with k.heap("body"):
+        k.loft([(grown(b, -10), 3.8), (grown(b, -3), zb - 1.9), (b, zb - 1.4), (b, zb - c)] + ([(grown(b, -c), zb)] if c else []), [MACHINE, TRIM, PLATES, PLATES], DECK, TRIM, (0, 0, 0, 2))
+        k.loft([(grown(a, -11), 4.4), (grown(a, -3), za - 1.9), (a, za - 1.4), (a, za - c)] + ([(grown(a, -c), za)] if c else []), [MACHINE, TRIM, PLATES, PLATES], DECK, TRIM, (0, 0, 0, 2))
+    for x, y, t in ((-31, -14, 8.0), (-31, 12, 8.0), (-5, 14, 8.0), (-5, -15, 8.0), (32, -16, 6.0), (32, 6, 6.0)):
+        thruster(k, x, y, 3.6, t)
+    quay(k, -17, 19, 25.5, za, 8.0)
+    shelter(k, -8.5, 3.0, 12.0, 18.5, za, 3.6)
+    plate_edge(k, a, za, (5, 6, 7, 0, 1))
+    plate_edge(k, b, zb, (3, 4, 5, 6))
+    if k.near:
+        # Steps from one to the other.
+        for j in range(5):
+            k.box(5.6, 6.2 + 0.7 * (5 - j), 4.0, 8.5, zb - SINK, zb + 0.38 * (j + 1), TRIM, DECK)
+        k.inlay(za, DECK, [(grown(a, -1.4), TRIM), (grown(a, -1.8), DECK)] + pad_marks((-18, -4), 14.0))
+        k.inlay(zb, DECK, pad_marks((24, -5), 11.5))
+        k.box(-37.5, -34.5, 9, 14, za - SINK, za + 2.2, MACHINE, TRIM)
+        k.box(-33.8, -31.5, 11.5, 14.0, za - SINK, za + 1.4, PLATES, TRIM)
+
+
+def plaque3(k, p, s):
+    """The smallest: a hexagon of steel for one ship on one great thruster, three arms under it."""
+    z, o = 7.6, ring(0, -0.8, 16.6, 6, PI / 6)
+    if k.far:
+        k.loft([(ring(0, -0.8, 5, 6, PI / 6), 0.4), (ring(0, -0.8, 14, 6, PI / 6), z - 1.4), (o, z - 1.2), (o, z)], [MACHINE, TRIM, HULL], DECK, TRIM)
+        return
+    with k.heap("body"):
+        c = 0.25 if k.near else 0.0
+        k.loft([(grown(o, -8), 4.0), (grown(o, -2.2), z - 1.5), (o, z - 1.1), (o, z - c)] + ([(grown(o, -c), z)] if c else []), [MACHINE, TRIM, HULL, HULL], DECK, TRIM, (0, 0, 0, 2))
+    thruster(k, 0, -0.8, 5.4, 5.4)
+    for i in range(3):
+        with k.at(0, -0.8, 0, PI / 6 + TAU * i / 3):
+            k.beam([(4.0, 0, 2.6), (9.5, 0, 3.6), (14.4, 0, z - 1.0)], 1.3, k.by([1.8, 1.4, 0.9], 1.2, 0), TRIM, (0, 1, 0))
+    quay(k, 0, 13.0, 17.6, z, 5.0)
+    plate_edge(k, o, z, (1, 4))
+    if k.near:
+        k.inlay(z, DECK, [(grown(o, -1.3), TRIM), (grown(o, -1.7), DECK)] + pad_marks((0, -1.6), 11.0))
+        k.box(6.2, 8.8, 9.2, 11.0, z - SINK, z + 2.3, MACHINE, TRIM)
+        k.mast(7.5, 10.2, z + 2.2, 0.12, 3.6)
+
+
+def disc(k, c, r, z, thick, matter, n):
+    """A round plate: its hull drawn in underneath, its edge planed."""
+    rings = [(ring(*c, r * 0.42, n), z - thick * 2.6), (ring(*c, r * 0.86, n), z - thick * 1.5), (ring(*c, r, n), z - thick)]
+    c0 = 0.35 if k.near else 0.0
+    rings += [(ring(*c, r, n), z - c0)] + ([(ring(*c, r - c0, n), z)] if c0 else [])
+    with k.heap("body"):
+        k.loft(rings, [MACHINE, TRIM, matter, matter], DECK, TRIM, (0, 0, 0, 2))
+
+
+def plaque4(k, p, s):
+    """A great disc of concrete round one pad, on three thrusters; a lower ring of steel runs about it."""
+    z, c, r, n = 9.4, (0, -1.8), 25.0, k.by(40, 20, 12)
+    disc(k, c, r, z, 1.6, STONE, n)
+    if k.far:
+        return
+    for i in range(3):
+        a = PI / 6 + TAU * i / 3
+        thruster(k, c[0] + 15.5 * math.cos(a), c[1] + 15.5 * math.sin(a), 4.2, 7.4)
+    # The girdle under its edge, held by brackets.
+    k.hoop([(r - 0.9, z - 2.7), (r + 1.3, z - 2.7), (r + 1.3, z - 2.0), (r - 0.9, z - 2.0)], n, TRIM, c)
+    quay(k, 0, 21.5, 28.7, z)
+    with k.at(0, 0, 0, 0):
+        shelter(k, 7.0, 15.0, 13.4, 18.2, z, 3.6)
+    m = k.by(20, 6, 0)
+    for i in range(m):
+        a = TAU * (i + 0.5) / m
+        with k.at(*c, 0, a):
+            k.box(r - 0.16, r + 0.14, -0.7, 0.7, z - 1.1, z - 0.7, LAMP)
+    if not k.near:
+        return
+    # A rail over two arcs, the way in left open.
+    for a0, a1 in ((0.9 * PI, 1.35 * PI), (1.65 * PI, 2.1 * PI)):
+        k.hoop([(r - 0.9, z + 1.05), (r - 0.7, z + 1.05), (r - 0.7, z + 1.2), (r - 0.9, z + 1.2)], 10, TRIM, c, (a0, a1))
+        for i in range(8):
+            with k.at(*c, 0, lerp(a0, a1, i / 7)):
+                k.box(r - 0.9, r - 0.72, -0.09, 0.09, z - SINK, z + 1.12, TRIM)
+    k.inlay(z, DECK, [(ring(*c, r - 1.4, 40), TRIM), (ring(*c, r - 1.8, 40), DECK)] + pad_marks((0, -5.0), 14.5))
+    k.box(-14.5, -11.0, 13.0, 16.6, z - SINK, z + 1.9, MACHINE, TRIM)
+
+
+def plaque5(k, p, s):
+    """A long rectangle of metal: a pad at one end, a strip where craft wait in line at the other. (Set back in its square,
+    against the side of the tower.)"""
+    z, o = 9.0, rect(-38.5, 38.5, 1.0, 34.0)
+    if k.far:
+        k.loft([(grown(o, -9), 3.2), (grown(o, -2), z - 1.8), (o, z - 1.6), (o, z)], [MACHINE, TRIM, PLATES], DECK, TRIM)
+        return
+    c = 0.3 if k.near else 0.0
+    with k.heap("body"):
+        k.loft([(grown(o, -9), 4.4), (grown(o, -2.4), z - 2.0), (o, z - 1.5), (o, z - c)] + ([(grown(o, -c), z)] if c else []), [MACHINE, TRIM, PLATES, PLATES], DECK, TRIM, (0, 0, 0, 2))
+    for x, y in ((-28, 9.5), (28, 9.5), (-28, 25.5), (28, 25.5)):
+        thruster(k, x, y, 3.8, 7.2)
+    quay(k, 12, 33, 39.4, z, 8.0)
+    shelter(k, 20, 33, 26.5, 32.5, z, 3.8)
+    plate_edge(k, o, z, (0, 2))
+    if k.near:
+        marks = [(grown(o, -1.4), TRIM), (grown(o, -1.8), DECK)] + pad_marks((-20, 16.5), 12.5)
+        for x in (3.0, 14.5, 26.0):
+            # Places in a row, open towards the edge.
+            marks += [(rect(x - 0.25, x + 0.25, 4.5, 17.0), TRIM), (rect(x + 9.6, x + 10.1, 4.5, 17.0), TRIM), (rect(x + 0.25, x + 9.6, 16.5, 17.0), TRIM)]
+        k.inlay(z, DECK, marks)
+        k.box(-36.5, -33.0, 28.5, 32.5, z - SINK, z + 2.0, MACHINE, TRIM)
+        k.box(-32.0, -29.6, 30.2, 32.5, z - SINK, z + 1.2, PLATES, TRIM)
+
+
+def plaque6(k, p, s):
+    """A small round one of steel for a single craft, on one great thruster; four ribs bend up to its edge."""
+    z, c, r, n = 7.6, (0, -0.9), 14.8, k.by(32, 16, 10)
+    disc(k, c, r, z, 1.15, HULL, n)
+    if k.far:
+        return
+    thruster(k, *c, 5.0, 5.6)
+    for i in range(4):
+        with k.at(*c, 0, PI / 4 + PI / 2 * i):
+            k.beam([(3.6, 0, 2.4), (9.0, 0, 3.4), (13.4, 0, z - 1.0)], 1.1, k.by([1.7, 1.3, 0.8], 1.1, 0), TRIM, (0, 1, 0))
+    quay(k, 0, 12.0, 16.6, z, 5.0)
+    m = k.by(12, 4, 0)
+    for i in range(m):
+        with k.at(*c, 0, TAU * (i + 0.5) / m):
+            k.box(r - 0.16, r + 0.12, -0.6, 0.6, z - 0.95, z - 0.6, LAMP)
+    if not k.near:
+        return
+    k.hoop([(r - 0.8, z + 1.05), (r - 0.62, z + 1.05), (r - 0.62, z + 1.2), (r - 0.8, z + 1.2)], 14, TRIM, c, (0.95 * PI, 2.05 * PI))
+    for i in range(11):
+        with k.at(*c, 0, lerp(0.95 * PI, 2.05 * PI, i / 10)):
+            k.box(r - 0.8, r - 0.64, -0.08, 0.08, z - SINK, z + 1.12, TRIM)
+    k.inlay(z, DECK, [(ring(*c, r - 1.2, 32), TRIM), (ring(*c, r - 1.6, 32), DECK)] + pad_marks((0, -1.6), 9.6))
+    k.box(5.4, 7.8, 8.6, 10.4, z - SINK, z + 2.2, MACHINE, TRIM)
+    k.mast(6.6, 9.5, z + 2.1, 0.12, 3.8)

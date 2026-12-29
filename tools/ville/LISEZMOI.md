@@ -69,6 +69,11 @@ sien dans `recettes_<style>_port.py`, avec une tour de contrôle à part de mêm
 les pistes voisines : ils sont dessous, derrière des portes fermées. On se pose sur leur sol à 88 m. Pour en juger dans le programme sans le
 recompiler : mettre les paquets d'essai dans un dossier, et le nommer dans `PLANETGEN_VILLE`.
 
+Six petites plateformes flottent à côté des grandes tours (`plaque1` à pans coupés, `plaque2` double, `plaque3` hexagone, `plaque4` ronde,
+`plaque5` rectangulaire, `plaque6` petite ronde, sortes 89 à 94) : on s'y
+pose, une navette mène à la tour. Leurs recettes sont communes, dans `recettes.py` ; chaque style y met ses matières. Leur dos (+y, le quai)
+regarde la tour. `landings` (`town/plan.rs`) les place : peu, jamais dans une voie aérienne. Leurs feux rouges viennent de `beacons.rs`.
+
 Pas de verdure dans les villes : elle ne vient que là où la planète en demande (« Parcs et ceintures vertes », zéro d'office sauf pour
 la Cité du futur et la Cité-jardin). Les arbres et pelouses d'une recette sont ôtés par `sans_vert.py`.
 Un point au cœur de chaque quartier d'un monde :

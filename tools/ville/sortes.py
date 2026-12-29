@@ -104,6 +104,14 @@ SORTES = {
     "large6": dict(numero=85, large=320, haut=380, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
     "large7": dict(numero=86, large=280, haut=900, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
     "large8": dict(numero=87, large=300, haut=540, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
+    # Small plates that hover beside the great towers: one sets down on them and goes over in a shuttle. Every style takes
+    # these six from recettes.py, in its own matters. Their back (+y, the quay) looks at the tower.
+    "plaque1": dict(numero=89, large=54, haut=20, toits=None, croute="air", triangles=(5000, 500, 60), fin=0.8, params={}),
+    "plaque2": dict(numero=90, large=84, haut=20, toits=None, croute="air", triangles=(7000, 1000, 110), fin=0.9, params={}),
+    "plaque3": dict(numero=91, large=36, haut=14, toits=None, croute="air", triangles=(3500, 420, 60), fin=0.6, params={}),
+    "plaque4": dict(numero=92, large=58, haut=20, toits=None, croute="air", triangles=(6000, 800, 120), fin=0.8, params={}),
+    "plaque5": dict(numero=93, large=80, haut=20, toits=None, croute="air", triangles=(6000, 700, 60), fin=0.9, params={}),
+    "plaque6": dict(numero=94, large=34, haut=14, toits=None, croute="air", triangles=(4000, 600, 100), fin=0.6, params={}),
 }
 
 # Those that must go from the widest, at their foot, to the finest (silhouette.py): all towers.
