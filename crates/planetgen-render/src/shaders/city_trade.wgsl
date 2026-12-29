@@ -8,7 +8,7 @@ fn trade_tint(trade: i32) -> vec3f {
         case 3: { return vec3f(0.86, 0.75, 0.66); }
         case 4: { return vec3f(1.05, 1.07, 1.09); }
         case 5: { return vec3f(1.22, 1.18, 1.10); }
-        case 6: { return vec3f(1.04, 0.99, 0.94); }
+        case 6: { return vec3f(1.01, 1.00, 0.98); }
         case 7: { return vec3f(0.88, 0.96, 0.78); }
         case 8: { return vec3f(1.01, 0.94, 0.90); }
         default: { return vec3f(1.0); }

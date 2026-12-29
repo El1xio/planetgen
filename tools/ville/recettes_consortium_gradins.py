@@ -96,6 +96,9 @@ def mass(k, A, wall=BANDS, top=DECK, high=ROOF, under=TRIM):
     runs = {}
     for i, j, n, lo, hi in A.walls():
         m = wall(i, j, n, lo) if callable(wall) else wall
+        if m == BANDS and (i // 3 + j // 3 + n) % 2:
+            # (Every other stretch of wall is blind plate, as on the hulls around.)
+            m = PLATES
         runs.setdefault((n, (j if n % 2 == 0 else i), lo, hi, m), []).append(i if n % 2 == 0 else j)
     for (n, line, lo, hi, m), l in runs.items():
         l.sort()
@@ -278,7 +281,8 @@ def bays(k, A, rule, r, most=999, wide=9.0, paint=PAINTS):
 
 
 def light(r, share=.45):
-    return r.choice((1, 2, 1, 2, 1, 2, 3)) if r.random() < share else 0
+    # (No more of them than in the older yards, and hardly any white.)
+    return r.choice((1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 3)) if r.random() < .40 * share else 0
 
 
 def crowns(k, A, r, share=.5, least=3, only=None):
@@ -623,7 +627,7 @@ def gradin3(k, p, s):
             for a in range(4):
                 with k.at(turn=PI / 4 + a * PI / 2):
                     for x0, x1, h in ((3, 20, 0), (20, 36, 2), (36, 56, 4)):
-                        stand(k, x0, x1, -12, 12, z, z + F * H[a][h], BANDS, ROOF)
+                        stand(k, x0, x1, -12, 12, z, z + F * H[a][h], BANDS if h else PLATES, ROOF)
                     with k.wall((36.2, -10), (36.2, 10)):
                         pane(k, 3, 13, z + F * H[a][3] - 2, z + F * H[a][3] - .4, .2)
             stand(k, -3, 3, -3, 3, z, 85, TRIM, SHELL)
@@ -721,7 +725,7 @@ def gradin4(k, p, s):
         with laid(k), kept(k):
             for y, lo, g in B:
                 k.box(-50, 50, y, y + 14, z + F * lo, z + F * (lo + 3) + 2.4, BANDS, ROOF)
-                stand(k, *sorted((g * 32, g * 49)), y, y + 14, z, z + F * lo, BANDS, DECK)
+                stand(k, *sorted((g * 32, g * 49)), y, y + 14, z, z + F * lo, PLATES, DECK)
                 stand(k, *sorted((g * -32, g * -36)), y + 1, y + 13, z, z + F * lo, SHELL)
                 with k.wall((-46, y), (46, y)):
                     pane(k, 8, 60, z + F * lo + 5, z + F * lo + 6.6, .2)
@@ -946,14 +950,14 @@ def gradin6(k, p, s):
                                         q = t if k.near else r.randrange(h)
                                         if k.near:
                                             pane(k, .35, l - .35, z + F * q + .5, z + F * q + 3.4, .05, TRIM)
-                                        pane(k, .6, l - .6, z + F * q + 1.1, z + F * q + 2.9, .1 if k.near else .2, ENGINE if on < .05 else LAMP if on < .34 or not k.near else BANDS)
+                                        pane(k, .6, l - .6, z + F * q + 1.1, z + F * q + 2.9, .1 if k.near else .2, ENGINE if on < .05 else LAMP if on < .20 or not k.near and on < .5 else BANDS)
                             if k.near and (last or c == (2 if up else 0)) and r.random() < .75:
                                 # The long side over the terrace: a door, windows, alight or not.
                                 s_ = (y0 + .1, y1 - .1)[1 if not up else 0]
                                 g = 1 if not up else -1
                                 with k.wall((a0, s_), (a1, s_)) if g < 0 else k.wall((a1, s_), (a0, s_)):
                                     u = r.choice((.8, 3.6, 6.2))
-                                    pane(k, u, u + 3.6, z + F * t + .9, z + F * t + 2.9, .06, LAMP if r.random() < .6 else BANDS)
+                                    pane(k, u, u + 3.6, z + F * t + .9, z + F * t + 2.9, .06, LAMP if r.random() < .35 else BANDS)
                         if k.near:
                             # On its roof: a rail along the open side, what a house needs.
                             t = z + F * h
