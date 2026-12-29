@@ -58,7 +58,7 @@ sa voisine. `large1` à `large4` couvrent trois ou quatre blocs, au pied des gro
 ## Des quartiers
 
 Chaque lot de la ville, entre deux avenues, a un métier (`Trade` dans `town/plan.rs`, `city_trade.wgsl` pour sa teinte) : affaires,
-résidences, industrie, port, siège du pouvoir, vieille ville, jardins, jeux, ou de tout. Leur part dépend du monde (`Temper::trades`).
+résidences, industrie, port, siège du pouvoir, jardins, jeux, ou de tout. La vieille ville (`vieux1`, `vieux2`) n'est plus bâtie nulle part. Leur part dépend du monde (`Temper::trades`).
 `port1`, `port2`, `cuves`, `vieux1`, `vieux2`, `parc`, `parc2` y forment la croûte ; `tour_port`, `centrale`, `cheminees`, `campanile`, `ruche`,
 `palais` et `arene` y sont posés seuls. Dans les parcs, tout ce qui pousse est en SHELL et rien d'autre : le programme le peint en vert.
 Les sortes 64 à 87 n'existent que pour l'acier et le verre (`has_more` dans `flora_city.rs`) ; il y a de la place jusqu'à 255. Pour

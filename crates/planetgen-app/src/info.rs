@@ -301,9 +301,9 @@ pub fn about(ui: &mut egui::Ui, p: &Preset, stats: Option<&MapStats>) {
             1 => "dessinent des anneaux concentriques autour de mégastructures, coupés d'avenues rayonnantes",
             2 => "sont des ruches d'îlots hexagonaux, une tour ronde au cœur de chacun",
             3 => "sont des damiers de longs îlots, traversés de boulevards en diagonale",
-            4 => "sont de vieilles villes aux rues irrégulières",
+            4 => "suivent des rues irrégulières",
             5 => "sont des plaques de mégablocs, chacune à sa trame, découpées jusqu'aux îlots d'une centaine de mètres",
-            _ => "mêlent anneaux concentriques autour de mégastructures, ruches hexagonales, damiers et vieilles villes",
+            _ => "mêlent anneaux concentriques autour de mégastructures, ruches hexagonales et damiers",
         };
         let extent = if p.city.coverage >= 0.999 && p.city.oceans >= 0.999 {
             "La ville couvre toute la planète, mers comprises".to_string()

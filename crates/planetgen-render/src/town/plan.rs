@@ -73,7 +73,7 @@ pub enum Trade {
     Port = 4,
     /// The seat of power: a palace, belfries, roofs all of one height.
     Seat = 5,
-    /// The old town: small houses in heaps, markets.
+    /// The old town: small houses in heaps, markets. No world has one any more (`Temper::of`).
     Old = 6,
     Gardens = 7,
     /// Arenas, halls, towers of middling height.
@@ -177,6 +177,8 @@ impl Temper {
         };
         // Quarters of gardens, parks, for those worlds alone that ask for green (`city.greenery`): hardly any do.
         t.trades[Trade::Gardens as usize] = if c.greenery > 0.0 { t.trades[Trade::Gardens as usize].max(0.12) * (c.greenery / 0.3).min(1.0) } else { 0.0 };
+        // No old towns any more, on any world: their little houses in heaps were not liked.
+        t.trades[Trade::Old as usize] = 0.0;
         t.green = c.greenery > 0.0;
         t
     }
@@ -213,7 +215,7 @@ fn lot_dice(t: &Temper, n: Number, piece: usize) -> (Trade, Dice) {
     let one = d.unit();
     let trade = if (5000..10_000).contains(&piece) {
         // (Round places are not like what lies around them.)
-        [if t.green { Trade::Gardens } else { Trade::Old }, Trade::Seat, Trade::Games, Trade::Mixed][((one * 4.0) as usize).min(3)]
+        [if t.green { Trade::Gardens } else { Trade::Mixed }, Trade::Seat, Trade::Games, Trade::Mixed][((one * 4.0) as usize).min(3)]
     } else {
         lean[if one < 0.60 { 0 } else if one < 0.84 { 1 } else { 2 }]
     };
@@ -1137,7 +1139,7 @@ impl Maker {
             Trade::Seat => Zone { kinds: [(COURT, 1.0), (VAULTS, 0.22), (COURT, 0.5), if t.green { (PARK2, 0.16) } else { (TERRACE, 0.10) }], high: d.range(0.94, 1.02), rough: 0.02, grain: d.range(118.0, 146.0), most: 108.0, ..usual },
             Trade::Old => Zone { kinds: [(OLD1, 1.0), (OLD2, 0.52), (OLD1, 0.6), (TERRACE, 0.04)], high: d.range(0.86, 1.14), rough: 0.15, grain: d.range(92.0, 122.0), least: 46.0, most: 104.0, ..usual },
             Trade::Gardens => Zone { kinds: [(PARK, 1.0), (PARK2, 1.0), (TERRACE, 0.17), (PARK2, 0.1)], high: d.range(0.96, 1.04), rough: 0.03, grain: d.range(112.0, 168.0), most: 118.0, ..usual },
-            Trade::Games => Zone { kinds: [(VAULTS, 1.0), (COURT, 0.7), (OLD2, 0.25), (TERRACE, 0.2)], high: d.range(0.78, 0.98), rough: 0.12, grain: d.range(104.0, 142.0), lone: 1.6, ..usual },
+            Trade::Games => Zone { kinds: [(VAULTS, 1.0), (COURT, 0.7), (VAULTS, 0.25), (TERRACE, 0.2)], high: d.range(0.78, 0.98), rough: 0.12, grain: d.range(104.0, 142.0), lone: 1.6, ..usual },
             Trade::Mixed => match what {
             // Industry.
             0 => Zone { lone: 1.0, kinds: [(WORKS, 1.0), (TERRACE, 0.14), (VAULTS, 0.07), (COURT, 0.05)], high: d.range(0.78, 0.98), rough: 0.16, grain: d.range(78.0, 124.0), ..usual },
