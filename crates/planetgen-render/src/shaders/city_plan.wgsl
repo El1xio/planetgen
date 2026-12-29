@@ -204,7 +204,8 @@ fn plan_wide() -> f32 {
 }
 
 // What crosses a quarter at a point: the avenues (x), and the number of the lot between them (y).
-struct Lines { cover: f32, piece: u32 }
+// Then whether it is one of the middle, that a centre of affairs takes (plan::Maker::central).
+struct Lines { cover: f32, piece: u32, central: bool }
 fn plan_lines(q: Lies, d: vec3f, fp: f32) -> Lines {
     deal(q.n, 2u);
     // Its axes along its sides; one in five was there before them, at a slant.
@@ -224,13 +225,14 @@ fn plan_lines(q: Lies, d: vec3f, fp: f32) -> Lines {
         var third = 0.0;
         var sixth = 0.0;
         var ring = 0u;
+        var beyond = 1e9;
         var many = 0;
         var r = between(620.0, 760.0);
         while (r < 15000.0) {
             let t = unit() * 2.4;
             let half = select(select(38.0, 28.0, t < 2.0), 20.0, t < 1.0);
             open *= 1.0 - plan_cover(far - r, half, fp);
-            if (r < far) { ring++; }
+            if (r < far) { ring++; } else { beyond = min(beyond, r); }
             if (many <= 2) { third = r; }
             if (many <= 5) { sixth = r; }
             many++;
@@ -245,24 +247,29 @@ fn plan_lines(q: Lies, d: vec3f, fp: f32) -> Lines {
         if (far > max(from_, 300.0)) { open *= 1.0 - plan_cover(far * sin((a - round(a)) * step_), 24.0, fp); }
         // (The spokes that reach it part the ring it lies in.)
         let apart = select(select(4.0, 2.0, ring > 2u), 1.0, ring > 5u);
-        return Lines(1.0 - open, 100u * ring + u32(floor(a / apart)));
+        return Lines(1.0 - open, 100u * ring + u32(floor(a / apart)), beyond < 2700.0);
     }
     let comb = kind < chart.plan.y + chart.plan.z;
     var wide = 0.0;
     if (comb) { wide = between(1500.0, 2100.0); }
     var before = vec3u(0u);
+    var middle = vec2f(1e6);
     for (var f = 0; f < select(2, 3, comb); f++) {
         let way = f32(f) * select(1.57079633, 1.04719755, comb);
         let along = p.x * cos(way) + p.y * sin(way);
         var at = 0.0;
+        var last = -1e6;
+        var next = 1e6;
         if (comb) { at = -10.0 * wide + select(0.0, 0.5 * wide, f == 1); } else { at = -16184.0 + between(0.0, 1500.0); }
         while (at < 16184.0) {
             var half = 0.0;
             if (comb) { half = between(24.0, 34.0); } else { half = plan_wide(); }
             open *= 1.0 - plan_cover(along - at, half, fp);
-            if (at < along) { before[f]++; }
+            if (at < along) { before[f]++; last = at; } else { next = min(next, at); }
             if (comb) { at += wide; } else { at += between(1050.0, 2900.0); }
         }
+        if (f == 0) { middle.x = (last + next) * 0.5; }
+        if (f == 1) { middle.y = ((last + next) * 0.5 - middle.x * cos(way)) / sin(way); }
     }
     if (!comb) {
         // Here and there one at a slant.
@@ -279,7 +286,7 @@ fn plan_lines(q: Lies, d: vec3f, fp: f32) -> Lines {
             if (at < along) { before.z++; }
         }
     }
-    return Lines(1.0 - open, 10000u + (before.x * 64u + before.y) * 64u + before.z);
+    return Lines(1.0 - open, 10000u + (before.x * 64u + before.y) * 64u + before.z, length(middle) < 2300.0);
 }
 
 // What the roofs of a quarter are tinted (plan::tint).
@@ -301,7 +308,7 @@ fn plan_thrown(x: f32) -> i32 {
     for (var k = 0; k < 8; k++) { if (x < chart.trades[k / 4][k % 4]) { return k; } }
     return 8;
 }
-// (Whether it is a centre of affairs: plan::core.)
+// (Whether it has a centre of affairs in its middle: plan::core.)
 fn plan_core(q: Lies) -> bool {
     let a = thrown(q.ward, 43u);
     if (a.x >= chart.trades[2].x) { return false; }
@@ -310,7 +317,6 @@ fn plan_core(q: Lies) -> bool {
     return at.y == own.y && (at.x == own.x || (a.y < chart.trades[2].y && at.x == 3 - own.x));
 }
 fn plan_leaning(q: Lies) -> vec3<i32> {
-    if (plan_core(q)) { return vec3<i32>(1); }
     let a = thrown(q.n, 41u);
     let b = thrown(q.n, 42u);
     var own = a.y;
@@ -329,6 +335,8 @@ fn plan_afar(d: vec3f, fp: f32) -> Afar {
     var street = 0.0;
     let lean = plan_leaning(q);
     var roofs = 0.60 * spread(chart.mean.rgb, lean.x) + 0.24 * spread(chart.mean.rgb, lean.y) + 0.16 * spread(chart.mean.rgb, lean.z);
+    let core = plan_core(q);
+    if (core) { roofs = mix(roofs, spread(chart.mean.rgb, 1), 0.13); }
     // (Its avenues and its lots, for as long as a pixel can tell.)
     let fine = 1.0 - smoothstep(900.0, 1600.0, fp);
     if (fine > 0.0) {
@@ -337,7 +345,8 @@ fn plan_afar(d: vec3f, fp: f32) -> Afar {
         if (fp < 1400.0) {
             deal(q.n, 1000u + l.piece);
             let one = unit();
-            let trade = select(select(lean.z, lean.y, one < 0.84), lean.x, one < 0.60);
+            var trade = select(select(lean.z, lean.y, one < 0.84), lean.x, one < 0.60);
+            if (core && l.central) { trade = 1; }
             let zone = vec2f(unit(), unit());
             roofs = mix(roofs, spread(roofs_of(zone), trade), fine * (1.0 - smoothstep(250.0, 1400.0, fp)));
         }

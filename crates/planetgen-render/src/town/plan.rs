@@ -211,8 +211,8 @@ impl Temper {
         std::array::from_fn(|k| { at += self.trades[k] / sum; at })
     }
 }
-/// Whether a quarter is a centre of affairs, towers from one side to the other: one of the four in the
-/// middle of a ward, or two of them, so that two centres never touch. (`plan_core` in city_plan.wgsl.)
+/// Whether a quarter has a centre of affairs, a few lots of towers in its middle (`Maker::central`): one of the
+/// four in the middle of a ward, or two of them. (`plan_core` in city_plan.wgsl.)
 fn core(t: &Temper, n: Number) -> bool {
     let (land, k, m) = apart(n);
     let ward = within(land, k.div_euclid(WARD), m.div_euclid(WARD));
@@ -227,9 +227,6 @@ fn meant(upto: &[f32; 8], x: f32) -> Trade {
 /// The trades of a quarter: that of six lots in ten, of a quarter of them, of the others. Its neighbours
 /// lean the same way: half the time its own is that of its ward. (`plan_leaning` in city_plan.wgsl.)
 pub fn leaning(t: &Temper, n: Number) -> [Trade; 3] {
-    if core(t, n) {
-        return [Trade::Affairs; 3];
-    }
     let upto = t.upto();
     let (land, k, m) = apart(n);
     let ([same, own], [second, third]) = (throw(t, n, 41), throw(t, n, 42));
@@ -829,10 +826,18 @@ struct Maker {
     hearts: Vec<(Vec2, f32)>,
     /// Of a centre of affairs: the middle its towers rise towards, seen from afar as one mountain.
     summit: Option<Vec2>,
+    /// Whether it has such a centre (`core`).
+    core: bool,
 }
 
+/// How far from the middle of its quarter the lots of a centre of affairs lie, and how wide its rings are at
+/// most. (The same in `plan_lines`, city_plan.wgsl.)
+const CENTRE: f32 = 2300.0;
+const CENTRE_RING: f32 = 2700.0;
+/// How much of its plot a tower of affairs takes: the rest is the air round it.
+const AIRY: f32 = 0.80;
 /// Share of the ports of before that are left, and metres from one starport to the next in a quarter.
-const PORTS: f32 = 0.62;
+const PORTS: f32 = 0.54;
 const PORTS_APART: f32 = 6500.0;
 const WIDE: f32 = 32_768.0;
 const CELL: f32 = 512.0;
@@ -897,7 +902,30 @@ impl Maker {
         100 * i + k.max(1) - 1
     }
     fn trade_at(&self, p: Vec2) -> Trade {
-        lot_dice(&self.t, self.n, self.piece_at(p)).0
+        self.lot_dice(self.piece_at(p)).0
+    }
+    fn lot_dice(&self, piece: usize) -> (Trade, Dice) {
+        let (trade, d) = lot_dice(&self.t, self.n, piece);
+        (if self.central(piece) { Trade::Affairs } else { trade }, d)
+    }
+    /// Whether a lot is of the centre of affairs of its quarter: those whose middle, between the avenues of the
+    /// first two families, is close to that of the quarter, or within the first rings. (`plan_lines` in
+    /// city_plan.wgsl.)
+    fn central(&self, piece: usize) -> bool {
+        if !self.core || (5000..10_000).contains(&piece) {
+            return false;
+        }
+        if let Some((_, rings, _)) = &self.web {
+            return rings.get(piece / 100).is_some_and(|r| r.0 < CENTRE_RING);
+        }
+        let of = piece - 10_000;
+        let middle = |family: usize, k: usize| {
+            let mut own = self.avenues.iter().filter(|a| a.family == family).skip(k.checked_sub(1)?);
+            let (a, b) = (own.next()?, own.next()?);
+            Some((a.n, (a.d + b.d) * 0.5))
+        };
+        let (Some((_, a)), Some((n, b))) = (middle(0, of / 4096), middle(1, of / 64 % 64)) else { return false };
+        vec2(a, (b - a * n.x) / n.y).length() < CENTRE
     }
 
     /// How high a block of a district stands.
@@ -909,9 +937,10 @@ impl Maker {
     /// closer to a cluster where there are nothing but towers.
     fn spire(&mut self, z: &Zone, c: Vec2, side: f32, odd: f32) -> Option<(u8, f32)> {
         if z.trade == Trade::Affairs {
-            if odd < 1.0 - z.lone || side < 58.0 {
+            if odd < 1.0 - z.lone || side < 72.0 {
                 return None;
             }
+            let side = side * AIRY;
             let near = self.hearts.iter().map(|h| 1.0 - smooth(250.0, 2600.0, h.0.distance(c))).fold(0.0, f32::max);
             let wave = 0.5 + 0.5 * (c.x * 0.0031 + z.tone[0] * 9.0).sin() * (c.y * 0.0027 + z.tone[1] * 9.0).sin();
             let mass = if self.t.style.has_more() { self.d.below(8) } else { self.t.seed as usize % 4 };
@@ -920,7 +949,7 @@ impl Maker {
             let [w, h] = natural(kind);
             let u = self.d.unit();
             let tall = h * (side / w).powf(1.2) * (0.42 + 0.30 * u + 0.30 * u * u * u) * (0.62 + 0.62 * near.max(0.75 * wave));
-            let dome = self.summit.map_or(0.0, |s| 1.0 - smooth(300.0, 6200.0, s.distance(c)));
+            let dome = self.summit.map_or(0.0, |s| 1.0 - smooth(200.0, 3000.0, s.distance(c)));
             return Some((kind, (tall * (0.80 + 1.20 * dome)).clamp(210.0 + 260.0 * dome, (side * (9.0 + 3.5 * dome)).min(1350.0 + 700.0 * dome))));
         }
         if z.lone <= 0.0 {
@@ -1161,14 +1190,14 @@ impl Maker {
     /// sketch.
     fn zone(&mut self, piece: usize) -> usize {
         let t = self.t;
-        let (trade, mut d) = lot_dice(&t, self.n, piece);
+        let (trade, mut d) = self.lot_dice(piece);
         let d = &mut d;
         let tone = [d.range(0.0, 1.0), d.range(0.0, 1.0)];
         let what = d.pick(&[(0, t.works), (1, t.garden), (2, 0.22), (3, (1.0 - t.works - t.garden - 0.22).max(0.05))]);
         let usual = Zone { trade, least: 56.0, most: 152.0, lone: 0.0, kinds: [(COURT, 1.0); 4], high: 1.0, rough: 0.1, grain: 110.0, tone };
         let zone = match trade {
             // (The feet of the towers, and what is left between them.)
-            Trade::Affairs => Zone { kinds: [(COURT, 1.0), (VAULTS, 0.35), (TERRACE, 0.30), (COURT, 0.1)], high: d.range(0.74, 0.92), rough: 0.10, grain: d.range(132.0, 170.0), lone: 0.84, ..usual },
+            Trade::Affairs => Zone { kinds: [(COURT, 1.0), (VAULTS, 0.35), (TERRACE, 0.30), (COURT, 0.1)], high: d.range(0.74, 0.92), rough: 0.10, grain: d.range(162.0, 200.0), lone: 0.74, ..usual },
             Trade::Homes => Zone { kinds: [(TERRACE, 1.0), (COURT, 0.42), (TERRACE, 0.3), (COURT, 0.1)], high: d.range(1.45, 1.95), rough: 0.17, grain: d.range(168.0, 214.0), least: 105.0, most: 270.0, ..usual },
             Trade::Industry => Zone { kinds: [(WORKS, 1.0), (TANKS, 1.0), (VAULTS, 0.08), (HANGARS, 0.08)], high: d.range(0.78, 0.98), rough: 0.16, grain: d.range(82.0, 124.0), most: 120.0, ..usual },
             Trade::Port => Zone { kinds: [(PADS, 1.0), (HANGARS, 0.62), (WORKS, 0.07), (TANKS, 0.07)], high: d.range(0.92, 1.05), rough: 0.05, grain: d.range(122.0, 158.0), least: 46.0, most: 96.0, ..usual },
@@ -1319,7 +1348,7 @@ impl Maker {
                     continue;
                 }
                 if let Some((kind, tall)) = self.spire(&z, c, *side, odd) {
-                    let s = Square { c, half: side * 0.5 - 3.0, way: turned(way, self.d.below(4)) };
+                    let s = Square { c, half: side * 0.5 * if z.trade == Trade::Affairs { AIRY } else { 1.0 } - 3.0, way: turned(way, self.d.below(4)) };
                     let seed = self.d.next() as u32;
                     self.lay(Built { s, tall, lift: 0.0, kind, seed, zone: zone as u16, rim: 0.0 }, lot, round);
                     continue;
@@ -1382,7 +1411,7 @@ impl Maker {
                     let odd = if z.trade == Trade::Affairs { self.d.unit() } else { 0.0 };
                     if let Some(one) = self.spire(&z, s.c, deep, odd) {
                         (kind, tall) = one;
-                        s.half -= 3.0;
+                        s.half = s.half * if z.trade == Trade::Affairs { AIRY } else { 1.0 } - 3.0;
                     }
                     let seed = self.d.next() as u32;
                     self.lay(Built { s, tall, lift: 0.0, kind, seed, zone: zone as u16, rim: 0.0 }, lot, round);
@@ -1900,7 +1929,7 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
         part(land.at - other, half);
     }
     let layout = d.unit();
-    let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], plates: vec![], streets: vec![], web: None, hearts: vec![], summit: None };
+    let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], plates: vec![], streets: vec![], web: None, hearts: vec![], summit: None, core: core(t, n) };
     let mut places = Vec::new();
     let mut marks: Vec<(Vec2, f32)> = Vec::new();
     let ringed = layout < t.rings;
@@ -2150,16 +2179,18 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     let corners = m.ground.corners.clone();
     let (lo, hi) = corners.iter().fold((corners[0], corners[0]), |(a, b), c| (a.min(*c), b.max(*c)));
     // A centre of affairs has its summit: the greatest tower of all, near the middle, a crowd at its feet.
-    if core(t, n) {
-        let middle = m.ground.middle();
+    if m.core {
+        // (The middle of its lots.)
+        let own: Vec<(Vec2, f32)> = lots.iter().map(|l| (l.middle(), l.area())).filter(|l| m.trade_at(l.0) == Trade::Affairs).collect();
+        let middle = if ringed { hub } else { own.iter().map(|l| l.0 * l.1).sum::<Vec2>() / own.iter().map(|l| l.1).sum::<f32>().max(1.0) };
         m.summit = Some(middle);
-        for k in 0..16 {
-            let p = middle + Vec2::from_angle(m.d.unit() * 6.283) * 130.0 * k as f32;
-            if !m.ground.inside(p, 420.0) || marks.iter().any(|c| c.0.distance(p) < 800.0) {
+        for k in 0..32 {
+            let p = middle + Vec2::from_angle(m.d.unit() * 6.283) * 60.0 * k as f32;
+            if !m.ground.inside(p, 420.0) || m.trade_at(p) != Trade::Affairs || marks.iter().any(|c| c.0.distance(p) < 800.0) {
                 continue;
             }
             let tall = m.d.range(2150.0, 2500.0);
-            if let Some(c) = m.cluster(p, 20, tall, way_at(p)) {
+            if let Some(c) = m.cluster(p, 11, tall, way_at(p)) {
                 m.summit = Some(c.0);
                 clusters.push(c);
                 break;
@@ -2683,7 +2714,7 @@ mod tests {
         let all = near(&t, r, DVec3::new(la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()), 70_000.0);
         for trade in TRADES {
             // As much as there can be of the same all round.
-            let best = all.iter().filter(|n| leaning(&t, n.1)[0] == trade).filter_map(|&(_, n)| {
+            let best = all.iter().filter(|n| if trade == Trade::Affairs { core(&t, n.1) } else { leaning(&t, n.1)[0] == trade }).filter_map(|&(_, n)| {
                 let l = lay_out(&t, r, n);
                 let mut d = dice(&t, n, 999);
                 (0..60).map(|_| vec2(d.range(-4500.0, 4500.0), d.range(-4500.0, 4500.0))).filter(|p| l.m.ground.inside(*p, 800.0)).map(|p| ((0..64).filter(|k| l.m.trade_at(p + Vec2::from_angle(*k as f32 * 2.4) * 280.0 * (*k as f32).sqrt()) == trade).count(), p)).max_by_key(|x| x.0).map(|(s, p)| (s, (l.at + (l.x * p.x as f64 + l.z * p.y as f64) / r).normalize()))
