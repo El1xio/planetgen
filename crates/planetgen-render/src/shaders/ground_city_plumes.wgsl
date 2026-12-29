@@ -75,13 +75,12 @@ fn vs_plume(i: PuffIn) -> PuffOut {
     o.corner = i.corner;
     let what = i32(i.what.y);
     let shape = vec2f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0)) * i.at.w;
-    // What this mouth does: some are cold today.
+    // Only a few of the works burn, whole houses at a time: smoke everywhere would mark nothing out. (The forges
+    // have more works, so more smoke.) Of a house that burns, most mouths do.
     let own = puff_dice(fract(i.look.y * 7.31) * 9.0, i.pos.x * 13.0 + i.pos.z * 29.0);
     let house = puff_dice(fract(i.look.y * 7.31) * 9.0, 5.0);
-    let lit = array<f32, 5>(0.80, 0.55, 0.30, 0.28, 0.28)[what];
-    // (The forges never rest; elsewhere fewer burn at once, least of all in the towns of glass and those to come.)
-    let busy = select(select(0.66, 0.52, city_style() == 7 || city_style() == 8), 1.0, city_style() == 3);
-    if (select(own.x, house.x, what > 2) > lit * busy) { return o; }
+    let few = array<f32, 5>(0.18, 0.13, 0.03, 0.05, 0.05)[what];
+    if (house.x > few || (what < 2 && own.x > 0.75)) { return o; }
 
     let c = cos(i.look.x);
     let s = sin(i.look.x);
