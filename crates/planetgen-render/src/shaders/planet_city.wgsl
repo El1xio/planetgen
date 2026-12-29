@@ -10,6 +10,8 @@ var<private> streets: f32 = 0.0;
 var<private> clefts: f32 = 0.0;
 // How much of it lies in one of those that part whole provinces: a pit, where nothing stands.
 var<private> chasm: f32 = 0.0;
+// The colour of its roofs there, for the light the town throws on itself.
+var<private> roofs_lit: vec3f = vec3f(0.0);
 
 // Whether there is a town at all (built_at in ground_city.wgsl). `sea`: how much of the pixel is water.
 // The great clefts are of it: `chasm_there`, by how deep the fields have them (`trench`).
@@ -96,11 +98,14 @@ fn streets_light(d: vec3f, size: f32) -> vec2f {
 // low_city.wgsl), less and less from further up; and a low sun reddens.
 fn city_shown(c: vec3f, mu: f32) -> vec3f {
     let up = (length(u.cam.xyz) - 1.0) * chart.more.z;
-    let k = chart.middle.w * (1.0 - smoothstep(60000.0, 330000.0, up));
+    // (Whether the map has been drawn yet or not: else the night went dark all at once above 20 kilometres.)
+    let k = (1.0 - smoothstep(60000.0, 330000.0, up));
     let red = mix(vec3f(1.0), vec3f(1.10, 0.96, 0.84), smoothstep(0.42, 0.05, mu) * smoothstep(-0.10, 0.02, mu));
     // (And in its clefts the glow of the depths, as abyss_air in ground_city.wgsl shows it, from as far as they are seen.)
     let well = max(clefts, chasm) * u.city.w * u.sun.w * 0.20 * mix(WELL_NIGHT, WELL_DAY, smoothstep(-0.10, 0.20, mu)) * well_of(i32(chart.rock.w + 0.5), 1200.0);
     // (Down in its streets hangs the blue of the air.)
     let air = charted * k * u.sun.w * vec3f(0.0011, 0.0014, 0.0034) * smoothstep(-0.12, 0.25, mu);
-    return (c * mix(vec3f(1.0), vec3f(1.22), k * smoothstep(0.35, 0.05, mu) * smoothstep(-0.12, 0.0, mu)) + air + well) * mix(vec3f(1.0), red * (1.0 + 1.4 * smoothstep(0.35, 0.0, mu) + 3.4 * smoothstep(0.02, -0.12, mu)), k);
+    // (What its lamps send back to its roofs, as town_from_afar in ground_city_land.wgsl has it.)
+    let own = roofs_lit * fill_of(i32(chart.rock.w + 0.5), 1.0) * 0.65 * k * u.city.w * u.sun.w * (1.0 - smoothstep(-0.10, 0.16, mu));
+    return (c * mix(vec3f(1.0), vec3f(1.22), k * smoothstep(0.35, 0.05, mu) * smoothstep(-0.12, 0.0, mu)) + air + well + own) * mix(vec3f(1.0), red * (1.0 + 1.4 * smoothstep(0.35, 0.0, mu) + 3.4 * smoothstep(0.02, -0.12, mu)), k);
 }

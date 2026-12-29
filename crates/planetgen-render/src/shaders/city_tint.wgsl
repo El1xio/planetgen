@@ -137,3 +137,31 @@ fn well_of(style: i32, deep: f32) -> vec3f {
     if (style == 9) { return mix(vec3f(0.62, 0.36, 0.17), vec3f(1.0, 0.43, 0.14), smoothstep(150.0, 1100.0, deep)); }
     return ember_of(style, deep);
 }
+
+// ---- the light of the town on itself, by night (ground_city_tones.wgsl; from orbit planet_city.wgsl)
+
+// What millions of lamps send back from the air and from wall to wall: nothing above the deck is quite black.
+const TOWN_FILL: f32 = 0.016;
+// Projectors: at the foot of a tier, up the wall; on a mast, down on a roof.
+const TOWN_WASH: f32 = 0.110;
+const TOWN_POOL: f32 = 0.075;
+
+fn projector_of(s: i32, cool: bool) -> vec3f {
+    if (s == 7) { return select(vec3f(0.72, 0.88, 1.0), vec3f(0.34, 0.74, 0.90), cool); }
+    if (s == 8) { return select(vec3f(1.0, 0.84, 0.60), vec3f(0.62, 0.90, 1.0), cool); }
+    if (s == 9) { return select(vec3f(0.82, 0.92, 1.0), vec3f(1.0, 0.72, 0.42), cool); }
+    if (s == 3) { return select(vec3f(1.0, 0.60, 0.30), vec3f(0.80, 0.93, 1.0), cool); }
+    return select(vec3f(1.0, 0.68, 0.38), vec3f(0.92, 0.94, 0.96), cool);
+}
+// (The brightest styles need less of it.)
+fn share_of(s: i32) -> f32 {
+    if (s == 7) { return 0.45; }
+    if (s == 2) { return 0.60; }
+    if (s == 8) { return 0.42; }
+    if (s == 1) { return 0.68; }
+    return 1.0;
+}
+fn fill_of(s: i32, up_: f32) -> vec3f {
+    // (Warm from the streets below, bluer from the sky above.)
+    return mix(projector_of(s, false), vec3f(0.62, 0.78, 1.0), 0.30 + 0.30 * up_) * TOWN_FILL * share_of(s);
+}

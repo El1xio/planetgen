@@ -131,6 +131,13 @@ fn well_hue(deep: f32) -> vec3f { return well_of(city_style(), deep); }
 // (The same in the mist seen from kilometres away, at its simplest: its mean on the way down.)
 fn afar_welling(deep: f32) -> f32 { return 0.6 * welling() * smoothstep(150.0, 1400.0, deep) * exp(-deep / 3200.0); }
 
+// ---------------------------------------------------------------- the light of the town on itself, by night
+
+// (city_tint.wgsl)
+fn projector_hue(cool: bool) -> vec3f { return projector_of(city_style(), cool); }
+fn town_share() -> f32 { return share_of(city_style()); }
+fn town_fill(up_: f32) -> vec3f { return fill_of(city_style(), up_); }
+
 // Where along its step each pixel looks into the mist (set from `turned`, ground_shade.wgsl).
 var<private> mist_at: f32 = 0.5;
 

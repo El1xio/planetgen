@@ -24,7 +24,7 @@ fn town_from_afar(q: vec2f, n: vec3f, soil: Soil, L: Light, lit: f32, fp: f32) -
     let day = L.sun / PI * lit * max(dot(n, G.sun.xyz), 0.0);
     // (Walls and roofs shade one another, the more the lower the sun.)
     let stand = mix(0.42, 0.74, smoothstep(0.1, 0.8, G.sun.y));
-    let sky_ = around(n, L);
+    let sky_ = around(n, L) + town_fill(1.0) * city_night() * 1.6;
     let tone = 1.0 + 0.7 * (blocks.r - 0.5) * show;
     let afar = roof * tone * (day * stand + sky_ * 0.60) * (1.0 - gap) + dark * 0.35 * (day * 0.12 + sky_ * 0.16) * gap;
     // (Nothing but the dark where a cleft goes through.)
