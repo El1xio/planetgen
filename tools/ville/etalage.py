@@ -1,5 +1,5 @@
 """The show window: pictures of an architectural style that is only proposed, before its buildings are made for
-the program. Runs in Blender; nothing here touches ville.bin.
+the program. Runs in Blender; nothing here touches the packs of the program.
   blender --background --factory-startup --python tools/ville/etalage.py -- '{"style": "beton", "vues": ["bloc", "tour", "jour", "nuit"],
           "sortie": "...", "echelle": 100, "grains": 96}'
 A style (style_<nom>.py) gives its blocks, its towers, its matters and its views; this file gives what is common:

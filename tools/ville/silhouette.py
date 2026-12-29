@@ -73,7 +73,13 @@ def reproches(tour, profils):
 
 
 def maillages(octets):
-    """Ceux d'un paquet : (numéro, niveau, style, octets)."""
+    """Ceux d'un paquet : (numéro, niveau, style, octets tels que l'atelier les écrit), même s'il est serré (paquets.py)."""
+    if octets[:4] == b"VIL2":
+        import paquets
+        for m in paquets.morceaux(octets):
+            numero, niveau = struct.unpack_from("<2I", m)
+            yield numero, niveau & 255, niveau >> 8, paquets.desserrer(m)
+        return
     at = 8
     for _ in range(struct.unpack_from("<I", octets, 4)[0]):
         if at + 32 > len(octets):

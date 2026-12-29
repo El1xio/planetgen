@@ -1,7 +1,8 @@
 # Le générateur de bâtiments des villes
 
 Il modèle dans Blender (sans fenêtre) les bâtiments des mondes-villes et les range dans
-`crates/planetgen-render/src/assets/ville.bin`, que le programme embarque. Il ne refait que ce qui a changé.
+`crates/planetgen-render/src/assets/`, que le programme embarque : un fichier compressé par style et par famille,
+`ville-<style>-<famille>.bin`. Il ne refait que ce qui a changé.
 
     python tools/ville/generer.py                    la liste des sortes
     python tools/ville/generer.py court deco         ces deux-là
@@ -28,7 +29,8 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `sortes.py` | le tableau des sortes : numéro dans le programme, taille, budgets de triangles, paramètres |
 | `styles.py` | comment on construit : proportions, remplissages, matières, lampes |
 | `recettes.py` | une fonction par sorte : la recette |
-| `recettes_<style>.py` | les recettes à lui d'un style : `ville-<style>.bin` |
+| `recettes_<style>.py` | les recettes à lui d'un style |
+| `paquets.py` | les fichiers que le programme embarque : compressés sans perte, un par famille (`famille` dans `sortes.py`) |
 | `recettes_<style>_blocs.py`, `recettes_<style>_tours.py` | ses douze mégablocs, ses dix tours et ses quatre grandes tours de plus |
 | `recettes_<style>_quartiers.py` | ses quatorze bâtiments propres aux quartiers |
 | `recettes_<style>_plus_blocs.py`, `recettes_<style>_plus_tours.py` | acier et verre : douze mégablocs, huit tours et quatre grandes tours de plus |
@@ -71,7 +73,11 @@ en ajouter une : `CITY_KINDS`, `MOST_LISTS` (ground.rs) et les tableaux de même
 Les spatioports (`spatioport`, sorte 88, 960 m de côté) sont posés les premiers, au milieu des lots du port assez grands. Chaque style a le
 sien dans `recettes_<style>_port.py`, avec une tour de contrôle à part de même dessin (`tour_port`). Aucun vaisseau n'y est visible, ni sur
 les pistes voisines : ils sont dessous, derrière des portes fermées. On se pose sur leur sol à 88 m. Pour en juger dans le programme sans le
-recompiler : mettre les paquets d'essai dans un dossier, et le nommer dans `PLANETGEN_VILLE` (un paquet peut ne contenir que les sortes à essayer).
+recompiler : mettre les paquets d'essai dans un dossier, et le nommer dans `PLANETGEN_VILLE` (un paquet peut ne contenir que les sortes à essayer ;
+`ville-<style>.bin`, ou `ville.bin` pour la faille, y vaut pour toutes les familles, et l'ancien format `VIL1`, non compressé, s'y lit encore).
+
+Le programme embarque six fichiers par style : `blocs`, `tours`, `quartiers`, `gradins`, `port`, `petits`. Git garde une copie entière
+de chaque version d'un fichier : un bâtiment de plus ne renvoie que sa famille. Mieux vaut publier une série finie que chaque essai.
 
 Les quartiers d'habitation en gradins (`Trade::Slopes`) mêlent six immeubles, sortes 53, 54 et 95 à 98 : la vallée, l'arène, la colline, le cadre,
 la falaise, le tapis, que chaque style dessine à sa façon. `vary` (`town/plan.rs`) les tire sans jamais mettre le même côte à côte. Une fonction
@@ -108,7 +114,7 @@ maillage ses triangles, ses côtés restés ouverts, ses faces à l'envers et se
 Une entrée dans `styles.py`, avec les mêmes clés que « faille » et un numéro à elle. Les mots de `grammaire.py` y
 prennent leurs proportions, leurs remplissages et leurs matières. S'il construit autrement, ses recettes à lui vont dans
 `recettes_<style>.py`, sous les noms de `sortes.py`, aux mêmes tailles et aux mêmes niveaux ; une sorte qui n'y est pas
-est prise dans `recettes.py`. `--style <style>` range ses bâtiments dans `ville-<style>.bin`, sans toucher à `ville.bin` ;
+est prise dans `recettes.py`. `--style <style>` range ses bâtiments dans `ville-<style>-<famille>.bin` ;
 changer ou ajouter un style ne fait pas refaire les autres.
 
 Dans le programme, `Style` (`flora_city.rs`) dit quel monde bâtit comment et où sont ses fichiers ; ses couleurs et ses

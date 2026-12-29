@@ -1,7 +1,7 @@
 //! The buildings of the city worlds: megablocks whose roofs are the ground seen from the air, towers,
 //! landmarks, and what flies between them. Great masses split by a cleft, slabs slid over one another,
 //! ribs that leave the walls, water and lanterns. They are modelled, unwrapped and lit in Blender by the
-//! generator of tools/ville, which packs them in assets/ville.bin; here they are only read.
+//! generator of tools/ville, which packs them in assets/ville-<style>-<family>.bin; here they are only read.
 //! The city of a world is built in one style: each has a file of its own, and takes from the first what
 //! it does not build itself.
 //!
@@ -327,55 +327,94 @@ impl Style {
         matches!(self, Style::Panes | Style::Steel)
     }
 
-    /// To try buildings before the program has them: PLANETGEN_VILLE, a folder with packs of the same names. What is
-    /// in one goes before what the program has; the rest stays.
-    fn tried(self) -> Option<&'static [u8]> {
-        static TRIED: std::sync::OnceLock<Vec<(u32, &'static [u8])>> = std::sync::OnceLock::new();
-        let tried = TRIED.get_or_init(|| {
-            let Ok(dir) = std::env::var("PLANETGEN_VILLE") else { return Vec::new() };
-            Style::ALL.iter().zip(["ville", "ville-beton", "ville-neon", "ville-consortium", "ville-verre", "ville-utopie", "ville-acier"]).filter_map(|(s, n)| std::fs::read(format!("{dir}/{n}.bin")).ok().map(|b| (*s as u32, &*b.leak()))).collect()
-        });
-        tried.iter().find(|t| t.0 == self as u32).map(|t| t.1)
+    /// What its files are called, after "ville-".
+    fn name(self) -> &'static str {
+        match self {
+            Style::Cleft => "faille",
+            Style::Carried => "beton",
+            Style::Racks => "neon",
+            Style::Yards => "consortium",
+            Style::Panes => "verre",
+            Style::Shells => "utopie",
+            Style::Steel => "acier",
+        }
     }
 
-    /// Its meshes.
-    fn pack(self) -> &'static [u8] {
+    /// To try buildings before the program has them: PLANETGEN_VILLE, a folder with packs of the same names (or one for a
+    /// whole style, ville-<style>.bin, ville.bin for the first). What is in one goes before what the program has; the rest stays.
+    fn tried(self) -> &'static [&'static [u8]] {
+        static TRIED: std::sync::OnceLock<Vec<Vec<&'static [u8]>>> = std::sync::OnceLock::new();
+        let tried = TRIED.get_or_init(|| {
+            let Ok(dir) = std::env::var("PLANETGEN_VILLE") else { return Vec::new() };
+            let read = |name: String| std::fs::read(format!("{dir}/{name}.bin")).ok().map(|b| &*b.leak());
+            Style::ALL
+                .iter()
+                .map(|s| {
+                    let whole = if *s == Style::Cleft { read("ville".into()) } else { None };
+                    let families = FAMILIES.iter().filter_map(|f| read(format!("ville-{}-{f}", s.name())));
+                    whole.into_iter().chain(read(format!("ville-{}", s.name()))).chain(families).collect()
+                })
+                .collect()
+        });
+        Style::ALL.iter().position(|s| *s == self).and_then(|k| tried.get(k)).map_or(&[], |t| t)
+    }
+
+    /// Its meshes, a file for each family.
+    fn packs(self) -> &'static [&'static [u8]; 6] {
+        macro_rules! of {
+            ($style:literal) => {
+                of!($style, "blocs", "tours", "quartiers", "gradins", "port", "petits")
+            };
+            ($style:literal, $($family:literal),*) => {
+                &[$(include_bytes!(concat!("assets/ville-", $style, "-", $family, ".bin"))),*]
+            };
+        }
         match self {
-            Style::Cleft => include_bytes!("assets/ville.bin"),
-            Style::Carried => include_bytes!("assets/ville-beton.bin"),
-            Style::Racks => include_bytes!("assets/ville-neon.bin"),
-            Style::Yards => include_bytes!("assets/ville-consortium.bin"),
-            Style::Panes => include_bytes!("assets/ville-verre.bin"),
-            Style::Shells => include_bytes!("assets/ville-utopie.bin"),
-            Style::Steel => include_bytes!("assets/ville-acier.bin"),
+            Style::Cleft => of!("faille"),
+            Style::Carried => of!("beton"),
+            Style::Racks => of!("neon"),
+            Style::Yards => of!("consortium"),
+            Style::Panes => of!("verre"),
+            Style::Shells => of!("utopie"),
+            Style::Steel => of!("acier"),
         }
     }
 }
 
-/// What the generator made: "VIL1", how many meshes, then each: kind, level + 256 x style, corners,
-/// indices, the least uv and their span, the corners (14 bytes), the indices (16 bits), up to a multiple
-/// of 4.
+/// The files of a style, as in tools/ville/sortes.py: a new building changes only its own.
+const FAMILIES: [&str; 6] = ["blocs", "tours", "quartiers", "gradins", "port", "petits"];
+
+/// Bytes of a corner.
 const CORNER: usize = 14;
 
 fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
-    style.tried().and_then(|p| found(p, kind, lod, style)).or_else(|| found(style.pack(), kind, lod, style))
+    style.tried().iter().chain(style.packs()).find_map(|p| found(p, kind, lod, style))
 }
 
+/// What the generator made: "VIL2", how many meshes, then each: kind, level + 256 x style, corners, indices, the least uv
+/// and their span, then how long is what follows, squeezed (tools/ville/paquets.py says how). "VIL1", which trial packs may
+/// be: the same but for the corners (14 bytes) and the indices (16 bits, or 32 where they do not reach) plain, up to a
+/// multiple of 4.
 fn found(pack: &[u8], kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
     let int = |at: usize| u32::from_le_bytes(pack[at..at + 4].try_into().expect("four bytes"));
+    let squeezed = pack.starts_with(b"VIL2");
     let mut at = 8;
-    for _ in 0..if pack.starts_with(b"VIL1") { int(4) } else { 0 } {
+    for _ in 0..if squeezed || pack.starts_with(b"VIL1") { int(4) } else { 0 } {
         let (corners, indices) = (int(at + 8) as usize, int(at + 12) as usize);
-        let body = at + 32;
-        // (Sixteen bits an index, or thirty-two where they do not reach.)
         let wide = if corners < 65536 { 2 } else { 4 };
-        let end = body + corners * CORNER + indices * wide;
+        let (body, end, next) = if squeezed {
+            let end = at + 36 + int(at + 32) as usize;
+            (at + 36, end, end)
+        } else {
+            let long = corners * CORNER + indices * wide;
+            (at + 32, at + 32 + long, at + 32 + long.next_multiple_of(4))
+        };
         if int(at) != kind as u32 || int(at + 4) != lod | (style as u32) << 8 {
-            at = body + (end - body).next_multiple_of(4);
+            at = next;
             continue;
         }
         let [u, v, long, tall] = [16, 20, 24, 28].map(|k| f32::from_bits(int(at + k)));
-        let v = pack[body..body + corners * CORNER].chunks_exact(CORNER).map(|c| {
+        let corner = |c: &[u8]| {
             let q = |k: usize| u16::from_le_bytes([c[k], c[k + 1]]) as f32;
             // (0 and 1 are exact in height: people walk on some of them.)
             let pos = [(q(0) - 32768.0) / 65536.0, (q(2) - 16384.0) / 40960.0, (q(4) - 32768.0) / 65536.0];
@@ -385,18 +424,67 @@ fn found(pack: &[u8], kind: CityForm, lod: u32, style: Style) -> Option<CityMesh
             let n = [x - fold.copysign(x), y - fold.copysign(y), z];
             let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             Vertex { pos, normal: n.map(|x| x / l), part: [c[12] as f32, c[13] as f32 / 255.0], uv: [u + q(6) / 65535.0 * long, v + q(8) / 65535.0 * tall] }
-        });
+        };
+        if squeezed {
+            let (v, i) = loosened(&pack[body..end], corners, indices);
+            return Some(CityMesh { v: v.chunks_exact(CORNER).map(corner).collect(), i });
+        }
+        let v = pack[body..body + corners * CORNER].chunks_exact(CORNER).map(corner);
         let i = pack[body + corners * CORNER..end].chunks_exact(wide).map(|c| if wide == 2 { u16::from_le_bytes([c[0], c[1]]) as u32 } else { u32::from_le_bytes([c[0], c[1], c[2], c[3]]) });
         return Some(CityMesh { v: v.collect(), i: i.collect() });
     }
     None
 }
 
+/// The corners and the indices of a squeezed mesh, as they were (`desserrer` in tools/ville/paquets.py).
+fn loosened(stream: &[u8], corners: usize, indices: usize) -> (Vec<u8>, Vec<u32>) {
+    use std::io::Read;
+    let long = corners * CORNER + indices * 3;
+    let mut plain = Vec::with_capacity(long);
+    flate2::read::ZlibDecoder::new(stream).read_to_end(&mut plain).expect("a pack of buildings");
+    assert_eq!(plain.len(), long, "a pack of buildings");
+    let (columns, steps) = plain.split_at(corners * CORNER);
+    let mut v = vec![0; corners * CORNER];
+    // Five numbers of sixteen bits, each told by how far it is from the corner before: low bytes, then high ones.
+    for k in 0..5 {
+        let (low, high) = (&columns[k * corners..][..corners], &columns[(k + 5) * corners..][..corners]);
+        let mut x = 0u16;
+        for ((c, &l), &h) in v.chunks_exact_mut(CORNER).zip(low).zip(high) {
+            let z = u16::from_le_bytes([l, h]);
+            x = x.wrapping_add((z >> 1) ^ (z & 1).wrapping_neg());
+            c[2 * k..2 * k + 2].copy_from_slice(&x.to_le_bytes());
+        }
+    }
+    for k in 10..CORNER {
+        for (c, &b) in v.chunks_exact_mut(CORNER).zip(&columns[k * corners..][..corners]) {
+            c[k] = b;
+        }
+    }
+    // How far back from the first corner not yet seen; 0 is that one.
+    let mut seen = 0u32;
+    let i = (0..indices).map(|n| {
+        let back = u32::from_le_bytes([steps[n], steps[n + indices], steps[n + 2 * indices], 0]);
+        let i = seen - back;
+        seen += (back == 0) as u32;
+        i
+    });
+    let i: Vec<u32> = i.collect();
+    // Back in the order of their bytes, as the generator leaves them: the lamps of the roofs go by the first of equals.
+    let mut order: Vec<([u8; CORNER], u32)> = v.chunks_exact(CORNER).zip(0..).map(|(c, k)| (c.try_into().expect("a corner"), k)).collect();
+    order.sort_unstable();
+    let mut rank = vec![0; corners];
+    for ((c, from), (k, to)) in order.iter().zip(v.chunks_exact_mut(CORNER).enumerate()) {
+        rank[*from as usize] = k as u32;
+        to.copy_from_slice(c);
+    }
+    (v, i.into_iter().map(|k| rank[k as usize]).collect())
+}
+
 /// The meshes of a form: near, middle, far. Where a style has none, those of the old form it stands for,
 /// then those of the first style.
 pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
     let elder = elder(kind as usize);
-    let forms = [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in ville.bin: tools/ville/generer.py tout")));
+    let forms = [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in the packs: tools/ville/generer.py tout")));
     if stands_alone(kind as usize) { footed(forms, natural(kind)[1]) } else { forms }
 }
 
@@ -624,7 +712,10 @@ mod tests {
     #[test]
     fn sound() {
         for style in Style::ALL {
-            assert!(style.pack().len() < 44 << 20, "{style:?}: {} bytes", style.pack().len());
+            // (GitHub frowns at files over 50 MB; and every version of each stays in the history.)
+            for (family, pack) in FAMILIES.iter().zip(style.packs()) {
+                assert!(pack.starts_with(b"VIL2") && pack.len() < 24 << 20, "{style:?} {family}: {} bytes", pack.len());
+            }
         }
         for (style, kind, forms) in every() {
             // (People stand on these, at 1; what they bear is above.)

@@ -121,3 +121,19 @@ SORTES = {
 
 # Those that must go from the widest, at their foot, to the finest (silhouette.py): all towers.
 TOURS = [n for n, s in SORTES.items() if s["triangles"] in (TOUR, MASSIF) or n in ("nave", "tour_port")]
+
+# The files of a style, ville-<style>-<famille>.bin: one new building sends only its own again (flora_city.rs names them too).
+FAMILLES = ("blocs", "tours", "quartiers", "gradins", "port", "petits")
+
+
+def famille(nom):
+    s = SORTES[nom]
+    if nom.startswith("gradin"):
+        return "gradins"
+    if nom in ("port1", "port2", "spatioport", "tour_port"):
+        return "port"
+    if nom in ("cuves", "parc", "parc2", "centrale", "cheminees", "campanile", "ruche", "palais", "arene"):
+        return "quartiers"
+    if s["toits"]:
+        return "blocs"
+    return "tours" if s["triangles"] in (TOUR, MASSIF, REPERE) else "petits"

@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 import menage
+import paquets
 import sans_vert
 import silhouette
 from sortes import SORTES, TOURS
@@ -124,10 +125,6 @@ def fichier(nom, graine, style):
     return os.path.join(RESERVE, f"{nom}-{style}-{graine}-{empreinte(nom, graine, style)}.mesh")
 
 
-def paquet_de(style):
-    return os.path.join(PAQUETS, "ville.bin" if style == DEFAUT else f"ville-{style}.bin")
-
-
 def a_une_recette(style, nom):
     return any(isinstance(n, ast.FunctionDef) and n.name == nom for n in ast.parse(recettes_de(style, nom)).body)
 
@@ -136,14 +133,12 @@ def verifier():
     """Les tours de tous les paquets vont-elles du plus large au plus fin, et sont-elles les mêmes de loin ?"""
     mal = 0
     for style in noms_des_styles():
-        if not os.path.exists(paquet_de(style)):
-            continue
-        with open(paquet_de(style), "rb") as f:
-            faits = {(n, l): m for n, l, _, m in silhouette.maillages(f.read())}
+        serres = {struct.unpack_from("<2I", m): m for ms in paquets.lire(PAQUETS, style).values() for m in ms}
+        faits = {(n, l & 255): m for (n, l), m in serres.items()}
         for nom, s in SORTES.items():
             if nom not in TOURS or (s["numero"], 0) not in faits:
                 continue
-            for r in silhouette.reproches(True, [silhouette.profil(faits[s["numero"], l], s["large"], s["haut"]) for l in range(3)]):
+            for r in silhouette.reproches(True, [silhouette.profil(paquets.desserrer(faits[s["numero"], l]), s["large"], s["haut"]) for l in range(3)]):
                 print(f"{style} {nom} : {r}")
                 mal += 1
     print("Tout est en ordre." if not mal else f"{mal} reproches.")
@@ -151,34 +146,27 @@ def verifier():
 
 
 def paquet(graine, style):
-    """Réunit les bâtiments déjà faits d'un style en un fichier que le programme embarque."""
-    corps, noms, refaits = [], [], []
+    """Réunit les bâtiments déjà faits d'un style dans les fichiers que le programme embarque, un par famille."""
     os.makedirs(PAQUETS, exist_ok=True)
-    ou = paquet_de(style)
-    # (Ce qui n'est plus dans la réserve reste comme il était dans le paquet.)
-    avant = {}
-    if os.path.exists(ou):
-        with open(ou, "rb") as g:
-            for numero, _, _, octets in silhouette.maillages(g.read()):
-                avant[numero] = avant.get(numero, b"") + octets
+    # (Ce qui n'est plus dans la réserve reste comme il était dans les paquets.)
+    faits, refaits = paquets.lire(PAQUETS, style), []
     for nom, sorte in SORTES.items():
+        # (L'empreinte est longue à calculer : seulement pour ce qui peut être dans la réserve.)
+        if not glob.glob(os.path.join(RESERVE, f"{nom}-{style}-{graine}-*.mesh")):
+            continue
         f = fichier(nom, graine, style) if a_une_recette(style, nom) else ""
         if os.path.exists(f):
             with open(f, "rb") as g:
-                corps.append(g.read())
+                faits[sorte["numero"]] = [paquets.serrer(m) for _, _, _, m in silhouette.maillages(b"VIL1" + struct.pack("<I", 3) + g.read())]
             refaits.append(nom)
-        elif sorte["numero"] in avant:
-            corps.append(avant[sorte["numero"]])
-        else:
-            continue
-        noms.append(nom)
     if not refaits:
         return
-    nom = os.path.basename(ou)
-    with open(ou + ".tmp", "wb") as g:
-        g.write(b"VIL1" + struct.pack("<I", 3 * len(noms)) + b"".join(corps))
-    os.replace(ou + ".tmp", ou)
-    print(f"{nom} : {len(noms)} sortes, dont {len(refaits)} de la réserve ({', '.join(refaits)}), {os.path.getsize(ou) / 2**20:.2f} Mo")
+    changes = paquets.ecrire(PAQUETS, style, faits)
+    print(f"{style} : {len(faits)} sortes, dont {len(refaits)} de la réserve ({', '.join(refaits)})")
+    for nom in changes:
+        print(f"  {nom} : {os.path.getsize(os.path.join(PAQUETS, nom)) / 2**20:.2f} Mo")
+    if not changes:
+        print("  aucun paquet ne change")
 
 
 def main():
@@ -191,7 +179,7 @@ def main():
     a.add_argument("--apercu", action="store_true", help="une petite planche PNG par bâtiment, dans target/ville")
     a.add_argument("--force", action="store_true", help="refaire même ce qui n'a pas changé")
     a.add_argument("--blend", action="store_true", help="garder aussi le fichier Blender, dans target/ville")
-    a.add_argument("--sans-paquet", action="store_true", help="ne pas toucher à ville.bin (ville-<style>.bin pour un autre style)")
+    a.add_argument("--sans-paquet", action="store_true", help="ne pas toucher aux paquets du programme (ville-<style>-<famille>.bin)")
     a.add_argument("--verifier", action="store_true", help="les tours des paquets : larges en bas, fines en haut, les mêmes de loin ?")
     o = a.parse_args()
     if o.verifier:

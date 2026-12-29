@@ -1,6 +1,7 @@
 """Essais du générateur, sans Blender et sans remplir la mémoire : python tools/ville/essais.py
 La mesure de la mémoire est jouée d'avance ; un petit programme tient la place de Blender."""
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 import generer
 import menage
+import paquets
 import silhouette
 
 BATTEMENT = "import time,sys\nfor i in range(12):\n    open(sys.argv[1],'a').write(f'{time.time()}\\n'); time.sleep(0.25)"
@@ -21,6 +23,11 @@ def jouer(suite):
     """Rend l'une après l'autre les charges d'une liste, puis toujours la dernière."""
     reste = list(suite)
     return lambda *_: (time.sleep(0.05), reste.pop(0) if len(reste) > 1 else reste[0])[1]
+
+
+def trois(nom):
+    """Les trois niveaux d'un bâtiment d'un seul triangle."""
+    return b"".join(struct.pack("<4I4f", generer.SORTES[nom]["numero"], n, 3, 3, 0, 0, 1, 1) + bytes(range(42)) + struct.pack("<3H", 0, 1, 2) for n in range(3))
 
 
 class Essais(unittest.TestCase):
@@ -72,7 +79,7 @@ class Essais(unittest.TestCase):
     def faux_blender(self, corps):
         """Un programme qui reçoit la tâche comme Blender, et n'en fait que des fichiers."""
         with open(self.chemin("faux.py"), "w", encoding="utf-8") as f:
-            f.write("import json,os,sys,time\nj=json.loads(sys.argv[sys.argv.index('--')+1])\n" + corps)
+            f.write(f"import json,os,sys,time\nsys.dont_write_bytecode=True; sys.path.insert(0,{ICI!r})\nfrom essais import trois\nj=json.loads(sys.argv[sys.argv.index('--')+1])\n" + corps)
         generer.commande = lambda travail: [sys.executable, self.chemin("faux.py"), "--", generer.json.dumps(travail)]
         generer.RESERVE, generer.PAQUETS = self.chemin("reserve"), self.chemin("paquets")
 
@@ -80,7 +87,7 @@ class Essais(unittest.TestCase):
         sys.argv = ["generer.py", *options]
         generer.main()
 
-    FAIT = "open(j['sortie']+'.tmp','wb').write(b'x'*8); os.replace(j['sortie']+'.tmp',j['sortie']); open(os.path.dirname(j['sortie'])+'/../faits','a').write(j['nom']+' ')\n"
+    FAIT = "open(j['sortie']+'.tmp','wb').write(trois(j['nom'])); os.replace(j['sortie']+'.tmp',j['sortie']); open(os.path.dirname(j['sortie'])+'/../faits','a').write(j['nom']+' ')\n"
 
     def test_refait_apres_memoire_pleine(self):
         """Arrêté faute de mémoire, il attend, recommence le même bâtiment et le finit."""
@@ -104,9 +111,34 @@ class Essais(unittest.TestCase):
         self.faux_blender(self.FAIT)
         self.lancer_tout("mast")
         self.lancer_tout("rail", "--style", "beton")
-        self.assertEqual(sorted(os.listdir(self.chemin("paquets"))), ["ville-beton.bin", "ville.bin"])
-        with open(self.chemin("paquets/ville.bin"), "rb") as f:
-            self.assertEqual(f.read(), b"VIL1" + (3).to_bytes(4, "little") + b"x" * 8)
+        self.assertEqual(sorted(os.listdir(self.chemin("paquets"))), sorted(n for s in ("beton", "faille") for n in paquets.noms(s).values()))
+        for style, nom in (("faille", "mast"), ("beton", "rail")):
+            with open(self.chemin(f"paquets/ville-{style}-petits.bin"), "rb") as f:
+                self.assertEqual(b"".join(m for *_, m in silhouette.maillages(f.read())), trois(nom))
+
+    def test_une_famille_a_la_fois(self):
+        """Un mégabloc de plus ne récrit que le fichier des mégablocs ; ce qui n'est plus dans la réserve reste."""
+        self.faux_blender(self.FAIT)
+        self.lancer_tout("mast", "court")
+        generer.RESERVE = self.chemin("autre")
+        date = lambda: {n: os.stat(self.chemin(f"paquets/{n}")).st_mtime_ns for n in paquets.noms("faille").values()}
+        avant = date()
+        time.sleep(0.05)
+        self.lancer_tout("bloc1")
+        apres = date()
+        self.assertEqual([n for n in avant if avant[n] != apres[n]], ["ville-faille-blocs.bin"])
+        self.assertEqual(sorted(paquets.lire(self.chemin("paquets"), "faille")), [0, 16, 24])
+
+    def test_serre_sans_perte(self):
+        """Serré puis desserré, un maillage revient octet pour octet, petit ou grand."""
+        import random
+        d = random.Random(1)
+        for coins in (3, 500, 70000):
+            corps = b"".join(sorted(d.randbytes(14) for _ in range(coins)))
+            i = [d.randrange(coins) for _ in range(3 * coins)]
+            m = struct.pack("<4I4f", 7, 1, coins, len(i), 0, 0, 1, 1) + corps + struct.pack(f"<{len(i)}{'H' if coins < 65536 else 'I'}", *i)
+            m += b"\0" * (-len(m) % 4)
+            self.assertTrue(paquets.desserrer(paquets.serrer(m)) == m, coins)
 
     def test_tue_avec_son_parent(self):
         """Le générateur tué, son Blender ne lui survit pas."""
