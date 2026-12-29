@@ -605,7 +605,7 @@ fn fs_city(in: ScreenOut) -> @location(0) vec4f {
             col = mix(col * longer(mus, C.more.y) / now, o.rgb / now, C.more.x * step(0.5, o.a));
         }
     } else {
-        col = stars(yrot_cs(r.rd_w, u.lean.z, -u.lean.w)) * 2.5;
+        if (near < 0.999 || stars_left((length(r.ro) - 1.0) * u.occl_n.z, mus) > 0.001) { col = stars(yrot_cs(r.rd_w, u.lean.z, -u.lean.w), near); }
         for (var k = 2; k >= 0; k--) {
             let s = sky_star(k);
             if (s.dir.w > 0.0 && (k == 0 || s.view.z < 1.5)) { col = star_disc(s, r.rd_w, col); }

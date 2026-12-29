@@ -344,8 +344,11 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     let t_hit = select(1e9, d * 1000.0, on_ground);
     let mus = dot(up, l);
 
-    var col = select(stars(yrot_cs(rd_w, u.lean.z, -u.lean.w)) * 2.5, hdr.rgb * mix(1.0, shut, near), on_ground);
+    var col = hdr.rgb * mix(1.0, shut, near);
     if (!on_ground) {
+        col = vec3f(0.0);
+        // (By day the light of the air hides them: not worth working out.)
+        if (near < 0.999 || stars_left((length(ro) - 1.0) * R, mus) > 0.001) { col = stars(yrot_cs(rd_w, u.lean.z, -u.lean.w), near); }
         for (var k = 2; k >= 0; k--) {
             let s = sky_star(k);
             if (s.dir.w > 0.0 && (k == 0 || s.view.z < 1.5)) { col = star_disc(s, rd_w, col); }
@@ -442,7 +445,7 @@ fn fs_low(in: ScreenOut) -> @location(0) vec4f {
     let open = mix(1.0, 1.0 + 1.4 * smoothstep(0.35, 0.0, mus) + select(3.4, 0.0, u.bio.w > 0.0) * smoothstep(0.02, -0.12, mus), near) * exp2(select(-in.at0.z, in.at0.z - 1.0, in.at0.z > 0.5) - 8.0 * low_u.place.w);
     // In the dark one hardly sees colours, but for what shines.
     let dim = near * smoothstep(0.0, -0.22, mus) * smoothstep(0.10, 0.012, luma3(col) * u.sun_color.w * open);
-    col = mix(col, luma3(col) * vec3f(0.62, 0.92, 1.55), 0.72 * dim);
+    col = mix(col, luma3(col) * vec3f(0.62, 0.92, 1.55), 0.72 * dim * select(0.12, 1.0, on_ground));
     let was = aces(col * u.sun_color.w * 0.5);
     // (Half of each curve: the depth of the one in the shadows, the soft whites of the other.)
     // (Eyes made to the dark of a forest: the spots of sun keep their matter.)

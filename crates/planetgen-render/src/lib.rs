@@ -13,7 +13,8 @@ const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
 const PLANET_CITY_WGSL: &str = include_str!("shaders/planet_city.wgsl");
 const CITY_PLAN_WGSL: &str = include_str!("shaders/city_plan.wgsl");
 const RANGES_WGSL: &str = include_str!("shaders/ranges.wgsl");
-const COMPOSITE_WGSL: &str = include_str!("shaders/composite.wgsl");
+/// The picture from orbit, and the starry sky behind every picture.
+const COMPOSITE_WGSL: &str = concat!(include_str!("shaders/composite.wgsl"), "\n", include_str!("shaders/sky.wgsl"));
 const COMMON_WGSL: &str = include_str!("shaders/common.wgsl");
 const CALIBRATE_WGSL: &str = include_str!("shaders/calibrate.wgsl");
 const BAKE_WEATHER_WGSL: &str = include_str!("shaders/bake_weather.wgsl");

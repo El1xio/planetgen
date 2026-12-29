@@ -845,20 +845,6 @@ fn hash3(p: vec3f) -> vec3f {
     return fract((q.xxy + q.yxx) * q.zyx);
 }
 
-fn stars(rd: vec3f) -> vec3f {
-    let scale = 220.0;
-    let p = rd * scale;
-    let cell = floor(p);
-    let h = hash3(cell);
-    if (h.x < 0.92) { return vec3f(0.0); }
-    let centre = cell + 0.25 + 0.5 * hash3(cell + 17.0);
-    let dist = length(p - centre);
-    let size = 0.06 + 0.05 * h.y;
-    let b = smoothstep(size, 0.0, dist) * pow((h.x - 0.92) / 0.08, 6.0) * 3.0;
-    let tint = mix(vec3f(0.75, 0.85, 1.0), vec3f(1.0, 0.85, 0.7), h.z);
-    return tint * b;
-}
-
 struct Scatter {
     inscatter: vec3f,
     transmittance: vec3f,
@@ -1091,7 +1077,11 @@ fn fs_composite(in: ScreenOut) -> @location(0) vec4f {
     // Transparent background: no stars, and coverage kept in alpha (premultiplied colour,
     // so the glow around the body adds light to what lies under it).
     let transparent = u.view2.z > 0.5;
-    var col = select(select(stars(yrot_cs(rd_w, u.lean.z, -u.lean.w)), vec3f(0.0), transparent), hdr.rgb, on_planet);
+    var col = hdr.rgb;
+    if (!on_planet) {
+        col = vec3f(0.0);
+        if (!transparent) { col = stars(yrot_cs(rd_w, u.lean.z, -u.lean.w), 0.0); }
+    }
     if (!on_planet && u.view2.w < 1.5) {
         // The farthest first: the companions, then the main star, unless they pass before it.
         for (var k = 2; k >= 0; k--) {

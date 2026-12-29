@@ -270,6 +270,8 @@ la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchan
 - **Végétation par climat** : conifères, feuillus, géants tropicaux, acacias et buissons, là où le biome les place, aux
   couleurs de la flore du monde. Ils projettent leurs ombres.
 - **Terrain** : collines, dunes, éboulis, falaises, mares, vagues et écume, neige, ciel de jour et brume.
+- **Ciel étoilé** : la nuit, des dizaines de milliers d'étoiles de toutes teintes et une Voie lactée avec son cœur doré,
+  ses poussières et ses nébuleuses ; le même ciel pour tous les mondes, au sol, en orbite et dans la vue « Système ».
 - **Commandes** : ZQSD pour se déplacer, Ctrl + molette pour régler la vitesse, molette seule pour monter ou descendre.
   Glisser déplace aussi la vue, clic droit glissé pour regarder autour et jusqu'au ciel, double-clic pour revenir en orbite.
   Depuis l'orbite, le clic droit glissé tourne la caméra sur elle-même et Ctrl + glisser la fait glisser de côté ; le clic molette recentre la vue.
