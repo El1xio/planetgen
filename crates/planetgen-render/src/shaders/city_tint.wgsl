@@ -164,5 +164,5 @@ fn share_of(s: i32) -> f32 {
 }
 fn fill_of(s: i32, up_: f32) -> vec3f {
     // (Warm from the streets below, bluer from the sky above.)
-    return mix(projector_of(s, false), vec3f(0.62, 0.78, 1.0), 0.30 + 0.30 * up_) * TOWN_FILL * share_of(s);
+    return mix(projector_of(s, false), vec3f(0.62, 0.78, 1.0), 0.30 + 0.30 * up_) * TOWN_FILL * share_of(s) * u.tune.x * u.tune.y;
 }

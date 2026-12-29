@@ -322,7 +322,7 @@ fn cones_at(x0: f32, y: f32, tall: f32, many: bool, f: vec2f) -> f32 {
 fn canyon_lit(x: f32, deep: f32, level: vec4f, e: f32, tall: f32, f: vec2f) -> vec3f {
     let lost = exp(-max(deep - 60.0, 0.0) / 650.0);
     let hue = mix(projector_hue(level.x > 0.70), ember_at(deep), 0.35);
-    return (town_fill(0.0) * 1.1 + hue * step(0.64, level.w) * cones_at(x, e, tall, true, f) * TOWN_WASH * town_share()) * lost;
+    return (town_fill(0.0) * 1.1 + hue * step(0.64, level.w) * cones_at(x, e, tall, true, f) * TOWN_WASH * u.tune.z * town_share()) * lost;
 }
 
 // All of it on a wall or a roof, for a matter of albedo 1. `uv`: its metres, `high`: above the deck's streets,
@@ -336,14 +336,14 @@ fn town_lit(uv: vec2f, high: f32, up_: f32, own: vec2f, f: vec2f, seen: f32) -> 
         let g = grain3(vec3f(c, own.x * 291.0));
         let to = uv - (c + 0.3 + 0.4 * g.xy) * 30.0;
         let pool = mix(step(g.z, 0.45) * exp(-dot(to, to) / 60.0), 0.094, smoothstep(5.0, 14.0, max(f.x, f.y)));
-        return out + hue * pool * TOWN_POOL * town_share() * (0.3 + 0.7 * seen);
+        return out + hue * pool * TOWN_POOL * u.tune.z * town_share() * (0.3 + 0.7 * seen);
     }
     if (abs(up_) > 0.5) { return out; }
     // One house in two is lit up from tier to tier; the others at their foot alone.
     let tier = 52.0 + 40.0 * h.z;
     let whole = h.x < 0.50;
     let y = select(max(high - 82.0, 0.0), fract((high - 82.0) / tier) * tier, whole);
-    return out + hue * cones_at(uv.x, y, tier, whole, f) * TOWN_WASH * town_share() * smoothstep(20.0, 82.0, high);
+    return out + hue * cones_at(uv.x, y, tier, whole, f) * TOWN_WASH * u.tune.z * town_share() * smoothstep(20.0, 82.0, high);
 }
 
 // A building kilometres off, a wall a few pixels wide, and there are tens of thousands of them: the

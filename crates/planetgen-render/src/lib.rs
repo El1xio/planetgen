@@ -176,11 +176,29 @@ impl Camera {
     }
 }
 
+/// Light set by hand over every world alike, 1: as each was made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lights {
+    /// What comes from all round: the sky, the night, the towns.
+    pub around: f32,
+    /// What the towns send back to themselves by night, on top of that.
+    pub towns: f32,
+    /// Their projectors, on the walls and the roofs.
+    pub beams: f32,
+}
+
+impl Default for Lights {
+    fn default() -> Self {
+        Lights { around: 1.0, towns: 1.0, beams: 1.0 }
+    }
+}
+
 /// Settings that are not part of the planet itself.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     pub camera: Camera,
     pub exposure: f32,
+    pub lights: Lights,
     /// Animation clock, seconds: waves, pulsing lights, lightning flicker. Runs in real time
     /// while the simulation plays.
     pub time: f32,
@@ -482,6 +500,7 @@ impl Default for View {
         View {
             camera: Camera::default(),
             exposure: 1.0,
+            lights: Lights::default(),
             time: 0.0,
             rotation: 0.0,
             interactive: false,
@@ -572,6 +591,8 @@ struct Frame {
     more_dir: [[f32; 4]; 2],
     more_color: [[f32; 4]; 2],
     more_view: [[f32; 4]; 2],
+    /// `View::lights`, unused.
+    tune: [f32; 4],
 }
 
 /// A star of the sky as the shaders read it: direction and angular radius, colour and glare,
@@ -756,6 +777,7 @@ impl Frame {
             more_dir: view.companions.map(|s| star_slots(s)[0]),
             more_color: view.companions.map(|s| star_slots(s)[1]),
             more_view: view.companions.map(|s| star_slots(s)[2]),
+            tune: [view.lights.around, view.lights.towns, view.lights.beams, 0.0],
         }
     }
 }
@@ -2279,8 +2301,8 @@ mod tests {
 
     #[test]
     fn frame_uniforms_match_wgsl_layout() {
-        // 2 mat4 + 43 vec4
-        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 49 * 16);
+        // 2 mat4 + 50 vec4
+        assert_eq!(std::mem::size_of::<Frame>(), 2 * 64 + 50 * 16);
     }
 
     #[test]

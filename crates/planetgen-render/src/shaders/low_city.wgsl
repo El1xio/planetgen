@@ -339,7 +339,7 @@ fn hollowed(h: vec4f, f: vec4f, c: vec3f, rel: vec3f, mus: f32, e: vec3f) -> vec
     let deep_ = -(C.up.w + dot(rel, C.up.xyz));
     let near = far_ * (1.0 - smoothstep(60.0, 300.0, deep_));
     let open = mix(1.0, pow(h.a, 1.25) * mix(0.75, 1.0, f.a), near);
-    let from_sky = le * (0.28 * day + 0.006);
+    let from_sky = le * (0.28 * day + 0.006) * u.tune.x;
     let in_sun = day * smoothstep(0.02, 0.10, ndl) * smoothstep(0.22, 0.48, l / max(le * 0.30, 1e-6));
     let sun_share = in_sun * 0.318 * ndl / (0.318 * ndl + 0.28);
     // What shines by itself does not care.

@@ -365,10 +365,12 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     if (built) {
         // Down in the canyons the walls hide the sky, and take their share of the sun's light too.
         col *= mix(1.0, crust.x, 0.6);
-        col += albedo / PI * e * vec3f(0.055, 0.066, 0.085) * crust.x * day * smoothstep(-0.1, 0.5, dot(dw, l));
+        col += albedo / PI * e * vec3f(0.055, 0.066, 0.085) * u.tune.x * crust.x * day * smoothstep(-0.1, 0.5, dot(dw, l));
     }
     // Faint fill light so the night side is not pure black.
-    col += albedo * 0.0015 * u.sun.w;
+    col += albedo * 0.0015 * u.sun.w * u.tune.x;
+    // (More of it when asked for by hand, by day and by night.)
+    col += albedo * e * max(u.tune.x - 1.0, 0.0) * mix(0.003, 0.016, day);
     // The light of the planet a moon goes round, seas glinting under it.
     if (u.shine_color.w > 0.5) {
         let sl = u.shine.xyz;

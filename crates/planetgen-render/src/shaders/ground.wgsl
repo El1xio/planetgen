@@ -484,7 +484,7 @@ fn light_at(up_l: vec3f) -> Light {
     let night = e * vec3f(0.0024, 0.0034, 0.0056) * near * u.atm2.y * smoothstep(0.05, -0.20, mu);
     // A second sun lights the ground too (without shadows of its own).
     let other = second_sun(to_world(dir_at(vec2f(0.0)))) * 0.6;
-    return Light(e * day * red, sky + night + e * 0.0015 + other);
+    return Light(e * day * red, (sky + night + e * 0.0015) * u.tune.x + other);
 }
 
 // The light that comes from all round on a surface: the sky above, less blue than its zenith, and

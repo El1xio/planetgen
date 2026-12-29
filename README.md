@@ -38,7 +38,7 @@ L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la p
 | 🌲 **5 mondes froids refaits** | [Boréale, Neigeuse, Hautes terres, Forêt des dunes et Fjords](#mondes-froids--huit-mondes-de-neige-de-forêts-et-de-lacs), de l'orbite au sol. Neigeuse gagne la vue au sol |
 | 🌳 **Arbres jusqu'à 260 km** | la végétation s'arrêtait à 14 km ; plus de bande sans arbres dans les forêts denses |
 | 🪐 **Vue Système en 3D** | tout le système à l'échelle ; double-clic pour centrer un astre, triple-clic pour voler jusqu'à lui |
-| 📷 **Caméra et captures** | clic droit pour regarder jusqu'au zénith, Ctrl + glisser pour se décaler, F2 pour masquer l'interface |
+| 📷 **Caméra et captures** | clic droit pour regarder jusqu'au zénith, Ctrl + glisser pour se décaler, F2 pour masquer l'interface, F3 pour régler en direct la lumière ambiante de toutes les planètes |
 | ⚡ **Plus fluide** | descente vers le sol jusqu'à quatre fois plus fluide, planètes ouvertes presque deux fois plus vite |
 
 **Tes planètes d'avant** : codes, presets et systèmes redonnent les mêmes mondes, avec les mêmes côtes, le même relief et les

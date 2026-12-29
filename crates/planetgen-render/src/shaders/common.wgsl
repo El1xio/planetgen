@@ -48,6 +48,7 @@ struct Frame {
     more_dir: array<vec4f, 2>, // the other stars of the system, as star_dir, star_color, star_view
     more_color: array<vec4f, 2>,
     more_view: array<vec4f, 2>,
+    tune: vec4f,         // set by hand for every world (View::lights), 1 as made: light from all round; of the towns by night; their projectors
 }
 
 // Light of the neighbouring world falling on a surface facing `n` (world space). It comes from

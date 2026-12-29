@@ -20,6 +20,7 @@ mod headless;
 mod flight;
 mod contemplation;
 mod landing;
+mod lights;
 mod gallery;
 mod info;
 mod loading;
@@ -109,6 +110,8 @@ struct Args {
     bare: bool,
     /// `--chargement P`: the loading screen, that far (0 to 1), with --screenshot.
     loading: Option<f32>,
+    /// `--lumieres A,B,C`: the light set by hand (lights.rs), its window open.
+    lights: Option<planetgen_render::Lights>,
     /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
     test_crash: Option<String>,
 }
@@ -125,6 +128,10 @@ fn args() -> Args {
             "--code" => a.code = next,
             "--chargement" => a.loading = next.and_then(|x| x.parse().ok()),
             "--test-crash" => a.test_crash = next,
+            "--lumieres" => {
+                let v: Vec<f32> = next.iter().flat_map(|x| x.split(',')).filter_map(|n| n.trim().parse().ok()).collect();
+                a.lights = (v.len() == 3).then(|| planetgen_render::Lights { around: v[0], towns: v[1], beams: v[2] });
+            }
             "--select" => a.select = next.and_then(|x| x.parse().ok()),
             "--screenshot" => a.screenshot = next.map(PathBuf::from),
             "--scale" => a.scale = next.and_then(|x| x.parse().ok()),
@@ -323,6 +330,9 @@ struct App {
     renderer: Renderer,
     preset: Preset,
     view: View,
+    /// The window of the light set by hand (lights.rs), and what the disk holds of it.
+    lights_open: bool,
+    lights_kept: Option<planetgen_render::Lights>,
     resolution: u32,
     /// Resolution the current fields were generated at: lower while a slider is dragged.
     generated_res: u32,
@@ -497,6 +507,7 @@ struct RenderKey {
     preset: String,
     relative: bool,
     view: [f32; 17],
+    lights: planetgen_render::Lights,
     ground: Option<GroundCam>,
     interactive: bool,
     size: [u32; 2],
@@ -620,7 +631,9 @@ impl App {
             renderer: Renderer::with(&rs.device, &programs),
             programs,
             preset,
-            view: View::default(),
+            view: View { lights: a.lights.unwrap_or_else(|| if a.screenshot.is_none() { lights::load() } else { Default::default() }), ..View::default() },
+            lights_open: a.lights.is_some(),
+            lights_kept: None,
             resolution: 2048,
             generated_res: 0,
             dirty: true,
@@ -1728,6 +1741,7 @@ impl App {
         let ctx = root.ctx().clone();
         self.note_state(false);
         self.bare_mode(&ctx);
+        self.lights_window(&ctx);
         if !self.bare {
             self.crash_notice(&ctx);
             self.mode_bar(root);
@@ -1910,6 +1924,7 @@ impl App {
                     self.view.eclipse.bodies.iter().flatten().sum::<f32>(),
                     self.view.sky_turn,
                 ],
+                lights: self.view.lights,
                 ground: self.view.ground,
                 gaze: c.gaze,
                 star: self.view.star,
@@ -2286,6 +2301,8 @@ impl App {
                 if ui.button("Mode capture").on_hover_text("Masque toute l'interface, les noms et les orbites, pour des captures d'écran propres (F2). F2 ou Échap pour revenir").clicked() {
                     self.set_bare(&ui.ctx().clone(), true);
                 }
+                ui.toggle_value(&mut self.lights_open, "Debug lumière")
+                    .on_hover_text("Règle en direct la lumière ambiante de toutes les planètes, celles d'aujourd'hui et les prochaines (F3)");
                 if !flat && !solo {
                     ui.separator();
                     if ui.button("Vue d'ensemble").on_hover_text("Recule jusqu'à voir tout le système, autour de son étoile").clicked() {
