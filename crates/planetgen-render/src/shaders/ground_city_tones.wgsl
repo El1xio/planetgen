@@ -405,7 +405,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     if (of_port && of_steel()) { own = vec2f(0.24, 0.9); }
     var id = i32(i.part.x + 0.5) - 30;
     // (Metres under the deck. The small things carry theirs, tens of metres, with their number.)
-    let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88;
+    let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88 && kind < 95;
     let deep = select(DECK_AT - i.model.y, floor(i.tone.w) * 10.0 + select(-1.0, 90.0, i.tone.w >= 1.0) - i.model.y, small);
     // How wide the gap is it stands on: streets, or the great wells.
     let gap = select(select(24.0, floor(i.tone.w) * 10.0, i.tone.w >= 1.0), 60.0, small);
@@ -424,7 +424,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         else if (ship) {
             // Lights ahead white, behind red.
             c = select(vec3f(1.0, 0.05, 0.02) * 0.16, vec3f(1.0, 0.93, 0.80) * 0.30, i.model.x > 0.0) * (0.10 * u.sun.w + 0.9 * night);
-        } else if (kind >= 16 && kind <= 19 || kind > 88) {
+        } else if (kind >= 16 && kind <= 19 || kind > 88 && kind < 95) {
             c = mix(u.city.rgb, vec3f(1.0, 0.86, 0.66), 0.6) * (0.030 * u.sun.w + 0.34 * night);
         } else {
             let red = own.x < 0.6 && i.model.y > DECK_AT + 60.0;
@@ -446,7 +446,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let sky_part = max(i.part.y / (1.0 - 0.45 * (1.0 - i.part.y)), 0.12);
     let flat_ = N.y > 0.75;
     // (Things that stand on the deck, and ships, have nothing to do with the canyons.)
-    let high = select(i.model.y, 200.0, kind >= 14 && kind <= 19 || kind > 88);
+    let high = select(i.model.y, 200.0, kind >= 14 && kind <= 19 || kind > 88 && kind < 95);
     var uv = i.uv;
     var place = floor(own * 64.0);
     let fv0 = length(vec2f(uv_x.y, uv_y.y));
@@ -562,7 +562,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         if (to_come() && !ship) { alb = shells_paint(own) * 1.3; }
         if ((of_glass() || of_steel()) && !ship) {
             // (White or pale grey for the most part; what stands on a square always.)
-            let k = select(fract(own.x * 13.7), 0.0, (kind >= 16 && kind < 24) || kind > 88 || kind == 59 || kind == 61 || (kind >= 64 && kind < 76 && of_glass()));
+            let k = select(fract(own.x * 13.7), 0.0, (kind >= 16 && kind < 24) || (kind > 88 && kind < 95) || kind == 59 || kind == 61 || (kind >= 64 && kind < 76 && of_glass()));
             alb = vec3f(0.60, 0.61, 0.62) * 1.3;
             if (k > 0.66) { alb = vec3f(0.27, 0.115, 0.080); }
             if (k > 0.76) { alb = vec3f(0.46, 0.27, 0.050); }

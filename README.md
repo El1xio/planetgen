@@ -461,6 +461,9 @@ et des canyons sans fond sur 4 km de profondeur. Le plan de la ville se lit déj
 **Des spatioports** de près d'un kilomètre de côté s'étendent au milieu des quartiers portuaires, un dessin par style : grandes
 dalles, portes de hangar fermées, terminal, lignes de lumière, et une tour de contrôle assortie, aussi posée à part parmi les pistes.
 
+**Des quartiers d'habitation en gradins** couvrent les mégablocs : des logements en cellules, empilés en terrasses, chaque toit servant de balcon
+au suivant. Six immeubles par style (vallée, arène, colline, cadre, falaise, tapis), jamais deux pareils côte à côte.
+
 **Des plateformes flottent** à côté de quelques grandes tours : une petite dalle de béton, de métal ou d'acier (ronde, rectangulaire, à pans coupés) où se poser, un quai du côté
 de la tour pour la navette, et des feux rouges anticollision aux coins et sous la coque. Elles sont solides : la caméra qui veut en
 traverser une, d'en haut, de côté ou d'en dessous, s'y pose à hauteur d'homme ; on y marche, et l'on repart en montant ou

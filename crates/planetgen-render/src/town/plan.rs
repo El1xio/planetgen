@@ -44,8 +44,9 @@ const MASSES: [u8; 8] = [46, 47, 48, 49, 84, 85, 86, 87];
 const PADS: u8 = 50;
 const HANGARS: u8 = 51;
 const TANKS: u8 = 52;
-const OLD1: u8 = 53;
-const OLD2: u8 = 54;
+/// Homes in steps; all six stand for one another (`vary`), 53, 54 and 95 to 98.
+const SLOPE: u8 = 53;
+const SLOPE2: u8 = 54;
 const PARK: u8 = 55;
 const WATCH: u8 = 56;
 const POWER: u8 = 57;
@@ -76,13 +77,13 @@ pub enum Trade {
     Port = 4,
     /// The seat of power: a palace, belfries, roofs all of one height.
     Seat = 5,
-    /// The old town: small houses in heaps, markets. No world has one any more (`Temper::of`).
-    Old = 6,
+    /// Homes in steps, of cells made in a works, close together on the megablocks.
+    Slopes = 6,
     Gardens = 7,
     /// Arenas, halls, towers of middling height.
     Games = 8,
 }
-const TRADES: [Trade; 9] = [Trade::Mixed, Trade::Affairs, Trade::Homes, Trade::Industry, Trade::Port, Trade::Seat, Trade::Old, Trade::Gardens, Trade::Games];
+const TRADES: [Trade; 9] = [Trade::Mixed, Trade::Affairs, Trade::Homes, Trade::Industry, Trade::Port, Trade::Seat, Trade::Slopes, Trade::Gardens, Trade::Games];
 
 impl Trade {
     /// What stands alone in it: kind, how many to a square kilometre, its height over the usual.
@@ -92,7 +93,7 @@ impl Trade {
             Trade::Industry => &[(POWER, 0.6, 1.0), (STACKS, 2.4, 0.9)],
             Trade::Port => &[(WATCH, 0.9, 1.0), (STACKS, 0.12, 0.6)],
             Trade::Seat => &[(PALACE, 0.55, 1.0), (BELFRY, 1.5, 1.0)],
-            Trade::Old => &[(BELFRY, 0.35, 0.72)],
+            Trade::Slopes => &[(HIVE, 0.22, 0.85), (CASCADE, 0.26, 0.80)],
             Trade::Gardens => &[(BELFRY, 0.16, 0.65), (HIVE, 0.22, 0.85), (ARENA, 0.10, 0.9)],
             Trade::Games => &[(ARENA, 0.32, 1.0), (LANTERN, 1.6, 0.62), (ARCH, 0.9, 0.7)],
             _ => &[],
@@ -184,8 +185,6 @@ impl Temper {
         };
         // Quarters of gardens, parks, for those worlds alone that ask for green (`city.greenery`): hardly any do.
         t.trades[Trade::Gardens as usize] = if c.greenery > 0.0 { t.trades[Trade::Gardens as usize].max(0.12) * (c.greenery / 0.3).min(1.0) } else { 0.0 };
-        // No old towns any more, on any world: their little houses in heaps were not liked.
-        t.trades[Trade::Old as usize] = 0.0;
         // Towers of affairs: from how often a world wants them, how many wards have their centre. No lot has
         // them outside of these.
         let port = t.trades[Trade::Port as usize] / t.trades.iter().sum::<f32>() * PORTS;
@@ -1212,7 +1211,8 @@ impl Maker {
         let cell = |c: Vec2| ((c.x / 256.0).floor() as i32, (c.y / 256.0).floor() as i32);
         for k in 0..self.crust.len() {
             let Built { s, kind, zone, .. } = self.crust[k];
-            if kind > VAULTS {
+            let kind = if kind == SLOPE2 { SLOPE } else { kind };
+            if kind > VAULTS && kind != SLOPE {
                 continue;
             }
             // (Two of the four are more to its taste; now and then one of another trade slips in.)
@@ -1221,7 +1221,9 @@ impl Maker {
             let loud = |k: u8| if style == Style::Panes && matches!(k, 66 | 75) { 0.32 } else { 1.0 };
             let mut left: Vec<(u8, f32)> = cousins(kind, style).enumerate().map(|(n, k)| (k, taste(n) * loud(k))).collect();
             let other = if self.zones[zone as usize].trade == Trade::Mixed { 0.11 } else { 0.015 };
-            left.extend((0..=VAULTS).filter(|&o| o != kind).flat_map(|k| cousins(k, style)).map(|k| (k, other)));
+            // (The furthest from its like wins below: strangers would win everywhere among the homes in steps, few as they are.)
+            let strange = kind != SLOPE || self.d.chance(0.05);
+            left.extend((0..=VAULTS).filter(|&o| o != kind && strange).flat_map(|k| cousins(k, style)).map(|k| (k, other)));
             let (x, y) = cell(s.c);
             let around: Vec<(Vec2, u8)> = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (x + i, y + j))).filter_map(|c| near.get(&c)).flatten().copied().collect();
             // The furthest from its like among a few draws.
@@ -1233,7 +1235,7 @@ impl Maker {
                 if away(one) > best.1 {
                     best = (one, away(one));
                 }
-                if best.1 > s.half * 5.5 {
+                if left.is_empty() || best.1 > s.half * 5.5 {
                     break;
                 }
             }
@@ -1258,7 +1260,7 @@ impl Maker {
             Trade::Industry => Zone { kinds: [(WORKS, 1.0), (TANKS, 1.0), (VAULTS, 0.08), (HANGARS, 0.08)], high: d.range(0.78, 0.98), rough: 0.16, grain: d.range(82.0, 124.0), most: 120.0, ..usual },
             Trade::Port => Zone { kinds: [(PADS, 1.0), (HANGARS, 0.62), (WORKS, 0.07), (TANKS, 0.07)], high: d.range(0.92, 1.05), rough: 0.05, grain: d.range(122.0, 158.0), least: 46.0, most: 96.0, ..usual },
             Trade::Seat => Zone { kinds: [(COURT, 1.0), (VAULTS, 0.22), (COURT, 0.5), if t.green { (PARK2, 0.16) } else { (TERRACE, 0.10) }], high: d.range(0.94, 1.02), rough: 0.02, grain: d.range(118.0, 146.0), most: 108.0, ..usual },
-            Trade::Old => Zone { kinds: [(OLD1, 1.0), (OLD2, 0.52), (OLD1, 0.6), (TERRACE, 0.04)], high: d.range(0.86, 1.14), rough: 0.15, grain: d.range(92.0, 122.0), least: 46.0, most: 104.0, ..usual },
+            Trade::Slopes => Zone { kinds: [(SLOPE, 1.0), (SLOPE2, 0.8), (SLOPE, 0.4), (SLOPE2, 0.4)], high: d.range(1.0, 1.26), rough: 0.15, grain: d.range(112.0, 146.0), least: 60.0, most: 124.0, ..usual },
             Trade::Gardens => Zone { kinds: [(PARK, 1.0), (PARK2, 1.0), (TERRACE, 0.17), (PARK2, 0.1)], high: d.range(0.96, 1.04), rough: 0.03, grain: d.range(112.0, 168.0), most: 118.0, ..usual },
             Trade::Games => Zone { kinds: [(VAULTS, 1.0), (COURT, 0.7), (VAULTS, 0.25), (TERRACE, 0.2)], high: d.range(0.78, 0.98), rough: 0.12, grain: d.range(104.0, 142.0), lone: 1.6, ..usual },
             Trade::Mixed => match what {
@@ -2471,7 +2473,7 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             } else if l.corners.len() != 4 && m.d.chance(0.5) {
                 let k = m.d.below(l.corners.len());
                 way = (l.corners[(k + 1) % l.corners.len()] - l.corners[k]).normalize_or(Vec2::X);
-            } else if m.d.chance(if m.zones[zone].trade == Trade::Old { 0.8 } else { 0.16 }) {
+            } else if m.d.chance(0.16) {
                 way = Vec2::from_angle(m.d.range(0.25, 1.3));
             }
             m.fill(l, way, zone, None);

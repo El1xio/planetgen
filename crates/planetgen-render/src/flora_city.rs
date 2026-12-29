@@ -77,13 +77,13 @@ pub enum CityForm {
     Mass2,
     Mass3,
     Mass4,
-    // What gives the quarters each a face of its own (plan::Trade): blocks of the port, of industry, of the old town,
+    // What gives the quarters each a face of its own (plan::Trade): blocks of the port, of industry, homes in steps,
     // gardens; then towers, homes piled up four blocks wide, and what stands alone.
     Pads,
     Hangars,
     Tanks,
-    Old1,
-    Old2,
+    Slope1,
+    Slope2,
     Park,
     Watch,
     Power,
@@ -128,9 +128,14 @@ pub enum CityForm {
     Plate4,
     Plate5,
     Plate6,
+    // More homes in steps, for the first two.
+    Slope3,
+    Slope4,
+    Slope5,
+    Slope6,
 }
 
-pub const CITY_KINDS: usize = 95;
+pub const CITY_KINDS: usize = 99;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -138,9 +143,10 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Court, Terrace, Works, Vaults, Deco, Twin, Fin, Arch, Needle, Lantern, Strata, Shell, Assembly, Nave, Speeder, Barge, Mast, Bridge, Rail, Statue,
         Plaza, Cascade, Ledge, Steps, Block1, Block2, Block3, Block4, Block5, Block6, Block7, Block8, Block9, Block10, Block11, Block12, Tower1, Tower2, Tower3,
         Tower4, Tower5, Tower6, Tower7, Tower8, Tower9, Tower10, Mass1, Mass2, Mass3, Mass4,
-        Pads, Hangars, Tanks, Old1, Old2, Park, Watch, Power, Stacks, Belfry, Hive, Palace, Arena, Park2,
+        Pads, Hangars, Tanks, Slope1, Slope2, Park, Watch, Power, Stacks, Belfry, Hive, Palace, Arena, Park2,
         Block13, Block14, Block15, Block16, Block17, Block18, Block19, Block20, Block21, Block22, Block23, Block24,
         Tower11, Tower12, Tower13, Tower14, Tower15, Tower16, Tower17, Tower18, Mass5, Mass6, Mass7, Mass8, Starport, Plate1, Plate2, Plate3, Plate4, Plate5, Plate6,
+        Slope3, Slope4, Slope5, Slope6,
     ]
 };
 
@@ -151,7 +157,7 @@ impl CityForm {
 /// (By number, as the plan and the lists have them; the same in ground_city_sow.wgsl.)
 /// Whether it is a megablock of the crust, or a square.
 pub fn is_block(kind: usize) -> bool {
-    matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63..=75)
+    matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63..=75 | 95..=98)
 }
 /// Whether it is small: ships, bridges, what hangs on walls or stands on the squares, the plates that hover.
 pub fn is_small(kind: usize) -> bool {
@@ -170,6 +176,7 @@ pub fn cousin(kind: usize) -> usize {
     match kind {
         24..=35 => (kind - 24) / 3,
         36..=45 => [4, 4, 5, 5, 6, 6, 7, 9, 10, 21][kind - 36],
+        54 | 95..=98 => 53,
         64..=75 => (kind - 64) / 3,
         76..=83 => [4, 4, 5, 6, 7, 9, 10, 21][kind - 76],
         _ => kind,
@@ -182,6 +189,7 @@ fn elder(kind: usize) -> CityForm {
     match kind {
         46..=49 | 84..=87 => Cascade,
         88 => Assembly,
+        95..=98 => Terrace,
         50..=63 => [Works, Works, Works, Terrace, Terrace, Terrace, Lantern, Cascade, Deco, Arch, Cascade, Assembly, Shell, Terrace][kind - 50],
         _ => CITY_FORMS[cousin(kind)],
     }
@@ -241,8 +249,7 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Mass4 => [240.0, 1000.0],
         CityForm::Pads => [110.0, 70.0],
         CityForm::Hangars | CityForm::Tanks => [110.0, 80.0],
-        CityForm::Old1 => [110.0, 75.0],
-        CityForm::Old2 => [110.0, 65.0],
+        CityForm::Slope1 | CityForm::Slope2 | CityForm::Slope3 | CityForm::Slope4 | CityForm::Slope5 | CityForm::Slope6 => [110.0, 90.0],
         CityForm::Park | CityForm::Park2 => [110.0, 95.0],
         CityForm::Watch => [90.0, 260.0],
         CityForm::Power => [240.0, 230.0],
@@ -320,17 +327,19 @@ impl Style {
         matches!(self, Style::Panes | Style::Steel)
     }
 
-    /// Its meshes.
-    fn pack(self) -> &'static [u8] {
-        // (To try a building before the program has it: PLANETGEN_VILLE, a folder with packs of the same names.)
+    /// To try buildings before the program has them: PLANETGEN_VILLE, a folder with packs of the same names. What is
+    /// in one goes before what the program has; the rest stays.
+    fn tried(self) -> Option<&'static [u8]> {
         static TRIED: std::sync::OnceLock<Vec<(u32, &'static [u8])>> = std::sync::OnceLock::new();
         let tried = TRIED.get_or_init(|| {
             let Ok(dir) = std::env::var("PLANETGEN_VILLE") else { return Vec::new() };
             Style::ALL.iter().zip(["ville", "ville-beton", "ville-neon", "ville-consortium", "ville-verre", "ville-utopie", "ville-acier"]).filter_map(|(s, n)| std::fs::read(format!("{dir}/{n}.bin")).ok().map(|b| (*s as u32, &*b.leak()))).collect()
         });
-        if let Some(t) = tried.iter().find(|t| t.0 == self as u32) {
-            return t.1;
-        }
+        tried.iter().find(|t| t.0 == self as u32).map(|t| t.1)
+    }
+
+    /// Its meshes.
+    fn pack(self) -> &'static [u8] {
         match self {
             Style::Cleft => include_bytes!("assets/ville.bin"),
             Style::Carried => include_bytes!("assets/ville-beton.bin"),
@@ -349,7 +358,10 @@ impl Style {
 const CORNER: usize = 14;
 
 fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
-    let pack = style.pack();
+    style.tried().and_then(|p| found(p, kind, lod, style)).or_else(|| found(style.pack(), kind, lod, style))
+}
+
+fn found(pack: &[u8], kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
     let int = |at: usize| u32::from_le_bytes(pack[at..at + 4].try_into().expect("four bytes"));
     let mut at = 8;
     for _ in 0..if pack.starts_with(b"VIL1") { int(4) } else { 0 } {
@@ -579,7 +591,7 @@ mod tests {
     /// Most triangles of its three meshes.
     fn budget(kind: CityForm) -> [usize; 3] {
         match kind as u32 {
-            0..=3 | 24..=35 | 50..=55 | 63..=75 => [16000, 2000, 220],
+            0..=3 | 24..=35 | 50..=55 | 63..=75 | 95..=98 => [16000, 2000, 220],
             20 => [19000, 2000, 220],
             22 => [3000, 260, 44],
             56 => [26000, 3000, 300],

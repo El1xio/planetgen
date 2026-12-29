@@ -45,8 +45,8 @@ def noms_des_styles():
 
 
 def recettes_de(style, nom):
-    """Le texte où est la recette : recettes_<style>.py si elle y est, ou _blocs.py, _tours.py, _quartiers.py, sinon celles de la ville."""
-    for propre in (f"recettes_{style}.py", f"recettes_{style}_blocs.py", f"recettes_{style}_tours.py", f"recettes_{style}_quartiers.py", f"recettes_{style}_plus_blocs.py", f"recettes_{style}_plus_tours.py", f"recettes_{style}_port.py"):
+    """Le texte où est la recette : recettes_<style>.py si elle y est, ou _blocs.py, _tours.py, _quartiers.py, _gradins.py..., sinon celles de la ville."""
+    for propre in (f"recettes_{style}.py", f"recettes_{style}_blocs.py", f"recettes_{style}_tours.py", f"recettes_{style}_quartiers.py", f"recettes_{style}_plus_blocs.py", f"recettes_{style}_plus_tours.py", f"recettes_{style}_port.py", f"recettes_{style}_gradins.py"):
         if os.path.exists(os.path.join(ICI, propre)):
             texte = lire(propre)
             if any(isinstance(n, ast.FunctionDef) and n.name == nom for n in ast.parse(texte).body):

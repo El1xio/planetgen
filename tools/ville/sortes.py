@@ -60,13 +60,18 @@ SORTES = {
     "large2": dict(numero=47, large=300, haut=460, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
     "large3": dict(numero=48, large=280, haut=820, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
     "large4": dict(numero=49, large=240, haut=1000, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
-    # What gives the quarters of a city each a face of its own (recettes_<style>_quartiers.py): the port, industry, the old
-    # town, gardens; the seat of power, homes, games. Blocks first, then towers, then the great ones.
+    # What gives the quarters of a city each a face of its own (recettes_<style>_quartiers.py): the port, industry, homes in
+    # steps, gardens; the seat of power, homes, games. Blocks first, then towers, then the great ones.
     "port1": dict(numero=50, large=110, haut=70, toits=45, triangles=BLOC, fin=1.6, params={}),
     "port2": dict(numero=51, large=110, haut=80, toits=52, triangles=BLOC, fin=1.6, params={}),
     "cuves": dict(numero=52, large=110, haut=80, toits=48, triangles=BLOC, fin=1.6, params={}),
-    "vieux1": dict(numero=53, large=110, haut=75, toits=46, triangles=BLOC, fin=1.4, params={}),
-    "vieux2": dict(numero=54, large=110, haut=65, toits=44, triangles=BLOC, fin=1.4, params={}),
+    # (Homes in steps, of cells: six that stand for one another, recettes_<style>_gradins.py.)
+    "gradin1": dict(numero=53, large=110, haut=90, toits=54, triangles=BLOC, fin=1.4, params={}),
+    "gradin2": dict(numero=54, large=110, haut=90, toits=54, triangles=BLOC, fin=1.4, params={}),
+    "gradin3": dict(numero=95, large=110, haut=90, toits=54, triangles=BLOC, fin=1.4, params={}),
+    "gradin4": dict(numero=96, large=110, haut=90, toits=54, triangles=BLOC, fin=1.4, params={}),
+    "gradin5": dict(numero=97, large=110, haut=90, toits=54, triangles=BLOC, fin=1.4, params={}),
+    "gradin6": dict(numero=98, large=110, haut=90, toits=54, triangles=BLOC, fin=1.4, params={}),
     "parc": dict(numero=55, large=110, haut=95, toits=70, triangles=BLOC, fin=1.4, params={}),
     "centrale": dict(numero=57, large=240, haut=230, toits=None, croute=50, triangles=TOUR, fin=3.0, params={}),
     "cheminees": dict(numero=58, large=110, haut=420, toits=None, croute=52, triangles=TOUR, fin=2.5, params={}),
