@@ -49,6 +49,24 @@ def encode(a, lod, sort, style):
     return head + body + b"\0" * (-len(body) % 4), len(seen), len(index)
 
 
+def reduire(a, sort):
+    """Brings a finished mesh down from the size its recipe draws to that of its kind: all of it narrower, what rises over
+    its foot lower. (`brought_down` in plumes.rs does the same to its mouths.)"""
+    large, haut, pied = sort["dessin"]
+    w, t = sort["large"] / large, (sort["haut"] - pied) / (haut - pied)
+    # (Under the ground, the same share of its height as before: the program draws it out from there.)
+    down = lambda z: np.where(z > pied, pied + (z - pied) * t, np.where(z < 0, z * sort["haut"] / haut, z))
+    p, n = a["p"].astype(float), a["n"].astype(float)
+    over = p.reshape(-1, 3, 3)[:, :, 2].mean(1).repeat(3) > pied
+    level, floors = np.abs(n[:, 2]) > 0.8, np.isin(a["mat"], list(STOREYS))
+    uv = a["uv"].astype(float)
+    uv[:, 1] = np.where(level, uv[:, 1] * w, np.where(floors, down(uv[:, 1]), uv[:, 1] * np.where(a["mat"] == ENGINE, w, np.where(over, t, 1.0))))
+    uv[:, 0] *= w
+    p[:, 2], p[:, :2] = down(p[:, 2]), p[:, :2] * w
+    n = n / np.column_stack([np.full(len(n), w)] * 2 + [np.where(over, t, 1.0)])
+    a["p"], a["n"], a["uv"] = p, n / np.linalg.norm(n, axis=1, keepdims=True), uv
+
+
 def signs(a, wide):
     """What a sign of the racks is and says goes in place of its light, which it does not need; its uv, in letters,
     64 to the unit whatever the size of the house (neon_sign in ground_city_neon.wgsl)."""
@@ -340,6 +358,9 @@ def main():
     job = json.loads(sys.argv[sys.argv.index("--") + 1])
     finish.THREADS = 6
     sort, style, begun = SORTES[job["nom"]], STYLES[job["style"]], time.time()
+    real = sort
+    if "dessin" in sort:
+        sort = dict(sort, large=sort["dessin"][0], haut=sort["dessin"][1])
     TONES.update(style.get("tons", {}))
     for ob in list(bpy.data.objects):
         bpy.data.objects.remove(ob)
@@ -381,10 +402,16 @@ def main():
         check(ob, a, sort)
         if job["style"] in ("neon", "verre", "utopie", "acier"):
             signs(a, sort["large"])
-        blob, corners, tris = encode(a, lod, sort, style["numero"])
-        blobs.append(blob)
+        blobs.append(None)
+        print("mesh", lod, "bare", bare, "of", most, "| s:", *(f"{b - a:.1f}" for a, b in zip(t, t[1:])), flush=True)
+    # (Once all are made: the middle and far ones take after the near one.)
+    sort = real
+    for lod, a in enumerate(made):
+        if "dessin" in sort:
+            reduire(a, sort)
+        blobs[lod], corners, tris = encode(a, lod, sort, style["numero"])
         counts.append(tris)
-        print("mesh", lod, "bare", bare, "triangles", tris, "of", most, "corners", corners, "| s:", *(f"{b - a:.1f}" for a, b in zip(t, t[1:])), flush=True)
+        print("mesh", lod, "triangles", tris, "corners", corners, flush=True)
     # The rule of all towers, whatever their style: widest at the foot, finest at the head; and as wide from afar.
     wide = [silhouette.largeurs(a["p"].tolist(), np.arange(len(a["p"])).reshape(-1, 3).tolist(), sort["haut"]) for a in made]
     print("  width by twentieth of the height:", *(round(x) for x in wide[0][1::3]), flush=True)

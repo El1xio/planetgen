@@ -40,6 +40,16 @@ struct Mouth {
     what: Breath,
 }
 
+/// A mouth where the recipe has it, once the building is brought down from the size it is drawn at (wide, high, its foot:
+/// `dessin` in tools/ville/sortes.py, `reduire` in atelier.py).
+fn brought_down(mut o: Mouth, kind: CityForm, [large, high, foot]: [f32; 3]) -> Mouth {
+    let [wide, tall] = natural(kind);
+    let w = wide / large;
+    o.at = [o.at[0] * w, foot + (o.at[1] - foot) * (tall - foot) / (high - foot), o.at[2] * w];
+    o.wide *= w;
+    o
+}
+
 /// The mouths of a building, from its recipe (tools/ville/recettes_<style>_quartiers.py: x, y, z, radius there).
 fn mouths(kind: CityForm, style: Style, m: &CityMesh) -> Vec<Mouth> {
     use Breath::*;
@@ -56,7 +66,7 @@ fn mouths(kind: CityForm, style: Style, m: &CityMesh) -> Vec<Mouth> {
                 Style::Panes => (&[[-60.0, -58.0, 227.0, 38.0], [-66.0, 47.0, 190.0, 31.9], [14.0, 72.0, 162.0, 25.8]], &[[4.0, 2.0, 206.0, 3.4]]),
                 Style::Steel => (&[[-64.0, -58.0, 192.0, 32.0], [-68.0, 54.0, 152.0, 25.8]], &[[100.0, -100.0, 223.0, 5.4]]),
             };
-            [some(Steam, towers), some(Smoke, stacks)].concat()
+            [some(Steam, towers), some(Smoke, stacks)].concat().into_iter().map(|o| brought_down(o, kind, [240.0, 230.0, 46.0])).collect()
         }
         // The great stacks: the highest of the bundle (of the racks three: a floor lies over the fourth).
         58 => some(Smoke, match style {
@@ -67,7 +77,7 @@ fn mouths(kind: CityForm, style: Style, m: &CityMesh) -> Vec<Mouth> {
             Style::Shells => &[[0.0, 2.0, 416.5, 6.7], [-17.0, -8.0, 354.5, 5.9], [16.0, -11.0, 304.5, 5.6], [-11.0, 20.0, 266.5, 5.5]],
             Style::Panes => &[[0.0, 0.0, 417.0, 6.6], [-23.0, -11.0, 352.0, 5.8], [20.5, -16.0, 296.0, 5.4], [20.0, 18.0, 238.0, 5.2]],
             Style::Steel => &[[0.0, 1.0, 411.0, 5.6], [15.5, 9.0, 366.0, 5.0], [-15.5, 10.0, 322.0, 5.0], [9.0, -16.0, 278.0, 4.8]],
-        }),
+        }).into_iter().map(|o| brought_down(o, kind, [110.0, 420.0, 46.0])).collect(),
         // The refineries: their flare.
         52 => {
             let [x, y, z] = match style {

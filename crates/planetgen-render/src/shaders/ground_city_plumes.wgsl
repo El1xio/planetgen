@@ -34,8 +34,8 @@ struct PuffOut {
 struct Way { far: f32, high: f32, wide: f32, long: f32, thick: f32 }
 fn way_of(what: i32) -> Way {
     switch (what) {
-        case 0: { return Way(340.0, 200.0, 78.0, 95.0, 1.5); }
-        case 1: { return Way(620.0, 135.0, 50.0, 115.0, 1.15); }
+        case 0: { return Way(230.0, 125.0, 50.0, 70.0, 1.5); }
+        case 1: { return Way(400.0, 85.0, 31.0, 80.0, 1.15); }
         case 2: { return Way(42.0, 34.0, 10.0, 17.0, 0.55); }
         case 3: { return Way(5.0, 14.0, 0.5, 1.5, 1.6); }
         default: { return Way(260.0, 85.0, 24.0, 48.0, 0.45); }

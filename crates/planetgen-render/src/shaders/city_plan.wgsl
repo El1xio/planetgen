@@ -321,19 +321,28 @@ fn plan_thrown(x: f32) -> i32 {
     for (var k = 0; k < 8; k++) { if (x < chart.trades[k / 4][k % 4]) { return k; } }
     return 8;
 }
+// (Whether it is of a land of works, three quarters by two: plan::forge.)
+fn plan_forge(q: Lies) -> bool {
+    let a = thrown(q.ward, 45u);
+    if (a.x >= chart.trades[2].z) { return false; }
+    let size = select(vec2<i32>(2, 3), vec2<i32>(3, 2), a.y < 0.5);
+    let at = (q.n.yz & vec2<i32>(3)) - vec2<i32>(thrown(q.ward, 46u) * vec2f(5 - size));
+    return all(at >= vec2<i32>(0)) && all(at < size);
+}
 // (Whether it has a centre of affairs in its middle: plan::core.)
 fn plan_core(q: Lies) -> bool {
     let a = thrown(q.ward, 43u);
     if (a.x >= chart.trades[2].x) { return false; }
     let own = 1 + vec2<i32>(thrown(q.ward, 44u) >= vec2f(0.5));
     let at = q.n.yz & vec2<i32>(3);
-    return at.y == own.y && (at.x == own.x || (a.y < chart.trades[2].y && at.x == 3 - own.x));
+    return at.y == own.y && (at.x == own.x || (a.y < chart.trades[2].y && at.x == 3 - own.x)) && !plan_forge(q);
 }
 fn plan_leaning(q: Lies) -> vec3<i32> {
     let a = thrown(q.n, 41u);
     let b = thrown(q.n, 42u);
     var own = a.y;
     if (a.x < 0.45) { own = thrown(q.ward, 40u).x; }
+    if (plan_forge(q)) { return vec3<i32>(3, 3, plan_thrown(b.y)); }
     return vec3<i32>(plan_thrown(own), plan_thrown(b.x), plan_thrown(b.y));
 }
 
@@ -361,7 +370,9 @@ fn plan_afar(d: vec3f, fp: f32) -> Afar {
     var roofs = 0.60 * spread(chart.mean.rgb, lean.x) + 0.24 * spread(chart.mean.rgb, lean.y) + 0.16 * spread(chart.mean.rgb, lean.z);
     let core = plan_core(q);
     if (core) { roofs = mix(roofs, spread(chart.mean.rgb, 1), 0.13); }
-    if (fp > 4000.0) { roofs = mix(roofs, plan_mean(), smoothstep(4000.0, 13000.0, fp)); }
+    // (A land of works is wide enough to be told from further out.)
+    let calm = select(vec2f(4000.0, 13000.0), vec2f(9000.0, 26000.0), lean.x == 3);
+    if (fp > calm.x) { roofs = mix(roofs, plan_mean(), smoothstep(calm.x, calm.y, fp)); }
     // (Its avenues and its lots, for as long as a pixel can tell.)
     let fine = 1.0 - smoothstep(900.0, 1600.0, fp);
     if (fine > 0.0) {

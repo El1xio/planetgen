@@ -2,7 +2,8 @@
 roofs round it (blocks only: how deep its streets are), most triangles near, middle and far, the finest cut
 for the shade, how high the blocks across the street hide the foot of what is not a block (croute; "air": it
 flies, "mur": it hangs on a wall), whether people walk on it (marche: nothing there is too small), and the
-parameters of its recipe (a function of the same name in recettes.py)."""
+parameters of its recipe (a function of the same name in recettes.py). `dessin`: the size its recipe draws it at, and
+the height of its foot, which stays: all over it is brought down to the size said here (`reduire` in atelier.py)."""
 
 BLOC, TOUR, REPERE, MASSIF = (16000, 2000, 220), (14000, 2000, 220), (26000, 3000, 300), (18000, 2400, 260)
 
@@ -73,8 +74,8 @@ SORTES = {
     "gradin5": dict(numero=97, large=110, haut=90, toits=54, triangles=BLOC, fin=1.4, params={}),
     "gradin6": dict(numero=98, large=110, haut=90, toits=54, triangles=BLOC, fin=1.4, params={}),
     "parc": dict(numero=55, large=110, haut=95, toits=70, triangles=BLOC, fin=1.4, params={}),
-    "centrale": dict(numero=57, large=240, haut=230, toits=None, croute=50, triangles=TOUR, fin=3.0, params={}),
-    "cheminees": dict(numero=58, large=110, haut=420, toits=None, croute=52, triangles=TOUR, fin=2.5, params={}),
+    "centrale": dict(numero=57, large=150, haut=120, dessin=(240, 230, 46), toits=None, croute=50, triangles=TOUR, fin=3.0, params={}),
+    "cheminees": dict(numero=58, large=60, haut=155, dessin=(110, 420, 46), toits=None, croute=52, triangles=TOUR, fin=2.5, params={}),
     "campanile": dict(numero=59, large=80, haut=380, toits=None, croute=60, triangles=TOUR, fin=2.0, params={}),
     "ruche": dict(numero=60, large=240, haut=290, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
     "palais": dict(numero=61, large=360, haut=190, toits=None, croute=60, triangles=REPERE, fin=5.0, params={}),

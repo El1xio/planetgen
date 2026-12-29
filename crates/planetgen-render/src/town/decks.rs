@@ -156,9 +156,11 @@ mod tests {
             let (r, t, style) = (crate::ground::radius(&p), Temper::of(&p), Style::of(&p));
             let meshes: Vec<CityMesh> = CITY_FORMS.map(|k| { let [a, _, _] = flora_city::meshes(k, style); a }).into();
             let decks = Arc::new(Decks::new(|k| meshes.get(k)));
-            let (_, n) = near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 9_000.0)[0];
-            let q = plan(&t, r, n);
-            let plates: Vec<Plate> = q.plates(Vec2::ZERO, 20_000.0).map(|s| Plate::new(&q, s, r, decks.clone())).collect();
+            // (Of a few quarters: among the works there are hardly any.)
+            let plates: Vec<Plate> = near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 24_000.0).into_iter().take(6).flat_map(|(_, n)| {
+                let q = plan(&t, r, n);
+                q.plates(Vec2::ZERO, 20_000.0).map(|s| Plate::new(&q, s, r, decks.clone())).collect::<Vec<_>>()
+            }).collect();
             let mut kinds = [0; 6];
             for l in &plates {
                 kinds[l.kind] += 1;

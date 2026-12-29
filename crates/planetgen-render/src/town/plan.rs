@@ -90,8 +90,8 @@ impl Trade {
     fn alone(self) -> &'static [(u8, f32, f32)] {
         match self {
             Trade::Homes => &[(HIVE, 1.1, 1.05), (STRATA, 0.55, 0.95), (CASCADE, 0.55, 1.05), (MASSES[1], 0.35, 0.78)],
-            Trade::Industry => &[(POWER, 0.6, 1.0), (STACKS, 2.4, 0.9)],
-            Trade::Port => &[(WATCH, 0.9, 1.0), (STACKS, 0.12, 0.6)],
+            Trade::Industry => &[(POWER, 0.6, 1.0), (STACKS, 2.4, 0.95)],
+            Trade::Port => &[(WATCH, 0.9, 1.0)],
             Trade::Seat => &[(PALACE, 0.55, 1.0), (BELFRY, 1.5, 1.0)],
             Trade::Slopes => &[(HIVE, 0.22, 0.85), (CASCADE, 0.26, 0.80)],
             Trade::Gardens => &[(BELFRY, 0.16, 0.65), (HIVE, 0.22, 0.85), (ARENA, 0.10, 0.9)],
@@ -127,8 +127,7 @@ pub struct Temper {
     /// Chance that a quarter is laid out in rings, in a honeycomb.
     rings: f32,
     comb: f32,
-    /// Share of the districts given to industry, to gardens in terraces.
-    works: f32,
+    /// Share of the districts given to gardens in terraces.
     garden: f32,
     /// How many squares and landmarks.
     squares: f32,
@@ -147,6 +146,9 @@ pub struct Temper {
     /// The towers of affairs are not strewn over the city: they fill whole quarters, few and far between.
     /// Chance that a ward has one, and that it takes two quarters side by side (`core`).
     cores: [f32; 2],
+    /// Nor are the works: they stand together, whole quarters side by side, a great way from the next. Chance that a ward
+    /// has such a land of works (`forge`).
+    forges: f32,
 }
 
 impl Temper {
@@ -158,7 +160,6 @@ impl Temper {
             towers: 0.55 + 0.6 * c.density,
             rings: 0.22,
             comb: 0.06,
-            works: 0.20,
             garden: 0.12 + 0.4 * c.greenery,
             squares: 1.0 + c.greenery,
             marks: 0.35 + 0.65 * c.monuments,
@@ -169,21 +170,22 @@ impl Temper {
             giants: c.coverage >= 0.999 || c.oceans >= 0.999,
             trades: [0.12, 0.05 + 0.13 * c.density, 0.21, 0.15, 0.08, 0.04 + 0.05 * c.monuments, 0.12, 0.05 + 0.12 * c.greenery, 0.06],
             cores: [0.0; 2],
+            forges: 0.0,
         };
         let mut t = match p.code.get(..3).unwrap_or("") {
             // The seat of a power: rings round its great halls.
-            "ECC" => Temper { trades: [0.08, 0.18, 0.16, 0.09, 0.07, 0.25, 0.08, 0.10, 0.06], rings: 0.55, marks: 1.5, works: 0.06, squares: 1.6, ..usual },
+            "ECC" => Temper { trades: [0.08, 0.18, 0.16, 0.09, 0.07, 0.25, 0.08, 0.10, 0.06], rings: 0.55, marks: 1.5, squares: 1.6, ..usual },
             // The hive.
-            "ECR" => Temper { trades: [0.10, 0.14, 0.32, 0.16, 0.05, 0.02, 0.18, 0.01, 0.06], rings: 0.05, comb: 0.95, towers: 1.7, works: 0.30, squares: 0.6, crust: 1.08, ..usual },
-            "ECI" => Temper { trades: [0.06, 0.09, 0.15, 0.42, 0.13, 0.03, 0.10, 0.01, 0.03], works: 0.88, towers: 0.7, marks: 0.3, squares: 0.5, rings: 0.08, garden: 0.02, ..usual },
+            "ECR" => Temper { trades: [0.10, 0.14, 0.32, 0.16, 0.05, 0.02, 0.18, 0.01, 0.06], rings: 0.05, comb: 0.95, towers: 1.7, squares: 0.6, crust: 1.08, ..usual },
+            "ECI" => Temper { trades: [0.06, 0.09, 0.15, 0.42, 0.13, 0.03, 0.10, 0.01, 0.03], towers: 0.7, marks: 0.3, squares: 0.5, rings: 0.08, garden: 0.02, ..usual },
             "ECN" => Temper { trades: [0.10, 0.20, 0.23, 0.14, 0.07, 0.03, 0.17, 0.02, 0.11], towers: 1.45, ..usual },
-            "ECJ" => Temper { trades: [0.07, 0.09, 0.22, 0.03, 0.05, 0.08, 0.09, 0.35, 0.05], garden: 0.72, works: 0.05, towers: 0.6, squares: 2.6, rings: 0.4, crust: 0.88, ..usual },
+            "ECJ" => Temper { trades: [0.07, 0.09, 0.22, 0.03, 0.05, 0.08, 0.09, 0.35, 0.05], garden: 0.72, towers: 0.6, squares: 2.6, rings: 0.4, crust: 0.88, ..usual },
             // Of glass: towers everywhere, in whole woods here, by ones and twos there.
-            "ECV" => Temper { trades: [0.12, 0.33, 0.15, 0.11, 0.07, 0.05, 0.06, 0.08, 0.09], towers: 2.3, lone: 0.13 * c.density, spire: 330.0, works: 0.14, garden: 0.10, marks: 0.45, squares: 1.3, rings: 0.10, crust: 1.04, ..usual },
+            "ECV" => Temper { trades: [0.12, 0.33, 0.15, 0.11, 0.07, 0.05, 0.06, 0.08, 0.09], towers: 2.3, lone: 0.13 * c.density, spire: 330.0, garden: 0.10, marks: 0.45, squares: 1.3, rings: 0.10, crust: 1.04, ..usual },
             // To come: a low town under a few colossi.
-            "ECF" => Temper { trades: [0.12, 0.11, 0.21, 0.09, 0.08, 0.09, 0.08, 0.20, 0.08], towers: 0.85, lone: 0.004, spire: 180.0, works: 0.10, garden: 0.42, marks: 1.3, squares: 2.2, rings: 0.34, crust: 0.90, ..usual },
+            "ECF" => Temper { trades: [0.12, 0.11, 0.21, 0.09, 0.08, 0.09, 0.08, 0.20, 0.08], towers: 0.85, lone: 0.004, spire: 180.0, garden: 0.42, marks: 1.3, squares: 2.2, rings: 0.34, crust: 0.90, ..usual },
             // Of steel: broad low decks, blind towers standing far apart or in dark knots.
-            "ECA" => Temper { trades: [0.11, 0.21, 0.17, 0.25, 0.10, 0.05, 0.07, 0.01, 0.05], towers: 1.6, lone: 0.050, spire: 400.0, works: 0.46, garden: 0.03, marks: 0.5, squares: 0.9, rings: 0.12, crust: 0.88, ..usual },
+            "ECA" => Temper { trades: [0.11, 0.21, 0.17, 0.25, 0.10, 0.05, 0.07, 0.01, 0.05], towers: 1.6, lone: 0.050, spire: 400.0, garden: 0.03, marks: 0.5, squares: 0.9, rings: 0.12, crust: 0.88, ..usual },
             _ => usual,
         };
         // Quarters of gardens, parks, for those worlds alone that ask for green (`city.greenery`): hardly any do.
@@ -193,6 +195,11 @@ impl Temper {
         let port = t.trades[Trade::Port as usize] / t.trades.iter().sum::<f32>() * PORTS;
         let affairs = std::mem::take(&mut t.trades[Trade::Affairs as usize]) / t.trades.iter().sum::<f32>().max(0.01);
         t.cores = [(0.42 + 1.6 * affairs).min(0.95), ((affairs - 0.12) * 2.2).clamp(0.0, 0.7)];
+        // The works: from how often a world wants them, how many wards have their land of them; no lot elsewhere. Those that
+        // want few have very few.
+        let all = t.trades.iter().sum::<f32>().max(0.01);
+        let works = std::mem::take(&mut t.trades[Trade::Industry as usize]) / all;
+        t.forges = (0.03 + 2.2 * works * works).min(0.60);
         // Fewer ports, whatever share the others have now.
         t.trades[Trade::Port as usize] = 0.0;
         t.trades[Trade::Port as usize] = port / (1.0 - port) * t.trades.iter().sum::<f32>();
@@ -213,6 +220,17 @@ impl Temper {
         std::array::from_fn(|k| { at += self.trades[k] / sum; at })
     }
 }
+/// Whether a quarter is of a land of works: three quarters by two, side by side in their ward, and nearly all of it
+/// industry. (`plan_forge` in city_plan.wgsl.)
+fn forge(t: &Temper, n: Number) -> bool {
+    let (land, k, m) = apart(n);
+    let ward = within(land, k.div_euclid(WARD), m.div_euclid(WARD));
+    let ([any, way], [i, j]) = (throw(t, ward, 45), throw(t, ward, 46));
+    let (wide, deep) = if way < 0.5 { (3, 2) } else { (2, 3) };
+    let of = |x: f32, long: i32| (x * (WARD + 1 - long) as f32) as i32;
+    let (k, m) = (k.rem_euclid(WARD) - of(i, wide), m.rem_euclid(WARD) - of(j, deep));
+    any < t.forges && (0..wide).contains(&k) && (0..deep).contains(&m)
+}
 /// Whether a quarter has a centre of affairs, a few lots of towers in its middle (`Maker::central`): one of the
 /// four in the middle of a ward, or two of them. (`plan_core` in city_plan.wgsl.)
 fn core(t: &Temper, n: Number) -> bool {
@@ -221,7 +239,7 @@ fn core(t: &Temper, n: Number) -> bool {
     let ([any, two], [i, j]) = (throw(t, ward, 43), throw(t, ward, 44));
     let own = |x: f32| 1 + i32::from(x >= 0.5);
     let (k, m) = (k.rem_euclid(WARD), m.rem_euclid(WARD));
-    any < t.cores[0] && m == own(j) && (k == own(i) || two < t.cores[1] && k == 3 - own(i))
+    !forge(t, n) && any < t.cores[0] && m == own(j) && (k == own(i) || two < t.cores[1] && k == 3 - own(i))
 }
 fn meant(upto: &[f32; 8], x: f32) -> Trade {
     TRADES[upto.iter().position(|&u| x < u).unwrap_or(8)]
@@ -233,7 +251,8 @@ pub fn leaning(t: &Temper, n: Number) -> [Trade; 3] {
     let (land, k, m) = apart(n);
     let ([same, own], [second, third]) = (throw(t, n, 41), throw(t, n, 42));
     let own = if same < 0.45 { throw(t, within(land, k.div_euclid(WARD), m.div_euclid(WARD)), 40)[0] } else { own };
-    [own, second, third].map(|x| meant(&upto, x))
+    let lean = [own, second, third].map(|x| meant(&upto, x));
+    if forge(t, n) { [Trade::Industry, Trade::Industry, lean[2]] } else { lean }
 }
 /// The dice of one lot of a quarter, its trade thrown already.
 fn lot_dice(t: &Temper, n: Number, piece: usize) -> (Trade, Dice) {
@@ -784,7 +803,7 @@ pub fn tint(t: &Temper, radius: f64, n: Number) -> [f32; 3] {
 pub fn numbers(t: &Temper, radius: f64) -> ([u32; 4], [f32; 4], [[f32; 4]; 3]) {
     let u = t.upto();
     let s = t.seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
-    ([s as u32, (s >> 32) as u32, 0, 0], [across(radius, 0) as f32, t.rings, t.comb, across(radius, 1) as f32], [[u[0], u[1], u[2], u[3]], [u[4], u[5], u[6], u[7]], [t.cores[0], t.cores[1], 0.0, 0.0]])
+    ([s as u32, (s >> 32) as u32, 0, 0], [across(radius, 0) as f32, t.rings, t.comb, across(radius, 1) as f32], [[u[0], u[1], u[2], u[3]], [u[4], u[5], u[6], u[7]], [t.cores[0], t.cores[1], t.forges, 0.0]])
 }
 
 /// Lines of the table of the giants: eight hubs, sixteen axes of two lines, their number.
@@ -1280,7 +1299,7 @@ impl Maker {
         let (trade, mut d) = self.lot_dice(piece);
         let d = &mut d;
         let tone = [d.range(0.0, 1.0), d.range(0.0, 1.0)];
-        let what = d.pick(&[(0, t.works), (1, t.garden), (2, 0.22), (3, (1.0 - t.works - t.garden - 0.22).max(0.05))]);
+        let what = d.pick(&[(1, t.garden), (2, 0.22), (3, (0.78 - t.garden).max(0.05))]);
         let usual = Zone { trade, least: 56.0, most: 152.0, lone: 0.0, kinds: [(COURT, 1.0); 4], high: 1.0, rough: 0.1, grain: 110.0, tone };
         let zone = match trade {
             // (The feet of the towers, and what is left between them.)
@@ -1293,8 +1312,6 @@ impl Maker {
             Trade::Gardens => Zone { kinds: [(PARK, 1.0), (PARK2, 1.0), (TERRACE, 0.17), (PARK2, 0.1)], high: d.range(0.96, 1.04), rough: 0.03, grain: d.range(112.0, 168.0), most: 118.0, ..usual },
             Trade::Games => Zone { kinds: [(VAULTS, 1.0), (COURT, 0.7), (VAULTS, 0.25), (TERRACE, 0.2)], high: d.range(0.78, 0.98), rough: 0.12, grain: d.range(104.0, 142.0), lone: 1.6, ..usual },
             Trade::Mixed => match what {
-            // Industry.
-            0 => Zone { lone: 1.0, kinds: [(WORKS, 1.0), (TERRACE, 0.14), (VAULTS, 0.07), (COURT, 0.05)], high: d.range(0.78, 0.98), rough: 0.16, grain: d.range(78.0, 124.0), ..usual },
             // Terraces.
             1 => Zone { lone: 1.0, kinds: [(TERRACE, 1.0), (COURT, 0.30), (VAULTS, 0.05), (WORKS, 0.06)], high: d.range(0.80, 1.02), rough: 0.13, grain: d.range(92.0, 130.0), ..usual },
             // Monumental.
@@ -1912,8 +1929,8 @@ fn reach(kind: u8) -> [f32; 2] {
         STRATA => [210.0, 470.0],
         46..=49 | 84..=87 => [300.0, 1250.0],
         WATCH => [200.0, 330.0],
-        POWER => [180.0, 270.0],
-        STACKS => [240.0, 500.0],
+        POWER => [95.0, 145.0],
+        STACKS => [115.0, 185.0],
         BELFRY => [210.0, 460.0],
         HIVE => [230.0, 350.0],
         PALACE => [160.0, 220.0],
@@ -2575,11 +2592,12 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         }
     }
 
-    // Along the great rings and axes they stand in a wall: twice as high and more, the great towers less so.
+    // Along the great rings and axes they stand in a wall: twice as high and more, the great towers less so. (Not the
+    // chimneys: nothing makes them that high.)
     if t.giants {
         let table = giants(t);
         for b in m.great.iter_mut().chain(&mut m.crust) {
-            if b.lift == 0.0 && !matches!(b.kind, PLAZA | STARPORT | BRIDGE) && !crate::flora_city::is_small(b.kind as usize) && wall(&table, radius, (at + (x * b.s.c.x as f64 + z * b.s.c.y as f64) / radius).normalize()) {
+            if b.lift == 0.0 && !matches!(b.kind, PLAZA | STARPORT | BRIDGE | POWER | STACKS) && !crate::flora_city::is_small(b.kind as usize) && wall(&table, radius, (at + (x * b.s.c.x as f64 + z * b.s.c.y as f64) / radius).normalize()) {
                 b.tall = (b.tall + 1.3 * b.tall.min(500.0)).min(b.tall.max(2500.0));
             }
         }
