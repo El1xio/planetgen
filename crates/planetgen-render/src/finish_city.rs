@@ -40,7 +40,11 @@ pub struct Town<'a> {
     pub sphere: f64,
     /// The same view drawn as from orbit, how much of it there is, and how near the ground is without it.
     pub over: Option<(&'a wgpu::TextureView, f32, f32)>,
+    /// Draws the steam and the smoke of its works over the picture, told what its air lets through and the light of it.
+    pub plumes: Option<Plumes<'a>>,
 }
+
+type Plumes<'a> = &'a dyn Fn(&mut wgpu::CommandEncoder, &wgpu::TextureView, [&wgpu::TextureView; 2], crate::plumes::Sight);
 
 /// How much a city world is drawn as from orbit at an altitude (metres): 0 to 1, all of it from there on.
 /// `night`: 0 by day, 1 by night, when it is the lights one sees and not the roofs: earlier.
@@ -333,6 +337,9 @@ impl City {
         };
         draw("city veil", &[&t.veil[0], &t.veil[1]], encoder, &p.veil, &veil_bg, None);
         draw("city picture", &[&t.scene], encoder, &p.city, &city_bg, None);
+        if let Some(plumes) = town.plumes {
+            plumes(encoder, &t.scene, [&t.veil[0], &t.veil[1]], crate::plumes::Sight { a: [town.near, town.over.map_or(0.0, |o| o.1), town.above, town.built] });
+        }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("city glare"), timestamp_writes: crate::clock::worked("city glare") });
             let mut run = |pipe: &wgpu::ComputePipeline, from: &wgpu::TextureView, over: &wgpu::TextureView, to: &wgpu::TextureView, k: usize| {

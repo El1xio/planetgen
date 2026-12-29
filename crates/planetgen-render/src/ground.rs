@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 
 use crate::finish::Sees;
 use crate::flora::{self, Flora, KINDS};
-use crate::beacons;
+use crate::{beacons, plumes};
 use crate::flora_city::{CityForm, Style};
 use crate::town::{self, Streets, Town};
 use crate::looks::Looks;
@@ -403,6 +403,8 @@ struct Programs {
     leafy: Option<wgpu::RenderPipeline>,
     /// The lamps on its towers (beacons.rs).
     beacon: Option<wgpu::RenderPipeline>,
+    /// What its works breathe out (plumes.rs).
+    plume: Option<wgpu::RenderPipeline>,
     shadows: [wgpu::RenderPipeline; SHADOWS],
     sow: wgpu::ComputePipeline,
     /// The same from further away, fewer of them. (None in a city, which has a plan.)
@@ -416,8 +418,10 @@ struct Pipes {
     /// By `variant`, compiled when needed.
     programs: [OnceLock<Programs>; 2 + BIOTAS.len() + 1 - TROPICAL as usize],
     /// Pipeline layouts: lit by the shadows, bare, compute, the same with the streets of a city,
-    /// and the first with its map.
-    layouts: [wgpu::PipelineLayout; 5],
+    /// the first with its map, the first with the picture its plumes are drawn over.
+    layouts: [wgpu::PipelineLayout; 6],
+    /// That picture (plumes.rs).
+    sight: wgpu::BindGroupLayout,
     streets: wgpu::BindGroupLayout,
     /// Of what is drawn (`Stock`): lit by the shadows, casting them, sown.
     stock_layouts: [wgpu::BindGroupLayout; 3],
@@ -1065,6 +1069,30 @@ impl Ground {
         Some(&s.map.bg)
     }
 
+    /// Draws what the works of a city breathe out over its picture, `scene`, for the buildings `draw` has just set up.
+    #[allow(clippy::too_many_arguments)]
+    pub fn plumes(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, planet_bg: &wgpu::BindGroup, scene: &wgpu::TextureView, depth: &wgpu::TextureView, air: [&wgpu::TextureView; 2], sight: plumes::Sight) {
+        let (Some(pipes), Some(arrays), Some(stock)) = (self.pipes.get(), &self.arrays, &self.stock) else { return };
+        let Some(pipe) = &pipes.programs(device, variant(p)).plume else { return };
+        let town = pipes.town(device, queue, Style::of(p));
+        queue.write_buffer(&town.plumes.sight, 0, bytemuck::bytes_of(&sight));
+        let view = wgpu::BindingResource::TextureView;
+        let entries: Vec<_> = [town.plumes.sight.as_entire_binding(), view(depth), view(air[0]), view(air[1])].into_iter().enumerate().map(|(k, resource)| wgpu::BindGroupEntry { binding: k as u32, resource }).collect();
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("plumes"), layout: &pipes.sight, entries: &entries });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("plumes"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: scene, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+            timestamp_writes: crate::clock::drawn("plumes"),
+            ..Default::default()
+        });
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, planet_bg, &[]);
+        pass.set_bind_group(1, &arrays.bg, &[]);
+        pass.set_bind_group(2, &stock.shadow_bg, &[]);
+        pass.set_bind_group(3, &bg, &[]);
+        town.plumes.draw(&mut pass, &stock.plants, &town.firsts);
+    }
+
     /// Draws the ground into the HDR target; the distance (km) goes in its alpha.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Preset, view: &View, cam: &GroundCam, planet_bg: &wgpu::BindGroup, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, aspect: f32, jitter: [f64; 2]) {
@@ -1251,6 +1279,9 @@ impl Ground {
         if let (true, Some(t)) = (plants, town) {
             t.beacons.count(queue, encoder, &stock.args);
         }
+        if let Some(t) = town {
+            t.plumes.count(encoder, &stock.args);
+        }
         let first = programs.stand.as_ref().filter(|_| plants && cam.altitude > 900.0 && !flags.contains('p'));
         if let Some(stand) = first {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1409,6 +1440,7 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     if city {
         land.push(CITY_MAPPED);
         trees.push(beacons::SHADER);
+        trees.push(plumes::SHADER);
         // (Nobody asks there where the great rings lie.)
         trees.push("fn giant_table(i: i32) -> vec4f { return vec4f(0.0); }");
     }
@@ -1741,7 +1773,7 @@ impl Casts {
 }
 
 impl Programs {
-    fn new(device: &wgpu::Device, [lit, bare, wild, streets, mapped]: &[wgpu::PipelineLayout; 5], variant: usize) -> Self {
+    fn new(device: &wgpu::Device, [lit, bare, wild, streets, mapped, over]: &[wgpu::PipelineLayout; 6], variant: usize) -> Self {
         let city = variant as u32 + TROPICAL > flora::CITY;
         let compute = if city { streets } else { wild };
         let [land, trees, plants] = parts(variant);
@@ -1804,6 +1836,19 @@ impl Programs {
                 fade: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_fade", true, &plant_buffers)),
                 leafy: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_leafy", true, &plant_buffers)),
                 beacon: city.then(|| render("tower lamps", lit, &tree_m, "vs_beacon", "fs_beacon", true, &[Some(beacons::LAYOUT), plant_buffers[1].clone()])),
+                plume: city.then(|| {
+                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some("plumes"),
+                        layout: Some(over),
+                        vertex: wgpu::VertexState { module: &tree_m, entry_point: Some("vs_plume"), compilation_options: Default::default(), buffers: &[Some(plumes::LAYOUT), plant_buffers[1].clone()] },
+                        fragment: Some(wgpu::FragmentState { module: &tree_m, entry_point: Some("fs_plume"), compilation_options: Default::default(), targets: &[Some(plumes::OVER)] }),
+                        primitive: Default::default(),
+                        depth_stencil: None,
+                        multisample: Default::default(),
+                        multiview_mask: None,
+                        cache,
+                    })
+                }),
                 shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, "fs_shadow", false, &cast_buffers)),
                 sow: compute_p(if city { "sow_city" } else { "sow" }),
                 sow_far: (!city).then(|| compute_p("sow_far")),
@@ -1856,6 +1901,8 @@ impl Pipes {
         let streets = Streets::layout(device);
         let mapped = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("city ground"), bind_group_layouts: &[Some(&layout0), Some(&layout), Some(&shadow_layout), Some(&town::map::Map::layout(device))], ..Default::default() });
         let planned = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("city"), bind_group_layouts: &[Some(&layout0), Some(&layout), Some(&plants_layout), Some(&streets)], ..Default::default() });
+        let sight = plumes::layout(device);
+        let over = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("plumes"), bind_group_layouts: &[Some(&layout0), Some(&layout), Some(&shadow_layout), Some(&sight)], ..Default::default() });
         let f: Flora = flora::flora();
         let mut firsts = Vec::new();
         let mut lists = Vec::new();
@@ -1902,7 +1949,8 @@ impl Pipes {
         let both = [&grid[..], &flat[..]].concat();
         Pipes {
             programs: std::array::from_fn(|_| Default::default()),
-            layouts: [lit, bare, compute, planned, mapped],
+            layouts: [lit, bare, compute, planned, mapped, over],
+            sight,
             streets,
             stock_layouts: [shadow_layout, cast_layout, plants_layout],
             casts: CastPrograms::new(device),

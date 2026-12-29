@@ -15,6 +15,7 @@ use glam::{DVec2, DVec3, Vec2};
 use planetgen_core::Preset;
 
 use crate::beacons::{Beacons, Lamps};
+use crate::plumes::{Mouths, Plumes};
 use crate::city_looks::CityLooks;
 use crate::flora::Vertex;
 use crate::flora_city::{self, CITY_KINDS, CityMesh, Style, is_block, is_small};
@@ -142,6 +143,8 @@ pub struct Town {
     pub decks: std::sync::Arc<decks::Decks>,
     /// The lamps on its towers.
     pub beacons: Beacons,
+    /// What its works breathe out.
+    pub plumes: Plumes,
     /// First index, count and base vertex, by kind x LODS + mesh.
     parts: Vec<(u32, u32, i32)>,
     /// First instance and room of each list: kind x LODS + lod.
@@ -154,7 +157,7 @@ pub struct Town {
 impl Town {
     /// `most`: instances the buffer they share with the plants has room for.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, style: Style, most: u32) -> Town {
-        let mut lamps = Lamps::default();
+        let (mut lamps, mut mouths) = (Lamps::default(), Mouths::default());
         use wgpu::util::DeviceExt;
         let (mut v, mut i, mut parts) = (Vec::<Vertex>::new(), Vec::<u32>::new(), Vec::new());
         let all: Vec<_> = flora_city::all(style).collect();
@@ -175,6 +178,7 @@ impl Town {
                 i.extend(&m.i);
             }
             lamps.add(kind, &forms[0]);
+            mouths.add(kind, style, &forms[0]);
             if far.is_none() {
                 parts.push(parts[parts.len() - 1]);
             }
@@ -199,6 +203,7 @@ impl Town {
             tops,
             decks,
             beacons: lamps.done(device, LODS),
+            plumes: mouths.done(device, LODS),
             parts,
             firsts,
             rooms,
@@ -520,7 +525,8 @@ impl Streets {
             for (k, b) in q.batches.iter().enumerate() {
                 let p = o + x * b.at[0] + z * b.at[1];
                 let away = Vec2::new(p.x, p.z).length() - b.at[2];
-                if away > (b.what[3] & 0xffff) as f32 * 2.0 || hidden(p, b.at[2] + b.at[3] + 40.0, b.at[3]) {
+                // (What smokes is there as long as its plume may be in view: `lane` tells how far that goes.)
+                if away > (b.what[3] & 0xffff) as f32 * 2.0 || hidden(p, b.at[2] + b.at[3] + 40.0 + if b.what[2] == 0 { b.lane[0] } else { 0.0 }, b.at[3]) {
                     continue;
                 }
                 seen.push((away, (h.slot * BATCHES + k) as u32));

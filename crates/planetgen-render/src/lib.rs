@@ -34,6 +34,7 @@ mod ground;
 pub mod flora_city;
 mod town;
 mod looks;
+mod plumes;
 mod waves;
 mod sim;
 pub use sim::{FIELDS as ATMOSPHERE_FIELDS, GROUND_TEMPERATURE, set_spinup as set_atmosphere_spinup};
@@ -2010,6 +2011,7 @@ impl Renderer {
                 let j = self.finish.jitter();
                 self.ground.draw(device, queue, encoder, preset, view, cam, low_bg, &t.hdr_view, &t.depth_view, aspect, [2.0 * j[0] as f64 / width as f64, -2.0 * j[1] as f64 / height as f64]);
                 let sees = self.ground.sees(preset, cam, aspect as f64);
+                let plumes = |encoder: &mut wgpu::CommandEncoder, scene: &wgpu::TextureView, air: [&wgpu::TextureView; 2], sight: plumes::Sight| self.ground.plumes(device, queue, encoder, preset, low_bg, scene, &t.depth_view, air, sight);
                 let town = preset.is_city_world().then(|| finish_city::Town {
                     depth: &t.depth_view,
                     // (As `Ground::uniforms` sets it.)
@@ -2024,6 +2026,7 @@ impl Renderer {
                     style: flora_city::Style::of(preset) as u32 as f32,
                     sphere: ground::radius(preset),
                     over: over.as_ref().map(|o| (o, orbit, ground::nearness(preset, cam))),
+                    plumes: Some(&plumes),
                 });
                 self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, finish_wild::Depth { view: &t.depth_view, near: ground::near_plane(preset, cam.altitude) as f32 }, town);
                 clock::stop(encoder);

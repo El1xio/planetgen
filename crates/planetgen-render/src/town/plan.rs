@@ -164,21 +164,21 @@ impl Temper {
             lone: 0.0,
             spire: 0.0,
             green: false,
-            trades: [0.12, 0.05 + 0.13 * c.density, 0.21, 0.13, 0.08, 0.04 + 0.05 * c.monuments, 0.12, 0.05 + 0.12 * c.greenery, 0.06],
+            trades: [0.12, 0.05 + 0.13 * c.density, 0.21, 0.15, 0.08, 0.04 + 0.05 * c.monuments, 0.12, 0.05 + 0.12 * c.greenery, 0.06],
             cores: [0.0; 2],
         };
         let mut t = match p.code.get(..3).unwrap_or("") {
             // The seat of a power: rings round its great halls.
-            "ECC" => Temper { trades: [0.08, 0.18, 0.16, 0.04, 0.07, 0.25, 0.08, 0.10, 0.06], rings: 0.55, marks: 1.5, works: 0.06, squares: 1.6, ..usual },
+            "ECC" => Temper { trades: [0.08, 0.18, 0.16, 0.09, 0.07, 0.25, 0.08, 0.10, 0.06], rings: 0.55, marks: 1.5, works: 0.06, squares: 1.6, ..usual },
             // The hive.
             "ECR" => Temper { trades: [0.10, 0.14, 0.32, 0.16, 0.05, 0.02, 0.18, 0.01, 0.06], rings: 0.05, comb: 0.95, towers: 1.7, works: 0.30, squares: 0.6, crust: 1.08, ..usual },
             "ECI" => Temper { trades: [0.06, 0.09, 0.15, 0.42, 0.13, 0.03, 0.10, 0.01, 0.03], works: 0.88, towers: 0.7, marks: 0.3, squares: 0.5, rings: 0.08, garden: 0.02, ..usual },
-            "ECN" => Temper { trades: [0.10, 0.20, 0.23, 0.09, 0.07, 0.03, 0.17, 0.02, 0.11], towers: 1.45, ..usual },
+            "ECN" => Temper { trades: [0.10, 0.20, 0.23, 0.14, 0.07, 0.03, 0.17, 0.02, 0.11], towers: 1.45, ..usual },
             "ECJ" => Temper { trades: [0.07, 0.09, 0.22, 0.03, 0.05, 0.08, 0.09, 0.35, 0.05], garden: 0.72, works: 0.05, towers: 0.6, squares: 2.6, rings: 0.4, crust: 0.88, ..usual },
             // Of glass: towers everywhere, in whole woods here, by ones and twos there.
-            "ECV" => Temper { trades: [0.12, 0.33, 0.15, 0.06, 0.07, 0.05, 0.06, 0.08, 0.09], towers: 2.3, lone: 0.13 * c.density, spire: 330.0, works: 0.14, garden: 0.10, marks: 0.45, squares: 1.3, rings: 0.10, crust: 1.04, ..usual },
+            "ECV" => Temper { trades: [0.12, 0.33, 0.15, 0.11, 0.07, 0.05, 0.06, 0.08, 0.09], towers: 2.3, lone: 0.13 * c.density, spire: 330.0, works: 0.14, garden: 0.10, marks: 0.45, squares: 1.3, rings: 0.10, crust: 1.04, ..usual },
             // To come: a low town under a few colossi.
-            "ECF" => Temper { trades: [0.12, 0.11, 0.21, 0.05, 0.08, 0.09, 0.08, 0.20, 0.08], towers: 0.85, lone: 0.004, spire: 180.0, works: 0.10, garden: 0.42, marks: 1.3, squares: 2.2, rings: 0.34, crust: 0.90, ..usual },
+            "ECF" => Temper { trades: [0.12, 0.11, 0.21, 0.09, 0.08, 0.09, 0.08, 0.20, 0.08], towers: 0.85, lone: 0.004, spire: 180.0, works: 0.10, garden: 0.42, marks: 1.3, squares: 2.2, rings: 0.34, crust: 0.90, ..usual },
             // Of steel: broad low decks, blind towers standing far apart or in dark knots.
             "ECA" => Temper { trades: [0.11, 0.21, 0.17, 0.25, 0.10, 0.05, 0.07, 0.01, 0.05], towers: 1.6, lone: 0.050, spire: 400.0, works: 0.46, garden: 0.03, marks: 0.5, squares: 0.9, rings: 0.12, crust: 0.88, ..usual },
             _ => usual,
@@ -466,7 +466,7 @@ pub struct Batch {
     pub what: [u32; 4],
     /// Tone of the district. (Where the lane begins, its length, its height over the floor.)
     pub tone: [f32; 4],
-    /// (Way, curvature, pace over the space between two, that space.)
+    /// (Way, curvature, pace over the space between two, that space. Of sites: how far their smoke goes, metres.)
     pub lane: [f32; 4],
 }
 
@@ -2585,7 +2585,7 @@ fn pack(mut m: Maker, at: DVec3, x: DVec3, z: DVec3, places: Vec<Place>) -> Quar
                 at: [c.x, c.y, some.iter().map(|b| b.s.c.distance(c) + b.s.half * 1.42).fold(0.0, f32::max), some.iter().map(|b| (b.tall + b.lift).abs()).fold(0.0, f32::max)],
                 what: [sites.len() as u32, n as u32, 0, (far / 2).min(0xffff)],
                 tone: [tone[0], tone[1], 0.0, 0.0],
-                lane: [0.0; 4],
+                lane: [if some.iter().any(|b| matches!(b.kind, POWER | STACKS)) { crate::plumes::TRAIL } else { 0.0 }, 0.0, 0.0, 0.0],
             });
             for b in some {
                 let q = |v: f32| ((v * 10.0).round() as i32).clamp(-32768, 32767) as i16 as u16 as u32;
@@ -2757,6 +2757,41 @@ mod tests {
             }
             println!("{code}: {plates} plates in {quarters} quarters, for {talls} towers over 330 m; most sites {}, batches {}", most[0], most[1]);
             assert!(at.is_some() || plates > quarters && plates < talls, "{code}: {plates}");
+        }
+    }
+
+    /// Views of the works, from upwind and a little aside, those with the most smoke round them first: CODE@latitude,longitude,
+    /// altitude,heading (AT=code, NEAR=latitude,longitude; look with --lean 80).
+    #[test]
+    #[ignore]
+    fn works() {
+        let code = std::env::var("AT").unwrap_or("ECI-00000002".into());
+        let p = Preset::from_code(&code).unwrap();
+        let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+        let [la, lo] = std::env::var("NEAR").map_or([12.0, 18.4], |s| [0, 1].map(|k| s.split(',').nth(k).unwrap().parse::<f64>().unwrap())).map(f64::to_radians);
+        let (mut all, mut quarters) = (Vec::new(), 0);
+        for (_, n) in near(&t, r, DVec3::new(la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()), 40_000.0) {
+            let q = plan(&t, r, n);
+            quarters += 1;
+            for b in q.batches.iter().filter(|b| b.what[2] == 0) {
+                for s in &q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize] {
+                    let c = vec2(b.at[0], b.at[1]) + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1;
+                    if matches!((s[3] >> 24) as u8, POWER | STACKS) {
+                        all.push(((s[3] >> 24) as u8, q.dir(c, r)));
+                    }
+                }
+            }
+        }
+        let round = |d: DVec3| all.iter().filter(|o| o.1.distance(d) * r < 2500.0).count();
+        let mut best: Vec<_> = all.iter().filter(|o| o.0 == POWER).map(|o| (round(o.1), o.1)).collect();
+        best.sort_by_key(|b| std::cmp::Reverse(b.0));
+        println!("{code}: {} power plants, {} stacks in {quarters} quarters", best.len(), all.len() - best.len());
+        for (n, d) in best.into_iter().take(3) {
+            let (e, wind) = (DVec3::Y.cross(d).normalize(), -DVec3::new(0.8, 0.1, 0.6));
+            let wind = (wind - d * wind.dot(d)).normalize();
+            let from = (d + (wind.cross(d) * 1300.0 + wind * 250.0) / r).normalize();
+            let heading = (d - from).dot(e).atan2((d - from).dot(d.cross(e))).to_degrees();
+            println!("  {code}@{:.5},{:.5},420,{heading:.0}: {n} round it", from.y.asin().to_degrees(), from.x.atan2(from.z).to_degrees());
         }
     }
 

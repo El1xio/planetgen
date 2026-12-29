@@ -23,6 +23,9 @@ fn is_small(kind: i32) -> bool { return (kind > 13 && kind < 20) || kind == 22 |
 // (The plates that hover beside the towers.)
 fn is_plate(kind: i32) -> bool { return kind > 88 && kind < 95; }
 
+// How far the smoke of a kind goes (plumes.rs: TRAIL): it is in view as long as that may be.
+fn trail(kind: i32) -> f32 { return select(0.0, 1100.0, kind == 57 || kind == 58); }
+
 // From the plane of a quarter to the tangent plane.
 fn to_plane(k: u32, p: vec2f) -> vec2f {
     let v = vec3f(1.0, p);
@@ -71,7 +74,7 @@ fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: ve
     let p = place(q, h);
     let size = max(tall, wide);
     let rel = p - G.eye.xyz;
-    if (!may_show(rel, size)) { return; }
+    if (!may_show(rel, size + trail(kind))) { return; }
     // By how large it looks. (A little apart from one to the next: no line where they change.)
     let away = length(rel + vec3f(0.0, min(tall, max(-rel.y, 0.0)), 0.0));
     var part = max(wide, 0.35 * tall);
@@ -152,7 +155,7 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     if (is_plate(kind)) { lift += 0.5 * smoothstep(60.0, 260.0, away) * sin(u.cam.w * (0.45 + 0.25 * r.z) + 40.0 * r.w); }
     // (Galleries far down show from close by alone.)
     if (lift < 0.0 && away > 3500.0) { return; }
-    if (!may_show(place(q, max(G.eye.y - G.eye.w - 90.0, 0.0) + lift) - G.eye.xyz, max(tall, wide) + 400.0)) { return; }
+    if (!may_show(place(q, max(G.eye.y - G.eye.w - 90.0, 0.0) + lift) - G.eye.xyz, max(tall, wide) + 400.0 + trail(kind))) { return; }
     let h = floor_at(q);
     if (h < 1.0 || built_at(q, r.x) < 0.5 || (lift == 0.0 && cleft_at(q, 60.0) > 0.45 + 0.1 * r.y) || (lift != 0.0 && cleft_at(q, 60.0) > 0.4)) { return; }
     // (One the camera would be in draws aside.)
