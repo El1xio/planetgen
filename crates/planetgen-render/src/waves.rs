@@ -3,7 +3,8 @@
 //! The wind and the water it has blown over give how much energy each length of wave holds
 //! (JONSWAP) and which ways they run (Hasselmann). A Fourier transform on the GPU sums them all
 //! (waves.wgsl) into three square tiles, long waves, chop and wavelets, that no length is
-//! counted twice in. Only the look of the water comes from here: no height, no shore.
+//! counted twice in. To them is added a swell, long and regular, come from a storm far away. Only
+//! the look of the water comes from here: its height leans the light and the eye, moves no shore.
 
 use std::f64::consts::{PI, TAU};
 
@@ -15,6 +16,9 @@ const SHRINK: &str = include_str!("shaders/waves_shrink.wgsl");
 
 const N: usize = 256;
 pub const TILES: usize = 3;
+/// The tiles whose height is kept too, and where the foam lay earlier: each has a second layer, after
+/// the `TILES` first ones.
+const DEEP: usize = 2;
 /// Side of each tile, metres, and how far it is turned from the wind (so that they never repeat
 /// together, nor in line).
 const SIDES: [f64; TILES] = [613.0, 97.0, 17.0];
@@ -25,8 +29,12 @@ const LENGTHS: [f64; TILES + 1] = [1e6, 10.0, 1.6, 0.28];
 const FETCH: f64 = 150_000.0;
 /// After which every wave is back where it was (waves.wgsl), seconds.
 const PERIOD: f32 = 512.0;
-/// How long the foam stays behind its crest, seconds.
-const LINGERS: f32 = 1.6;
+/// The moments whose crests left the foam one still sees, seconds ago (waves.wgsl).
+const LINGERS: [f32; 4] = [1.6, 3.2, 5.2, 7.8];
+/// The swell: length of its waves, metres, how much that varies, which way it runs from the wind.
+const SWELL: f64 = 118.0;
+const SWELL_BAND: f64 = 0.16;
+const SWELL_TURN: f64 = 0.75;
 
 /// What the waves of a world depend on.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -65,13 +73,23 @@ impl Weather {
         let s = if p <= 1.0 { 6.97 * p.powf(4.06) } else { 9.77 * p.powf(-2.33 - 1.45 * (self.wind * wp / g - 1.17)) };
         let across = spread(s) * (k.y.atan2(k.x) * 0.5).cos().abs().powf(2.0 * s);
         // Per pulsation, then per wave vector.
-        along * across * 0.5 * (g / len).sqrt() / len
+        along * across * 0.5 * (g / len).sqrt() / len + self.swell(k)
+    }
+
+    /// The share of the swell in it: a narrow heap around its own wave.
+    fn swell(&self, k: DVec2) -> f64 {
+        // Height from trough to crest: a metre on a usual sea, a hand on the still waters.
+        let height = 1.05 * (self.wind / 8.0).powi(2).min(2.6);
+        let (at, wide) = (TAU / SWELL, TAU / SWELL * SWELL_BAND);
+        let d = k - DVec2::from_angle(SWELL_TURN) * at;
+        (height / 4.0).powi(2) * (-d.length_squared() / (2.0 * wide * wide)).exp() / (TAU * wide * wide)
     }
 
     /// How many times its usual value the crowding of a crest reaches where it breaks: as rare as
     /// the white caps are under that wind (Monahan & O'Muircheartaigh 1980).
     fn rare(&self) -> f64 {
-        let share = (3.84e-6 * self.wind.powf(3.41)).clamp(1e-6, 0.2);
+        // (Twice as many: seen from a boat, one crest hides the empty water behind it.)
+        let share = (2.0 * 3.84e-6 * self.wind.powf(3.41)).clamp(1e-6, 0.2);
         // Tail of the normal law (Abramowitz & Stegun 26.2.23).
         let t = (-2.0 * share.ln()).sqrt();
         t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t.powi(3))
@@ -193,12 +211,13 @@ impl Waves {
         use wgpu::BufferUsages as U;
         let buffer = |label, size: usize, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size as u64, usage, mapped_at_creation: false });
         let cells = N * N * TILES * 16;
-        let uniforms = buffer("waves", 16 * (1 + TILES), U::UNIFORM | U::COPY_DST);
+        let uniforms = buffer("waves", 16 * (2 + TILES), U::UNIFORM | U::COPY_DST);
         let spectrum = buffer("wave spectrum", cells, U::STORAGE | U::COPY_DST);
-        let field = buffer("wave field", cells, U::STORAGE);
+        let layers = TILES + DEEP;
+        let field = buffer("wave field", N * N * layers * 16, U::STORAGE);
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("waves"),
-            size: wgpu::Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: TILES as u32 },
+            size: wgpu::Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: layers as u32 },
             mip_level_count: N.ilog2() + 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -259,7 +278,9 @@ impl Waves {
             return;
         }
         self.shown = Some(time);
-        let mut u = [[time, time - LINGERS, weather.gravity as f32, weather.rare() as f32]; 1 + TILES];
+        let mut u = [[time, time - LINGERS[0], weather.gravity as f32, weather.rare() as f32]; 2 + TILES];
+        u[1 + TILES] = [time - LINGERS[1], time - LINGERS[2], time - LINGERS[3], 0.0];
+        let layers = (TILES + DEEP) as u32;
         for k in 0..TILES {
             u[k + 1] = [SIDES[k] as f32, (1.0 / self.steep[k]) as f32, 0.0, 0.0];
         }
@@ -268,13 +289,13 @@ impl Waves {
         for (pipeline, bound) in [&self.rows, &self.columns] {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, bound, &[]);
-            pass.dispatch_workgroups(N as u32, TILES as u32, 1);
+            pass.dispatch_workgroups(N as u32, layers, 1);
         }
         pass.set_pipeline(&self.shrink);
         for (k, bound) in self.halves.iter().enumerate() {
             let g = (N as u32 >> (k + 1)).div_ceil(8);
             pass.set_bind_group(0, bound, &[]);
-            pass.dispatch_workgroups(g, g, TILES as u32);
+            pass.dispatch_workgroups(g, g, layers);
         }
     }
 }

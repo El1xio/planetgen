@@ -189,7 +189,10 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         }
         // Rough water mirrors less at a grazing angle.
         let f = 0.02 + 0.98 * pow(1.0 - nv, 5.0) / (1.0 + 14.0 * s.z);
+        let foam = sea_foam(lp, depth, fp) * select(1.0, 0.15, inside);
+        body = wave_tone(body, foam, near * (1.0 - deep_in), fp);
         col = body * down * (1.0 - f);
+        if (!inside) { col += through_crest(body, n, v, fp, shade, L) * near * (1.0 - f); }
         var r = reflect(-v, normalize(mix(n, up_l, 0.35)));
         r.y = abs(r.y) + 0.35 * sqrt(s.z);
         var seen_ = mirrored(p, normalize(r), L, sea_sky(normalize(r), L));
@@ -201,17 +204,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let ndh = max(dot(n, hv), 0.0);
         let dd = ndh * ndh * (a2 - 1.0) + 1.0;
         if (!inside) { col += L.sun * shade * min(a2 / (PI * dd * dd), 220.0) * (0.02 + 0.98 * pow(1.0 - max(dot(v, hv), 0.0), 5.0)) * max(dot(n, G.sun.xyz), 0.0) * 0.11 / max(nv, 0.3); }
-        // Surf: the last wave drawn on the shore, the lace of the one before.
-        let t = u.cam.w;
-        let beat = t * 0.55 + wave_at(lp, 64.0).x * 6.0;
-        let edge = depth + 0.10 * sin(beat) + 0.35 * wave_at(lp, 8.0).x * shows(8.0 / fp);
-        let web = pow(1.0 - min(abs(fine_wave(t * 0.06, 0.5).x) * 2.2, 1.0), 2.0) * shows(0.5 / fp) + 0.6 * pow(1.0 - min(abs(wave_at(lp + t * 0.05, 2.0).x) * 2.4, 1.0), 2.0) * shows(2.0 / fp);
-        let far_web = 0.30 * smoothstep(0.4, 2.0, fp);
-        var foam = smoothstep(0.42, 0.02, edge) * clamp(0.35 + 0.8 * web + far_web, 0.0, 1.0);
-        let ring = depth - 1.1 - 0.5 * sin(beat * 0.7);
-        foam += smoothstep(0.35, 0.0, abs(ring)) * clamp(web + far_web * 0.5, 0.0, 1.0) * 0.45 * smoothstep(-0.05, 0.25, wave_at(lp + 9.0, 32.0).x);
-        foam += torn(lp, fp) * smoothstep(5.0, 25.0, depth) * 0.72;
-        col = mix(col, vec3f(0.80, 0.83, 0.84) * (L.sun * shade * max(G.sun.y, 0.0) / PI + L.sky), clamp(foam, 0.0, 0.92) * select(1.0, 0.15, inside) * near * smoothstep(30.0, 8.0, fp));
+        col = mix(col, foam_light(n, up_l, foam.z, shade, L), foam.x * near);
         return vec4f(col, max(dist * 1e-3, 1e-6));
     }
     // Ponds and marsh pools lie above the sea, at the level of the ground.
@@ -231,6 +224,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         var over = p + up_l;
         if (mono > 0 && wet < 0.5) { over = place(q, base_h + 4.0); }
         let shade = cs * mix(1.0, relief_shade(over, fp), near);
+        net_sun = shade * smoothstep(0.02, 0.25, G.sun.y);
         // From far up, the colour the generator gives; nearer, water of that colour.
         var body = mix(soil.albedo, through_water(lp, soil.albedo, depth, v, gl, fp), near);
         var matte = 0.0;
@@ -244,6 +238,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
             body = mix(body, w.rgb, near);
             matte = w.a * near;
         }
+        let foam = sea_foam(lp, depth, fp) * wet * (1.0 - matte);
+        body = wave_tone(body, foam, near * wet * (1.0 - matte), fp);
         let ndl = mix(max(dot(n, G.sun.xyz), 0.0), max(G.sun.y, 0.0), near);
         col = body / PI * L.sun * ndl * shade + body * L.sky * 0.9;
         let f = (0.02 + 0.98 * pow(1.0 - nv, 5.0) / (1.0 + 14.0 * s.z)) * near * (1.0 - 0.75 * matte);
@@ -254,14 +250,13 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         if (f > 0.03 && fp < 12.0) { seen_ = mirrored(p, r, L, seen_); }
         col = mix(col, seen_, f);
         col += L.sun * shade * mix(sea_glint(n, v, G.sun.xyz, to_fixed(up_l), fp / G.t1.w), sun_path(n, v, s.z), near) * (1.0 - 0.9 * matte);
-        let t = u.cam.w;
-        let foam = sea_foam(lp, depth, fp) * wet * (1.0 - matte);
-        col = mix(col, vec3f(0.80, 0.83, 0.84) * (L.sun * shade * max(G.sun.y, 0.0) / PI + L.sky), foam * near);
+        col += through_crest(body, n, v, fp, shade, L) * near * wet * (1.0 - matte) * (1.0 - f);
+        col = mix(col, foam_light(n, up_l, foam.z, shade, L), foam.x * near);
         // Pack ice.
         let ice = max(soil.mat.y, seasonal_cover(dir_at(q), 0.0).y);
         col = mix(col, vec3f(0.72, 0.78, 0.84) * (L.sun * shade * max(dot(up_l, G.sun.xyz), 0.0) / PI + L.sky), ice);
         let night = night_life(mono);
-        if (night > 0.0) { col += sea_glow(mono, lp, soil.make.x * wet, foam * wet, smoothstep(0.0, 0.30, length(gl))) * night * (1.0 - ice); }
+        if (night > 0.0) { col += sea_glow(mono, lp, soil.make.x * wet, foam.x * wet, smoothstep(0.0, 0.30, length(gl))) * night * (1.0 - ice); }
         if (foggy(mono)) { col = mix(col, fog_light(L), fog_bank(mono, in.rel, max(h, 0.0), lp)); }
     return vec4f(col, max(dist * 1e-3, 1e-6));
     }

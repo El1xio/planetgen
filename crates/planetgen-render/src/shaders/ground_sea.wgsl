@@ -9,6 +9,12 @@ var<private> rock_up: vec3f;
 // The same point on the tangent plane, and the white caps there (swell).
 var<private> sea_at: vec2f;
 var<private> white_caps: f32;
+// The foam they left, coming apart; the bubbles under it; how high the water stands, metres; how far
+// the eye meets it from where it would on a flat sea.
+var<private> old_caps: f32;
+var<private> bubbles: f32;
+var<private> crest: f32;
+var<private> ride: vec2f;
 const FINE_PERIOD: f32 = 64.0;
 fn lay_fine(p: vec3f) {
     fine_at = G.base.xyz - floor(G.base.xyz / FINE_PERIOD) * FINE_PERIOD + to_fixed(p);
@@ -36,6 +42,23 @@ fn swell(p: vec3f, fp: f32, calm: f32) -> vec3f {
     let gx = ahead * across / clamp(abs(rel.y) / length(rel), 0.01, 1.0);
     let gy = vec2f(-ahead.y, ahead.x) * across;
     white_caps = 0.0;
+    // The back of a wave hides the trough behind it: along the sight line, where it meets the water
+    // as high as it stands. (Little by little: near the horizon the pixel covers whole waves.)
+    let w0 = G.waves[0];
+    let tile0 = mat2x2f(w0.x, -w0.y, w0.y, w0.x);
+    let tall = calm * min(1.0, abs(G.eye.y) * 0.22);
+    let slant = min(length(rel.xz) / max(abs(rel.y), 1e-3), 5.0);
+    ride = vec2f(0.0);
+    var high = vec4f(0.0);
+    for (var i = 0; i < 3; i++) {
+        high = textureSampleGrad(g_waves, tiled, tile0 * (sea_at + ride) + w0.zw, 3, tile0 * gx, tile0 * gy);
+        ride = mix(ride, -ahead * clamp(high.x, -2.5, 2.5) * tall * slant, 0.7);
+    }
+    sea_at += ride;
+    fine_at += G.t1.xyz * ride.x + G.t2.xyz * ride.y;
+    crest = high.x * calm;
+    old_caps = high.y * min(gust * calm, 1.2);
+    bubbles = high.z * min(gust * calm, 1.2);
     for (var i = 0; i < 3; i++) {
         let w = G.waves[i];
         let tile = mat2x2f(w.x, -w.y, w.y, w.x);
@@ -78,6 +101,8 @@ const STORMS_: i32 = 31;
 const MANGROVE_: i32 = 24;
 const LILIES_: i32 = 29;
 
+// How much of the sun gets to the water there.
+var<private> net_sun: f32 = 1.0;
 // Seen through `depth` metres of water of the colour `body`: the bottom near the shore, then the
 // water alone, deeper and deeper. What a water does not send back it swallows.
 fn through_water(p: vec3f, body: vec3f, depth: f32, v: vec3f, bend: vec2f, fp: f32) -> vec3f {
@@ -95,13 +120,15 @@ fn through_water(p: vec3f, body: vec3f, depth: f32, v: vec3f, bend: vec2f, fp: f
     let bank = smoothstep(0.04, 0.20, s256 + 0.55 * s64 + 0.40 * s16 + 0.25 * s4) * smoothstep(1.0, 4.0, depth);
     a = mix(a, G.rock.rgb * 0.30 * (1.0 + 0.9 * s4), bank * 0.85);
     // The net of light the waves cast on it.
-    let show = smoothstep(1.2, 0.4, fp) * smoothstep(14.0, 6.0, depth);
+    let show = smoothstep(0.9, 0.3, fp) * smoothstep(14.0, 6.0, depth);
     if (show > 0.0) {
         let t = u.cam.w;
-        let q = P + G.t1.xyz * t * 0.4 + 1.2 * wave_at(P + t * 0.25, 8.0).yzw;
-        let n1 = pow(1.0 - min(abs(wave_at(q, 4.0).x) * 2.6, 1.0), 5.0);
-        let n2 = pow(1.0 - min(abs(wave_at(q + 9.0 - G.t2.xyz * t * 0.5, 2.0).x) * 2.6, 1.0), 5.0);
-        a *= 1.0 + show * (0.8 * (n1 + 0.6 * n2) - 0.18) * exp(-depth * 0.15);
+        let q = P + G.t1.xyz * t * 0.4 + 0.7 * wave_at(P + t * 0.25, 4.0).yzw;
+        // (Bright where two folds of the surface cross, threads between; none without the sun.)
+        let n1 = 1.0 - min(abs(wave_at(q, 2.0).x) * 2.0, 1.0);
+        let n2 = 1.0 - min(abs(wave_at(q + 9.0 - G.t2.xyz * t * 0.35, 1.0).x) * 2.0, 1.0);
+        let net = 1.5 * pow(min(n1, n2), 5.0) + 0.35 * pow(n1, 9.0) + 0.25 * pow(n2, 9.0);
+        a *= 1.0 + show * (0.95 * net - 0.22) * exp(-depth * 0.15) * net_sun;
     }
     let path = depth * (1.0 + 1.0 / max(-r.y, 0.3));
     let left = exp(-path * (0.030 + 0.170 * (1.0 - hue)));
@@ -110,32 +137,95 @@ fn through_water(p: vec3f, body: vec3f, depth: f32, v: vec3f, bend: vec2f, fp: f
     return a * left * 0.75 + own * (1.0 - left * left);
 }
 
-// The white caps, lace rather than paint: full where the crest breaks, threads behind it.
-fn torn(p: vec3f, fp: f32) -> f32 {
-    if (white_caps < 0.01) { return 0.0; }
+// How much of the water a foam of thickness `a` (0 to 1) hides: whole where it is fresh, then holes
+// open in it, wider and wider, until only ragged threads are left.
+fn lace(p: vec3f, a: f32, fp: f32) -> f32 {
+    if (a < 0.01) { return 0.0; }
     let t = u.cam.w;
-    let a = 1.0 - min(abs(wave_at(p + t * 0.10, 4.0).x) * 2.6, 1.0);
-    let b = 1.0 - min(abs(wave_at(p + 3.0 - t * 0.06, 1.0).x) * 2.6, 1.0);
-    let c = 1.0 - min(abs(fine_wave(t * 0.05, 0.25).x) * 2.6, 1.0);
-    let web = mix(0.55, 0.45 * a + 0.35 * mix(0.55, b, smoothstep(0.5, 0.2, fp)) + 0.20 * mix(0.55, c, smoothstep(0.12, 0.05, fp)), smoothstep(2.0, 0.7, fp));
-    return smoothstep(1.0 - web, 1.45 - web, white_caps + 0.22) * smoothstep(0.01, 0.15, white_caps);
+    // (Drawn out and folded by the water it floats on, down to the hand: no cell keeps its shape.)
+    let w4 = wave_at(p + t * 0.05, 4.0);
+    let w1 = wave_at(p + 7.0 - t * 0.04, 1.0);
+    let wf = fine_wave(3.0 + t * 0.03, 0.25);
+    let q = p + 0.60 * w4.yzw + 0.30 * w1.yzw + 0.05 * wf.yzw;
+    let s1 = smoothstep(2.0, 6.0, 0.5 / fp);
+    // Clots here, bare water there.
+    let k = a * clamp(1.0 + 1.1 * w4.x * smoothstep(1.5, 4.0, 4.0 / fp) + 0.9 * w1.x * smoothstep(1.5, 4.0, 1.0 / fp), 0.15, 1.6);
+    // (Seen from too far for its holes: what they leave on average.)
+    var out = smoothstep(0.02, 0.95, k) * 0.80;
+    if (s1 > 0.0) {
+        let wide = paving(q, 0.5).x;
+        let open = k * 0.75 - 0.06 + 0.16 * wf.x;
+        var c = smoothstep(open + 0.10, open - 0.12, wide);
+        let s2 = smoothstep(2.0, 6.0, 0.125 / fp);
+        // Small bubbles, in the threads too.
+        if (s2 > 0.0 && c > 0.0) { c *= mix(0.80, smoothstep(k * 0.8 + 0.42, k * 0.8 - 0.02, paving(q + 5.0, 0.125).x), s2); } else { c *= 0.80; }
+        // Threads are but a film.
+        out = mix(out, c * mix(0.50, 1.0, smoothstep(0.10, 0.60, k)) * smoothstep(0.03, 0.22, k), s1);
+    }
+    return clamp(out, 0.0, 1.0);
 }
 
-// Foam: the wave dying on the shore, breakers over the shallows, a white crest offshore.
-fn sea_foam(p: vec3f, depth: f32, fp: f32) -> f32 {
+// The surf: waves that come in one after the other, each a white front that follows the bottom and a
+// veil it leaves behind; the last one dies on the shore. x: thickness of the foam, y: bubbles.
+fn surf(p: vec3f, depth: f32, fp: f32) -> vec2f {
+    if (depth > 6.0) { return vec2f(0.0); }
     let t = u.cam.w;
-    let beat = t * 0.55 + wave_at(p, 64.0).x * 6.0;
-    let n16 = wave_at(p + 5.0, 16.0).x;
-    let n4 = wave_at(p + t * 0.10, 4.0).x * smoothstep(1.5, 4.0, 4.0 / fp);
-    let n1 = wave_at(p + 3.0 + t * 0.06, 1.0).x * smoothstep(1.5, 4.0, 1.0 / fp);
-    let web = clamp(0.55 + 1.3 * n4 + 1.1 * n1, 0.0, 1.0);
-    var f = smoothstep(0.75, 0.05, depth + 0.18 * sin(beat) + 0.8 * n16) * web;
-    // Lines of surf, each following the bottom, broken along their length.
-    let line = fract(depth * 0.55 + t * 0.07 + 0.5 * wave_at(p, 32.0).x);
-    f += smoothstep(0.80, 0.97, line) * smoothstep(1.0, 0.985, line) * smoothstep(4.5, 1.5, depth) * smoothstep(-0.10, 0.20, wave_at(p + 9.0, 64.0).x + 0.4 * n16) * web * 0.8;
-    // White horses, where a crest breaks (swell), torn.
-    f += torn(p, fp) * smoothstep(5.0, 25.0, depth) * 0.72;
-    return clamp(f, 0.0, 0.9) * smoothstep(14.0, 3.0, fp);
+    let n64 = wave_at(p, 64.0).x;
+    let n16 = wave_at(p + 5.0, 16.0).x * smoothstep(1.5, 4.0, 16.0 / fp);
+    let n4 = wave_at(p + t * 0.06, 4.0).x * smoothstep(1.5, 4.0, 4.0 / fp);
+    // (Closer together as the bottom rises.)
+    let x = 2.1 * sqrt(depth + 0.04) + t * 0.10 + 0.55 * wave_at(p, 256.0).x + 0.26 * n64 + 0.09 * n16 + 0.025 * n4;
+    let s = fract(x);
+    let which = floor(x);
+    // (No two alike, nor whole from one end to the other.)
+    let own = fract(sin(which * 12.9898) * 437.585);
+    let part = smoothstep(-0.30, 0.22, wave_at(p + 40.0 * own, 32.0).x + 0.5 * n16);
+    let near_ = smoothstep(4.2, 1.2, depth + 0.8 * n16) * mix(0.55, 1.0, own) * mix(0.25, 1.0, part);
+    let front = smoothstep(0.0, 0.035, s) * exp(-9.0 * s);
+    let veil = smoothstep(0.0, 0.05, s) * exp(-2.6 * s) * smoothstep(1.0, 0.7, s);
+    let edge = smoothstep(0.40, 0.02, depth + 0.10 * sin(t * 0.55 + n64 * 6.0) + 0.30 * n16 + 0.10 * n4);
+    return vec2f(max(near_ * (1.05 * front + 0.42 * veil), 0.62 * edge), max(near_ * veil, 0.5 * edge));
+}
+
+// All the foam of a sea. x: how much of the water it hides; y: the bubbles under it; z: how thick.
+fn sea_foam(p: vec3f, depth: f32, fp: f32) -> vec3f {
+    let q = p + G.t1.xyz * ride.x + G.t2.xyz * ride.y;
+    let open = smoothstep(4.0, 20.0, depth);
+    let caps = max(white_caps * 1.15, old_caps * 0.72 * smoothstep(2.0, 0.6, fp)) * open;
+    let s = surf(p, depth, fp);
+    let a = clamp(max(caps, s.x), 0.0, 1.0);
+    return vec3f(lace(q, a, fp) * 0.94, clamp(max(bubbles * open * 0.8, s.y), 0.0, 1.0), a) * smoothstep(26.0, 6.0, fp);
+}
+
+// What it looks like: white where it is thick, a veil elsewhere, lit from the side its waves lean to.
+fn foam_light(n: vec3f, up_l: vec3f, thick: f32, shade: f32, L: Light) -> vec3f {
+    let m = normalize(mix(up_l, n, 0.75));
+    return mix(vec3f(0.60, 0.66, 0.68), vec3f(0.86, 0.88, 0.88), smoothstep(0.05, 0.6, thick)) * (L.sun / PI * max(dot(m, G.sun.xyz), 0.0) * shade + mix(L.sky, vec3f(dot(L.sky, vec3f(0.33))), 0.45));
+}
+
+// The water itself, by the wave it is in: darker down in the troughs, clearer in the crests, green or
+// blue as its own colour is, where bubbles are mixed with it too.
+fn wave_tone(body: vec3f, foam: vec3f, show_: f32, fp: f32) -> vec3f {
+    // (From high up the eye runs the waves together.)
+    let show = show_ * mix(0.12, 1.0, smoothstep(1.6, 0.25, fp));
+    let top = max(max(body.r, body.g), max(body.b, 1e-3));
+    let clear = top * mix(vec3f(1.0), sqrt(max(body / top, vec3f(0.0))), vec3f(0.95, 0.85, 0.9)) * vec3f(0.80, 1.12, 1.08);
+    let h = clamp(crest, -1.4, 1.4) / 1.4;
+    var c = body * (1.0 + (0.42 * h - 0.10) * show);
+    c = mix(c, clear, show * (0.38 * max(h, 0.0) + 0.30 * foam.y));
+    return c;
+}
+
+// The sun through the top of a wave, seen from its shaded side: what makes it glow.
+fn through_crest(body: vec3f, n: vec3f, v: vec3f, fp: f32, shade: f32, L: Light) -> vec3f {
+    let top = max(max(body.r, body.g), max(body.b, 1e-3));
+    let hue = pow(max(body / top, vec3f(0.02)), vec3f(0.65)) * vec3f(0.75, 1.10, 0.95);
+    let to_eye = v.xz / max(length(v.xz), 1e-3);
+    // (Leaning towards the eye, the sun behind it.)
+    let lean = clamp(dot(n.xz, to_eye) * 4.0, 0.0, 1.0);
+    let behind = pow(max(dot(-v, normalize(G.sun.xyz * vec3f(1.0, 0.35, 1.0))), 0.0), 3.0);
+    let thin = clamp(0.25 + 0.75 * crest, 0.0, 1.6);
+    return hue * L.sun * shade * (0.125 * behind * lean * thin + 0.022 * lean * thin) * mix(0.12, 1.0, smoothstep(1.2, 0.15, fp)) * select(1.0, 0.6, urban()) * max(G.sun.y + 0.1, 0.0);
 }
 
 // The sun on the water, for a slope already counted (n) and what is left out of it.
