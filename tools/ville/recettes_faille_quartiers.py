@@ -326,8 +326,6 @@ def port1(k, p, s):
     deck(k, b, 18.4, k.by(8, 8, 5), h, 51, s + 12, 0.25)
     deck(k, c, 15.2, k.by(20, 9, 4), h, 40.6, s + 13)
     deck(k, d, 13.4, k.by(6, 6, 4), h, 53.6, s + 14, 0.1, 0.42)
-    ship(k, -19, -19, 44, 0.62, 35, s + 21)
-    ship(k, 30, 30, 51, 2.3, 17, s + 22, 0.34)
     # The lift, its cabin of glass, a gangway to each deck.
     x, y = 18.5, -7.5
     if k.far:
@@ -351,7 +349,7 @@ def port1(k, p, s):
         with loose(k):
             for i, q in enumerate(((-49, -41, -49, -36), (6, 18, -49, -42), (40.5, 49, -14, 4), (-49, -44, 25, 33), (18, 28, 45.6, 49.4))):
                 clutter(k, q, h, 5, 3, s + 31 + i, False)
-    for x, y, z, t in ((-38, -29, 44, 0.6), (-6, 4, 44, -2.2), (4.6, -31, 44, 2.6), (20, 21, 51, 0.8), (40, 22, 51, 2.4), (26, -39, 40.6, 0.7), (40, -24, 40.6, -2.2))[: k.by(7, 3, 0)]:
+    for x, y, z, t in ((-38, -29, 44, 0.6), (-6, 4, 44, -2.2), (4.6, -31, 44, 2.6), (26, -39, 40.6, 0.7), (40, -24, 40.6, -2.2))[: k.by(5, 3, 0)]:
         post(k, x, y, z, t)
     r = random.Random(s)
     if k.near:
@@ -506,7 +504,6 @@ def port2(k, p, s):
             for x in (-37, -29, -21, -13, -5):
                 k.box(x - 0.2, x + 0.2, -48.6, -48.2, h - SINK, h + 6, TRIM)
                 k.box(x - 1.0, x + 1.0, -48.8, -48.0, h + 6, h + 6.4, LAMP)
-    ship(k, -29, -38, h, 0.12, 19, s + 31, 0.36)
     gantry(k, 14.9, 48.5, -13, h, 18, 5.0, 0.36)
     if k.near:
         gantry(k, 14.9, 48.5, 13, h, 14.5, 4.2, 0.74, False)
@@ -1244,88 +1241,6 @@ def saucer(k, z, r, n, seed, up=10.0, core=6.0, top=None):
                     dish(k, 0, 0, z + up, r * 0.11, 0, 0.4)
                 else:
                     k.box(-1.2, 1.2, -q.uniform(1, 2.4), q.uniform(1, 2.4), z + up - SINK, z + up + q.uniform(1.0, 2.2), q.choice((MACHINE, PLATES)), TRIM)
-
-
-def vigie(k, p, s):
-    """The watch of the port: round decks of light on one stem, each narrower than the one below, the lowest a landing deck;
-    four bronze legs lean in to carry them; at the head the room of the watch under a great dish."""
-    rooted(k, facet(rect(-43, 43, -41, 41), 9)[0] if not k.far else rect(-41, 41, -39, 39), 42, 260)
-    flute(k, rect(-38, 38, -36, 36), 38, 58, 12, BANDS, head=5, crest=0, round_=True)
-    n = k.by(20, 9, 6)
-    decks = ((146, 22.6), (164, 20.2), (181, 18.0), (197.5, 15.9), (213, 14.0))
-    legs = [(sx * 35, sy * 33, sx * 15.4, sy * 14.6) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-    if k.far:
-        with k.heap("body"):
-            k.loft([(ring(0, 0, 14, 4), 56), (ring(0, 0, 10, 4), 222)], BANDS, ROOF, TRIM)
-            k.loft([(ring(0, 0, 25, 5), 92), (ring(0, 0, 29, 5), 99)], [STONE], DECK, TRIM)
-            k.loft([(ring(0, 0, 3, 3), 220), ([(0, 0)], 256)], TRIM, TRIM, TRIM)
-        with loose(k):
-            for i, (z, r) in enumerate(decks[::2]):
-                k.loft([(ring(0, 0, r * 1.05, 5, 0.3), z), (ring(0, 0, r * 0.97, 5, 0.3), z + (27, 25, 17)[i])], (BANDS, STONE, BANDS)[i], ROOF, TRIM)
-            for x, y, u, v in legs:
-                k.bar((x, y, 56), (u, v, 146), 5, 5, STONE)
-        return
-    # The stem: two halves, the cleft between them all the way up, lifts and lights in it.
-    for g in (-1, 1):
-        o = [(g * 1.7, -9), (g * 6, -11), (g * 11, -7), (g * 11, 7), (g * 6, 11), (g * 1.7, 9)]
-        flute(k, o if g > 0 else o[::-1], 54, 96 if g > 0 else 112, 6.2, (PIERS, BANDS)[g > 0], head=3, crest=2, seed=s + g, oriels=1)
-        o = about(o, 0.86)
-        flute(k, o if g > 0 else o[::-1], 92, 141, 5.4, (BANDS, PIERS)[g > 0], head=3, crest=0, seed=s + 5 + g, oriels=1)
-    k.box(-3.6, 3.6, -5.5, 5.5, 54, 216, TRIM, TRIM)
-    if k.near:
-        for g in (-1, 1):
-            k.box(-0.5, 0.5, *sorted((g * 5.2, g * 6.1)), 60, 139, LAMP)
-        for z in (72, 84, 118, 130):
-            k.box(-2.4, 2.4, -7.6, 7.6, z, z + 1.6, TRIM, DECK)
-    # Its legs, and what ties them.
-    for i, (x, y, u, v) in enumerate(legs):
-        side = (-y, x, 0)
-        k.beam([(x, y, 54), (lerp(x, u, 0.30), lerp(y, v, 0.30), 88), (lerp(x, u, 0.62), lerp(y, v, 0.62), 118), (u, v, 147)] if k.near else [(x, y, 54), (u, v, 147)], k.by(3.6, 4.6, 1), [6.4, 5.2, 4.4, 3.6] if k.near else [6, 4], STONE, side)
-        if k.near:
-            k.beam([(x * 1.06, y * 1.06, 57), (lerp(x, u, 0.30) * 1.11, lerp(y, v, 0.30) * 1.11, 88), (lerp(x, u, 0.62) * 1.14, lerp(y, v, 0.62) * 1.14, 118), (u * 1.13, v * 1.13, 144)], 1.3, [2.2, 1.8, 1.6, 1.2], TRIM, side)
-            k.prism(square(x * 0.99, y * 0.99, 9, 9), 56, 62, STONE, STONE, bevel=0.6)
-        w = legs[(i + 1) % 4]
-        for f in (0.74,):
-            a = (lerp(x, u, f), lerp(y, v, f), lerp(54, 147, f))
-            b = (lerp(w[0], w[2], f), lerp(w[1], w[3], f), lerp(54, 147, f))
-            k.bar(a, b, 1.6, 2.2, TRIM)
-            if k.near:
-                k.bar((a[0], a[1], a[2] - 0.5), (lerp(w[0], w[2], 0.46), lerp(w[1], w[3], 0.46), lerp(54, 147, 0.46)), 0.8, 1.0, TRIM)
-    # The landing deck, hung between the legs; the decks of the watch.
-    deck(k, (0, 0), 28.8, k.by(26, 12, 6), 88, 99, s + 3, 0.1, 0.5)
-    if k.near:
-        ship(k, 17.5, -10, 99, 2.1, 13, s + 4, 0.36)
-        ship(k, -19, 6, 99, -1.3, 10, s + 6, 0.4)
-    for i, (z, r) in enumerate(decks):
-        saucer(k, z, r, n, s + 20 + i, (10.2, 9.6, 9.2, 8.6, 9.0)[i], 7.6 - 0.5 * i)
-    # On its head: the great dish, a ball, a beam that turns on its own foot, one mast to the side.
-    z = 222.2
-    k.lathe([(0, z - 1), (8.6, z - 1), (8.6, z + 1.6), (7.0, z + 2), (7.0, z + 7.4), (7.8, z + 7.8), (7.8, z + 9), (0, z + 9.4)] if k.near else [(0, z - 1), (8, z - 1), (7.6, z + 9), (0, z + 9.4)], k.by(14, 7, 4), [TRIM, STONE, DECK, BANDS, TRIM, STONE, ROOF] if k.near else [TRIM, BANDS, ROOF], flags=(0, 1, 0, 1, 0, 1, 0))
-    with k.part(late=True), k.heap("body"):
-        k.lathe([(0, z + 6), (1.4, z + 6), (1.0, z + 24), (0, 259.4)], k.by(6, 4, 3), TRIM, (-3.4, -2.6), flags=(0,))
-    with loose(k):
-        dish(k, 2.4, 2.0, z + 8.8, 5.6, 0.7, 0.75)
-        if k.near:
-            dish(k, -10.6, 3.8, z - 0.4, 2.4, 2.9, 0.4)
-            dish(k, 5.0, -10.4, z - 0.4, 2.0, 4.9, 0.4)
-            globe(k, 10.6, 3.0, z + 1.4, 2.2, 10, 6, SHELL)
-            with k.at(-1.0, 10.6, z - SINK, 0.4):
-                k.box(-0.35, 0.35, -0.35, 0.35, 0, 3.4, TRIM)
-                k.box(-3.6, 3.6, -0.3, 0.3, 3.2, 4.7, SHELL)
-            for q in (z + 14, z + 20, z + 25):
-                k.box(-3.4 - 0.75, -3.4 + 0.75, -2.6 - 0.75, -2.6 + 0.75, q, q + 0.8, LAMP)
-    # The roofs of its foot: sheds, stores of fuel, dishes on the corners.
-    if k.near:
-        with loose(k):
-            stratum(k, (-12, 14, -35, -24), 58, 62.6)
-            stratum(k, (-34, -24, -12, 12), 58, 61.6)
-            dish(k, 2, -29, 62.6, 3.6, -1.3)
-            dish(k, 29, -2, 58, 5.2, 0.1)
-            for i in range(4):
-                tank(k, -10 + 6.4 * i, 30, 2.6, 58, 4 + i % 3)
-            for q in ((24, 36, 8, 22), (24, 36, -22, -10), (-22, -14, 14, 24)):
-                clutter(k, q, 58, 5, 3, s + 9, False)
-            lamps(k, rect(-37, 37, -35, 35), 58, 9, 0.6, 0.4)
 
 
 def tower(k, c, foot, neck, z0, zn, z1, seed, cut=0.4):

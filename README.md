@@ -458,7 +458,10 @@ et des canyons sans fond sur 4 km de profondeur. Le plan de la ville se lit déj
 | Utopie | `ECF` : colosses clairs, toits-jardins, gorges éclairées |
 | Acier | `ECA` : tours aveugles de tôle grise, brume froide |
 
-Chaque style a cinquante sortes de bâtiments, modelés et texturés dans Blender par un générateur (`tools/ville`). Une ville
+**Des spatioports** de près d'un kilomètre de côté s'étendent au milieu des quartiers portuaires, un dessin par style : grandes
+dalles, portes de hangar fermées, terminal, lignes de lumière, et une tour de contrôle assortie, aussi posée à part parmi les pistes.
+
+Chaque style a une soixantaine de sortes de bâtiments ou plus, modelés et texturés dans Blender par un générateur (`tools/ville`). Une ville
 posée au sol demande environ 4,8 Go de mémoire vidéo.
 
 **Les mégastructures**, dorées le jour, lumineuses la nuit, forment un réseau : anneaux concentriques autour de phares,

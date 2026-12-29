@@ -79,7 +79,7 @@ def maillages(octets):
         if at + 32 > len(octets):
             return
         numero, niveau, coins, indices = struct.unpack_from("<4I", octets, at)
-        fin = at + 32 + coins * 14 + indices * 2
+        fin = at + 32 + coins * 14 + indices * (2 if coins < 65536 else 4)
         fin += -(fin - at) % 4
         yield numero, niveau & 255, niveau >> 8, octets[at:fin]
         at = fin
@@ -89,5 +89,5 @@ def profil(maillage, large, haut):
     coins, indices = struct.unpack_from("<2I", maillage, 8)
     p = [struct.unpack_from("<3H", maillage, 32 + 14 * i) for i in range(coins)]
     p = [((x - 32768) / 65536 * large, (z - 32768) / 65536 * large, (y - 16384) / 40960 * haut) for x, y, z in p]
-    i = struct.unpack_from(f"<{indices}H", maillage, 32 + 14 * coins)
+    i = struct.unpack_from(f"<{indices}{'H' if coins < 65536 else 'I'}", maillage, 32 + 14 * coins)
     return largeurs(p, list(zip(i[::3], i[1::3], i[2::3])), haut)

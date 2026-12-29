@@ -446,9 +446,6 @@ def port1(k, p, s):
     with laid(k):
         for x, y, h, R, n, a, m, hue in D:
             landing(k, x, y, h, R, n, r, z, hue, a, m, {0: 2.6, 1: 2.2, 2: .7}.get(m) if n > 8 else 3.9)
-        craft(k, -19, -20, 47.1, .55, 31, r, 0)
-        craft(k, 28.5, 28, 41.1, -2.2, 21, r, 1)
-        craft(k, 31.5, -30, 50.6, 1.9, 15, r, 2)
         # The lounge between them: a lens of glass, a roof that hovers.
         n = k.by(18, 10, 6)
         c = (1.5, 17)
@@ -609,8 +606,6 @@ def port2(k, p, s):
                     k.box(x + 5.7, x + 10.6, y - 1.25, y + 1.25, z + 1.25, z + 4, r.choice((HULL, TRIM, MACHINE)))
                     less(k, 0)
                 x += 12
-        craft(k, -10, 6.5, z, -PI / 2 + 1.5, 20, r, 1)
-        craft(k, -37, 6.5, z, .25, 15, r, 2)
         if not k.near:
             return
         # Paint on the apron, trolleys, lamps.
@@ -1531,88 +1526,6 @@ def radar(k, x, y, z, w, turn):
             for i in range(5):
                 u = lerp(-w * .4, w * .4, i / 4)
                 k.box(u - .07, u + .07, -.25, .05, .1, 1.6, TRIM)
-
-
-def vigie(k, p, s):
-    """The eye of the port: a shaft of glass held by three white legs, round it decks behind leaning panes, the lower
-    ones for the many, the highest for the few who say who may land; ears and drums on all their lids."""
-    r, t = random.Random(s * 29 + 1), 260.0
-    o = soft(0, 0, 84, 84, 16, k.by(4, 2, 1))
-    rise(k, lambda z: grown(o, -.03 * z), (0, 50), [PLATES], ROOF, t)
-    n = k.by(22, 10, 6)
-    S = lambda z: lerp(10.5, 6.0, (z - 50) / 160)
-    D = [(80, 24.0, 6.6, AMBER), (108, 21.0, 6.6, WHITE), (134, 18.4, 6.4, WHITE), (158, 16.0, 6.4, WHITE), (181, 13.8, 6.2, WHITE), (203, 12.0, 6.2, ICE)]
-    leg = lambda f: (lerp(37, 7.2, f ** .62), 50 + 160 * f)
-    with laid(k):
-        drum_ = ring(0, 0, 29, n)
-        skin(k, [(drum_, 49.9), (ring(0, 0, 27.5, n), 66)], BANDS, ROOF, wound=True)
-        skin(k, [(ring(0, 0, S(z), k.by(12, 8, 5)), z) for z in ((60, 212) if not k.near else (60, 100, 150, 212))], WATER, TRIM, wound=True)
-        if k.far:
-            for i, (z, R, h, hue) in enumerate(D[:4]):
-                can(k, 0, 0, R + .8, z - 1, z + h, 5, WATER, HULL, .8)
-            for j in range(3):
-                a = j * TAU / 3 + .5
-                for f, g in ((0, .3), (.3, 1)):
-                    (p0, z0), (p1, z1) = leg(f), leg(g)
-                    k.bar((p0 * math.cos(a), p0 * math.sin(a), z0), (p1 * math.cos(a), p1 * math.sin(a), z1), 3.6, 3.6, HULL)
-                    less(k, 0, 1)
-            can(k, 0, 0, 9.6, 200, 221, 5, WATER, HULL)
-            return post3(k, 0, 0, 220, 258, 2.6, TRIM, .4)
-        for z, R, h, hue in D:
-            cabin(k, R, z, h, hue, n, r)
-        for j in range(3):
-            a = j * TAU / 3 + .5
-            u, v = math.cos(a), math.sin(a)
-            m = k.by(12, 6, 2)
-            pts = [(leg(i / m)[0] * u, leg(i / m)[0] * v, leg(i / m)[1]) for i in range(m + 1)]
-            k.beam(pts, 3.4, [lerp(4.6, 2.0, i / m) for i in range(m + 1)], HULL, (-v, u, 0))
-            if not k.far:
-                line(k, [(x + u * 2.5 * lerp(1, .5, i / m), y + v * 2.5 * lerp(1, .5, i / m), z) for i, (x, y, z) in enumerate(pts)], k.by(.16, .3, .4), AMBER)
-        # The head: a smaller cab, what turns over it.
-        cabin(k, 8.6, 214, 5.4, ICE, k.by(16, 9, 5), r, .16)
-        k.lathe([(4.2, 219), (3.6, 226), (3.6, 226.6)], k.by(12, 6, 4), [MACHINE, TRIM], top=ROOF)
-        bulb(k, 0, 0, 230.2, 3.9, k.by(16, 9, 5), k.by(8, 5, 3))
-        aerial(k, 0, 0, 234, 24, r, 4) if k.near else post3(k, 0, 0, 205, 258, 4.6, TRIM, .12)
-        for (x, y, R) in ((27, -27, 7.4), (-28, -26, 5.6)):
-            k.lathe([(R * .7, 49.9), (R * .7, 50.8)] + [(R * math.cos(e), 50 + R * .75 + R * math.sin(e)) for e in steps_of(-.70, PI / 2 - .01, k.by(8, 5, 3))], k.by(18, 10, 5), HULL, (x, y))
-            hem(k, ring(x, y, R * .78, k.by(18, 10, 5)), 50.5, k.by(.12, .2, .3), WHITE)
-        landing(k, 26, 27, 55, 11.5, 20, r, 50, AMBER, .1, 0, 2.2) if k.near else can(k, 26, 27, 11.5, 50, 55, 8, TRIM, ROOF, .8)
-        hem(k, grown(o, -1.2), 49.5, k.by(.18, .28, .4), AMBER)
-        for i, (z, R, h, _) in enumerate(D):
-            zz = z + h
-            nd = D[i + 1][1] if i < 5 else 9
-            for j in range(k.by(6, 0, 0)):
-                # What stands on the lid of each.
-                a = 2.4 * j + i
-                x, y = (S(zz) + R) * .5 * math.cos(a), (S(zz) + R) * .5 * math.sin(a)
-                if j % 3 == 0:
-                    dish(k, x, y, zz, 1.7, a + PI / 2, .7)
-                elif j % 3 == 1:
-                    cooler(k, x, y, zz, .75)
-                else:
-                    aerial(k, x, y, zz, r.uniform(5, 8), r, 1)
-        if not k.near:
-            return
-        radar(k, 0, 8.0, 219.4, 7, .3)
-        kerb(k, grown(o, -1.5), 50, 1.2, .3, WATER)
-        kerb(k, ring(0, 0, 27.5, n), 66, 1.2, .3, TRIM)
-        roof(k, (-18, 18, -26, -12), 66, r, ("plant", "dishes", "tanks", "hut"), 11, False)
-        roof(k, (-18, 18, 12, 26), 66, r, ("garden", "plant", "panels"), 11, False)
-        radar(k, -24, 4, 66, 8, 1.1)
-        roof(k, (-39, -14, 22, 39), 50, r, ("plant", "hut", "tanks", "dishes"), 11, False)
-        for a in (0.0, 2.1, 4.2):
-            # Lifts in their tubes, up to the third deck.
-            x, y = (S(100) + 1.2) * math.cos(a - .5), (S(100) + 1.2) * math.sin(a - .5)
-            rod(k, [(x * 1.12, y * 1.12, 66), (x * .8, y * .8, 200)], .9, TRIM, 6)
-            tube(k, (x * 1.28, y * 1.28, 68), (x * .95, y * .95, 198), .16, ICE)
-        for i in range(4):
-            a, b = sides((-41, 41, -41, 41))[i]
-            hall(k, tuple(Vector(a).lerp(Vector(b), .22)), tuple(Vector(a).lerp(Vector(b), .78)), 40, 7.5, i, .3)
-            with k.wall(a, b):
-                for j in range(7):
-                    u = lerp(17, 65, j / 6)
-                    k.box(u - .6, u + .6, 2, 39, -1.6, 1.0 - .02, CAST)
-                    less(k, 0)
 
 
 def flue(k, x, y, z, R0, R1, h, r, i, hue=RED):

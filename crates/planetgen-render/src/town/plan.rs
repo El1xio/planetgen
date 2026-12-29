@@ -55,6 +55,7 @@ const HIVE: u8 = 60;
 const PALACE: u8 = 61;
 const ARENA: u8 = 62;
 const PARK2: u8 = 63;
+const STARPORT: u8 = 88;
 
 /// What a piece of the city lives on: what stands there, how high, how close, and the hue of its roofs
 /// (city_trade.wgsl, in the same order).
@@ -811,6 +812,7 @@ fn moat(kind: u8) -> f32 {
     match kind {
         PLAZA => 9.0,
         SHELL | ASSEMBLY | NAVE | PALACE | ARENA => 34.0,
+        STARPORT => 26.0,
         _ => 13.0,
     }
 }
@@ -2029,6 +2031,19 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     // The way things stand at a point.
     let way_at = |p: Vec2| if ringed { (p - hub).normalize_or(Vec2::X) } else { Vec2::X };
 
+    // The starports, before all else: they want the most ground.
+    let [side, tall] = natural(STARPORT);
+    let mut ports: Vec<Vec2> = Vec::new();
+    let spots: Vec<Vec2> = if ringed { (0..60).map(|_| vec2(m.d.range(-6500.0, 6500.0), m.d.range(-6500.0, 6500.0))).collect() } else { lots.iter().map(|l| l.middle()).collect() };
+    for c in spots {
+        let s = Square::new(c, side, turned(way_at(c), m.d.below(4)));
+        let own = [vec2(0.0, 0.0), vec2(0.8, 0.0), vec2(-0.8, 0.0), vec2(0.0, 0.8), vec2(0.0, -0.8)].iter().all(|o| m.trade_at(c + *o * s.half) == Trade::Port);
+        if own && m.ground.side(&s) == Side::In && !m.avenues.iter().any(|a| a.meets(&s, 12.0)) && m.free(&s, 40.0, None) && !m.blocked(c, s.half * 1.42 + 20.0) && marks.iter().all(|k| k.0.distance(c) > 1100.0) && ports.iter().all(|p| p.distance(c) > 4300.0) {
+            m.raise(s, tall, STARPORT);
+            ports.push(c);
+        }
+    }
+
     // Clusters, the greatest first, with empty kilometres between them.
     let size = (m.ground.area() / 2.2e8).min(1.3);
     let mut clusters: Vec<(Vec2, f32)> = Vec::new();
@@ -2509,6 +2524,19 @@ mod tests {
                 let mut d = dice(&t, n, 999);
                 (0..60).map(|_| vec2(d.range(-4500.0, 4500.0), d.range(-4500.0, 4500.0))).filter(|p| l.m.ground.inside(*p, 800.0)).map(|p| ((0..64).filter(|k| l.m.trade_at(p + Vec2::from_angle(*k as f32 * 2.4) * 280.0 * (*k as f32).sqrt()) == trade).count(), p)).max_by_key(|x| x.0).map(|(s, p)| (s, (l.at + (l.x * p.x as f64 + l.z * p.y as f64) / r).normalize()))
             }).max_by_key(|x| x.0);
+            if trade == Trade::Port {
+                // (Its starports, and the control towers around, with the radius of the world.)
+                for &(_, n) in &all {
+                    let q = plan(&t, r, n);
+                    for b in q.batches.iter().filter(|b| b.what[2] == 0) {
+                        for s in q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().filter(|s| matches!((s[3] >> 24) as u8, STARPORT | WATCH)) {
+                            let c = vec2(b.at[0], b.at[1]) + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1;
+                            let d = q.dir(c, r);
+                            println!("{} {code}@{:.5},{:.5} {r}", if (s[3] >> 24) as u8 == STARPORT { "Starport" } else { "Watch" }, d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees());
+                        }
+                    }
+                }
+            }
             if let Some((s, d)) = best {
                 println!("{trade:?} {code}@{:.4},{:.4} {s}/64", d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees());
             }

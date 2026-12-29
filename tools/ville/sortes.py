@@ -68,13 +68,16 @@ SORTES = {
     "vieux1": dict(numero=53, large=110, haut=75, toits=46, triangles=BLOC, fin=1.4, params={}),
     "vieux2": dict(numero=54, large=110, haut=65, toits=44, triangles=BLOC, fin=1.4, params={}),
     "parc": dict(numero=55, large=110, haut=95, toits=70, triangles=BLOC, fin=1.4, params={}),
-    "vigie": dict(numero=56, large=90, haut=260, toits=None, croute=48, triangles=TOUR, fin=2.0, params={}),
     "centrale": dict(numero=57, large=240, haut=230, toits=None, croute=50, triangles=TOUR, fin=3.0, params={}),
     "cheminees": dict(numero=58, large=110, haut=420, toits=None, croute=52, triangles=TOUR, fin=2.5, params={}),
     "campanile": dict(numero=59, large=80, haut=380, toits=None, croute=60, triangles=TOUR, fin=2.0, params={}),
     "ruche": dict(numero=60, large=240, haut=290, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
     "palais": dict(numero=61, large=360, haut=190, toits=None, croute=60, triangles=REPERE, fin=5.0, params={}),
     "arene": dict(numero=62, large=320, haut=95, toits=None, croute=50, triangles=REPERE, fin=5.0, params={}),
+    # A starport: a whole deck of the city, nine hundred metres and more across; people look at it from its own floor.
+    # The control tower that goes with it, by itself among the blocks of the port.
+    "tour_port": dict(numero=56, large=90, haut=260, toits=None, croute=48, triangles=(26000, 3000, 300), fin=2.0, params={}),
+    "spatioport": dict(numero=88, large=960, haut=300, toits=None, croute=84, triangles=(120000, 24000, 2600), fin=5.0, params={}),
     "parc2": dict(numero=63, large=110, haut=95, toits=70, triangles=BLOC, fin=1.4, params={}),
     # More again, for the styles that have them (flora_city.rs: `has_more`): recettes_<style>_plus_blocs.py, _plus_tours.py.
     "bloc13": dict(numero=64, cousin="court", large=110, haut=90, toits=75, triangles=BLOC, fin=1.6, params={}),
@@ -104,4 +107,4 @@ SORTES = {
 }
 
 # Those that must go from the widest, at their foot, to the finest (silhouette.py): all towers.
-TOURS = [n for n, s in SORTES.items() if s["triangles"] in (TOUR, MASSIF) or n == "nave"]
+TOURS = [n for n, s in SORTES.items() if s["triangles"] in (TOUR, MASSIF) or n in ("nave", "tour_port")]

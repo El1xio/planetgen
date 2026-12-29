@@ -341,7 +341,7 @@ def landing(k, x, y, r, z0, z, n, turn=0.0, ribs=12, doors=(), arms=6):
 
 
 def port1(k, p, s):
-    """Four landing decks of unequal size and height on battered drums, rings on their floors; two ships at rest;
+    """Four landing decks of unequal size and height on battered drums, rings on their floors;
     between them pits where they are served, a lift, fuel, freight."""
     z = 31.0
     sit(k, 70, z, s)
@@ -352,8 +352,11 @@ def port1(k, p, s):
             k.box(19, 48, -13.6, -5.0, z - 5.5, z + 9, BANDS, DECK)
     for x, y, r, h, n, turn, ribs, doors, arms in decks:
         landing(k, x, y, r, z, h, n, turn, ribs, doors, arms)
-    craft(k, -20.5, -18, 42.0, 0.62, 33, 17, 8.6, s)
-    craft(k, -31, 31, 37.5, -1.9, 17, 9.4, 5.0, s + 1)
+    if not k.near:
+        # (The lamps and rails at the edge of the low decks, as one kerb.)
+        for x, y, w, d, h in ((-43.6, -19.5, 1.2, 14, 42), (-19.5, -43.6, 14, 1.2, 42), (43.5, -31.5, 1.2, 8, 40), (-42.6, 31, 1.2, 9, 37.5)):
+            with laid(k):
+                k.box(x - w / 2, x + w / 2, y - d / 2, y + d / 2, h - 1.5, h + 2.2, STONE)
     if k.far:
         with laid(k):
             return k.box(5.4, 13.2, -15, -7, z - 1, 60, PIERS, ROOF)
@@ -1364,90 +1367,6 @@ def dish(k, x, y, z, r, turn, up=0.7, mat=STONE):
                     a = TAU * i / 3
                     k.bar((r * 0.8 * math.cos(a), r * 0.8 * math.sin(a), r * 0.34), (0, 0, r * 0.86), 0.12, 0.12, TRIM)
                 k.box(-0.35, 0.35, -0.35, 0.35, r * 0.74, r * 0.98, MACHINE)
-
-
-def vigie(k, p, s):
-    """The watch of the port: a battered stem between four raking blades, lit decks one over another, each drawn in from the one
-    below; ears and a round eye on their roofs, a turning bar at the top."""
-    z = 46.0
-    seat(k, 260, s, 44.6, 39, z, 3)
-    # (Foot, lid, its floor, its lid; between two decks the stem.)
-    decks = ((22.0, 24.6, 88, 97), (19.4, 21.8, 114, 122.5), (16.8, 19.0, 140, 148.5), (14.4, 16.4, 165, 173), (11.8, 13.6, 188, 195.5), (9.0, 10.6, 209, 216.5))
-    stem = ((26.0, z - 1), (17.4, 88), (13.6, 138), (9.6, 188), (7.6, 212), (6.2, 230))
-    n, turn = 8, PI / 8
-    if k.far:
-        with k.heap("body"):
-            k.loft([(ring(0, 0, r, 6, turn), h) for r, h in ((27, z - 1), (21, 97), (16, 160), (10, 217))], BANDS, ROOF)
-            k.loft([(ring(0, 0, 7, 4), 215), (ring(0, 0, 5, 4), 234)], PIERS, ROOF)
-            k.box(20, 34, -34, -18, z - 1, 76, PIERS, ROOF)
-        with laid(k):
-            for q, h in ((25, 88), (19.4, 140)):
-                k.loft([(ring(0, 0, q - 1.6, 6, turn), h), (ring(0, 0, q, 6, turn), h + 9)], STONE, ROOF, STONE)
-        return k.mast(0, 0, 233, 1.0, 26)
-    with k.heap("add"):
-        k.loft([(ring(0, 0, r, n, turn), h) for r, h in stem], PIERS, ROOF)
-    for i, (r0, r1, z0, z1) in enumerate(decks):
-        deckhouse(k, r0, r1, z0, z1, n, turn, s + i)
-    if k.near:
-        with laid(k):
-            for i, ((_, r1, _, z1), (r2, _, z2, _)) in enumerate(zip(decks, decks[1:])):
-                # Between two decks: brackets under the upper one, a rail on the roof of the lower, a line of light.
-                for j in range(8):
-                    a = turn + TAU * j / 8
-                    e = next(lerp(a[0], b[0], (z2 - a[1]) / (b[1] - a[1])) for a, b in zip(stem, stem[1:]) if z2 <= b[1])
-                    radial(k, [(e - 3, z2 - 3.6), (e + 0.6, z2 - 3.6), (r2 + 0.9, z2 - 0.9), (e - 3, z2 - 0.9)], a, 1.3)
-                k.hoop([(r1 - 1.5, z1 + 0.5), (r1 - 1.1, z1 + 0.5), (r1 - 1.1, z1 + 1.6), (r1 - 1.5, z1 + 1.6)], 8, STONE, (0, 0), (turn, turn + TAU - 0.001))
-                for j in range(4):
-                    a = turn + TAU * (j + 0.5 + 0.25 * (i % 2)) / 4
-                    q = r1 - 3.4
-                    if i < 3 and (j + i) % 2 == 0:
-                        dish(k, q * math.cos(a), q * math.sin(a), z1 + 0.6, 3.3 - 0.5 * i, a, 0.9)
-                        continue
-                    with k.at(q * math.cos(a), q * math.sin(a), z1, a):
-                        if (i + j) % 3 == 0:
-                            k.box(-1.1, 1.1, -1.7, 1.7, 0.4, 2.6, MACHINE, ROOF)
-                        elif (i + j) % 3 == 1:
-                            k.lathe([(0, 0.4), (1.0, 0.4), (1.0, 2.4), (0, 3.0)], 7, STONE, flags=(0, 1, 0))
-                        else:
-                            k.box(-0.12, 0.12, -0.12, 0.12, 0.4, 5.4, TRIM)
-            for g in range(8):
-                a = turn + TAU * (g + 0.5) / 8
-                for z0, z1, r0, r1 in ((52, 84, 23.6, 17.2),):
-                    # Up the lowest length: slots of light.
-                    k.bar((r0 * math.cos(a), r0 * math.sin(a), z0), (r1 * math.cos(a), r1 * math.sin(a), z1), 0.7, 0.5, LAMP if g % 2 else UNDER)
-    # Four blades that lean on it, let go one after the other.
-    for i, h in enumerate((160, 122, 184, 98)):
-        e = lambda y: next((lerp(a[0], b[0], (y - a[1]) / (b[1] - a[1])) for a, b in zip(stem, stem[1:]) if y <= b[1]), 6)
-        o = [(8, z - 0.4), (45.5, z - 0.4), (43.5, z + 9), (max(27.0, e(h * 0.6 + 40) + 7), 100 if h > 110 else 88), (e(h) + 4.6, h - 3), (e(h) + 4.6, h), (6, h)]
-        blade(k, o, 3.2, i * PI / 2 + PI / 4)
-        if k.near:
-            blade(k, [(24, z - 0.3), (49, z - 0.3), (48, z + 4), (24, z + 5)], 6.0, i * PI / 2 + PI / 4)
-    pipes(k, 0, 24.8, 9, 8, z - 6, 134, 0, 0.8)
-    # The foot: halls for the crews, their steps; ears, the round eye.
-    tier(k, rect(13, 36, -36, -17), z, rect(14.4, 34.6, -34.6, -18.4), z + 21, 7.6, 7.6, 1.9, 3, s + 21, cap=2)
-    tier(k, rect(17, 32, -32, -21), z + 21, rect(18, 31, -31, -22), z + 29, 7, 7, 1.5, 1, s + 24, cap=1.6, middle=0)
-    tier(k, rect(-36, -15, 17, 36), z, rect(-34.8, -16.2, 18.2, 34.8), z + 13, 7.6, 7.6, 1.9, 3, s + 27, cap=1.8)
-    dish(k, -26, 26.4, z + 13.4, 6.0, 2.2, 0.75)
-    dish(k, -28, -28, z, 8.0, 3.8, 0.6)
-    dish(k, 24.5, -26.5, z + 29.4, 3.8, -0.9, 0.8)
-    if k.near:
-        roofs(k, (14, 36, 14, 36), z, 7, s + 31, 5)
-        roofs(k, (-37, -14, -18, -8), z, 6, s + 32, 4)
-    with k.heap("add"):
-        k.loft([(ring(0, 0, 6.9, 8, turn), 229), (ring(0, 0, 5.4, 8, turn), 234)], STONE, ROOF)
-    with laid(k):
-        k.lathe([(3.4 * math.sin(PI * i / 6) if 0 < i < 6 else 0, 235.4 - 3.4 * math.cos(PI * i / 6)) for i in range(7)] if k.near else [(0, 232), (3.4, 235.4), (0, 238.8)], k.by(14, 6, 4), STONE, flags=(1,))
-        if k.near:
-            # The bar that turns.
-            k.loft([(square(0, 0, 1.4), 238.4), (square(0, 0, 0.8), 242.6)], TRIM)
-            with k.at(0, 0, 0, 0.7):
-                k.box(-5.2, 5.2, -0.4, 0.4, 242.4, 244.4, STONE)
-                k.box(-5.0, 5.0, 0.35, 0.6, 242.7, 244.1, MACHINE)
-                k.box(-1.2, 1.2, -1.4, -0.3, 242.6, 243.8, MACHINE)
-            for x, y, h in ((4.2, 1.2, 246), (-3.8, 2.4, 243), (-1.0, -4.4, 240)):
-                k.mast(x, y, 233.6, 0.18, h - 233.6, 4)
-    with laid(k):
-        k.mast(0, 0, 242, 0.42, 17.4, 5)
 
 
 def cooler(k, x, y, a, w, b, z, h, waist=0.72, ribs=24):

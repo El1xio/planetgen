@@ -118,9 +118,11 @@ pub enum CityForm {
     Mass6,
     Mass7,
     Mass8,
+    // A whole deck of the city, its ships out of sight below: every style has its own.
+    Starport,
 }
 
-pub const CITY_KINDS: usize = 88;
+pub const CITY_KINDS: usize = 89;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -130,7 +132,7 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Tower4, Tower5, Tower6, Tower7, Tower8, Tower9, Tower10, Mass1, Mass2, Mass3, Mass4,
         Pads, Hangars, Tanks, Old1, Old2, Park, Watch, Power, Stacks, Belfry, Hive, Palace, Arena, Park2,
         Block13, Block14, Block15, Block16, Block17, Block18, Block19, Block20, Block21, Block22, Block23, Block24,
-        Tower11, Tower12, Tower13, Tower14, Tower15, Tower16, Tower17, Tower18, Mass5, Mass6, Mass7, Mass8,
+        Tower11, Tower12, Tower13, Tower14, Tower15, Tower16, Tower17, Tower18, Mass5, Mass6, Mass7, Mass8, Starport,
     ]
 };
 
@@ -167,6 +169,7 @@ fn elder(kind: usize) -> CityForm {
     use CityForm::*;
     match kind {
         46..=49 | 84..=87 => Cascade,
+        88 => Assembly,
         50..=63 => [Works, Works, Works, Terrace, Terrace, Terrace, Lantern, Cascade, Deco, Arch, Cascade, Assembly, Shell, Terrace][kind - 50],
         _ => CITY_FORMS[cousin(kind)],
     }
@@ -174,7 +177,7 @@ fn elder(kind: usize) -> CityForm {
 
 /// Whether a style builds a kind at all.
 pub fn is_built(kind: usize, style: Style) -> bool {
-    kind < 64 || style.has_more()
+    kind < 64 || kind == 88 || style.has_more()
 }
 
 /// How wide and tall each stands, metres (tools/ville/sortes.py).
@@ -252,6 +255,7 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Mass6 => [320.0, 380.0],
         CityForm::Mass7 => [280.0, 900.0],
         CityForm::Mass8 => [300.0, 540.0],
+        CityForm::Starport => [960.0, 300.0],
     }
 }
 
@@ -299,6 +303,15 @@ impl Style {
 
     /// Its meshes.
     fn pack(self) -> &'static [u8] {
+        // (To try a building before the program has it: PLANETGEN_VILLE, a folder with packs of the same names.)
+        static TRIED: std::sync::OnceLock<Vec<(u32, &'static [u8])>> = std::sync::OnceLock::new();
+        let tried = TRIED.get_or_init(|| {
+            let Ok(dir) = std::env::var("PLANETGEN_VILLE") else { return Vec::new() };
+            Style::ALL.iter().zip(["ville", "ville-beton", "ville-neon", "ville-consortium", "ville-verre", "ville-utopie", "ville-acier"]).filter_map(|(s, n)| std::fs::read(format!("{dir}/{n}.bin")).ok().map(|b| (*s as u32, &*b.leak()))).collect()
+        });
+        if let Some(t) = tried.iter().find(|t| t.0 == self as u32) {
+            return t.1;
+        }
         match self {
             Style::Cleft => include_bytes!("assets/ville.bin"),
             Style::Carried => include_bytes!("assets/ville-beton.bin"),
@@ -323,12 +336,14 @@ fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
     for _ in 0..if pack.starts_with(b"VIL1") { int(4) } else { 0 } {
         let (corners, indices) = (int(at + 8) as usize, int(at + 12) as usize);
         let body = at + 32;
-        let end = body + corners * CORNER + indices * 2;
+        // (Sixteen bits an index, or thirty-two where they do not reach.)
+        let wide = if corners < 65536 { 2 } else { 4 };
+        let end = body + corners * CORNER + indices * wide;
         if int(at) != kind as u32 || int(at + 4) != lod | (style as u32) << 8 {
             at = body + (end - body).next_multiple_of(4);
             continue;
         }
-        let [u, v, wide, tall] = [16, 20, 24, 28].map(|k| f32::from_bits(int(at + k)));
+        let [u, v, long, tall] = [16, 20, 24, 28].map(|k| f32::from_bits(int(at + k)));
         let v = pack[body..body + corners * CORNER].chunks_exact(CORNER).map(|c| {
             let q = |k: usize| u16::from_le_bytes([c[k], c[k + 1]]) as f32;
             // (0 and 1 are exact in height: people walk on some of them.)
@@ -338,9 +353,9 @@ fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
             let fold = (-z).max(0.0);
             let n = [x - fold.copysign(x), y - fold.copysign(y), z];
             let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            Vertex { pos, normal: n.map(|x| x / l), part: [c[12] as f32, c[13] as f32 / 255.0], uv: [u + q(6) / 65535.0 * wide, v + q(8) / 65535.0 * tall] }
+            Vertex { pos, normal: n.map(|x| x / l), part: [c[12] as f32, c[13] as f32 / 255.0], uv: [u + q(6) / 65535.0 * long, v + q(8) / 65535.0 * tall] }
         });
-        let i = pack[body + corners * CORNER..end].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as u32);
+        let i = pack[body + corners * CORNER..end].chunks_exact(wide).map(|c| if wide == 2 { u16::from_le_bytes([c[0], c[1]]) as u32 } else { u32::from_le_bytes([c[0], c[1], c[2], c[3]]) });
         return Some(CityMesh { v: v.collect(), i: i.collect() });
     }
     None
@@ -385,9 +400,11 @@ mod tests {
             0..=3 | 24..=35 | 50..=55 | 63..=75 => [16000, 2000, 220],
             20 => [19000, 2000, 220],
             22 => [3000, 260, 44],
-            4..=10 | 21 | 36..=45 | 56..=59 | 76..=83 => [14000, 2000, 220],
+            56 => [26000, 3000, 300],
+            4..=10 | 21 | 36..=45 | 57..=59 | 76..=83 => [14000, 2000, 220],
             46..=49 | 60 | 84..=87 => [18000, 2400, 260],
             11..=13 | 61 | 62 => [26000, 3000, 300],
+            88 => [120000, 24000, 2600],
             _ => [1600, 230, 24],
         }
     }
@@ -438,20 +455,23 @@ mod tests {
         use std::collections::HashMap;
         for (style, kind, forms) in every() {
             let m = &forms[0];
-            let mut planes: HashMap<([i32; 3], i32), Vec<[V3; 3]>> = HashMap::new();
+            let mut planes: HashMap<([i32; 3], i32), Vec<([V3; 3], f32)>> = HashMap::new();
             let (mut area, mut twice) = (0.0, 0.0);
-            let fine = natural(kind)[0] * 1e-4;
-            for (p, _) in triangles(kind, m).into_iter().filter(|(p, _)| p.iter().any(|p| p[1] > 0.01)) {
+            // (On a starport, by its size: three centimetres, and two of one matter do not show.)
+            let vast = kind == CityForm::Starport;
+            let fine = if vast { 0.03 } else { natural(kind)[0] * 1e-4 };
+            let matter = |k: usize| if vast { m.v[m.i[k * 3] as usize].part[0] } else { 0.0 };
+            for (k, (p, _)) in triangles(kind, m).into_iter().enumerate().filter(|(_, (p, _))| p.iter().any(|p| p[1] > 0.01)) {
                 let f = cross(sub(p[1], p[0]), sub(p[2], p[0]));
                 area += len(f);
-                planes.entry((norm(f).map(|x| (x * 200.0).round() as i32), (dot(norm(f), p[0]) / fine).round() as i32)).or_default().push(p);
+                planes.entry((norm(f).map(|x| (x * 200.0).round() as i32), (dot(norm(f), p[0]) / fine).round() as i32)).or_default().push((p, matter(k)));
             }
             for ((n, _), list) in &planes {
                 let n = norm(n.map(|x| x as f32));
-                for (i, a) in list.iter().enumerate() {
+                for (i, (a, own)) in list.iter().enumerate() {
                     let c = [0, 1, 2].map(|k| (a[0][k] + a[1][k] + a[2][k]) / 3.0);
                     let inside = |t: &[V3; 3]| (0..3).all(|k| dot(cross(sub(t[(k + 1) % 3], t[k]), sub(c, t[k])), n) > 1e-5);
-                    if list.iter().enumerate().any(|(j, b)| j != i && inside(b)) {
+                    if list.iter().enumerate().any(|(j, (b, other))| j != i && (!vast || own != other) && inside(b)) {
                         twice += len(cross(sub(a[1], a[0]), sub(a[2], a[0])));
                     }
                 }

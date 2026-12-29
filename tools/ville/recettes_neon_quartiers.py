@@ -264,9 +264,6 @@ def port1(k, p, s):
         pad(k, ob, B, z0, zb, hues[1], r, k.by(PLATES, PLATES, MACHINE), PIERS, HULL)
         pad(k, oc, C, z0, zc, hues[1], r, k.by(STONE, STONE, PLATES), BANDS, SHELL)
         pad(k, od, D, z0, zd, hues[0], r, DECK, STONE, PLATES, not k.near)
-        ship(k, A[0] + 3, A[1] - 2, za, .62, 31, r, 0)
-        ship(k, -31, 33, zd, -.25, 19, r, 1)
-        ship(k, 34, -29, zc, 2.2, 15, r, 2)
         hoist(k, -1.4, 13.5, 6, z0, k.by(57, 57, 60), hues[0], r)
         for o, z, full in ((oa, za, .75), (ob, zb, .5), (oc, zc, .3), (od, zd, .7)):
             # Those who live under the decks.
@@ -274,6 +271,10 @@ def port1(k, p, s):
                 for lo in range(z0 + 1, int(z) - 9, 8):
                     front(k, a, b, lo, min(lo + 8, z - 6), r, full)
                 line(k, a, b, z - 6.1, hues[z > 40])
+        if not k.near:
+            # (The fuel posts and lamps at the edge of the round deck, as two blocks.)
+            k.box(-48, -45.4, -25, -14, za - 1, za + 6, MACHINE, HULL)
+            k.box(-25, -14, -48, -45.4, za - 1, za + 6, MACHINE, SHELL)
         if k.far:
             band(k, about(oa, A, .93), about(oa, A, .84), za + .3, SHELL)
             sheet(k, ring(*A, 6, 5), za + .3, STONE)
@@ -290,7 +291,6 @@ def port1(k, p, s):
                 x = -44 + 10.6 * i
                 strip(k, (x, 18.5), (x, 43.5), .5, zd + .12, SHELL)
                 strip(k, (x + 1.5, 20), (x + 9, 20), .35, zd + .12, None, hues[1])
-            ship(k, -12.5, 30, zd, PI / 2 + .1, 13, r, 2)
         # The house of those who wait, at the edge of the high deck; the tower of who counts them.
         stand(k, 37, 48.4, 1.6, 8.8, z0, zb + 5, STONE, ROOF)
         front(k, (37, 1.6), (48.4, 1.6), 30, zb + 4.6, r, .8)
@@ -1508,111 +1508,6 @@ def cabin(k, x, y, q, z0, z1, n, r, hue, wall=BANDS, turn=0.0, roofed=DECK):
         for (a, b), (c, d) in zip(ring(x, y, q * .905, n, turn), ring(x, y, q * .975, n, turn)):
             k.bar((a, b, z0), (c, d, z1 - 1.1), .4, .4, TRIM)
             less(k, 0, 1)
-
-
-def vigie(k, p, s):
-    """Who comes down and who goes up is told from here: cabins threaded one over another on a shaft, each a little less
-    wide than the last, all alight; round them the ears that turn, on the roof of the port's own house."""
-    r, t = random.Random(s * 89 + 56), 260.0
-    hues = (CYAN, RED)
-    n = k.by(16, 12, 7)
-    o = facet(rect(-41, 41, -41, 41), 9)[0] if not k.far else rect(-41, 41, -41, 41)
-    core = lambda z: lerp(16, 7.5, (z - 40) / 175)
-    with k.heap("body"):
-        k.loft([(o, -.35 * t), (o, 0), (o, 47)], [UNDER, PIERS], DECK, TRIM)
-        c = facet(square(0, 0, 2), .5)[0] if k.near else square(0, 0, 2)
-        k.loft([([(x * core(z), y * core(z)) for x, y in c], z) for z in ((40, 110, 214) if not k.far else (40, 214))], PLATES, ROOF, TRIM)
-    decks = ((77, 89, 29, STONE), (112, 120, 23.5, BANDS), (144, 150, 19.6, PIERS), (155, 160, 18.6, BANDS), (179, 195, 16.4, BANDS), (203, 211, 12.2, PLATES))
-    leg = lambda z: lerp(26.5, 12.4, (z - 60) / 142)
-    with laid(k):
-        # The house at its foot, two floors set back, craft on its roof.
-        piece(k, rect(-38, 37, -37, 38), 46.5, 58, r, 1.1, hues[0], STONE)
-        piece(k, rect(-31, 30, -30, 32), 57.5, 69, r, 1.2, hues[1], PIERS)
-        if k.far:
-            for i, (z0, z1, q, wall) in enumerate(decks):
-                if i != 3:
-                    k.lathe([(q, z0), (q, z1 if i != 2 else 160)], n, wall, (0, 0), top=(DECK, ROOF, PLATES, MACHINE)[i % 4], flags=(0,))
-            for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                k.loft([([(-1.7 + u * leg(z), -1.7 + v * leg(z)), (1.7 + u * leg(z), -1.7 + v * leg(z)), (1.7 + u * leg(z), 1.7 + v * leg(z)), (-1.7 + u * leg(z), 1.7 + v * leg(z))], z) for z in (66, 202)], TRIM)
-                less(k, -1, -2)
-            k.box(-3, 3, -3, 3, 205, 240, TRIM)
-            return
-        for q in range(4):
-            with k.at(turn=q * PI / 2):
-                lots(k, (-36, 10, -36.4, -31), 58, r, 1)
-                lots(k, (-29, 26, -29.4, -23.5), 69, r, 1)
-                lots(k, (-34, 32, -40.6, -38.2), 47, r, .9)
-                # A leg that leans in from the corner, tied to the next: they bear the cabins.
-                k.bar((-leg(58), -leg(58), 58), (-leg(204), -leg(204), 204), k.by(2.4, 2.8, 3), k.by(2.4, 2.8, 3), STONE)
-                tube(k, (-leg(66) - 1.1, -leg(66) - 1.1, 68), (-leg(204) - 1.1, -leg(204) - 1.1, 203), k.by(.24, .4, .6), hues[q % 2])
-                ties = (70, 98, 130, 168, 202)
-                for i, z in enumerate(ties):
-                    k.bar((-leg(z), -leg(z), z), (leg(z), -leg(z), z), 1.0, 1.4, TRIM)
-                    if k.near and i < 4:
-                        for a, b in ((-1, 1), (1, -1)):
-                            k.bar((a * leg(z), -leg(z), z), (b * leg(ties[i + 1]), -leg(ties[i + 1]), ties[i + 1]), .5, .5, TRIM)
-                            less(k, 0, 1)
-                # Ribs of the shaft, a line of light in each, mains beside them.
-                m = k.by(3, 1, 0)
-                for i in range(m):
-                    a, b = lerp(66, 212, i / m), lerp(66, 212, (i + 1) / m)
-                    k.bar((0, -core(a) - .5, a), (0, -core(b) - .5, b), 3.4, 2.0, TRIM)
-                    less(k, 0, 1)
-                tube(k, (0, -core(68) - 1.7, 68), (0, -core(210) - 1.7, 210), k.by(.22, .35, .5), hues[q % 2])
-                if k.near:
-                    for u in (-.55, .6):
-                        k.pipe([(u * core(68), -core(68) - .4, 68), (u * core(208), -core(208) - .4, 208)], .55, 5, r.choice((SHELL, HULL, MACHINE)))
-                        less(k, -1, -2)
-        for i, (z0, z1, q, wall) in enumerate(decks):
-            cabin(k, 0, 0, q, z0, z1, n, r, hues[i % 2], wall, .2 * i)
-            if i in (1, 3, 4):
-                # Those who watch: glass from floor to ceiling, lit.
-                for a, b in sides(ring(0, 0, q * .965 + .1, n, .2 * i)):
-                    line(k, a, b, z0 + 1.0, ACID)
-            if not k.near:
-                continue
-            # What stands on the roof of each: ears, boxes, a lamp at the rail.
-            for j in range((13, 9, 3, 7, 8, 4)[i]):
-                a = r.uniform(0, TAU)
-                g = max(core(z1) + 2.2, q - r.uniform(2.4, 4.4)) if i < 5 else 8
-                x, y = g * math.cos(a), g * math.sin(a)
-                e = r.random()
-                if e < .3:
-                    radar(k, x, y, z1, r.uniform(2.6, 4.2), a - PI / 2)
-                elif e < .55:
-                    dome(k, x, y, z1, r.uniform(1.0, 1.7))
-                else:
-                    with k.at(x, y, 0, a):
-                        stand(k, -1.1, 1.1, -1.7, 1.7, z1, z1 + r.uniform(1.4, 2.8), r.choice(PAINTS), TRIM)
-            if q > 18:
-                for j in range(9):
-                    # Rooms hung under the ledge.
-                    a = r.uniform(0, TAU)
-                    with k.at(0, 0, 0, a):
-                        k.box(core(z0) - 1, q * .80, -1.8, 1.8, z0 - r.uniform(5, 7), z0 - 1.6, r.choice((MACHINE, STONE, SHELL, HULL)), TRIM)
-                        less(k, 5)
-        # The lift outside; the great ears at the top; the mast.
-        lift(k, (core(70) + 1.6, 3.4), (core(70) + 1.6, 7.0), 66, 74, r, 1)
-        radar(k, 0, 0, 212, 14, .5, 5.5)
-        k.box(-1.1, 1.1, -1.1, 1.1, 211.8, 232, TRIM)
-        for z, w, a in ((221, 10, 2.0), (228, 7, 1.0)):
-            with k.at(0, 0, 0, a):
-                k.box(-w / 2, w / 2, 1.0, 1.9, z, z + 2.2, MACHINE, TRIM)
-        k.mast(0, 0, 231.5, .8, 28.3, 5)
-        for z in (219, 226, 233, 243):
-            for a, b in sides(square(0, 0, 3.0)):
-                tube(k, (*a, z), (*b, z), k.by(.16, .3, .4), RED)
-        for i, (x, y) in enumerate(((-34, -34), (33, -33), (34, 34), (-33, 33))):
-            if i % 2:
-                dome(k, x, y, 58, 5.2, (STONE, SHELL)[i // 2])
-            else:
-                pad(k, ring(x * .94, y * .94, 9.6, k.by(12, 7, 5)), (x * .94, y * .94), 46, 60, hues[1], r, DECK, PLATES, HULL)
-                ship(k, x * .94, y * .94, 60, i, 10, r, 2)
-        ads(k, [(41, 14, 0, 6), (-41, -16, PI, 8), (12, -41, -PI / 2, 4)], r, hues, (2.8, 3.3), (34, 38))
-        for i in range(4):
-            for lo in (14, 30) if k.near else ():
-                with k.at(turn=i * PI / 2):
-                    face(k, (-32, -41.1), (32, -41.1), lo, lo + 14, r, .6, hues[i % 2] if lo > 20 else None, (1.0, 2.6))
 
 
 def cooling(k, x, y, q, z0, z1, r, hue, wall=PLATES):

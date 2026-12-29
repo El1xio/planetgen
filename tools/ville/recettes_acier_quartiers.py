@@ -214,7 +214,6 @@ def port1(k, p, s):
                 lump(k, ring(x, y, R * .55, min(n, 8), t), 30, ring(x, y, R, min(n, 8), t), h, SHELL, (ROOF, STONE, PLATES, DECK)[i])
             lump(k, rect(-6, 4, 20, 50), 31, rect(-6, 4, 20, 50), 50, PIERS)
         with laid(k), kept(k):
-            craft(k, -14, -26, 46, .6, 26, r)
             mast_(k, 48.5, 48.5, 27, 40, r)
             mast_(k, -49, 14, 30, 35, r)
         return
@@ -231,9 +230,10 @@ def port1(k, p, s):
         trench(k, (-52, 11.4), (12, 11.4), 5, z, 38, r, AMBER)
         for i, (x, y, R, n, h, t) in enumerate(D):
             platform(k, x, y, R, n, z, h, r, (ICE, FLOOD, ICE, TEAL)[i], t)
-        craft(k, -13, -27, 46.2, .7, 27, r, 0)
-        craft(k, -33, -8, 46.2, 2.5, 20, r, 1)
-        craft(k, 31, 30, 52.2, -.9, 22, r, 1)
+        if not k.near:
+            # (The lamps and pumps at the edges of two decks, as blocks.)
+            for x, y, h in ((49.6, 29.5, 52), (30, 49, 52), (-49.4, -20, 46)):
+                k.box(x - 1.2, x + 1.2, y - 4, y + 4, h - 1, 55, PLATES, TRIM)
         lift(k, 7, 8, z, 55, r, 5)
         lift(k, -46, 17, z, 60, r, 4.4)
         lift(k, 47, -10, z, 46, r, 4.4)
@@ -424,8 +424,6 @@ def port2(k, p, s):
             machined(k, q, z, r, 1.3, .45, .4)
         boxes_(k, (36, 50, -50, -38), z + .7, r, True, 4, 1)
         boxes_(k, (-50, -37, 38, 50), z + .7, r, True, 4, 1)
-        craft(k, 24, -34, z + .7, 0, 19, r, 1)
-        craft(k, -27, 33, z + .7, PI, 17, r, 0)
         derrick(k, 43.5, -24, z, 25, 2.4, 25, r)
         derrick(k, -44.5, 26, z, 26, -.8, 21, r)
         for i in range(3):
@@ -1518,65 +1516,6 @@ def cab(k, w, c, z, h, r, which=HALL, rim=ICE, gears=4, lean_=1.0):
     hem(k, o(.2), z + h + .8, k.by(.10, .2, .4), rim)
     if k.near:
         rail_(k, [*o(-.1), o(-.1)[0]], z + .5, 1.1, 3.4)
-
-
-def vigie(k, p, s):
-    """Who comes down is told from here: over the foot four lit decks one on another, each less than the last, on a shaft that
-    grows thin; a blade up one flank, domes and ears that listen, a mast."""
-    r, t = random.Random(s * 19 + 131), 260.0
-    o = lambda w, c=.30: soft(0, 0, 2 * w, 2 * w, w * c, 1)
-    T = [(53, 98, 23, 21), (106, 146, 18.6, 17.2), (153, 184, 14.4, 13.4), (191, 213, 11.0, 10.4)]
-    if k.far:
-        with k.heap("body"):
-            afar(k, t, soft(0, 0, 84, 84, 14, 1)[::2], 50)
-            for i, (z0, z1, w0, w1) in enumerate(T):
-                lump(k, square_(w0 * .94), z0 - 3 if i else 50, square_(w1 * .94), z1 + (6, 5, 5, 12)[i], (PIERS, PLATES, PIERS, STONE)[i], (STONE, ROOF, TRIM, TRIM)[i])
-            lump(k, ring(27, 25, 9, 6), 50, ring(27, 25, 5, 6), 64, STONE, STONE)
-        with laid(k):
-            k.box(-3.4, 3.4, -3.4, 3.4, 224, 232, TRIM)
-            mast_(k, 0, 0, 231, 28, r)
-        return
-    f = soft(0, 0, 84, 84, 14, 1)
-    mass(k, r, [(0, f), (46, f)], t, wide=(4, 12), step=.9, files=.12, wall=PLATES, mats=(None, STONE, PIERS), over=1.0, low=4)
-    with laid(k):
-        hull(k, [at_z(grown(f, .7), 45.6), at_z(grown(f, .7), 47), at_z(grown(f, -1.4), 48.4)], [TRIM, STONE], ROOF, TRIM)
-        less(k, -2)
-        hem(k, grown(f, .5), 45.2, k.by(.12, .3, .4), ICE)
-        for q in ((-38, 38, -38, -25), (-38, -25, -24, 24), (-38, 14, 25, 38)):
-            machined(k, q, 48.4, r, .8, .35, 1.6)
-        for i, (z0, z1, w0, w1) in enumerate(T):
-            at, zs = mass(k, r, [(z0 - 5, o(w0)), (z1, o(w1))], wide=(2.5, 6), step=.5, files=.14, wall=(PIERS, PLATES, PIERS, STONE)[i], mats=(None, STONE, PLATES), over=1.6, low=z0)
-            pips(k, at, 1 + 2 * (i % 4), .1, .9, z0, z1 - 4, r, 9)
-            slot(k, at, zs, (7, 1, 7, 1)[i], .5, z0 + 5, z1 - 5, .8, (FLOOD, ICE, WARM, FLOOD)[i])
-        cab(k, 22.4, 7.0, 99, 5.6, r, HALL, ICE)
-        cab(k, 18.2, 5.6, 147, 5.0, r, HALL + 2, TEAL)
-        cab(k, 14.4, 4.4, 185, 4.8, r, HALL + 1, ICE)
-        cab(k, 11.4, 3.4, 214, 7.6, r, HALL + 3, FLOOD, lean_=1.6)
-        # The blade, from the foot to over the last deck, a line of red up its edge.
-        k.fin(-2.36, 2.0, [(12, 34, 47), (12, 26, 100), (9, 19.5, 160), (7, 14.6, 212), (6.5, 11.2, 236)], PIERS)
-        c, d = math.cos(-2.36), math.sin(-2.36)
-        line(k, [(c * u, d * u, z) for u, z in ((26.2, 101), (19.7, 160), (14.8, 212), (11.4, 235))], k.by(.12, .25, .5), AMBER)
-        # On the roofs: domes, dishes, ears.
-        globe_(k, 27, 25, 48.4, 9)
-        globe_(k, 33, 5, 48.4, 5)
-        globe_(k, 12, 34, 48.4, 3.6)
-        for x, y, z, R, a in ((18.5, -13, 106.6, 2.2, .8), (-14, 17.5, 106.6, 1.8, 2.2), (14.5, 11, 153.6, 1.7, 2.9), (10.6, -10, 191.2, 1.4, .5)):
-            dish(k, x, y, z, R, a, .5)
-        radar(k, -15.5, 14, 153, 5, 1.0)
-        radar(k, 0, 0, 223.4, 16, .5, 4.0)
-        radar(k, 6, -6.6, 223.4, 6, 2.0, 1.6)
-        frame_(k, -4, 4, -4, 4, 223.2, 231, 2, .4)
-        mast_(k, 0, 2.5, 223, 36, r, 3)
-        for x, y in ((-8, 6), (8, 7), (-7, -8)):
-            mast_(k, x, y, 223, r.uniform(8, 16), r, 2)
-        # A small landing deck out over one side of the foot, a hull on it.
-        platform(k, 25, -26, 15, 8, 46, 58, r, ICE, PI / 8)
-        craft(k, 25, -26, 58.2, .9, 17, r, 0)
-        blind_(k, (-41, -27, 26, 40), 46, 64, r, tilt=.6, bevel=1.4)
-        chimney(k, -34, -34, 48, 1.8, 14, r)
-        glare(k, 6, 38, 48, 0, 3.4, 1.8, FLOOD, 7)
-        for j in (1, 3, 5, 7):
-            bay(k, spot(f, j, .3, .7), spot(f, j, .62, .7), 30, 9, r, j % 4)
 
 
 def square_(w):

@@ -44,9 +44,8 @@ def encode(a, lod, sort, style):
     seen, index = np.unique(rows, return_inverse=True)
     index = index.ravel().reshape(-1, 3)
     index = index[(index[:, 0] != index[:, 1]) & (index[:, 1] != index[:, 2]) & (index[:, 0] != index[:, 2])]
-    assert len(seen) < 65536
     head = struct.pack("<IIIIffff", sort["numero"], lod | style << 8, len(seen), index.size, *lo, *span)
-    body = seen.tobytes() + index.astype("<u2").tobytes()
+    body = seen.tobytes() + index.astype("<u2" if len(seen) < 65536 else "<u4").tobytes()
     return head + body + b"\0" * (-len(body) % 4), len(seen), len(index)
 
 
@@ -331,7 +330,7 @@ def whole(ob, most, fine, wide, crust):
 
 def recipe(style, name):
     """That of the style's own (recettes_<style>.py, _blocs.py, _tours.py, _quartiers.py), or else the city's said with its table."""
-    for m in (f"recettes_{style}", f"recettes_{style}_blocs", f"recettes_{style}_tours", f"recettes_{style}_quartiers", f"recettes_{style}_plus_blocs", f"recettes_{style}_plus_tours"):
+    for m in (f"recettes_{style}", f"recettes_{style}_blocs", f"recettes_{style}_tours", f"recettes_{style}_quartiers", f"recettes_{style}_plus_blocs", f"recettes_{style}_plus_tours", f"recettes_{style}_port"):
         if importlib.util.find_spec(m) and hasattr(importlib.import_module(m), name):
             return getattr(importlib.import_module(m), name)
     return getattr(recettes, name)

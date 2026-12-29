@@ -237,7 +237,7 @@ fn made_plain(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     let g = dot(c, vec3f(0.30, 0.55, 0.15));
     // Houses are not of one stone: pale ones, warm ones, plates of grey steel, a few nearly black. Each
     // district has more of one kind.
-    let h = fract(own.x * 7.7 + own.y * 3.1) + 0.75 * quarter;
+    let h = (fract(own.x * 7.7 + own.y * 3.1) + 0.75 * quarter) * select(1.0, 0.55, of_port);
     var stone = c * vec3f(1.10, 1.11, 1.12);
     if (h > 0.46) { stone = c * vec3f(1.04, 0.92, 0.74); }
     if (h > 0.58) { stone = mix(c, vec3f(g), 0.75) * vec3f(0.60, 0.67, 0.76); }
@@ -327,7 +327,8 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     let dirt = clamp(0.52 * (1.0 - i.part.y) + smoothstep(85.0, 10.0, high) * select(0.55, 0.25, flat_), 0.0, 0.85) * select(1.0, 0.55, city_style() > 7);
     alb = mix(alb, alb * vec3f(0.42, 0.38, 0.35), dirt) * mix(vec3f(1.0), vec3f(1.14, 1.11, 1.05), smoothstep(180.0, 900.0, high));
     alb *= 1.0 + 0.40 * quarter;
-    if (to_come() && flat_ && id != 9) { alb = planted(alb, own); }
+    if (of_port && flat_) { alb *= mix(1.0, 0.40, clamp(city_night() / max(u.city.w * u.sun.w, 1e-4), 0.0, 1.0)); }
+    if (to_come() && flat_ && id != 9 && !of_port) { alb = planted(alb, own); }
     else if (G.lot_a.w > 0.02 && flat_ && (id == 4 || id == 5)) { alb = mix(alb, vec3f(0.068, 0.085, 0.035), G.lot_a.w * select(0.61, 0.29, id == 5)); }
     alb = mix(alb, vec3f(0.014, 0.018, 0.022), a.a);
     if (grown && high > 0.0) { alb = grown_of(i.model, own, N.y, max(fu, fv)).alb; }
@@ -392,11 +393,15 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let eve = clamp(night / max(u.city.w * u.sun.w, 1e-4), 0.0, 1.0);
     let kind = i32(floor(i.look.x / 10.0));
     let ship = kind == 14 || kind == 15;
+    of_port = kind == 88 || kind == 56;
     // (Below nought: it flies by itself, and the picture must not look for it where it was; a hundred further
     // off, it is but a spark, thinner than a pixel: settle_city in finish.rs.)
     let spark = dist * u.screen.z > select(1.1, 5.5, kind == 15);
     let far = vec4f(0.0, 0.0, 0.0, select(max(dist * 1e-3, 1e-6), min(-dist * 1e-3, -1e-6) - select(0.0, 100.0, spark), ship));
-    let own = vec2f(i.look.y, fract(i.tone.w));
+    var own = vec2f(i.look.y, fract(i.tone.w));
+    // (Towns of glass and of steel have houses of every colour; their ports are white and silver, or of cold grey.)
+    if (of_port && of_glass()) { own = vec2f(0.009, 0.5); }
+    if (of_port && of_steel()) { own = vec2f(0.24, 0.9); }
     var id = i32(i.part.x + 0.5) - 30;
     // (Metres under the deck. The small things carry theirs, tens of metres, with their number.)
     let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23;
@@ -648,6 +653,9 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         metal = 0.0;
         glass = 0.0;
     }
+
+    // (By night a landing floor lies dark between its lines of light, whatever it is made of.)
+    if (of_port && flat_) { alb *= mix(1.0, 0.40, eve); }
 
     // ------------------------------------------------ time and weather
     if (!ship) {

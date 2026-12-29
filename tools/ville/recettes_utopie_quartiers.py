@@ -178,14 +178,16 @@ def port1(k, p, s):
         deck(k, 30, 29, 45.5, 21.4, 8, 1, z, PI / 8, 8, AMBER, STONE)
         deck(k, 32, -32, 35, 18.6, 6, 2, z, .2, 6, AMBER)
         deck(k, -32, 32, 31.4, 18.8, 8, 3, z, PI / 8 + .1, 4, CYAN, STONE)
-        craft(k, -27, -22, 40, 34, 19, .7, 0)
-        craft(k, -33, 33, 31.4, 19, 13, 2.2, 1) if not k.far else None
+        if not k.near:
+            # (The lamps and pumps at the edge of the high deck, as blocks.)
+            for x, y in ((49.4, 29), (30, 49.4), (10.4, 29)):
+                k.box(x - 1.4, x + 1.4, y - 4, y + 4, 44, k.by(50.4, 50.4, 54.8), STONE, SHELL)
+            k.box(-50.6, -48.6, -28, -20, 38.6, k.by(50.4, 50.4, 54.8), STONE, SHELL)
         for x, y, h, a in ((-50, 7, 19, -.6), (49.5, 3, 25, 2.6), (6, -49.5, 17, 2.4), (-9, 49.5, 24, -2.6)):
             lights(k, x, y, z, h, a)
         if k.far:
             k.box(-5, 3, -2, 5, z - .1, 52, BANDS, SHELL)
             return less(k, 0)
-        craft(k, 35, -30, 35, 11, 6.6, -.5, 2)
         hoist(k, 1.5, 4.5, z, 47, 2.9, CYAN)
         hoist(k, 11, 7.5 + 1, z, 47, 2.3, AMBER) if k.near else None
         # From deck to deck.
@@ -1231,78 +1233,6 @@ def cabin(k, x, y, z, R, f, line=CYAN, wide=.55, rail=True):
         k.lathe([(R * wide, z - 5), (R - .4, z), (R, z + 2), (R - 2.4, z + 2.2), (R - 1, z + 2.2 + f), (R, z + 3.6 + f)], n, [SHELL, STONE, SHELL, BANDS, STONE], (x, y), top=ROOF)
     less(k, -2)
     halo(k, R, z + 1.2, n, k.by(.16, .3, .4), line, (x, y))
-
-
-def vigie(k, p, s):
-    """The watch over the port: rounds of glass one over the other, each narrower than the last and a little to one
-    side of it, held between three petals; ears at every height, pads at the foot, a globe and a mast at the top."""
-    r, t = random.Random(s * 29 + 507), 260.0
-    o = cut(-41.4, 41.4, -41.4, 41.4, 10, 14, 10, 14)
-    gorge(k, o, 48, t, 1, body=True)
-    up = cut(-37, 37, -37, 37, 13, 18, 13, 18)
-    tiers = [(68, 30.5, 8), (86, 29.5, 8), (104, 28, 8), (134, 24, 12), (156, 22, 8), (184, 17.5, 8), (200, 16, 8), (222, 11.5, 8)]
-    if k.far:
-        tiers = [(68, 30, 44), (134, 24, 30), (184, 17, 20), (222, 11.5, 8)]
-    way = lambda z: (4.0 * ((z - 60) / 170) ** 1.4 if z > 60 else 0, 0)
-    with laid(k):
-        k.loft([(up, 47.8), (up, 57), (grown(up, .6), 58), (grown(up, .6), 60), (up, 60.4)] if k.near else [(coarse(up) if k.far else up, 47.8), (coarse(up) if k.far else up, 60)], [PIERS, STONE, STONE, STONE] if k.near else PIERS, ROOF, TRIM)
-        less(k, -2)
-        n = k.by(18, 8, 4)
-        # The stem, seen between the rounds.
-        zs = [59.8, 100, 150, 190, 236] if not k.far else [59.8, 236]
-        k.loft([([(way(z)[0] + a, b) for a, b in ring(0, 0, lerp(17, 5.5, (z - 60) / 176), n)], z) for z in zs], PIERS, STONE, TRIM, (1,))
-        less(k, -2)
-        for i, (z, R, f) in enumerate(tiers):
-            cabin(k, *way(z), z, R, f, (CYAN, WARM, CYAN, AMBER, CYAN, WARM, CYAN, AMBER)[i], .5)
-        x, y = way(236)
-        # On its head: a globe that listens, a bar that turns, the mast.
-        k.lathe([(3.0, 234), (3.6, 238), (5.4, 241), (5.8, 244), (4.6, 247.6), (0, 249.6)] if k.near else [(4, 234), (5.6, 243), (0, 249.6)], k.by(14, 7, 4), SHELL, (x, y))
-        less(k, -1)
-        k.loft([(ring(x + 1, y, .7, 5), 248), (ring(x + 1, y, .2, 5), 259)], TRIM)
-        less(k, -1, -2)
-        if not k.far:
-            k.box(x + .6, x + 1.4, y - .4, y + .4, 258.6, 259.4, ENGINE)
-            lit(k, 5)
-            with k.at(x - 6.5, y, 236, .7):
-                k.box(-.3, .3, -.3, .3, -2, 3.4, TRIM)
-                k.box(-.5, .5, -4.4, 4.4, 3.2, 4.6, HULL)
-    for i, (a, h) in enumerate(((PI + .5, 247), (-.75, 206), (PI / 2 + .1, 158))[:k.by(3, 3, 2)]):
-        f = h / 247
-        c = [(46, 37.5, 26, 9), (72, 36.5, 25, 8.5), (110 * (.7 + .3 * f), 33.5, 21, 7), (h * .66, 27.5, 15.5, 5.6), (h * .86, 20, 8.5, 3.8), (h, 13.4 if i else 9.5, 1, 1.2)]
-        claw(k, a, c, 7, (-.16, .16) if i == 0 else None, BANDS, SHELL, steps=(18, 7, 3), bow=.4, hollow=.25, slits=[(.6, COLD, 64, h * .86)] if not k.far else [], armour=(r, 3, 62, h * .5) if k.near else None)
-    with laid(k):
-        if k.far:
-            return
-        # Ears on the brims.
-        for i, a, R, q in ((2, -2.2, 3.4, .7), (2, .9, 2.8, 1.0), (4, 2.9, 2.8, .6), (4, -1.6, 2.4, .9), (6, 1.4, 2.2, .8), (0, 2.6, 3.6, .8), (0, -.2, 3.0, .5)):
-            z, S, f = tiers[i]
-            x, y = way(z)
-            dish(k, x + (S - 5.4) * math.cos(a), y + (S - 5.4) * math.sin(a), z + f + 3.4, R, a, q, 2.2)
-        for x, y, z, q, w in ((28.5, 25, 66, 8.4, 0), (-27, -28.5, 64.5, 7.2, 1), (31, -30, 53.4, 8.2, 2)):
-            pad(k, x, y, z, q, w, z - (60 if w < 2 else 48))
-        craft(k, 28.5, 25, 66, 9.5, 5.6, .7, 2)
-        bed(k, [(-34, 8), (-26, 6), (-20, 24), (-25, 32), (-34, 22)], 60, r, .9, 6, 4, (1.6, 2.6))
-        bed(k, [(8, -34), (20, -34), (19, -26), (6, -27)], 60, r, .9, 4, 3, (1.6, 2.4))
-        street(k, o, 8, 42, r, 5, (AMBER, CYAN))
-        aerials(k, 20, -31, 60, 22, r)
-        if not k.near:
-            return
-        life(k, up, 60, r, 16)
-        for i, (z, R, f) in enumerate(tiers):
-            # Blades that keep the sun off, fins between the rounds, those who look out.
-            x, y = way(z)
-            for j in range(12):
-                a = TAU * (j + .5) / 12
-                u, v = math.cos(a), math.sin(a)
-                k.bar((x + (R - 2.9) * u, y + (R - 2.9) * v, z + 1.9), (x + (R - .9) * u, y + (R - .9) * v, z + 2.2 + f), .22, .5, STONE)
-                less(k, 0, 1)
-            for j in range(3):
-                a = r.uniform(0, TAU)
-                someone(k, x + (R - 1.8) * math.cos(a), y + (R - 1.8) * math.sin(a), z + 2, a, r)
-        for i in range(3):
-            a = i * TAU / 3 + 1.2
-            k.pipe([(21 * math.cos(a), 21 * math.sin(a), 60), (17 * math.cos(a) + 1, 17 * math.sin(a), 132)], .5, 5, (HULL, SHELL, TRIM)[i])
-            less(k, -1, -2)
 
 
 def cooler(k, x, y, z, R, h, r, n=24, line=WARM):

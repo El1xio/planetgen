@@ -33,6 +33,7 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `recettes_<style>_quartiers.py` | ses quatorze bâtiments propres aux quartiers |
 | `recettes_<style>_plus_blocs.py`, `recettes_<style>_plus_tours.py` | acier et verre : douze mégablocs, huit tours et quatre grandes tours de plus |
 | `sans_vert.py` | retire des bâtiments ce qui pousse, sauf dans les parcs et le style utopie |
+| `recettes_<style>_port.py` | son spatioport et la tour de contrôle |
 | `silhouette.py` | la règle des tours : du plus large, en bas, au plus fin, en haut |
 | `grammaire.py` | les mots des recettes : façades, toits, édicules, morceaux de tours |
 | `kit.py` | les outils du maçon : solides fermés, matières, uv |
@@ -58,10 +59,15 @@ sa voisine. `large1` à `large4` couvrent trois ou quatre blocs, au pied des gro
 
 Chaque lot de la ville, entre deux avenues, a un métier (`Trade` dans `town/plan.rs`, `city_trade.wgsl` pour sa teinte) : affaires,
 résidences, industrie, port, siège du pouvoir, vieille ville, jardins, jeux, ou de tout. Leur part dépend du monde (`Temper::trades`).
-`port1`, `port2`, `cuves`, `vieux1`, `vieux2`, `parc`, `parc2` y forment la croûte ; `vigie`, `centrale`, `cheminees`, `campanile`, `ruche`,
+`port1`, `port2`, `cuves`, `vieux1`, `vieux2`, `parc`, `parc2` y forment la croûte ; `tour_port`, `centrale`, `cheminees`, `campanile`, `ruche`,
 `palais` et `arene` y sont posés seuls. Dans les parcs, tout ce qui pousse est en SHELL et rien d'autre : le programme le peint en vert.
 Les sortes 64 à 87 n'existent que pour l'acier et le verre (`has_more` dans `flora_city.rs`) ; il y a de la place jusqu'à 255. Pour
 en ajouter une : `CITY_KINDS`, `MOST_LISTS` (ground.rs) et les tableaux de même taille des shaders.
+
+Les spatioports (`spatioport`, sorte 88, 960 m de côté) sont posés les premiers, au milieu des lots du port assez grands. Chaque style a le
+sien dans `recettes_<style>_port.py`, avec une tour de contrôle à part de même dessin (`tour_port`). Aucun vaisseau n'y est visible, ni sur
+les pistes voisines : ils sont dessous, derrière des portes fermées. On se pose sur leur sol à 88 m. Pour en juger dans le programme sans le
+recompiler : mettre les paquets d'essai dans un dossier, et le nommer dans `PLANETGEN_VILLE`.
 
 Pas de verdure dans les villes : elle ne vient que là où la planète en demande (« Parcs et ceintures vertes », zéro d'office sauf pour
 la Cité du futur et la Cité-jardin). Les arbres et pelouses d'une recette sont ôtés par `sans_vert.py`.

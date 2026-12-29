@@ -141,9 +141,6 @@ def port1(k, p, s):
             less(k, 0)
         return
     with laid(k):
-        ship(k, -23, -20, 46.5, .5, 1.0)
-        lifter(k, 32, 30, 42, 2.3, .95)
-        ship(k, 35, -2.4, 24, .03, .62)
         # The pits: lamps down their walls, stairs, tools round the hull, a crane rail over it.
         for x in range(23, 50, k.by(5, 14, 99)):
             k.box(x, x + 2.6, -13.96, -13.7, 28, 29, LAMP)
@@ -155,7 +152,6 @@ def port1(k, p, s):
             for e in (-8.96, 8.7):
                 k.box(e, e + .26, y, y + 3, 30, 31, LAMP)
         stand(k, -6.5, 1.5, 29, 47, 26, 31, MACHINE, ROOF)
-        lifter(k, 3.8, 41, 26, PI / 2, .5, 0)
         for e in (-9.4, 9.4):
             k.box(e - .4, e + .4, 23.6, 51.9, z - .3, z + .7, SHELL)
         # Ways from deck to deck, and the lifts that serve them.
@@ -297,13 +293,10 @@ def port2(k, p, s):
     if k.far:
         far(k, (15, 27, -50, 48, 31, 42, STONE, SHELL), (29, 38, -30, 50, 31, 47, PLATES, DECK), (41, 51, -50, 20, 31, 40, SHELL, STONE), (12, 53, -19, -14, 52, 57, SHELL, SHELL), (12, 53, 31, 36, 52, 57, SHELL, SHELL))
         with laid(k):
-            ship(k, -34, -36, z, 1.5, .9)
+            pass
         return
     with laid(k):
         # The apron: lines to each door, a ship on them, another just out.
-        ship(k, -36, -37, z, 1.45, .92)
-        lifter(k, -4, -16, z, PI / 2, .9)
-        lifter(k, 4.6, -40, z, 2.8, .7)
         for x, y0, y1 in ((-36, -51, -21.4), (-4, -51, 1.8)):
             for e in (-7.5, 0, 7.5) if k.near else (0,):
                 mark(k, rect(x + e - .25, x + e + .25, y0, y1), z, SHELL if e else STONE)
@@ -1433,97 +1426,6 @@ def dish(k, x, y, z, q, turn, up=.7, mat=STONE):
                 k.bar((q * .8 * math.cos(t), q * .8 * math.sin(t), q * .3), (0, 0, q * .86), .14, .14, TRIM)
                 less(k, 0, 1)
             k.box(-q * .09, q * .09, -q * .09, q * .09, q * .78, q * .98, SHELL)
-
-
-def vigie(k, p, s):
-    """The port's eye: a stout stem of pale plates, two cabins of glass set close about its middle, one higher, a last one at
-    its head, each smaller than that under it; three raking plates hold it, what listens stands on the roofs."""
-    r = random.Random(s * 5 + 21)
-    rooted(k, facet(rect(-43, 43, -43, 43), 12)[0] if not k.far else rect(-41, 41, -41, 41), 44, 260)
-    cabs = ((84, 25.6, 12.0, 12), (100, 22.6, 10.0, 12), (156, 19.0, 9.0, 10), (209, 14.6, 9.0, 10))
-    stem = ((44, 23), (82, 21.5), (112, 18.4), (154, 13.6), (167, 12.6), (207, 8.8), (222, 5))
-    with k.heap("body"):
-        n = k.by(12, 7, 5)
-        k.loft([(ring(0, 0, q, n), z) for z, q in (stem if not k.far else (stem[0], stem[3], stem[4], stem[6]))], [STONE, PLATES, STONE, STONE, STONE, TRIM], ROOF, TRIM)
-    with laid(k) if k.far else k.heap("add"):
-        for z, q, h, n in (cabs if not k.far else (cabs[0], cabs[2], cabs[3])):
-            cab(k, z, q, h, k.by(n, 7, 5), .16, 1.13)
-        for i in range(3):
-            with k.at(turn=i * TAU / 3 + .5):
-                t = (150, 124, 82)[i]
-                q = [(8, 30), (41, 30), (40.4, 56), (33, 72), (lerp(33, 20, .5), lerp(72, t - 6, .5)), (20, t - 6), (14, t), (6, t)]
-                q = [q[j] for j in (0, 1, 3, 5, 7)] if k.far else q
-                tole(k, q, -2.6, 2.6, STONE if i % 2 else PLATES, SHELL if k.near else None, SHELL)
-        if not k.far:
-            k.lathe([(3.4, 216), (2.4, 236), (1.3, 244), (.8, 245), (0, 259.6)], k.by(8, 5, 4), [PLATES, STONE, TRIM, TRIM], flags=(0,))
-    if k.far:
-        with laid(k):
-            k.mast(0, 0, 217, 2.2, 42)
-            for x0, x1, y0, y1, h, m in ((-40, -14, -39, -12, 62, PLATES), (12, 40, 14, 38, 56, STONE)):
-                k.box(x0, x1, y0, y1, 43, h, m, DECK)
-                less(k, 0)
-        return
-    with laid(k):
-        # The stem between two cabins: windows, mains, lifts in glass.
-        for (z0, a), (z1, b) in zip(stem, stem[1:]):
-            lo, hi = z0 + 2, z1 - 5
-            if z0 in (82, 154, 207) or hi - lo < 6:
-                continue
-            for i in range(k.by(12, 7, 0)):
-                t = TAU * (i + .5) / k.by(12, 7, 1)
-                u, v = math.cos(t), math.sin(t)
-                f0, f1 = [lerp(a, b, (z - z0) / (z1 - z0)) * math.cos(PI / k.by(12, 7, 5)) for z in (lo, hi)]
-                w = a * .15
-                if i % 3 != 1:
-                    # Tall windows between blades, broken at their own heights.
-                    for g, e in ((.0, .28 + .1 * (i % 2)), (.42 + .1 * (i % 2), .94)) if k.near else ((0, .9),):
-                        k.bar((u * lerp(f0, f1, g), v * lerp(f0, f1, g), lerp(lo, hi, g)), (u * lerp(f0, f1, e), v * lerp(f0, f1, e), lerp(lo, hi, e)), w * 2, .9, BANDS if i % 4 else PIERS)
-                else:
-                    mains(k, [(u * (f0 + .8), v * (f0 + .8), lo - 2), (u * (f1 + .8), v * (f1 + .8), hi + 2)], .55, SHELL)
-        # The keels: windows on their flats, a line of light down the edge.
-        for i in range(3):
-            with k.at(turn=i * TAU / 3 + .5):
-                t = (150, 124, 82)[i]
-                prof = [(8, 30), (41, 30), (40.4, 56), (33, 72), (lerp(33, 20, .5), lerp(72, t - 6, .5)), (20, t - 6), (14, t), (6, t)]
-                for y, e in ((-2.6, -1), (2.6, 1)):
-                    flat(k, prof, y, e, 47, 82, r, inner=21, rows=(9, 13), step=9, mix=OFFICES, ledge=.8)
-                for a, b in zip(prof[2:5], prof[3:6]):
-                    line(k, (a[0] + .4, 0, a[1] + 1), (b[0] + .4, 0, b[1] - 1), .7, LAMP if i else ENGINE)
-        # Blades down its length, from cabin to cabin.
-        for i in range(k.by(12, 0, 0)):
-            with k.at(turn=TAU * i / 12):
-                for (z0, a), (z1, b) in ((stem[0], stem[1]), (stem[2], stem[3]), (stem[4], stem[5])):
-                    k.bar((a + .1, 0, z0), (b + .1, 0, z1), .8, 1.6, SHELL if i % 6 == 0 else TRIM)
-                    less(k, 0, 1)
-        # Radars: a dish on the lowest roof and the third, a bar that turns on the last but one.
-        dish(k, 17.6, 11.0, 110.4, 4.4, .6, .6)
-        dish(k, -20.6, -2, 110.4, 3.0, 3.2, .9)
-        dish(k, 14.8, -5, 165.2, 3.0, -.5, .5)
-        dish(k, -12.6, 9, 165.2, 2.4, 2.6, .8)
-        dish(k, 6, -34, 43.9, 5.0, -1.4, .7)
-        with k.at(turn=.7):
-            for z, w in ((218.4, 11), (228, 7.0)):
-                k.lathe([(1.0, z - .4), (1.0, z + 2.4)], k.by(8, 5, 4), TRIM, top=TRIM)
-                for y in (-.8, 1.0) if k.near else (-.8,):
-                    k.box(-w, w, y - .3, y + .3, z + 2.4, z + 4.4, STONE if y < 0 else TRIM)
-        for a in range(k.by(5, 0, 0)):
-            k.mast(10 * math.cos(a * 1.257), 10 * math.sin(a * 1.257), 218.2, .22, 7 + a % 3 * 2, 4)
-        # The foot: a pad, offices, hangars, their roofs.
-        for x0, x1, y0, y1, h, m in ((-40, -15, -39, -14, 62, PLATES), (14, 40, 15, 38, 56, STONE), (-40, -20, 20, 39, 52, STONE)):
-            k.box(x0, x1, y0, y1, 43, h, m, DECK)
-            less(k, 0)
-            c = rect(x0, x1, y0, y1)
-            for i in range(4):
-                skin(k, (*c[i], 45), (*c[(i + 1) % 4], 45), (*c[(i + 1) % 4], h), (*c[i], h), r, rows=(6, 9), step=8, mix=OFFICES, ledge=.7)
-            rim(k, c, h, .5, .5)
-            plant(k, (x0 + 1, x1 - 1, y0 + 1, y1 - 1), h, r, 9, .8, .6)
-        k.lathe([(9, 43), (9, 47.4), (13.4, 49.4), (13.4, 50.4)], k.by(16, 8, 5), [PIERS, TRIM, SHELL], (26.4, -26.4), top=DECK, flags=(0,))
-        circle(k, 26.4, -26.4, 8, 8.8, 50.4, k.by(20, 8, 4), STONE)
-        ship(k, 26.4, -26.4, 50.4, .8, .62)
-        rim(k, facet(rect(-43, 43, -43, 43), 12)[0], 44, .7, .5)
-        freight(k, (14, 40, -8, 6), 44, r, 2, .9)
-        for x, y in ((41, -10), (-41, 0), (0, 41), (4, -41)):
-            flood(k, x, y, 44, 12)
 
 
 def centrale(k, p, s):

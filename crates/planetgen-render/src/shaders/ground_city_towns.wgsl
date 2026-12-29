@@ -24,7 +24,7 @@ fn town_hue(which: i32, own: vec2f) -> vec3f {
 fn panes_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     let c = city_stone(mix(G.rock.rgb, G.beach.rgb, 0.10));
     let h = fract(own.x * 7.7 + own.y * 3.1);
-    let k = fract(own.y * 19.3 + tone.x * 3.0);
+    let k = select(fract(own.y * 19.3 + tone.x * 3.0), 0.55, of_port);
     let worn = 0.86 + 0.28 * fract(own.y * 5.3);
     // Tiles of the flats: cream, pink, grey, sea green, washed out by the rain.
     var tile = vec3f(0.42, 0.395, 0.345);
@@ -58,7 +58,7 @@ fn panes_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
         case 0: { alb = tile; }
         case 1: { alb = frame; }
         case 3: { alb = mix(frame, clad, step(0.6, h)); }
-        case 4: { alb = mix(panes_roof(own, tone.xy), G.rock.rgb, 0.30); }
+        case 4: { alb = select(mix(panes_roof(own, tone.xy), G.rock.rgb, 0.30), vec3f(0.400, 0.400, 0.395), of_port); }
         case 5: { alb = mix(vec3f(0.235, 0.235, 0.240), vec3f(0.290, 0.275, 0.255), h) * 0.85; }
         case 6: { alb = mix(frame, vec3f(0.66, 0.67, 0.68), 0.6); }
         case 7: { alb = select(steel, vec3f(0.085, 0.088, 0.094), h > 0.62); }
@@ -113,13 +113,15 @@ fn pane_coat(own: vec2f, zone: vec2f) -> vec3f {
     return vec3f(0.430, 0.450, 0.460);
 }
 
+// (Whether what is drawn is a starport, or its control tower: never of the dark houses.)
+var<private> of_port: bool = false;
 fn shells_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     let c = city_stone(G.rock.rgb);
     let h = fract(own.x * 7.7 + own.y * 3.1);
     let worn = 0.90 + 0.18 * fract(own.y * 5.3);
     // Cast stone, nearly white; greyer or sandier by districts, some houses of slate.
     var cast_ = c * mix(vec3f(0.97, 0.98, 1.0), vec3f(0.98, 0.91, 0.80), clamp(0.35 + 0.9 * (fract(tone.x * 5.0) - 0.5) + 0.4 * (h - 0.5), 0.0, 1.0)) * 0.92;
-    if (h > 0.90) { cast_ = mix(c, vec3f(dot(c, vec3f(0.33))), 0.8) * vec3f(0.20, 0.215, 0.235); }
+    if (h > 0.90 && !of_port) { cast_ = mix(c, vec3f(dot(c, vec3f(0.33))), 0.8) * vec3f(0.20, 0.215, 0.235); }
     cast_ *= worn;
     let slate = mix(G.beach.rgb, vec3f(0.085, 0.092, 0.100), 0.6);
     let steel = vec3f(0.185, 0.190, 0.195) * worn;
