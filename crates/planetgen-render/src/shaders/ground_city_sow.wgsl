@@ -144,8 +144,9 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     let wide = f32(s.y & 0xffffu) * 0.1 * select(1.0, stay, is_plate(kind));
     let tall = f32(s.y >> 16u) * 0.1 * stay;
     var lift = f32(bitcast<i32>(s.z) >> 16u) * 0.2;
-    // (They ride the air: half a metre up and down, each in its own time.)
-    if (is_plate(kind)) { lift += 0.5 * sin(u.cam.w * (0.45 + 0.25 * r.z) + 40.0 * r.w); }
+    // (They ride the air: half a metre up and down, each in its own time; still for who comes close,
+    // or stands there.)
+    if (is_plate(kind)) { lift += 0.5 * smoothstep(60.0, 260.0, away) * sin(u.cam.w * (0.45 + 0.25 * r.z) + 40.0 * r.w); }
     // (Galleries far down show from close by alone.)
     if (lift < 0.0 && away > 3500.0) { return; }
     if (!may_show(place(q, max(G.eye.y - G.eye.w - 90.0, 0.0) + lift) - G.eye.xyz, max(tall, wide) + 400.0)) { return; }
@@ -153,7 +154,7 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     if (h < 1.0 || built_at(q, r.x) < 0.5 || (lift == 0.0 && cleft_at(q, 60.0) > 0.45 + 0.1 * r.y) || (lift != 0.0 && cleft_at(q, 60.0) > 0.4)) { return; }
     // (One the camera would be in draws aside.)
     if (!is_block(kind) && !is_small(kind) && kind != 20 && kind != 88 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
-    if (is_plate(kind) && away < wide * 0.6 && G.eye.y > h + lift - 2.0 && G.eye.y < h + lift + 0.5 * tall + 0.3) { return; }
+    if (is_plate(kind) && away < wide * 0.6 && G.eye.y > h + lift - 2.0 && G.eye.y < h + lift + 0.42 * tall) { return; }
     // Told to the shading (tone.w): how far down it hangs, or how wide the well it stands on, in tens
     // of metres.
     let own = select(f32((s.w >> 18u) & 63u) * 2.0, floor(max(-lift, 0.0) / 10.0), is_small(kind));
@@ -238,6 +239,13 @@ fn city_sound(top: f32) {
         // (From higher up, over the hills around too.)
         city = max(city, top + 90.0 * smoothstep(60.0, 400.0, G.eye.w));
         probe[0] = mix(top, city, built);
+    }
+    // The ground under a plate one may set down on, if it is there at all (as in sow_city).
+    probe[1] = -1e9;
+    let plate = P.spots[63];
+    if (plate.w > 0.5) {
+        let h = floor_at(plate.xy);
+        if (h >= 1.0 && built_at(plate.xy, dice(u32(plate.z)).x) >= 0.5 && cleft_at(plate.xy, 60.0) <= 0.4) { probe[1] = h; }
     }
     if (G.near_c.w < 0.5) { return; }
     // (In the wild, the place found so far, unless there is a square close by.)

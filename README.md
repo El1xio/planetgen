@@ -462,7 +462,9 @@ et des canyons sans fond sur 4 km de profondeur. Le plan de la ville se lit déj
 dalles, portes de hangar fermées, terminal, lignes de lumière, et une tour de contrôle assortie, aussi posée à part parmi les pistes.
 
 **Des plateformes flottent** à côté de quelques grandes tours : une petite dalle de béton, de métal ou d'acier (ronde, rectangulaire, à pans coupés) où se poser, un quai du côté
-de la tour pour la navette, et des feux rouges anticollision aux coins et sous la coque.
+de la tour pour la navette, et des feux rouges anticollision aux coins et sous la coque. Elles sont solides : la caméra qui veut en
+traverser une, d'en haut, de côté ou d'en dessous, s'y pose à hauteur d'homme ; on y marche, et l'on repart en montant ou
+par-dessus le bord. Elle ralentit d'elle-même à leur approche.
 
 Chaque style a une soixantaine de sortes de bâtiments ou plus, modelés et texturés dans Blender par un générateur (`tools/ville`). Une ville
 posée au sol demande environ 4,8 Go de mémoire vidéo.

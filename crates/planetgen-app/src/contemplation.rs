@@ -380,6 +380,8 @@ impl App {
         // (Another walk each time.)
         let seed = self.preset.seed ^ (ctx.input(|i| i.time) * 1000.0) as u32;
         self.contemplation = Some(Contemplation::new(seed, self.bare));
+        self.leave_plate();
+        self.lean_left = 0.0;
         self.recentring = false;
         self.map.open = false;
         self.set_bare(ctx, true);

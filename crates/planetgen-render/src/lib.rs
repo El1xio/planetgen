@@ -6,7 +6,7 @@
 use glam::{Mat4, Vec2, Vec3};
 use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
 
-pub use town::{DECK, roofs::{Perch, Rooftops}};
+pub use town::{DECK, decks::Plate, roofs::{Perch, Rooftops}};
 pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_close};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
@@ -1337,6 +1337,26 @@ impl Renderer {
     /// Over a city, counts the altitude from a roof so many metres over its deck (see Ground::stand_on).
     pub fn stand_on(&mut self, stand: Option<f64>) {
         self.ground.stand_on(stand);
+    }
+
+    /// Over a city, counts the altitude from the deck of a plate, metres above the sea (see Ground::rest_on).
+    pub fn rest_on(&mut self, rest: Option<f64>) {
+        self.ground.rest_on(rest);
+    }
+
+    /// The deck the altitude counts from, if it does.
+    pub fn resting(&self) -> Option<f64> {
+        self.ground.resting()
+    }
+
+    /// The plates that hover within `reach` metres of a point (planet-fixed direction).
+    pub fn plates(&self, dir: [f64; 3], reach: f32) -> Vec<Plate> {
+        self.ground.plates(dir, reach)
+    }
+
+    /// The height of the foot of a plate above the sea, once known (see Ground::foot_of).
+    pub fn foot_of(&mut self, plate: Option<&Plate>) -> Option<f64> {
+        self.ground.foot_of(plate)
     }
 
     /// For how long nothing has been under the roofs told by `stand_on`, seconds.

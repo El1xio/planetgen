@@ -27,6 +27,7 @@ impl Descent {
 impl App {
     /// Heads for a fine place of the world in view, another one each time.
     pub(crate) fn land(&mut self, rs: &eframe::egui_wgpu::RenderState) {
+        self.leave_plate();
         let Some(planet) = self.planet.as_ref().filter(|_| planetgen_render::can_land(&self.preset)) else { return };
         let sun = planetgen_render::sun_over(&self.preset, &self.view).to_array();
         // (On a world that keeps one face to its star, the mild lands decide.)
@@ -43,6 +44,7 @@ impl App {
                     self.view.camera.distance = GROUND_BELOW * 1.35;
                 }
                 self.lean = 0.0;
+                self.lean_left = 0.0;
                 self.descent = Some(Descent { dir: DVec3::new(lat.cos() * lon.sin(), lat.sin(), lat.cos() * lon.cos()), heading, pace: 0.0, picked: false });
             }
             Ok(None) => self.status = "Pas de terre ferme où se poser sur ce monde".into(),

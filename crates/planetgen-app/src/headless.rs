@@ -101,6 +101,12 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         g.lean(0.0);
         app.view.ground = Some(g);
     }
+    if let Some([lat, lon, m, heading]) = a.place {
+        let (la, lo) = (lat.to_radians(), lon.to_radians());
+        let mut g = GroundCam { dir: [la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()], altitude: m, heading: heading.to_radians(), tilt: 0.0 };
+        g.lean(0.0);
+        app.view.ground = Some(g);
+    }
     if let Some(v) = a.play {
         app.playing = true;
         app.sim_speed = v;
@@ -110,6 +116,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     let min_frames = a.frames.unwrap_or(8).max(if a.recentre { 60 } else if a.drag.is_some() { 18 } else { 0 }).max(if a.keys.is_some() { 60 } else { 0 }).max(a.clicks.len() as u32 * CLICK + 12);
     let mut t = 0.0;
     let mut walk: Option<(f64, u32, String)> = None;
+    let mut acts: Option<u32> = None;
     for frame in 0..(4000 + min_frames + a.contemplate.map_or(0, |c| c.0 as u32 * 60)) {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
@@ -123,6 +130,13 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         }
         input.events.extend(click_events(a, frame));
         input.events.extend(key_events(a, frame, egui::pos2(w * 0.5, h * 0.5)));
+        if acts.is_none() && !a.moves.is_empty() && frame > 20 && !app.busy() {
+            acts = Some(0);
+        }
+        let act = acts.and_then(|n| act_at(a, n));
+        if let (Some(n), Some((k, first, _))) = (acts, act) {
+            input.events.extend(move_events(k, first, act_at(a, n + 1).is_none_or(|x| x.1), egui::pos2(w * 0.5, h * 0.5)));
+        }
         t += if a.contemplate.is_some() { 1.0 / 60.0 } else { 1.0 / 30.0 };
         if a.contemplate.is_some() && walk.is_none() && frame > 20 && !app.busy() {
             app.toggle_contemplation(&ctx);
@@ -139,8 +153,15 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
             eprintln!("SYNC frame {frame} {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
         }
-        let mut done = frame > min_frames && !app.busy() && a.contemplate.is_none();
+        let mut done = frame > min_frames && !app.busy() && a.contemplate.is_none() && (a.moves.is_empty() || acts.is_some() && act.is_none());
         let mut shoot = None;
+        if let (Some(n), Some((k, _, ended))) = (acts.as_mut(), act) {
+            if *n % 6 == 0 || ended.is_some() {
+                eprintln!("{n:4} {k} : {}", app.plate_state());
+            }
+            shoot = ended.map(|i| path.with_file_name(format!("{}-{:02}.png", path.file_stem().unwrap_or_default().to_string_lossy(), i + 1)));
+            *n += 1;
+        }
         if let (Some((secs, every)), Some((t0, n, way))) = (a.contemplate, walk.as_mut()) {
             let past = t - *t0;
             if let Some(g) = &app.view.ground {
@@ -201,6 +222,31 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         }
     }
     anyhow::bail!("les rendus ne se sont pas terminés ({})", app.waiting_for())
+}
+
+/// What `--gestes` does at its nth frame: that, whether it begins, and its number if it ends there.
+fn act_at(a: &Args, mut n: u32) -> Option<(char, bool, Option<usize>)> {
+    for (i, (k, long)) in a.moves.iter().enumerate() {
+        if n < *long {
+            return Some((*k, n == 0, (n + 1 == *long).then_some(i)));
+        }
+        n -= long;
+    }
+    None
+}
+
+/// Its events for a frame: the key pressed at the first one and let go at the last, a notch of the wheel at each.
+fn move_events(k: char, first: bool, last: bool, at: egui::Pos2) -> Vec<egui::Event> {
+    let wheel = |y: f32| vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, y), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() }];
+    match k {
+        '+' => wheel(-12.0),
+        '-' => wheel(12.0),
+        _ => {
+            let Some(key) = egui::Key::from_name(&k.to_ascii_uppercase().to_string()).filter(|_| k.is_alphabetic()) else { return Vec::new() };
+            let press = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+            [first.then(|| press(true)), last.then(|| press(false))].into_iter().flatten().collect()
+        }
+    }
 }
 
 /// A frame of the loading screen.

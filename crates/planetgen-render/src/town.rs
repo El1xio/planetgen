@@ -3,6 +3,7 @@
 //! instances go to, and the quarters of the city round the camera (town/plan.rs). The meshes and the
 //! textures are made when a city is first flown over: no other world needs them.
 
+pub mod decks;
 pub mod map;
 mod plan;
 pub mod roofs;
@@ -137,6 +138,8 @@ pub struct Town {
     pub looks: CityLooks,
     /// The heights of its buildings, for who goes from roof to roof.
     pub tops: std::sync::Arc<roofs::Tops>,
+    /// The decks of the plates that hover.
+    pub decks: std::sync::Arc<decks::Decks>,
     /// The lamps on its towers.
     pub beacons: Beacons,
     /// First index, count and base vertex, by kind x LODS + mesh.
@@ -158,6 +161,7 @@ impl Town {
         // (No mesh for those it does not build: the plan has none of them.)
         let none = CityMesh::default();
         let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
+        let decks = std::sync::Arc::new(decks::Decks::new(|k| all[k].as_ref().map(|f| &f[0])));
         for (kind, forms) in all.into_iter().enumerate() {
             let Some(forms) = forms else {
                 parts.extend([(0, 0, 0); LODS]);
@@ -193,6 +197,7 @@ impl Town {
             indices: buffer("city indices", bytemuck::cast_slice(&i), wgpu::BufferUsages::INDEX),
             looks: CityLooks::new(device, queue, style),
             tops,
+            decks,
             beacons: lamps.done(device, LODS),
             parts,
             firsts,
@@ -273,6 +278,8 @@ pub struct Look {
     pub elevation: f64,
     /// The camera goes by roofs it was told of (Ground::stand_on): nothing to clear.
     pub told: bool,
+    /// The plate whose ground is asked for: the direction of its middle, its dice.
+    pub plate: Option<(DVec3, u32)>,
 }
 
 impl Look {
@@ -423,6 +430,13 @@ impl Streets {
         roofs::Rooftops::new(self.held.values().map(|h| &h.quarter).filter(|q| q.at.distance(dir) * self.radius < far), town.tops.clone(), dir, self.radius, reach)
     }
 
+    /// The plates that hover within `reach` metres of a direction.
+    pub fn plates(&self, town: &Town, dir: DVec3, reach: f32) -> Vec<decks::Plate> {
+        let far = 26_000.0 + reach as f64;
+        let near = self.held.values().map(|h| &h.quarter).filter(|q| q.at.distance(dir) * self.radius < far);
+        near.flat_map(|q| q.plates(q.local(dir, self.radius), reach).map(|s| decks::Plate::new(q, s, self.radius, town.decks.clone())).collect::<Vec<_>>()).collect()
+    }
+
     /// Finds which batches are in view and tells the GPU; how many.
     pub fn see(&self, queue: &wgpu::Queue, town: &Town, l: &Look, landing: bool) -> u32 {
         let r = self.radius;
@@ -463,10 +477,15 @@ impl Streets {
                 }
             }
             spots.sort_by(|a, b| a[2].total_cmp(&b[2]));
-            spots.truncate(SPOTS);
+            spots.truncate(SPOTS - 1);
         }
         u.count = [spots.len() as f32, CRUST, std::env::var("PGLOD").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0), 0.0];
         u.spots[..spots.len()].copy_from_slice(&spots);
+        // (The last one is no square: the plate one asks about.)
+        if let Some((d, own)) = l.plate {
+            let [x, z] = tangent(d);
+            u.spots[SPOTS - 1] = [x, z, own as f32, 1.0];
+        }
         u.fades.copy_from_slice(&town.fades);
         queue.write_buffer(&self.fades, 0, bytemuck::cast_slice(&town.draws(false)));
         // The batches: each a ball, and the shadow it throws.

@@ -23,6 +23,7 @@ mod landing;
 mod gallery;
 mod info;
 mod loading;
+mod perch;
 mod sky;
 mod system_view;
 mod types;
@@ -68,6 +69,11 @@ struct Args {
     altitude: Option<f64>,
     /// `--code CODE`: that planet, alone (with --mode planete).
     code: Option<String>,
+    /// `--lieu LAT,LON,ALT,CAP`: flying there (degrees, metres), and `--gestes Z:60,-:20`: once all is there,
+    /// keys held, or the wheel turned (+ up, - down, . nothing), for so many frames each, one after the other,
+    /// a picture after each (FILE-01.png and on).
+    place: Option<[f64; 4]>,
+    moves: Vec<(char, u32)>,
     /// `--se-poser`: the button of that name pressed, down to the ground.
     land: bool,
     /// `--contempler SECS:EVERY`: the contemplative mode for so long, a picture every so often
@@ -129,6 +135,16 @@ fn args() -> Args {
             "--cap" | "--yaw" => a.yaw = next.and_then(|x| x.parse().ok()),
             "--calque" | "--layer" => a.layer = next.and_then(|x| x.parse().ok()),
             "--altitude" => a.altitude = next.and_then(|x| x.parse().ok()),
+            "--lieu" => {
+                a.place = next.and_then(|x| {
+                    let v: Vec<f64> = x.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                    <[f64; 4]>::try_from(v).ok()
+                })
+            }
+            "--gestes" => {
+                let one = |p: &str| p.split_once(':').and_then(|(k, n)| Some((k.chars().next()?, n.parse().ok()?)));
+                a.moves = next.map(|x| x.split(',').filter_map(one).collect()).unwrap_or_default();
+            }
             "--se-poser" => {
                 a.land = true;
                 i += 1;
@@ -351,6 +367,11 @@ struct App {
     /// How much further than by itself the camera of the low flight leans (radians), and
     /// whether its ground is still on the way.
     lean: f64,
+    /// Of that, what it still has to lose, having been told to count its altitude from elsewhere.
+    lean_left: f64,
+    /// The plate of a city one stands on, and how far the nearest one is, metres.
+    perch: Option<perch::Perch>,
+    plate_away: Option<f64>,
     ground_busy: bool,
     /// The camera is turning back towards the planet's centre (middle button).
     recentring: bool,
@@ -585,6 +606,9 @@ impl App {
             motion: None,
             sky_yaw: None,
             lean: 0.0,
+            lean_left: 0.0,
+            perch: None,
+            plate_away: None,
             recentring: false,
             ground_busy: false,
             dust: glam::DVec3::ZERO,
@@ -1985,7 +2009,7 @@ impl App {
             if let Some(g) = self.view.ground.filter(|_| !self.bare) {
                 let tall = g.altitude + self.renderer.ground_elevation();
                 let km = |m: f64| if m < 10.0 { format!("{m:.1} m").replace('.', ",") } else if m < 10_000.0 { format!("{:.0} m", m) } else { format!("{:.0} km", m / 1000.0) };
-                let text = format!("{} au-dessus du sol ({} d'altitude)\nZQSD : avancer à {} (Ctrl + molette : vitesse)\nglisser : se déplacer · clic droit : regarder autour · clic molette : recentrer", km(g.altitude), km(tall), speed_text(g.altitude * self.travel_speed));
+                let text = format!("{} au-dessus {} ({} d'altitude)\nZQSD : avancer à {} (Ctrl + molette : vitesse)\nglisser : se déplacer · clic droit : regarder autour · clic molette : recentrer", km(g.altitude), if self.perched() { "de la plateforme" } else { "du sol" }, km(tall), speed_text(self.low_pace(&g) * self.travel_speed));
                 let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
                 let font = egui::FontId::proportional(13.0);
                 ui.painter().text(at + egui::vec2(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), egui::Color32::from_black_alpha(200));
@@ -2031,14 +2055,17 @@ impl App {
                 return;
             }
             if let Some(mut g) = self.view.ground {
+                let was = g;
+                let pace = self.low_pace(&g);
                 let d = response.drag_delta();
                 if response.dragged_by(egui::PointerButton::Primary) {
                     // The ground follows the pointer (at the middle of the view).
-                    let m = 2.0 * g.altitude * (g.fov() * 0.5).tan() / response.rect.height().max(1.0) as f64 / g.tilt.cos().max(0.35);
+                    let m = 2.0 * pace * (g.fov() * 0.5).tan() / response.rect.height().max(1.0) as f64 / g.tilt.cos().max(0.35);
                     g.glide(&self.preset, -d.x as f64 * m, d.y as f64 * m);
                 } else if response.dragged_by(egui::PointerButton::Secondary) {
                     g.heading += d.x as f64 * 0.005;
                     self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, std::f64::consts::PI) - GroundCam::natural_tilt(g.altitude);
+                    self.lean_left = 0.0;
                     g.lean(self.lean);
                 }
                 if recentre {
@@ -2048,23 +2075,27 @@ impl App {
                     let above = View { camera: planetgen_render::Camera { yaw, pitch, distance, ..c }, ..self.view };
                     g.heading = GroundCam::from_orbit(&self.preset, &above).heading;
                     self.lean = 0.0;
+                    self.lean_left = 0.0;
                     g.lean(0.0);
                     ctx.request_repaint();
                 }
                 if let Some([right, ahead]) = travel {
                     // The height above the ground each second: the same pace on screen at any altitude.
-                    g.glide(&self.preset, right * g.altitude, ahead * g.altitude);
+                    g.glide(&self.preset, right * pace, ahead * pace);
                 }
                 let scroll = if response.hovered() { ctx.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
-                let low = scroll == 0.0 || g.rise(&self.preset, &self.view, (-scroll as f64 * 0.004).exp(), &mut self.lean);
+                // (Near a plate the wheel goes by the distance to it.)
+                let factor = 1.0 + ((-scroll as f64 * 0.004).exp() - 1.0) * pace / g.altitude;
+                let low = scroll == 0.0 || g.rise(&self.preset, &self.view, factor, &mut self.lean);
                 if low {
+                    self.meet_plates(was, &mut g, ctx.input(|i| i.stable_dt).min(0.05) as f64);
                     self.view.ground = Some(g);
                 } else {
                     let c = &mut self.view.camera;
                     (c.yaw, c.pitch, c.distance) = g.to_orbit(&self.preset, &View { camera: *c, ..self.view });
                     self.view.ground = None;
                 }
-                if g != self.view.ground.unwrap_or(g) || scroll != 0.0 || response.dragged() {
+                if g != was || self.lean_left != 0.0 || scroll != 0.0 || response.dragged() {
                     ctx.request_repaint();
                 }
                 return;

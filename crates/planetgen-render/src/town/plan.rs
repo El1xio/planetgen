@@ -58,7 +58,7 @@ const PARK2: u8 = 63;
 const STARPORT: u8 = 88;
 /// Those that hover beside the towers: with cut corners, two in one, a small hexagon, a great disc, a long rectangle, a
 /// small round one.
-const PLATES: [u8; 6] = [89, 90, 91, 92, 93, 94];
+pub(super) const PLATES: [u8; 6] = [89, 90, 91, 92, 93, 94];
 
 /// What a piece of the city lives on: what stands there, how high, how close, and the hue of its roofs
 /// (city_trade.wgsl, in the same order).
@@ -515,6 +515,17 @@ impl Quarter {
                 let q = Square { c, half, way: Vec2::from_angle(a) };
                 let kind = (s[3] >> 24) as u8;
                 (!matches!(kind, BRIDGE | LEDGE | STEPS) && !PLATES.contains(&kind) && q.away(p) <= reach).then_some((q, (s[1] >> 16) as f32 * 0.1, kind))
+            })
+        })
+    }
+    /// The plates that hover within `reach` of a point: their square, how high they hang, kind and dice.
+    pub fn plates(&self, p: Vec2, reach: f32) -> impl Iterator<Item = (Square, f32, u8, u32)> + '_ {
+        self.batches.iter().filter(move |b| b.what[2] == 0 && vec2(b.at[0], b.at[1]).distance(p) < b.at[2] + reach).flat_map(move |b| {
+            let o = vec2(b.at[0], b.at[1]);
+            self.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().filter(|s| PLATES.contains(&((s[3] >> 24) as u8))).filter_map(move |s| {
+                let c = o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1;
+                let q = Square { c, half: (s[1] & 0xffff) as f32 * 0.05, way: Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0) };
+                (q.away(p) <= reach).then_some((q, (s[2] >> 16) as i16 as f32 * 0.2, (s[3] >> 24) as u8, s[3] & 0x3ffff))
             })
         })
     }
