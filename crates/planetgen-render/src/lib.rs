@@ -836,7 +836,7 @@ fn planet_layer(device: &wgpu::Device, name: &str, text: &str, module: &wgpu::Sh
 fn planet_city_text() -> String {
     let mut text = format!("{NOISE_WGSL}\n{COMMON_WGSL}\n{RANGES_WGSL}\n{PLANET_WGSL}").replace("\r\n", "\n");
     for (a, b) in [
-        ("        crust = crust_shade(d, footprint, to_planet(l));\n", "        crust = crust_shade(d, footprint, to_planet(l));\n        let seen = on_chart(d, footprint, m.r, a.a);\n        charted = seen.there;\n        let plan_ = from_plan(d, footprint, m.r, a.a);\n        let town = max(charted, planned);\n        albedo *= chart.gain.rgb;\n        if (town > 0.0) {\n            let fp = footprint * chart.more.z;\n            albedo = mix(albedo, plan_, planned);\n            crust = mix(crust, vec2f(1.0), planned);\n            if (charted > 0.0) {\n                albedo = mix(albedo, town_above(d, d * chart.more.z, seen, fp), charted);\n                crust = mix(crust, vec2f(1.0, chart_lit(d, to_planet(l), fp)), charted);\n            }\n            n = normalize(mix(n, d, town));\n            m.g = mix(m.g, town_light(d, footprint).x, town);\n        }\n"),
+        ("        crust = crust_shade(d, footprint, to_planet(l));\n", "        crust = crust_shade(d, footprint, to_planet(l));\n        let seen = on_chart(d, footprint, m.r);\n        charted = seen.there;\n        let plan_ = from_plan(d, footprint, m.r, a.a);\n        let town = max(charted, planned);\n        albedo *= chart.gain.rgb;\n        if (town > 0.0) {\n            let fp = footprint * chart.more.z;\n            albedo = mix(albedo, plan_, planned);\n            crust = mix(crust, vec2f(1.0), planned);\n            if (charted > 0.0) {\n                albedo = mix(albedo, town_above(d, d * chart.more.z, seen, fp), charted);\n                crust = mix(crust, vec2f(1.0, chart_lit(d, to_planet(l), fp)), charted);\n            }\n            n = normalize(mix(n, d, town));\n            let lamps = town_light(d, footprint);\n            m.g = mix(m.g, lamps.x, town);\n            m.a = mix(m.a, lamps.y, town);\n            albedo = mix(albedo, dark() * 0.10, chasm);\n            crust = mix(crust, vec2f(1.0), chasm);\n        }\n"),
         ("            let wide = light_at(d, footprint * 9.0);\n            let far = light_at(d, footprint * 40.0);", "            let wide = halo_at(d, footprint * 9.0);\n            let far = halo_at(d, footprint * 40.0);"),
         ("        let g = light_at(d, s * 0.45);", "        let g = town_light(d, s * 0.45);"),
         // (Waves kilometres long show from so close that they would dwarf the town beside them.)
@@ -2286,7 +2286,7 @@ mod tests {
     fn the_globe_of_a_city_is_valid() {
         use wgpu::naga::{front::wgsl, valid};
         let text = planet_city_text();
-        assert!(text.contains("on_chart(d, footprint, m.r, a.a)") && text.contains("let g = town_light"));
+        assert!(text.contains("on_chart(d, footprint, m.r)") && text.contains("let g = town_light"));
         let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
         valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
     }

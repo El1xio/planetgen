@@ -157,7 +157,9 @@ fn plan_lies(d: vec3f, fp: f32) -> Lies {
         let to = round_to[k];
         let away = (dot(to, to) - dot(own, own)) / (2.0 * length(to - own)) * chart.more.z;
         if (away > 490.0 + fp) { continue; }
-        let half = select(230.0, 480.0, any(plan_province(normalize(to + d)) != o.province));
+        // (From very far many are near, and what parts two provinces is no wider than the others to the eye.)
+        var half = 290.0;
+        if (fp < 20000.0) { half = select(230.0, 480.0, any(plan_province(normalize(to + d)) != o.province)); }
         o.avenue = max(o.avenue, plan_cover(away, half, fp));
     }
     // Its lines, its rows.
@@ -293,10 +295,12 @@ fn plan_lines(q: Lies, d: vec3f, fp: f32) -> Lines {
 fn plan_own(n: vec3<i32>, level: u32) -> vec2f {
     return thrown(n, 20u + level) - vec2f(0.0, 0.5);
 }
-fn plan_tint(q: Lies) -> vec3f {
-    let a = plan_own(q.n, 0u);
-    let w = plan_own(q.ward, 1u);
-    let b = plan_own(q.district, 2u);
+// (What a pixel holds many of has but their mean: 0.5 light, no hue.)
+fn plan_calm(own: vec2f, wide: f32, fp: f32) -> vec2f { return mix(own, vec2f(0.5, 0.0), smoothstep(0.35, 1.1, fp / wide)); }
+fn plan_tint(q: Lies, fp: f32) -> vec3f {
+    let a = plan_calm(plan_own(q.n, 0u), 12000.0, fp);
+    let w = plan_calm(plan_own(q.ward, 1u), 48000.0, fp);
+    let b = plan_calm(plan_own(q.district, 2u), 150000.0, fp);
     let c = plan_own(q.province, 3u);
     let light = (0.87 + 0.26 * a.x) * (0.84 + 0.32 * w.x) * (0.95 + 0.10 * b.x) * (0.94 + 0.12 * c.x);
     let warm = 0.10 * a.y + 0.14 * w.y + 0.05 * b.y + 0.12 * c.y;
@@ -324,12 +328,23 @@ fn plan_leaning(q: Lies) -> vec3<i32> {
     return vec3<i32>(plan_thrown(own), plan_thrown(b.x), plan_thrown(b.y));
 }
 
-struct Afar { colour: vec3f, street: f32, there: f32 }
+// The roofs of the whole city, of every trade as often as it comes.
+fn plan_mean() -> vec3f {
+    var sum = vec3f(0.0);
+    var from_ = 0.0;
+    for (var k = 0; k < 9; k++) {
+        var to = 1.0;
+        if (k < 8) { to = chart.trades[k / 4][k % 4]; }
+        sum += (to - from_) * spread(chart.mean.rgb, k);
+        from_ = to;
+    }
+    return sum;
+}
 
-// The city from further out than its map goes: `fp`, metres a pixel.
+struct Afar { colour: vec3f, street: f32 }
+
+// The city from further out than its map goes, as far as one likes: `fp`, metres a pixel.
 fn plan_afar(d: vec3f, fp: f32) -> Afar {
-    let there = 1.0 - smoothstep(2200.0, 5200.0, fp);
-    if (there <= 0.0) { return Afar(vec3f(0.0), 0.0, 0.0); }
     let q = plan_lies(d, fp);
     let floor_ = dark() * 0.10;
     var street = 0.0;
@@ -337,6 +352,7 @@ fn plan_afar(d: vec3f, fp: f32) -> Afar {
     var roofs = 0.60 * spread(chart.mean.rgb, lean.x) + 0.24 * spread(chart.mean.rgb, lean.y) + 0.16 * spread(chart.mean.rgb, lean.z);
     let core = plan_core(q);
     if (core) { roofs = mix(roofs, spread(chart.mean.rgb, 1), 0.13); }
+    if (fp > 4000.0) { roofs = mix(roofs, plan_mean(), smoothstep(4000.0, 13000.0, fp)); }
     // (Its avenues and its lots, for as long as a pixel can tell.)
     let fine = 1.0 - smoothstep(900.0, 1600.0, fp);
     if (fine > 0.0) {
@@ -352,5 +368,5 @@ fn plan_afar(d: vec3f, fp: f32) -> Afar {
         }
     }
     street = max(mix(0.055, street, fine), q.avenue);
-    return Afar(mix(mix(floor_, roofs, 0.72) * plan_tint(q), floor_, street), street, there);
+    return Afar(mix(mix(floor_, roofs, chart.mean.w) * plan_tint(q, fp), floor_, street), street);
 }

@@ -3,11 +3,12 @@
 
 // The colour of the province a place lies in, over that of the land around: what the fields from orbit
 // tell of a city. `R`: radius of the planet, metres; `whole`: how the world is built (Chart.more.w).
+// (Over sixty kilometres: finer than that one would see the streets the fields paint, that nobody finds there.)
 // (By a coast the sea would be counted for land, and turn every roof yellow.)
 fn province_at(d: vec3f, R: f32, whole: f32) -> vec3f {
     if (whole < -0.5) { return vec3f(1.0); }
     let texel = 1.5708 / f32(textureDimensions(albedo_tex).x) * R;
-    let l = vec2f(max(log2(12000.0 / texel), 0.0), max(log2(160000.0 / texel), 0.0));
+    let l = vec2f(max(log2(60000.0 / texel), 0.0), max(log2(500000.0 / texel), 0.0));
     let near_ = textureSampleLevel(albedo_tex, lin, d, l.x).rgb;
     let wide = textureSampleLevel(albedo_tex, lin, d, l.y).rgb;
     let wet = vec2f(textureSampleLevel(material_tex, lin, d, l.x).r, textureSampleLevel(material_tex, lin, d, l.y).r);

@@ -7,7 +7,7 @@ struct Chart {
     rock: vec4f,   // its colours; w: the style it is built in
     beach: vec4f,
     trop: vec4f,
-    mean: vec4f,   // of all its roofs
+    mean: vec4f,   // of all its roofs; w: how much of a lot they cover
     accord: vec4f, // what brings the roofs and the fields from orbit to one hue: of the roofs,
     gain: vec4f,   // of the fields
     plan: vec4f,   // districts across a face, shares of rings and of combs, provinces across a face

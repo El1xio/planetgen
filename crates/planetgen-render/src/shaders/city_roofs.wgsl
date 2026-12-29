@@ -61,11 +61,12 @@ fn bare_roof(tone: vec3f, own: vec2f) -> vec3f {
     let roof = mix(mix(stone, c * 0.92, 0.35), plate * 0.86, step(0.45, fract(own.y * 12.7 + own.x)) * 0.80);
     return roof * select(1.0, 0.50, fract(own.x * 21.3) > 0.90) * 0.86;
 }
-// The mean of the roofs of a district.
+// The mean of the roofs of a district. (Sixteen of them, picked to have of every matter as much as thousands:
+// with twelve taken blindly the metals of the towns of steel went missing, and all was grey from afar.)
 fn roofs_of(zone: vec2f) -> vec3f {
     let tone = tone_of(zone, vec4f(0.63, 0.5, 0.0, 0.0));
     var sum = vec3f(0.0);
-    for (var k = 0u; k < 12u; k++) { sum += roof_of(tone, dice(k * 7919u + 5u).xy); }
-    return sum / 12.0;
+    for (var k = 0u; k < 16u; k++) { sum += roof_of(tone, dice(k * 40289u + 5u).xy); }
+    return sum / 16.0;
 }
 

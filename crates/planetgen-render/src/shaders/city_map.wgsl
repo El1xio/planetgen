@@ -10,7 +10,7 @@ struct Quarter {
     rock: vec4f,
     beach: vec4f,
     trop: vec4f,
-    // What the quarter is tinted (plan::tint).
+    // What the quarter is tinted (plan::tint); w: how much of it roofs cover.
     tint: vec4f,
 }
 @group(0) @binding(0) var<uniform> Q: Quarter;
@@ -76,11 +76,11 @@ fn fs_stroke(i: Line) -> Both {
         return Both(vec4f(floor_, cover), vec4f(0.0, 0.0, 0.0, cover));
     }
     if (i.tone.x < 0.0) { return Both(vec4f(floor_, 1.0), vec4f(0.0, 0.0, 0.0, 1.0)); }
-    // (Its roofs cover three quarters of a district.)
+    // (Its roofs cover some two thirds of a district.)
     // (As uneven as they are: here a street, there a great roof.)
     let c = vec2i(floor(i.p / 118.0));
     let r = dice(u32(c.x + 4000) * 8191u + u32(c.y + 4000));
-    let cover = 0.72 + 0.30 * (r.x - 0.5) - 0.45 * step(0.94, r.y) + 0.027;
+    let cover = Q.tint.w + 0.30 * (r.x - 0.5) - 0.45 * step(0.94, r.y) + 0.027;
     return Both(vec4f(mix(floor_, i.mean, cover) * (0.90 + 0.20 * r.z), 1.0), vec4f(height_code(80.0) * cover, 0.0, 0.0, 1.0));
 }
 

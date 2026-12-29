@@ -46,7 +46,7 @@ struct ChartU {
     rock: [f32; 4],
     beach: [f32; 4],
     trop: [f32; 4],
-    /// The mean of its roofs, and what brings them and the fields from orbit to one hue.
+    /// The mean of its roofs (w: how much of a lot they cover), and what brings them and the fields from orbit to one hue.
     mean: [f32; 4],
     accord: [f32; 4],
     gain: [f32; 4],
@@ -81,6 +81,18 @@ fn roofs_mean(p: &Preset) -> [f32; 3] {
     [0, 1, 2].map(|k| bare[k] + ([0.062, 0.078, 0.032][k] - bare[k]) * green)
 }
 
+/// How much of a lot its roofs cover, seen from so far that they are not drawn one by one: measured, so that
+/// a place is as light at 340 km as at 160.
+fn covered(p: &Preset) -> f32 {
+    match Style::of(p) {
+        Style::Cleft => 0.57,
+        Style::Panes => 0.64,
+        Style::Racks => 0.67,
+        Style::Yards => 0.69,
+        _ => 0.72,
+    }
+}
+
 /// The numbers of the city itself, the same wherever one looks from.
 fn numbers(p: &Preset, radius: f64) -> ChartU {
     let c = &p.city;
@@ -99,7 +111,7 @@ fn numbers(p: &Preset, radius: f64) -> ChartU {
         rock: four(main, Style::of(p) as u32 as f32),
         beach: four(dark, c.greenery),
         trop: four(c.accent.linear(), 0.0),
-        mean: four(mean, 0.0),
+        mean: four(mean, covered(p)),
         accord: four(accord, 0.0),
         gain: four(gain, 0.0),
         plan,
@@ -347,7 +359,7 @@ impl Map {
         let place = |k: usize, half: f64, (at, x, z): (DVec3, DVec3, DVec3), tint: [f32; 3], numbers: &mut Vec<u8>| {
             let line = |t: DVec3, s: f64, w: f64| [(at.dot(t) * s) as f32, (x.dot(t) / radius * s) as f32, (z.dot(t) / radius * s) as f32, w as f32];
             let s = radius / half;
-            let q: [[f32; 4]; 7] = [line(e, s, 2.0 * half / SIDE as f64), line(n, s, 0.0), line(dir, 1.0, 0.0), self.own.rock, self.own.beach, self.own.trop, [tint[0], tint[1], tint[2], 0.0]];
+            let q: [[f32; 4]; 7] = [line(e, s, 2.0 * half / SIDE as f64), line(n, s, 0.0), line(dir, 1.0, 0.0), self.own.rock, self.own.beach, self.own.trop, [tint[0], tint[1], tint[2], self.own.mean[3]]];
             numbers[k * STRIDE as usize..k * STRIDE as usize + 112].copy_from_slice(bytemuck::bytes_of(&q));
         };
         // What goes on each sheet: the lines of a quarter, or its roofs over the dark.
