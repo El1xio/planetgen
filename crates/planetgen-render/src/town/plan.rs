@@ -140,6 +140,8 @@ pub struct Temper {
     spire: f32,
     /// Whether anything may grow in it.
     green: bool,
+    /// Whether the great rings and axes cross it: not where its towns stand apart.
+    giants: bool,
     /// How often each trade.
     trades: [f32; 9],
     /// The towers of affairs are not strewn over the city: they fill whole quarters, few and far between.
@@ -164,6 +166,7 @@ impl Temper {
             lone: 0.0,
             spire: 0.0,
             green: false,
+            giants: c.coverage >= 0.999 || c.oceans >= 0.999,
             trades: [0.12, 0.05 + 0.13 * c.density, 0.21, 0.15, 0.08, 0.04 + 0.05 * c.monuments, 0.12, 0.05 + 0.12 * c.greenery, 0.06],
             cores: [0.0; 2],
         };
@@ -816,6 +819,28 @@ pub fn giants(t: &Temper) -> [[f32; 4]; GIANTS] {
     }
     out[GIANTS - 1][0] = many as f32;
     out
+}
+
+/// Whether a direction lies in the wall of towers that stands along the canyons of a giant, on the side of its band,
+/// or in the crown round the pit of a hub. (`giants_of` in city_tint.wgsl has the same widths.)
+fn wall(table: &[[f32; 4]; GIANTS], radius: f64, d: DVec3) -> bool {
+    /// Half the widths of a band (outer ring, inner ones, axis), of its canyons; pit and disc of a hub.
+    const OUTER: f64 = 27_000.0; const INNER: f64 = 16_000.0; const AXIS: f64 = 17_500.0; const CANYON: f64 = 600.0;
+    const HEART: [f64; 2] = [2_500.0, 70_000.0];
+    /// How deep the wall of towers is, and that round the pit of a hub.
+    const DEEP: f64 = 4_000.0;
+    const CROWN: f64 = 12_000.0;
+    let line = |k: usize| DVec3::new(table[k][0] as f64, table[k][1] as f64, table[k][2] as f64);
+    let edge = |x: f64, half: f64| (half - CANYON - DEEP..half - CANYON).contains(&x.abs());
+    let mut heart = false;
+    for i in 0..8 {
+        let (x, r) = (line(i).distance(d) * radius, table[i][3] as f64 * radius);
+        if edge(x - r, OUTER) || edge(x - 0.70 * r, INNER) || edge(x - 0.40 * r, INNER) || (HEART[0]..CROWN).contains(&x) {
+            return true;
+        }
+        heart |= x < HEART[1];
+    }
+    !heart && (0..table[GIANTS - 1][0] as usize).any(|i| edge(line(8 + 2 * i).dot(d) * radius, AXIS) && line(9 + 2 * i).dot(d) > table[9 + 2 * i][3] as f64)
 }
 
 /// The number of a lot among the avenues: how many of each way lie before it.
@@ -2550,6 +2575,15 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         }
     }
 
+    // Along the great rings and axes they stand in a wall: twice as high and more, the great towers less so.
+    if t.giants {
+        let table = giants(t);
+        for b in m.great.iter_mut().chain(&mut m.crust) {
+            if b.lift == 0.0 && !matches!(b.kind, PLAZA | STARPORT | BRIDGE) && !crate::flora_city::is_small(b.kind as usize) && wall(&table, radius, (at + (x * b.s.c.x as f64 + z * b.s.c.y as f64) / radius).normalize()) {
+                b.tall = (b.tall + 1.3 * b.tall.min(500.0)).min(b.tall.max(2500.0));
+            }
+        }
+    }
     m.landings();
 
     pack(m, at, x, z, places)

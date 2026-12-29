@@ -8,17 +8,12 @@ var<private> planned: f32 = 0.0;
 var<private> streets: f32 = 0.0;
 // How much of a great cleft it is, down to where the depths glow.
 var<private> clefts: f32 = 0.0;
-// How much of it lies in one of those that part whole provinces: a pit, where nothing stands.
+// How much of it lies in one of the canyons of the great rings: a pit, where nothing stands.
 var<private> chasm: f32 = 0.0;
 // The colour of its roofs there, for the light the town throws on itself.
 var<private> roofs_lit: vec3f = vec3f(0.0);
 
 // Whether there is a town at all (built_at in ground_city.wgsl). `sea`: how much of the pixel is water.
-// The great clefts are of it: `chasm_there`, by how deep the fields have them (`trench`).
-fn chasm_there(trench: f32, fp: f32) -> f32 {
-    // (Over many kilometres a cleft is but a share of the pixel, and as much less deep.)
-    return mix(cleft_of(trench), clamp((trench - 1.0) / 2.5, 0.0, 1.0), smoothstep(5000.0, 20000.0, fp));
-}
 fn town_there(d: vec3f, sea: f32) -> f32 {
     if (chart.more.w > 0.5) { return 1.0; }
     let dry = (1.0 - smoothstep(0.35, 0.60, sea));
@@ -42,10 +37,10 @@ fn on_chart(d: vec3f, footprint: f32, sea: f32) -> Mapped {
 
 // The town further out: its colour, and how much of it there is. At any distance: nothing but what stands
 // on the ground is ever shown, the streets the fields paint (city.wgsl) least of all.
-fn from_plan(d: vec3f, footprint: f32, sea: f32, trench: f32) -> vec3f {
+fn from_plan(d: vec3f, footprint: f32, sea: f32) -> vec3f {
     let fp = footprint * chart.more.z;
     giant_fp = max(fp, 1.0);
-    chasm = max(chasm_there(trench, fp), giants_at(d, chart.more.z, chart.more.w).x);
+    chasm = giants_at(d, chart.more.z, chart.more.w).x;
     if (chasm > 0.0) { chasm *= town_there(d, sea); }
     // (Nor on the far side of the globe, drawn before what hides it.)
     let at = to_world(d);
