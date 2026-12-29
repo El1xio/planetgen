@@ -453,14 +453,18 @@ impl Mesh {
     /// under it only fills the slopes.)
     fn trunk(&mut self, a: V3, b: V3, ra: f32, rb: f32) {
         use std::f32::consts::TAU;
-        let sides = if SPARE.get() { 14 } else { 24 };
+        let sides = if SPARE.get() { 14 } else { 32 };
         let base = self.v.len() as u32;
         let high = b[1];
         // Height, girth, how far the roots stand out of it, light.
         let foot = [(a[1], 1.45, 1.65, 0.40), (0.0, 1.30, 1.25, 0.42), (ra * 0.30, 1.18, 0.72, 0.52), (ra * 0.85, 1.09, 0.36, 0.62), (ra * 1.8, 1.02, 0.18, 0.72), (ra * 3.4, 0.98, 0.09, 0.75)];
         let from = (ra * 3.4).min(high * 0.4);
         let end = rb / ra;
-        let up = [0.22f32, 0.46, 0.72, 1.0].map(|t| (from + (high - from) * t, 0.98 + (end - 0.98) * t.powf(1.25), 0.05, 0.70 - 0.54 * t.powf(0.6)));
+        // (A tall one goes up into its leaves, a short one parts into boughs in the open.)
+        let dark = if high > 0.45 { 0.54 } else { 0.08 };
+        // (Thick trunks do not spread as much more.)
+        let spread = (0.034 / ra).min(1.0).powf(1.3);
+        let up = [0.22f32, 0.46, 0.72, 1.0].map(|t| (from + (high - from) * t, 0.98 + (end - 0.98) * t.powf(1.25), 0.05, 0.70 - dark * t.powf(0.6)));
         let steps: Vec<_> = foot.iter().map(|&(y, w, r, l)| (y.min(from), w, r, l)).chain(up).collect();
         let seed = (ra * 9000.0) as u32;
         // Five roots, none like the next.
@@ -474,7 +478,7 @@ impl Mesh {
         let radius = |j: usize, turn: f32| {
             let (y, wide, root, _) = steps[j];
             let knots = 0.035 * (turn * 3.0 + y * 31.0).sin() + 0.025 * (turn * 5.0 - y * 47.0 + 1.3).sin();
-            ra * 0.68 * (wide * (1.0 + knots) + root * stands(turn))
+            ra * 0.68 * (wide * (1.0 + knots) + root * spread * stands(turn))
         };
         for (j, &(y, _, _, light)) in steps.iter().enumerate() {
             let t = ((y - a[1]) / (b[1] - a[1])).clamp(0.0, 1.0);
