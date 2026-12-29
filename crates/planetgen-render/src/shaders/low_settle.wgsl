@@ -84,7 +84,8 @@ fn fs_settle(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let dir = normalize(S.right.xyz * ndc.x + S.up.xyz * ndc.y + S.fore.xyz);
     let q = S.before * vec4f(dir * d, 1.0);
     let uv = vec2f(q.x / q.w * 0.5 + 0.5, 0.5 - q.y / q.w * 0.5);
-    if (q.w <= 0.0 || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(fresh, 1.0); }
+    // (Sky that has just come into view is all grain: nine pixels of it side by side even out.)
+    if (q.w <= 0.0 || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(select(fresh, max(back(m1 / 9.0), vec3f(0.0)), sky), 1.0); }
     let mean = m1 / 9.0;
     let dev = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0))) * 1.25;
     let a = select(max(lo, mean - dev), mean - dev * 2.6 - 0.015, sky);

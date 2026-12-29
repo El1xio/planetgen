@@ -165,7 +165,8 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
     if (h0 < cloud_low()) { a = low_.y; } else if (low_.x > 0.0) { b = min(b, low_.x); }
     b = min(b, min(t_hit, a + 60000.0));
     if (a >= b || a > 160000.0) { return out; }
-    let steps = i32(mix(28.0, 60.0, smoothstep(0.5, 1.0, u.bio2.w)));
+    // (Fewer while the view moves.)
+    let steps = i32(mix(42.0, 60.0, smoothstep(0.5, 1.0, u.bio2.w)));
     let air = air_wild();
     let up0 = normalize(ro);
     let mu = dot(rd, up0);
@@ -201,7 +202,9 @@ fn clouds_along(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f3
         let P = spin(p, -u.ring_color.w) * R;
         let cover = mix(ca, cb, clamp((t - a) / max(b - a, 1.0), 0.0, 1.0));
         var d = 0.0;
-        let plain = smoothstep(350.0, 1100.0, dt);
+        // (Told from the steps of a still view, however many there are: or the shape and the light of the
+        // clouds would change each time the view sets off and stops.)
+        let plain = smoothstep(350.0, 1100.0, dt * f32(steps) / 60.0);
         if (plain < 1.0) { d = heap_fine(P, h, cover, smoothstep(9000.0, 3000.0, t)); }
         if (plain > 0.0) { d = mix(d, heap(cloud_body(P, h, cover)) * 0.8, plain); }
         // (One flies between them, not blindly through.)

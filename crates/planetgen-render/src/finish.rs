@@ -134,7 +134,7 @@ fn settle_city() -> String {
         // The sky that has just come into view is all grain, and would shimmer along the side one turns to:
         // for its first frames it is made of what is around, two pixels apart as its air is worked out.
         ("@fragment\nfn fs_settle", "fn sky_around(px: vec2i, hi: vec2i, c: vec3f) -> vec3f {\n    var sum = vec4f(c, 1.0) * 1e-3;\n    for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {\n        let q = clamp(px + 2 * vec2i(x, y), vec2i(0), hi);\n        if (textureLoad(hdr, q, 0).a == 0.0) { sum += vec4f(textureLoad(now, q, 0).rgb, 1.0); }\n    } }\n    return sum.rgb / sum.w;\n}\n\n@fragment\nfn fs_settle"),
-        ("any(uv > vec2f(1.0))) { return vec4f(fresh, 1.0); }", "any(uv > vec2f(1.0))) { return vec4f(select(fresh, sky_around(px, hi, c), sky), 1.0); }"),
+        ("any(uv > vec2f(1.0))) { return vec4f(select(fresh, max(back(m1 / 9.0), vec3f(0.0)), sky), 1.0); }", "any(uv > vec2f(1.0))) { return vec4f(select(fresh, sky_around(px, hi, c), sky), 1.0); }"),
         ("min(k + sways, 1.0)), vec3f(0.0)), 1.0);", "min(max(k, max(1.0 / count, select(select(0.0, 0.16, left > 0.0), 0.35, flies))) + sways, 1.0)), vec3f(0.0)), count + own);"),
         // (Of a dark sky a hundredth is much.)
         ("mean - dev * 2.6 - 0.015", "mean - dev * 2.6 - min(0.015, 0.002 + 0.10 * mean.x)"),
