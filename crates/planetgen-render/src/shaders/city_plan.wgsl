@@ -301,7 +301,16 @@ fn plan_thrown(x: f32) -> i32 {
     for (var k = 0; k < 8; k++) { if (x < chart.trades[k / 4][k % 4]) { return k; } }
     return 8;
 }
+// (Whether it is a centre of affairs: plan::core.)
+fn plan_core(q: Lies) -> bool {
+    let a = thrown(q.ward, 43u);
+    if (a.x >= chart.trades[2].x) { return false; }
+    let own = 1 + vec2<i32>(thrown(q.ward, 44u) >= vec2f(0.5));
+    let at = q.n.yz & vec2<i32>(3);
+    return at.y == own.y && (at.x == own.x || (a.y < chart.trades[2].y && at.x == 3 - own.x));
+}
 fn plan_leaning(q: Lies) -> vec3<i32> {
+    if (plan_core(q)) { return vec3<i32>(1); }
     let a = thrown(q.n, 41u);
     let b = thrown(q.n, 42u);
     var own = a.y;

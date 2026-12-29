@@ -141,6 +141,9 @@ pub struct Temper {
     green: bool,
     /// How often each trade.
     trades: [f32; 9],
+    /// The towers of affairs are not strewn over the city: they fill whole quarters, few and far between.
+    /// Chance that a ward has one, and that it takes two quarters side by side (`core`).
+    cores: [f32; 2],
 }
 
 impl Temper {
@@ -161,6 +164,7 @@ impl Temper {
             spire: 0.0,
             green: false,
             trades: [0.12, 0.05 + 0.13 * c.density, 0.21, 0.13, 0.08, 0.04 + 0.05 * c.monuments, 0.12, 0.05 + 0.12 * c.greenery, 0.06],
+            cores: [0.0; 2],
         };
         let mut t = match p.code.get(..3).unwrap_or("") {
             // The seat of a power: rings round its great halls.
@@ -182,6 +186,14 @@ impl Temper {
         t.trades[Trade::Gardens as usize] = if c.greenery > 0.0 { t.trades[Trade::Gardens as usize].max(0.12) * (c.greenery / 0.3).min(1.0) } else { 0.0 };
         // No old towns any more, on any world: their little houses in heaps were not liked.
         t.trades[Trade::Old as usize] = 0.0;
+        // Towers of affairs: from how often a world wants them, how many wards have their centre. No lot has
+        // them outside of these.
+        let port = t.trades[Trade::Port as usize] / t.trades.iter().sum::<f32>() * PORTS;
+        let affairs = std::mem::take(&mut t.trades[Trade::Affairs as usize]) / t.trades.iter().sum::<f32>().max(0.01);
+        t.cores = [(0.42 + 1.6 * affairs).min(0.95), ((affairs - 0.12) * 2.2).clamp(0.0, 0.7)];
+        // Fewer ports, whatever share the others have now.
+        t.trades[Trade::Port as usize] = 0.0;
+        t.trades[Trade::Port as usize] = port / (1.0 - port) * t.trades.iter().sum::<f32>();
         t.green = c.greenery > 0.0;
         t
     }
@@ -199,12 +211,25 @@ impl Temper {
         std::array::from_fn(|k| { at += self.trades[k] / sum; at })
     }
 }
+/// Whether a quarter is a centre of affairs, towers from one side to the other: one of the four in the
+/// middle of a ward, or two of them, so that two centres never touch. (`plan_core` in city_plan.wgsl.)
+fn core(t: &Temper, n: Number) -> bool {
+    let (land, k, m) = apart(n);
+    let ward = within(land, k.div_euclid(WARD), m.div_euclid(WARD));
+    let ([any, two], [i, j]) = (throw(t, ward, 43), throw(t, ward, 44));
+    let own = |x: f32| 1 + i32::from(x >= 0.5);
+    let (k, m) = (k.rem_euclid(WARD), m.rem_euclid(WARD));
+    any < t.cores[0] && m == own(j) && (k == own(i) || two < t.cores[1] && k == 3 - own(i))
+}
 fn meant(upto: &[f32; 8], x: f32) -> Trade {
     TRADES[upto.iter().position(|&u| x < u).unwrap_or(8)]
 }
 /// The trades of a quarter: that of six lots in ten, of a quarter of them, of the others. Its neighbours
 /// lean the same way: half the time its own is that of its ward. (`plan_leaning` in city_plan.wgsl.)
 pub fn leaning(t: &Temper, n: Number) -> [Trade; 3] {
+    if core(t, n) {
+        return [Trade::Affairs; 3];
+    }
     let upto = t.upto();
     let (land, k, m) = apart(n);
     let ([same, own], [second, third]) = (throw(t, n, 41), throw(t, n, 42));
@@ -738,7 +763,7 @@ pub fn tint(t: &Temper, radius: f64, n: Number) -> [f32; 3] {
 pub fn numbers(t: &Temper, radius: f64) -> ([u32; 4], [f32; 4], [[f32; 4]; 3]) {
     let u = t.upto();
     let s = t.seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
-    ([s as u32, (s >> 32) as u32, 0, 0], [across(radius, 0) as f32, t.rings, t.comb, across(radius, 1) as f32], [[u[0], u[1], u[2], u[3]], [u[4], u[5], u[6], u[7]], [0.0; 4]])
+    ([s as u32, (s >> 32) as u32, 0, 0], [across(radius, 0) as f32, t.rings, t.comb, across(radius, 1) as f32], [[u[0], u[1], u[2], u[3]], [u[4], u[5], u[6], u[7]], [t.cores[0], t.cores[1], 0.0, 0.0]])
 }
 
 /// The number of a lot among the avenues: how many of each way lie before it.
@@ -802,8 +827,13 @@ struct Maker {
     web: Option<(Vec2, Vec<(f32, f32)>, Vec<(f32, f32)>)>,
     /// The clusters: the towers of affairs crowd higher towards them.
     hearts: Vec<(Vec2, f32)>,
+    /// Of a centre of affairs: the middle its towers rise towards, seen from afar as one mountain.
+    summit: Option<Vec2>,
 }
 
+/// Share of the ports of before that are left, and metres from one starport to the next in a quarter.
+const PORTS: f32 = 0.62;
+const PORTS_APART: f32 = 6500.0;
 const WIDE: f32 = 32_768.0;
 const CELL: f32 = 512.0;
 const CELLS: usize = (WIDE / CELL) as usize;
@@ -890,7 +920,8 @@ impl Maker {
             let [w, h] = natural(kind);
             let u = self.d.unit();
             let tall = h * (side / w).powf(1.2) * (0.42 + 0.30 * u + 0.30 * u * u * u) * (0.62 + 0.62 * near.max(0.75 * wave));
-            return Some((kind, tall.clamp(190.0, (side * 9.0).min(1350.0))));
+            let dome = self.summit.map_or(0.0, |s| 1.0 - smooth(300.0, 6200.0, s.distance(c)));
+            return Some((kind, (tall * (0.80 + 1.20 * dome)).clamp(210.0 + 260.0 * dome, (side * (9.0 + 3.5 * dome)).min(1350.0 + 700.0 * dome))));
         }
         if z.lone <= 0.0 {
             return None;
@@ -1137,7 +1168,7 @@ impl Maker {
         let usual = Zone { trade, least: 56.0, most: 152.0, lone: 0.0, kinds: [(COURT, 1.0); 4], high: 1.0, rough: 0.1, grain: 110.0, tone };
         let zone = match trade {
             // (The feet of the towers, and what is left between them.)
-            Trade::Affairs => Zone { kinds: [(COURT, 1.0), (VAULTS, 0.35), (TERRACE, 0.30), (COURT, 0.1)], high: d.range(0.74, 0.92), rough: 0.10, grain: d.range(138.0, 178.0), lone: 0.62, ..usual },
+            Trade::Affairs => Zone { kinds: [(COURT, 1.0), (VAULTS, 0.35), (TERRACE, 0.30), (COURT, 0.1)], high: d.range(0.74, 0.92), rough: 0.10, grain: d.range(132.0, 170.0), lone: 0.84, ..usual },
             Trade::Homes => Zone { kinds: [(TERRACE, 1.0), (COURT, 0.42), (TERRACE, 0.3), (COURT, 0.1)], high: d.range(1.45, 1.95), rough: 0.17, grain: d.range(168.0, 214.0), least: 105.0, most: 270.0, ..usual },
             Trade::Industry => Zone { kinds: [(WORKS, 1.0), (TANKS, 1.0), (VAULTS, 0.08), (HANGARS, 0.08)], high: d.range(0.78, 0.98), rough: 0.16, grain: d.range(82.0, 124.0), most: 120.0, ..usual },
             Trade::Port => Zone { kinds: [(PADS, 1.0), (HANGARS, 0.62), (WORKS, 0.07), (TANKS, 0.07)], high: d.range(0.92, 1.05), rough: 0.05, grain: d.range(122.0, 158.0), least: 46.0, most: 96.0, ..usual },
@@ -1869,7 +1900,7 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
         part(land.at - other, half);
     }
     let layout = d.unit();
-    let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], plates: vec![], streets: vec![], web: None, hearts: vec![] };
+    let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], plates: vec![], streets: vec![], web: None, hearts: vec![], summit: None };
     let mut places = Vec::new();
     let mut marks: Vec<(Vec2, f32)> = Vec::new();
     let ringed = layout < t.rings;
@@ -2107,7 +2138,7 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     for c in spots {
         let s = Square::new(c, side, turned(way_at(c), m.d.below(4)));
         let own = [vec2(0.0, 0.0), vec2(0.8, 0.0), vec2(-0.8, 0.0), vec2(0.0, 0.8), vec2(0.0, -0.8)].iter().all(|o| m.trade_at(c + *o * s.half) == Trade::Port);
-        if own && m.ground.side(&s) == Side::In && !m.avenues.iter().any(|a| a.meets(&s, 12.0)) && m.free(&s, 40.0, None) && !m.blocked(c, s.half * 1.42 + 20.0) && marks.iter().all(|k| k.0.distance(c) > 1100.0) && ports.iter().all(|p| p.distance(c) > 4300.0) {
+        if own && m.ground.side(&s) == Side::In && !m.avenues.iter().any(|a| a.meets(&s, 12.0)) && m.free(&s, 40.0, None) && !m.blocked(c, s.half * 1.42 + 20.0) && marks.iter().all(|k| k.0.distance(c) > 1100.0) && ports.iter().all(|p| p.distance(c) > PORTS_APART) {
             m.raise(s, tall, STARPORT);
             ports.push(c);
         }
@@ -2118,6 +2149,23 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     let mut clusters: Vec<(Vec2, f32)> = Vec::new();
     let corners = m.ground.corners.clone();
     let (lo, hi) = corners.iter().fold((corners[0], corners[0]), |(a, b), c| (a.min(*c), b.max(*c)));
+    // A centre of affairs has its summit: the greatest tower of all, near the middle, a crowd at its feet.
+    if core(t, n) {
+        let middle = m.ground.middle();
+        m.summit = Some(middle);
+        for k in 0..16 {
+            let p = middle + Vec2::from_angle(m.d.unit() * 6.283) * 130.0 * k as f32;
+            if !m.ground.inside(p, 420.0) || marks.iter().any(|c| c.0.distance(p) < 800.0) {
+                continue;
+            }
+            let tall = m.d.range(2150.0, 2500.0);
+            if let Some(c) = m.cluster(p, 20, tall, way_at(p)) {
+                m.summit = Some(c.0);
+                clusters.push(c);
+                break;
+            }
+        }
+    }
     // First one before each well: from its other rim one looks at it over the void.
     let mut across: Vec<(Round, Vec2, f32)> = Vec::new();
     for r in m.rounds.clone().into_iter().filter(|r| r.well > 0.0) {
@@ -2493,12 +2541,14 @@ mod tests {
     use super::*;
 
     fn some() -> Vec<Quarter> {
-        ["ECT-00000001", "ECC-00000001", "ECR-00000001", "ECI-00000002"].iter().map(|c| {
+        ["ECT-00000001", "ECC-00000001", "ECR-00000001", "ECI-00000002"].iter().flat_map(|c| {
             let p = Preset::from_code(c).unwrap();
             let r = crate::ground::radius(&p);
             let t = Temper::of(&p);
-            let n = near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 30_000.0)[0].1;
-            plan(&t, r, n)
+            // (And the nearest centre of affairs.)
+            let all = near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 120_000.0);
+            let heart = all.iter().find(|n| core(&t, n.1)).expect("a centre of affairs");
+            [plan(&t, r, all[0].1), plan(&t, r, heart.1)]
         }).collect()
     }
 
@@ -2654,6 +2704,44 @@ mod tests {
             if let Some((s, d)) = best {
                 println!("{trade:?} {code}@{:.4},{:.4} {s}/64", d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees());
             }
+        }
+    }
+
+    /// How much of the ground each trade has, how many starports there are, and how many towers rise over
+    /// 600 metres, for all the styles.
+    #[test]
+    #[ignore]
+    fn shares() {
+        for code in ["ECT-00000001", "ECN-00000001", "ECM-00000001", "ECI-00000002", "ECV-00000001", "ECF-00000001", "ECA-00000001", "ECC-00000001", "ECR-00000001"] {
+            let Ok(p) = Preset::from_code(code) else { continue };
+            let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+            let all = near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 110_000.0);
+            let (mut share, mut ports, mut most, mut batches, mut places) = ([0.0f32; 9], 0, 0, 0, Vec::new());
+            let (mut km, mut talls) = (0.0, 0);
+            for &(_, n) in &all {
+                let l = lay_out(&t, r, n);
+                km += l.m.ground.area() * 1e-6;
+                let mut d = dice(&t, n, 998);
+                for _ in 0..200 {
+                    let p = vec2(d.range(-7000.0, 7000.0), d.range(-7000.0, 7000.0));
+                    if l.m.ground.inside(p, 0.0) {
+                        share[l.m.trade_at(p) as usize] += 1.0;
+                    }
+                }
+                let q = plan(&t, r, n);
+                most = most.max(q.sites.len());
+                batches = batches.max(q.batches.len());
+                places.push(q.places.len());
+                for b in q.batches.iter().filter(|b| b.what[2] == 0) {
+                    for s in &q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize] {
+                        ports += usize::from((s[3] >> 24) as u8 == STARPORT);
+                        talls += usize::from((s[1] >> 16) as f32 * 0.1 > 600.0);
+                    }
+                }
+            }
+            let sum: f32 = share.iter().sum();
+            places.sort();
+            println!("{code}: {} quarters, trades {:?} %, starports {:.1} per 10 000 km2, over 600 m {:.0} per 1000 km2, most sites {most}, batches {batches}, places {} at least {}", all.len(), share.map(|s| (s / sum * 100.0).round()), ports as f32 / km * 1e4, talls as f32 / km * 1e3, places[places.len() / 2], places[0]);
         }
     }
 
