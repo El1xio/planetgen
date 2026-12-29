@@ -1222,7 +1222,7 @@ impl Maker {
             let mut left: Vec<(u8, f32)> = cousins(kind, style).enumerate().map(|(n, k)| (k, taste(n) * loud(k))).collect();
             let other = if self.zones[zone as usize].trade == Trade::Mixed { 0.11 } else { 0.015 };
             // (The furthest from its like wins below: strangers would win everywhere among the homes in steps, few as they are.)
-            let strange = kind != SLOPE || self.d.chance(0.05);
+            let strange = kind != SLOPE || self.d.chance(if style == Style::Steel { 0.16 } else { 0.05 });
             left.extend((0..=VAULTS).filter(|&o| o != kind && strange).flat_map(|k| cousins(k, style)).map(|k| (k, other)));
             let (x, y) = cell(s.c);
             let around: Vec<(Vec2, u8)> = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (x + i, y + j))).filter_map(|c| near.get(&c)).flatten().copied().collect();
