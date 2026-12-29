@@ -12,12 +12,15 @@ struct Chart {
     gain: vec4f,   // of the fields
     plan: vec4f,   // districts across a face, shares of rings and of combs, provinces across a face
     dice: vec4u,   // where its dice start
+    giants: array<vec4f, 41>, // its great rings and axes (city_tint.wgsl)
     trades: array<vec4f, 3>, // up to where a throw means each trade (plan::Temper); then its centres of affairs (plan::core)
 }
 @group(CHART) @binding(0) var<uniform> chart: Chart;
 @group(CHART) @binding(1) var chart_colours: texture_2d_array<f32>;
 @group(CHART) @binding(2) var chart_heights: texture_2d_array<f32>;
 @group(CHART) @binding(3) var chart_soft: sampler;
+
+fn giant_table(i: i32) -> vec4f { return chart.giants[i]; }
 
 struct Mapped { colour: vec3f, high: f32, there: f32 }
 
@@ -76,6 +79,7 @@ fn chart_lit(d: vec3f, l: vec3f, fp: f32) -> f32 {
 // The roofs as they lie there, seen from above: the colour of the province, the mottles of the quarters,
 // the snow. `p`: the place on the lattice of the noise, metres.
 fn town_above(d: vec3f, p: vec3f, seen: Mapped, fp: f32) -> vec3f {
+    giant_fp = max(fp, 1.0);
     let c = seen.colour * province_at(d, chart.more.z, chart.more.w) * (1.0 + 0.40 * mottled(p) * smoothstep(1700.0, 600.0, fp));
     var snow = old_frost(d, p);
     if (may_snow(d)) { snow = max(snow, seasonal_cover(d, 0.0).x); }

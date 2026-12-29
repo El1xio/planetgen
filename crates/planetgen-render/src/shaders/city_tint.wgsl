@@ -1,6 +1,79 @@
 // What tints a town by the place it stands in, the same on its map, from orbit and house by house:
 // ground_city.wgsl (sow and draw), city_mapped.wgsl (the readers of the map).
 
+// ---------------------------------------------------------------- the giants
+//
+// What of a city shows from far out in space, and stands on the ground: a few hubs, each in its wheel of
+// rings, and the great axes from hub to hub. A ring or an axis is a band of pale quarters forty to seventy
+// kilometres wide between two pits. Nothing else knows of them: the houses (cleft_at and tint_of), the map and
+// the look from orbit all ask here, so that they lie in the same place for all.
+
+const HUBS: i32 = 8;
+// Half the width of a band, and of the pits on both sides of it, metres: of the outer ring, the inner ones, the axes.
+const OUTER: vec2f = vec2f(34000.0, 8000.0);
+const INNER: vec2f = vec2f(20000.0, 5000.0);
+const AXIS: vec2f = vec2f(22000.0, 5500.0);
+// The heart of a hub: a round pit in a disc.
+const HEART: vec2f = vec2f(28000.0, 105000.0);
+// The hue of their roofs, over that of the others.
+const GIANT_HUE: vec3f = vec3f(1.85, 1.62, 1.22);
+
+// Metres a pixel, where one asks from afar.
+var<private> giant_fp: f32 = 60.0;
+// The share of a pixel that what reaches `half` metres to both sides covers, its middle `x` away.
+fn giant_cover(x: f32, half: f32) -> f32 {
+    let a = abs(x);
+    return clamp((min(a + giant_fp * 0.5, half) - max(a - giant_fp * 0.5, -half)) / giant_fp, 0.0, 1.0);
+}
+// (x: its pits; y: the band between them.)
+fn giant_band(x: f32, wide: vec2f) -> vec2f {
+    return vec2f(giant_cover(abs(x) - wide.x, wide.y), giant_cover(x, wide.x));
+}
+
+// How much of a place lies in one of their pits (x), in one of their bands (y). `R`: radius of the planet,
+// metres; `whole`: how the world is built (none where towns stand apart).
+// (Asked twice for each house, once for the pits and once for the hue: worked out once.)
+var<private> giant_last: vec4f = vec4f(0.0);
+var<private> giant_said: vec2f = vec2f(0.0);
+fn giants_at(d: vec3f, R: f32, whole: f32) -> vec2f {
+    if (whole < -0.5) { return vec2f(0.0); }
+    if (any(giant_last != vec4f(d, giant_fp))) {
+        giant_last = vec4f(d, giant_fp);
+        giant_said = giants_of(d, R);
+    }
+    return giant_said;
+}
+// (Where they lie, `giant_table`, is worked out once on the processor: plan::giants. First the hubs, w the
+// radius of their outer ring; then two lines for each axis, across it and towards its middle; last how many.)
+fn giants_of(d: vec3f, R: f32) -> vec2f {
+    var o = vec2f(0.0);
+    var near_ = 1e9;
+    for (var i = 0; i < HUBS; i++) {
+        let h = giant_table(i);
+        let to = d - h.xyz;
+        let far = h.w + (OUTER.x + OUTER.y + giant_fp) / R;
+        if (dot(to, to) > far * far) { continue; }
+        let x = length(to) * R;
+        let r = h.w * R;
+        near_ = min(near_, x);
+        o = max(o, giant_band(x - r, OUTER));
+        o = max(o, giant_band(x - 0.70 * r, INNER));
+        o = max(o, giant_band(x - 0.40 * r, INNER));
+        o = max(o, vec2f(giant_cover(x, HEART.x), giant_cover(x, HEART.y)));
+    }
+    // (The axes end at the disc of a hub.)
+    if (near_ < HEART.y) { return o; }
+    let reach = (AXIS.x + AXIS.y + giant_fp) / R;
+    let many = i32(giant_table(40).x);
+    for (var i = 0; i < many; i++) {
+        let x = dot(d, giant_table(HUBS + 2 * i).xyz);
+        if (abs(x) > reach) { continue; }
+        let m = giant_table(HUBS + 2 * i + 1);
+        if (dot(d, m.xyz) > m.w) { o = max(o, giant_band(x * R, AXIS)); }
+    }
+    return o;
+}
+
 // The colour of the province a place lies in, over that of the land around: what the fields from orbit
 // tell of a city. `R`: radius of the planet, metres; `whole`: how the world is built (Chart.more.w).
 // (Over sixty kilometres: finer than that one would see the streets the fields paint, that nobody finds there.)
@@ -14,7 +87,8 @@ fn province_at(d: vec3f, R: f32, whole: f32) -> vec3f {
     let wet = vec2f(textureSampleLevel(material_tex, lin, d, l.x).r, textureSampleLevel(material_tex, lin, d, l.y).r);
     let r = clamp((near_ + 0.02) / (wide + 0.02), vec3f(0.72), vec3f(1.35));
     let land = (1.0 - smoothstep(0.01, 0.10, wet.x)) * (1.0 - smoothstep(0.01, 0.14, wet.y));
-    return mix(vec3f(1.0), mix(vec3f(dot(r, vec3f(0.30, 0.55, 0.15))), r, 0.5), land);
+    let giant = mix(vec3f(1.0), GIANT_HUE, giants_at(d, R, whole).y);
+    return giant * mix(vec3f(1.0), mix(vec3f(dot(r, vec3f(0.30, 0.55, 0.15))), r, 0.5), land);
 }
 
 // How much of a place lies in one of the great clefts that part whole provinces, by the depth the fields

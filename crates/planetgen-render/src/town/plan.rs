@@ -755,14 +755,25 @@ pub fn owner(t: &Temper, radius: f64, dir: DVec3) -> Number {
     within(land.n, k, m)
 }
 
-/// What the roofs of a quarter are tinted, so little that one hardly tells from the street.
+/// What a province shares with those around it, light and hue, -1 to 1: whole lands of a kind, seen from space.
+/// (`plan_realm` in city_plan.wgsl.)
+fn realm(t: &Temper, d: DVec3) -> [f32; 2] {
+    let s = t.seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
+    let s = [0, 16, 32, 48].map(|k| (s >> k & 0xffff) as f64 / 65536.0 * std::f64::consts::TAU);
+    let w = |x: f64, y: f64, z: f64, s: f64| (d.dot(DVec3::new(x, y, z)) + s).sin();
+    [w(3.5, 2.5, -3.0, s[0]) + w(-2.9, 5.3, 3.7, s[1]), w(2.4, -3.3, 3.1, s[2]) + w(5.1, 2.2, -4.4, s[3])].map(|x| 0.5 * x as f32)
+}
+
+/// What the roofs of a quarter are tinted: little from one to the next, plainly from province to province, whose
+/// colours show from space.
 pub fn tint(t: &Temper, radius: f64, n: Number) -> [f32; 3] {
     let (land, k, m) = apart(n);
     let province = nearest(t, radius, 1, site(t, radius, 0, land));
     let of = |level: u64, n: Number| { let [a, b] = throw(t, n, 20 + level); [a, b - 0.5] };
     let [q, w, a, b] = [of(0, n), of(1, within(land, k.div_euclid(WARD), m.div_euclid(WARD))), of(2, land), of(3, province)];
-    let light = (0.87 + 0.26 * q[0]) * (0.84 + 0.32 * w[0]) * (0.95 + 0.10 * a[0]) * (0.94 + 0.12 * b[0]);
-    let warm = 0.10 * q[1] + 0.14 * w[1] + 0.05 * a[1] + 0.12 * b[1];
+    let realm = realm(t, site(t, radius, 1, province));
+    let light = (0.87 + 0.26 * q[0]) * (0.84 + 0.32 * w[0]) * (0.94 + 0.12 * a[0]) * (0.92 + 0.16 * b[0] + 0.24 * realm[0]);
+    let warm = 0.10 * q[1] + 0.14 * w[1] + 0.06 * a[1] + 0.14 * b[1] + 0.24 * realm[1];
     [light * (1.0 + warm), light, light * (1.0 - warm)]
 }
 
@@ -772,6 +783,40 @@ pub fn numbers(t: &Temper, radius: f64) -> ([u32; 4], [f32; 4], [[f32; 4]; 3]) {
     let u = t.upto();
     let s = t.seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
     ([s as u32, (s >> 32) as u32, 0, 0], [across(radius, 0) as f32, t.rings, t.comb, across(radius, 1) as f32], [[u[0], u[1], u[2], u[3]], [u[4], u[5], u[6], u[7]], [t.cores[0], t.cores[1], 0.0, 0.0]])
+}
+
+/// Lines of the table of the giants: eight hubs, sixteen axes of two lines, their number.
+pub const GIANTS: usize = 41;
+/// Where the great wheels of rings lie and the axes between them (`giants_of` in city_tint.wgsl, which says how
+/// wide they are): the houses, the map and the look from orbit all read this one table.
+pub fn giants(t: &Temper) -> [[f32; 4]; GIANTS] {
+    const HUBS: usize = 8;
+    let line = |v: DVec3, w: f64| [v.x as f32, v.y as f32, v.z as f32, w as f32];
+    let mut out = [[0.0; 4]; GIANTS];
+    let first = throw(t, (7, 0, 0), 60)[0] as f64 * std::f64::consts::TAU;
+    let hubs: [DVec3; HUBS] = std::array::from_fn(|i| {
+        let ([up, round], [wide, _]) = (throw(t, (7, i as i32, 0), 61), throw(t, (7, i as i32, 0), 62));
+        // (Evenly over the globe, each a little off its place.)
+        let y = (1.0 - (2.0 * i as f64 + 1.0) / HUBS as f64 + 0.16 * (up as f64 - 0.5)).clamp(-0.97, 0.97);
+        let (s, c) = (first + i as f64 * 2.399_963_2 + 0.5 * (round as f64 - 0.5)).sin_cos();
+        let d = DVec3::new((1.0 - y * y).sqrt() * c, y, (1.0 - y * y).sqrt() * s);
+        out[i] = line(d, 0.16 + 0.26 * wide as f64);
+        d
+    });
+    // An axis from each to those that are not too far.
+    let mut many = 0;
+    for i in 0..HUBS {
+        for j in i + 1..HUBS {
+            if hubs[i].dot(hubs[j]) > 0.10 && many < 16 {
+                let middle = (hubs[i] + hubs[j]).normalize();
+                out[HUBS + 2 * many] = line(hubs[i].cross(hubs[j]).normalize(), 0.0);
+                out[HUBS + 2 * many + 1] = line(middle, middle.dot(hubs[i]));
+                many += 1;
+            }
+        }
+    }
+    out[GIANTS - 1][0] = many as f32;
+    out
 }
 
 /// The number of a lot among the avenues: how many of each way lie before it.

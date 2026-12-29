@@ -32,7 +32,10 @@ fn cleft_at(q: vec2f, fp: f32) -> f32 {
         let texel = G.t1.w * 1.5708 / f32(textureDimensions(albedo_tex).x);
         deep += left * textureSampleLevel(albedo_tex, lin, dir_at(q), max(log2(fp / texel), 0.0)).a;
     }
-    return cleft_of(deep);
+    giant_fp = max(fp, 1.0);
+    let pit = giants_at(dir_at(q), G.t1.w, G.lot_b.w).x;
+    giant_fp = 60.0;
+    return max(cleft_of(deep), pit);
 }
 
 // Walls and roofs (city_looks.rs): tone, shade, roughness, glass; then slope, metal, which window.

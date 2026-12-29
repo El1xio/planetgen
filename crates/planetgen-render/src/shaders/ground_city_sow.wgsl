@@ -4,7 +4,8 @@
 
 struct Batch { at: vec4f, what: vec4u, tone: vec4f, lane: vec4f }
 struct Quarter { a: vec4f, b: vec4f, c: vec4f }
-struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 380> }
+struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 380>, giants: array<vec4f, 41> }
+fn giant_table(i: i32) -> vec4f { return P.giants[i]; }
 
 @group(3) @binding(0) var<storage, read> sites: array<vec4u>;
 @group(3) @binding(1) var<storage, read> batches: array<Batch>;

@@ -32,7 +32,7 @@ const LOOSE: f64 = 0.12;
 
 /// What the shaders that read the sheets know of them (`Chart` in city_mapped.wgsl).
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Default)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct ChartU {
     /// The middle of the sheets, planet-fixed; how much of them is there, 0 to 1.
     middle: [f32; 4],
@@ -53,6 +53,7 @@ struct ChartU {
     /// Its plan (plan::numbers).
     plan: [f32; 4],
     dice: [u32; 4],
+    giants: [[f32; 4]; plan::GIANTS],
     trades: [[f32; 4]; 3],
 }
 
@@ -116,8 +117,9 @@ fn numbers(p: &Preset, radius: f64) -> ChartU {
         gain: four(gain, 0.0),
         plan,
         dice,
+        giants: plan::giants(&Temper::of(p)),
         trades,
-        ..Default::default()
+        ..bytemuck::Zeroable::zeroed()
     }
 }
 

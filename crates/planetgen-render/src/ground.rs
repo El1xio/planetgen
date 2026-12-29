@@ -1410,6 +1410,8 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     if city {
         land.push(CITY_MAPPED);
         trees.push(beacons::SHADER);
+        // (Nobody asks there where the great rings lie.)
+        trees.push("fn giant_table(i: i32) -> vec4f { return vec4f(0.0); }");
     }
     [
         land,

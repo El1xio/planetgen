@@ -249,6 +249,8 @@ struct PlanU {
     spots: [[f32; 4]; SPOTS],
     /// Where those that pass from one mesh to the next go (Town::fades).
     fades: [[u32; 4]; LISTS],
+    /// Its great rings and axes (plan::giants).
+    giants: [[f32; 4]; plan::GIANTS],
 }
 
 struct Held {
@@ -295,6 +297,7 @@ pub struct Streets {
     temper: Temper,
     radius: f64,
     held: HashMap<Number, Held>,
+    giants: [[f32; 4]; plan::GIANTS],
     free: Vec<usize>,
     asked: Vec<Number>,
     done: mpsc::Receiver<(Number, Quarter)>,
@@ -327,7 +330,7 @@ impl Streets {
         let entries: Vec<_> = [&sites, &batches, &seen, &plan, &fades].into_iter().enumerate().map(|(k, b)| wgpu::BindGroupEntry { binding: k as u32, resource: b.as_entire_binding() }).collect();
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("streets"), layout, entries: &entries });
         let (tell, done) = mpsc::channel();
-        Streets { temper: Temper::of(p), radius, held: HashMap::new(), free: (0..SLOTS).rev().collect(), asked: Vec::new(), done, tell, sites, batches, seen, plan, fades, bg, map: map::Map::new(device, p, radius) }
+        Streets { temper: Temper::of(p), radius, held: HashMap::new(), giants: plan::giants(&Temper::of(p)), free: (0..SLOTS).rev().collect(), asked: Vec::new(), done, tell, sites, batches, seen, plan, fades, bg, map: map::Map::new(device, p, radius) }
     }
 
     /// Whether these are the streets of that world.
@@ -463,6 +466,7 @@ impl Streets {
             }
         }
         u.foot = foot;
+        u.giants = self.giants;
         // The squares to land on.
         let mut spots: Vec<[f32; 4]> = Vec::new();
         if landing {

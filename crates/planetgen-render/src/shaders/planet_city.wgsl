@@ -42,7 +42,8 @@ fn on_chart(d: vec3f, footprint: f32, sea: f32) -> Mapped {
 // on the ground is ever shown, the streets the fields paint (city.wgsl) least of all.
 fn from_plan(d: vec3f, footprint: f32, sea: f32, trench: f32) -> vec3f {
     let fp = footprint * chart.more.z;
-    chasm = chasm_there(trench, fp);
+    giant_fp = max(fp, 1.0);
+    chasm = max(chasm_there(trench, fp), giants_at(d, chart.more.z, chart.more.w).x);
     if (chasm > 0.0) { chasm *= town_there(d, sea); }
     // (Nor on the far side of the globe, drawn before what hides it.)
     let at = to_world(d);

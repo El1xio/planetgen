@@ -297,13 +297,22 @@ fn plan_own(n: vec3<i32>, level: u32) -> vec2f {
 }
 // (What a pixel holds many of has but their mean: 0.5 light, no hue.)
 fn plan_calm(own: vec2f, wide: f32, fp: f32) -> vec2f { return mix(own, vec2f(0.5, 0.0), smoothstep(0.35, 1.1, fp / wide)); }
+// What a province shares with those around it, light and hue, -1 to 1 (plan::realm): whole lands of a kind.
+fn plan_realm(n: vec3<i32>) -> vec2f {
+    let d = plan_site(1, n);
+    let s = vec4f(vec4u(chart.dice.x & 0xffffu, chart.dice.x >> 16u, chart.dice.y & 0xffffu, chart.dice.y >> 16u)) * (6.28318531 / 65536.0);
+    return 0.5 * vec2f(
+        sin(dot(d, vec3f(3.5, 2.5, -3.0)) + s.x) + sin(dot(d, vec3f(-2.9, 5.3, 3.7)) + s.y),
+        sin(dot(d, vec3f(2.4, -3.3, 3.1)) + s.z) + sin(dot(d, vec3f(5.1, 2.2, -4.4)) + s.w));
+}
 fn plan_tint(q: Lies, fp: f32) -> vec3f {
     let a = plan_calm(plan_own(q.n, 0u), 12000.0, fp);
     let w = plan_calm(plan_own(q.ward, 1u), 48000.0, fp);
     let b = plan_calm(plan_own(q.district, 2u), 150000.0, fp);
     let c = plan_own(q.province, 3u);
-    let light = (0.87 + 0.26 * a.x) * (0.84 + 0.32 * w.x) * (0.95 + 0.10 * b.x) * (0.94 + 0.12 * c.x);
-    let warm = 0.10 * a.y + 0.14 * w.y + 0.05 * b.y + 0.12 * c.y;
+    let realm = plan_realm(q.province);
+    let light = (0.87 + 0.26 * a.x) * (0.84 + 0.32 * w.x) * (0.94 + 0.12 * b.x) * (0.92 + 0.16 * c.x + 0.24 * realm.x);
+    let warm = 0.10 * a.y + 0.14 * w.y + 0.06 * b.y + 0.14 * c.y + 0.24 * realm.y;
     return light * vec3f(1.0 + warm, 1.0, 1.0 - warm);
 }
 
