@@ -312,8 +312,13 @@ fn step_of(uv: vec2f, layer: i32, lod: f32) -> f32 {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// How much of the ground where `soil_at` last looked is the work of its waters, 0 to 0.9 (the wide
+// waves of the fine relief would stand across the valleys); 1 beside a stream.
+var<private> watered: f32;
+
 fn soil_at(q: vec2f, fp: f32) -> Soil {
     var o: Soil;
+    watered = 0.0;
     var left = 1.0;
     let used = i32(G.trop.w);
     for (var k = 0; k < used; k++) {
@@ -325,7 +330,9 @@ fn soil_at(q: vec2f, fp: f32) -> Soil {
         var make = textureSampleLevel(g_make, lin, uv, s.layer, lod);
         if (stepped(biota()) && lod <= 0.0) { make.z = step_of(uv, s.layer, 0.0); }
         o.make += w * make;
-        o.albedo += w * textureSampleLevel(g_albedo, lin, uv, s.layer, lod).rgb;
+        let hue = textureSampleLevel(g_albedo, lin, uv, s.layer, lod);
+        o.albedo += w * hue.rgb;
+        watered += w * hue.a;
         o.mat += w * textureSampleLevel(g_mat, lin, uv, s.layer, lod);
         o.texel += w * s.texel;
         left *= 1.0 - s.w;
@@ -402,7 +409,7 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
         if (fade <= 0.0) { break; }
         let n = wave_at(p + vec3f(f32(i) * 37.0), lam);
         // Slopes already steep stay clean: the detail gathers on the ridges and the flats.
-        let k = fade * mix(rough, 0.5, up * smoothstep(24.0, 200.0, lam)) * 0.075 / (1.0 + 3.0 * dot(g, g));
+        let k = fade * mix(rough, 0.5, up * smoothstep(24.0, 200.0, lam)) * (1.0 - 0.95 * min(watered / 0.9, 1.0) * smoothstep(40.0, 180.0, lam)) * 0.075 / (1.0 + 3.0 * dot(g, g));
         h += k * lam * n.x;
         g += k * n.yzw;
         lam *= 0.5;
@@ -433,8 +440,8 @@ fn fine_relief(q: vec2f, big: vec3f, make0: vec4f, fp: f32) -> Fine {
         h = mix(h, h * keep + d.x, sand);
         g = mix(g, g * keep + d.yzw, sand);
     }
-    // The shores stay where the fields put them.
-    let land = smoothstep(0.0, select(250.0, 14.0, up_close()), big.x);
+    // The shores stay where the fields put them; so do the streams.
+    let land = smoothstep(0.0, select(250.0, 14.0, up_close()), big.x) * (1.0 - smoothstep(0.91, 0.99, watered));
     return Fine(max(h * land, -0.6 * max(big.x, 0.0)), vec2f(dot(g, G.t1.xyz), dot(g, G.t2.xyz)) * land);
 }
 

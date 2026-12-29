@@ -16,6 +16,7 @@ mod physics;
 mod random;
 mod rivers;
 pub mod pipelines;
+pub mod streams;
 pub mod system;
 pub mod tectonics;
 pub mod turns;

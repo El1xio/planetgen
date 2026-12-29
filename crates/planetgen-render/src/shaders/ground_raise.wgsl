@@ -223,13 +223,15 @@ fn cut(@builtin(global_invocation_id) id: vec3u) {
     // Their sides lean by so much.
     let steep = length(way_at(t, S.prev));
     let lean = 1.0 * steep / (steep + 0.28) * smoothstep(0.02, 0.16, steep);
-    let deep = smoothstep(3.0, 7.0, lam / S.texel) * sure * was.z * lean * lam * 0.2618;
-    textureStore(grid_out, id.xy, vec4f(was.x + deep * f, was.y, was.z * (1.0 - 0.7 * f * f * sure), 0.0));
+    // (Where the water has worked for good, these are but the last of its marks.)
+    let last = mix(1.0, select(0.55, 1.3, lam > 300.0), was.w);
+    let deep = last * smoothstep(3.0, 7.0, lam / S.texel) * sure * was.z * lean * lam * 0.2618;
+    textureStore(grid_out, id.xy, vec4f(was.x + deep * f, was.y, was.z * (1.0 - 0.7 * f * f * sure), was.w));
 }
 
 // Beds of rock: the hard ones hold in walls, over the gentler ground of the soft ones. What they
 // add at altitude z (in beds), -1..0.
-fn beds(z: f32) -> f32 {
+fn beds_of_rock(z: f32) -> f32 {
     let b = floor(z);
     let r = fract(sin(b * 12.9898 + 4.1) * 43758.547);
     return -sin(3.14159265 * pow(z - b, 1.8)) * smoothstep(0.25, 0.9, r);
@@ -298,6 +300,35 @@ fn raise(@builtin(global_invocation_id) id: vec3u) {
     let p = here.p;
     let texel = 2.0 * K.t1.w * R / f32(size);
 
+    if (S.lam > 0.0) {
+        // The waters were worked out here (ground_streams.wgsl): all it gains is known.
+        let g = grid_smooth(t, S.half);
+        var more = g.x;
+        var bed = vec4f(0.0);
+        if (arrayLength(&beds) > 1u) { bed = beds[id.y * size + id.x]; }
+        let off = bed.x - 0.5 * bed.y;
+        var tier = g.w * show_tiers(texel) * smoothstep(-0.05, 0.30, waves(p + vec3f(8111.0), 2048.0).x) * select(1.0, smoothstep(20.0, 90.0, off), bed.y > 0.0);
+        if (tier > 0.0) {
+            let e = 60.0 / R;
+            let a = grid_smooth(t + vec2f(e, 0.0), S.half) - grid_smooth(t - vec2f(e, 0.0), S.half);
+            let b = grid_smooth(t + vec2f(0.0, e), S.half) - grid_smooth(t - vec2f(0.0, e), S.half);
+            tier *= smoothstep(0.45, 0.85, length(vec2f(a.x + a.y, b.x + b.y)) / 120.0);
+        }
+        if (tier > 0.0) {
+            let z = (alt + more + 260.0 * waves(p + vec3f(607.0), 4096.0).x + 24.0 * waves(p + vec3f(211.0), 256.0).x) / 110.0;
+            more += tier * 20.0 * beds_of_rock(z);
+        }
+        if (bed.y > 0.0 && texel < 60.0) {
+            // The stream lies level from bank to bank, at the bottom of what it cut.
+            let bank = bed.z + smoothstep(0.0, 4.0, off) * 1.2 + max(off, 0.0) * (0.10 + 0.012 * max(off, 0.0));
+            let h = min(alt + more, bank);
+            more = mix(h, bank, smoothstep(12.0, 1.0, off)) - alt;
+        }
+        more = max(more, 5.0 - alt);
+        textureStore(out_tex, id.xy, layer, vec4f(raw, more / K.t2.w, 0.0, 0.0));
+        return;
+    }
+
     let near = lie_smooth(t, S.prev);
     let mean = near.x;
     let close = near.y;
@@ -327,7 +358,7 @@ fn raise(@builtin(global_invocation_id) id: vec3u) {
         }
         if (tier > 0.0) {
             let z = (alt + gain + k * h + 260.0 * waves(p + vec3f(607.0), 4096.0).x + 24.0 * waves(p + vec3f(211.0), 256.0).x) / 110.0;
-            h += tier * 20.0 * beds(z);
+            h += tier * 20.0 * beds_of_rock(z);
         }
         gain += k * h;
     }

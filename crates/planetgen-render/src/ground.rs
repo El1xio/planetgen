@@ -12,6 +12,9 @@ use glam::{DVec3, Mat4, Vec3, Vec4};
 use planetgen_core::{ARID, BIOTAS, COLD, DESERT, GRASS, Generator, NOISE_WGSL, PatchJob, PatchSpec, PatchTextures, Preset, TROPICAL};
 use wgpu::util::DeviceExt;
 
+use planetgen_core::streams::{KEPT, RIM, Survey};
+
+use crate::basins::{Basins, Ready};
 use crate::finish::Sees;
 use crate::flora::{self, Flora, KINDS};
 use crate::{beacons, plumes};
@@ -26,7 +29,7 @@ const CLOUDS: &str = include_str!("shaders/low_clouds.wgsl");
 const MATTERS: &str = include_str!("shaders/ground_matters.wgsl");
 pub(crate) const LATTICE_NOISE: &str = include_str!("shaders/ground_noise.wgsl");
 pub(crate) const CITY_TINT: &str = include_str!("shaders/city_tint.wgsl");
-const RAISE: &str = include_str!("shaders/ground_raise.wgsl");
+const RAISE: &str = concat!(include_str!("shaders/ground_raise.wgsl"), include_str!("shaders/ground_streams.wgsl"));
 const MONO: &str = include_str!("shaders/ground_mono.wgsl");
 const SOW: &str = include_str!("shaders/ground_sow.wgsl");
 const TONES: &str = include_str!("shaders/ground_tones.wgsl");
@@ -457,6 +460,8 @@ struct Pipes {
     /// Raises the mountains of a patch (ground_raise.wgsl).
     raise: wgpu::ComputePipeline,
     /// The ground before any water, the way down it, and one size of valleys cut in it.
+    /// The waters of the squares: laid together, their streams, what these are made of.
+    waters: [wgpu::ComputePipeline; 5],
     lie: wgpu::ComputePipeline,
     stand: wgpu::ComputePipeline,
     soften: [wgpu::ComputePipeline; 2],
@@ -543,7 +548,9 @@ pub(crate) struct Ground {
     /// The plan of the city around, on the worlds that are one.
     streets: Option<Streets>,
     slots: [Option<Slot>; LAYERS],
-    job: Option<(usize, PatchJob)>,
+    job: Option<(usize, PatchJob, Vec<Arc<Ready>>)>,
+    /// The waters of the mountains round there (None: a world without).
+    basins: Option<Basins>,
     serial: u64,
     /// Drawn since the last `update`.
     shown: bool,
@@ -593,11 +600,12 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), seen: None, quiet: 0, asked_cam: None, heard_cam: None, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
+        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, basins: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), seen: None, quiet: 0, asked_cam: None, heard_cam: None, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
     }
 
     /// Another planet: its patches go.
     pub fn reset(&mut self) {
+        self.basins = None;
         self.slots = [None; LAYERS];
         self.job = None;
         self.maps = [const { None }; SHADOWS];
@@ -688,6 +696,18 @@ impl Ground {
         if self.arrays.is_none() {
             return planning;
         }
+        // The waters come before the ground they run on.
+        let mut flowing = false;
+        if strength(p) > 0.0 {
+            let basins = self.basins.get_or_insert_with(|| Basins::new(p, strength(p)));
+            let mut squares = Vec::new();
+            for level in (0..levels(p)).rev() {
+                if let Some((c, half)) = Self::wanted(p, cam, level) {
+                    squares.extend(basins.under(level, c, half));
+                }
+            }
+            flowing = basins.update(device, queue, generator, p, &squares, rows);
+        }
         loop {
             // New patches fade in; the ones they hide go once they are in full view.
             for k in 0..LAYERS {
@@ -709,17 +729,24 @@ impl Ground {
                     if have || !self.slots.iter().any(|s| s.is_none()) {
                         continue;
                     }
+                    // (Until its waters are known, the wider ones stand for it.)
+                    let mut under = Vec::new();
+                    if let Some(b) = &self.basins {
+                        let Some(ready) = b.ready(&b.under(level, c, half)) else { continue };
+                        under = ready;
+                    }
                     let spec = PatchSpec { center: c.as_vec3().normalize().to_array(), half_tan: (half / r).tan() as f32, size };
-                    self.job = Some((level, generator.start_ground_patch(device, queue, p, spec)));
+                    self.job = Some((level, generator.start_ground_patch(device, queue, p, spec), under));
                     break;
                 }
             }
-            let Some((level, job)) = self.job.as_mut() else { break };
+            let Some((level, job, _)) = self.job.as_mut() else { break };
             let level = *level;
             if let Some(t) = generator.advance_patch(device, queue, job, rows) {
-                self.job = None;
+                let under = self.job.take().map(|j| j.2).unwrap_or_default();
+                let waters = self.basins.as_ref().map(|b| (&b.survey, &under[..]));
                 if let Some(k) = self.slots.iter().position(|s| s.is_none()) {
-                    self.arrays.as_ref().expect("arrays").fill(device, queue, self.pipes.get().expect("pipes"), p, whole, k as u32, &t);
+                    self.arrays.as_ref().expect("arrays").fill(device, queue, self.pipes.get().expect("pipes"), p, whole, k as u32, &t, waters);
                     self.serial += 1;
                     self.slots[k] = Some(Slot { level, spec: t.spec, fade: if now { 1.0 } else { 0.0 }, serial: self.serial });
                 }
@@ -728,7 +755,7 @@ impl Ground {
                 break;
             }
         }
-        planning || self.job.is_some() || self.slots.iter().flatten().any(|s| s.fade < 1.0)
+        planning || flowing || self.job.is_some() || self.slots.iter().flatten().any(|s| s.fade < 1.0)
             // (Its height is found as it is drawn: not where the look from orbit has it all.)
             || (city.is_none() || shown) && (!self.known || self.quiet < 6 || self.stand.is_none() && self.rest.is_none() && ((self.heard_height - self.elevation).abs() > 0.3 || !self.heard_here(p, cam)))
     }
@@ -1695,18 +1722,23 @@ impl Arrays {
         Arrays { size, city: town.map(|t| t.style), tex, bg }
     }
 
-    fn fill(&self, device: &wgpu::Device, queue: &wgpu::Queue, pipes: &Pipes, p: &Preset, whole: [&wgpu::TextureView; 2], layer: u32, t: &PatchTextures) {
+    fn fill(&self, device: &wgpu::Device, queue: &wgpu::Queue, pipes: &Pipes, p: &Preset, whole: [&wgpu::TextureView; 2], layer: u32, t: &PatchTextures, waters: Option<(&Survey, &[Arc<Ready>])>) {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ground patch") });
-        for (from, to) in [&t.surface, &t.albedo, &t.material].into_iter().zip(&self.tex) {
-            for mip in 0..to.mip_level_count() {
-                let s = (self.size >> mip).max(1);
-                enc.copy_texture_to_texture(
-                    wgpu::TexelCopyTextureInfo { texture: from, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                    wgpu::TexelCopyTextureInfo { texture: to, mip_level: mip, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
-                    wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 1 },
-                );
-            }
-        }
+        // (The streams are added to the colours and the material on the way: `soaked`.)
+        let waters = waters.filter(|w| !w.1.is_empty());
+        let fields = |label| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: self.size, height: self.size, depth_or_array_layers: 1 },
+                mip_level_count: self.size.ilog2() + 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+        };
+        let soaked = waters.map(|_| [fields("albedo with streams"), fields("material with streams")]);
         // The heights, with what the mountains gain.
         let r = radius(p);
         let c = center(&t.spec);
@@ -1716,7 +1748,7 @@ impl Arrays {
         let base = (c * r + own).to_array().map(|v| v.rem_euclid(FAR_PERIOD) as f32);
         let v4 = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
         // (The world walked on at eye height has its rock modelled already; table mountains are flat.)
-        let strength = if up_close(p) || p.is_city_world() { 0.0 } else if p.biota() == TEPUIS { 0.35 } else { 1.0 };
+        let strength = strength(p);
         let raise = [
             v4(c.as_vec3().to_array(), r as f32),
             v4(x, t.spec.half_tan),
@@ -1728,9 +1760,14 @@ impl Arrays {
         let array = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let (raw, material, out) = (array(&t.height), array(&t.material), array(&self.tex[3]));
         // One pass over a grid `n` texels a side: what it reads and writes, by binding.
-        let mut run = |pipe: &wgpu::ComputePipeline, n: u32, step: [f32; 4], own: Vec<(u32, &wgpu::TextureView)>| {
-            let step = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("raised patch"), contents: bytemuck::cast_slice(&step), usage: wgpu::BufferUsages::UNIFORM });
-            let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() }, wgpu::BindGroupEntry { binding: 7, resource: step.as_entire_binding() }];
+        let run = |enc: &mut wgpu::CommandEncoder, pipe: &wgpu::ComputePipeline, n: u32, step: Option<[f32; 4]>, own: Vec<(u32, &wgpu::TextureView)>, more: &[(u32, &wgpu::Buffer)]| {
+            let step = step.map(|s| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("raised patch"), contents: bytemuck::cast_slice(&s), usage: wgpu::BufferUsages::UNIFORM }));
+            let mut entries: Vec<wgpu::BindGroupEntry> = more.iter().map(|&(binding, b)| wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() }).collect();
+            // (A pass that lays out nothing of the patch does not ask for it.)
+            if let Some(step) = &step {
+                entries.push(wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() });
+                entries.push(wgpu::BindGroupEntry { binding: 7, resource: step.as_entire_binding() });
+            }
             if own.iter().any(|(k, _)| *k == 2 || *k == 3) {
                 entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&pipes.raise_sampler) });
             }
@@ -1754,35 +1791,95 @@ impl Arrays {
             }).create_view(&Default::default())
         };
         let texel = 2.0 * t.spec.half_tan * r as f32 / self.size as f32;
-        // The lie of the land, the ridges on it, then what the water cuts, size after size.
         let reach = t.spec.half_tan * r as f32;
-        let steps = if strength > 0.0 { wearing(reach, texel) } else { Vec::new() };
-        let widest = steps.first().map_or(reach, |s| s.half) + 2.0 * LIE;
-        let (lie_half, lie_side) = (widest / r as f32, (2.0 * widest / LIE).ceil() as u32);
-        let lie = grid(if strength > 0.0 { lie_side } else { 1 });
-        let (mut worn, mut half, mut side) = (None, t.spec.half_tan, 0);
-        if strength > 0.0 {
-            run(&pipes.lie, lie_side, [lie_half, 0.0, lie_half, texel], vec![(3, whole[0]), (6, whole[1]), (9, &lie)]);
-        }
-        for s in steps {
-            let to = grid(s.side);
-            let now = s.half / r as f32;
-            match &worn {
-                None => run(&pipes.stand, s.side, [now, 0.0, lie_half, texel], vec![(9, &to), (11, &lie)]),
-                Some(from) => {
-                    let (half_way, way) = (grid(side), grid(side));
-                    run(&pipes.soften[0], side, [half, s.lam, half, texel], vec![(8, from), (9, &half_way)]);
-                    run(&pipes.soften[1], side, [half, s.lam, half, texel], vec![(8, &half_way), (9, &way)]);
-                    run(&pipes.cut, s.side, [now, s.lam, half, texel], vec![(8, from), (9, &to), (10, &way)]);
+        let buffer = |n: u64| device.create_buffer(&wgpu::BufferDescriptor { label: Some("waters laid together"), size: n * 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        let one = |t: &wgpu::Texture, mip: u32, dimension| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), base_mip_level: mip, mip_level_count: Some(1), base_array_layer: 0, array_layer_count: Some(1), ..Default::default() });
+        // The finer ravines, cut in what is there, size after size.
+        let carve = |enc: &mut wgpu::CommandEncoder, steps: &[Wear], mut worn: wgpu::TextureView, mut half: f32, mut side: u32| {
+            for s in steps {
+                let to = grid(s.side);
+                let now = s.half / r as f32;
+                let (half_way, way) = (grid(side), grid(side));
+                run(enc, &pipes.soften[0], side, Some([half, s.lam, half, texel]), vec![(8, &worn), (9, &half_way)], &[]);
+                run(enc, &pipes.soften[1], side, Some([half, s.lam, half, texel]), vec![(8, &half_way), (9, &way)], &[]);
+                run(enc, &pipes.cut, s.side, Some([now, s.lam, half, texel]), vec![(8, &worn), (9, &to), (10, &way)], &[]);
+                (worn, half, side) = (to, now, s.side);
+            }
+            (worn, half)
+        };
+        let beds = buffer(if waters.is_some_and(|w| w.1[0].square.scale > 0) { self.size as u64 * self.size as u64 } else { 1 });
+        if let (Some((survey, squares)), Some(soaked)) = (waters, &soaked) {
+            let cell = survey.cell(squares[0].square.scale) as f32;
+            // (The water itself says no more of what is smaller than four cells.)
+            let steps = wearing(reach, texel, 4.5 * cell);
+            let (wide, side) = steps.first().map_or((reach + 4.0 * texel, None), |s| (s.half, Some(s.side)));
+            let side = side.unwrap_or_else(|| (2.0 * wide / texel.max(cell / 3.0)).ceil() as u32);
+            let half = wide / r as f32;
+            let sum = buffer(side as u64 * side as u64);
+            for q in squares {
+                let chart = |half: f64, side: u32| {
+                    let mut c = [[0.0f32; 4]; 10];
+                    c[..9].copy_from_slice(&survey.chart(q.square, &t.spec, half));
+                    c[9] = [KEPT as f32, RIM as f32, cell, side as f32];
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("chart"), contents: bytemuck::cast_slice(&c), usage: wgpu::BufferUsages::UNIFORM })
+                };
+                run(&mut enc, &pipes.waters[0], side, None, vec![(13, &q.height), (14, &q.streams)], &[(12, &chart(half as f64, side)), (15, &sum)]);
+                if q.square.scale > 0 {
+                    run(&mut enc, &pipes.waters[2], self.size, None, vec![(13, &q.height), (14, &q.streams)], &[(12, &chart(t.spec.half_tan as f64, self.size)), (16, &beds)]);
                 }
             }
-            (worn, half, side) = (Some(to), now, s.side);
+            let laid = grid(side);
+            run(&mut enc, &pipes.waters[1], side, None, vec![(9, &laid)], &[(15, &sum)]);
+            let (worn, half) = carve(&mut enc, &steps[steps.len().min(1)..], laid, half, side);
+            let nothing = grid(1);
+            run(&mut enc, &pipes.raise, self.size, Some([half, 1.0, half, texel]), vec![(1, &raw), (2, &material), (5, &out), (8, &worn), (11, &nothing)], &[(16, &beds)]);
+            // Water in the fields, at every size.
+            use wgpu::TextureViewDimension::{D2, D2Array};
+            if have_beds(squares) {
+                run(&mut enc, &pipes.waters[3], self.size, Some([half, 0.0, half, texel]), vec![(8, &worn), (17, &one(&t.albedo, 0, D2Array)), (18, &one(&t.material, 0, D2Array)), (19, &one(&soaked[0], 0, D2)), (20, &one(&soaked[1], 0, D2))], &[(16, &beds)]);
+                for mip in 1..soaked[0].mip_level_count() {
+                    run(&mut enc, &pipes.waters[4], (self.size >> mip).max(1), None, vec![(17, &one(&soaked[0], mip - 1, D2Array)), (18, &one(&soaked[1], mip - 1, D2Array)), (19, &one(&soaked[0], mip, D2)), (20, &one(&soaked[1], mip, D2))], &[]);
+                }
+            }
+        } else {
+            // The lie of the land, the ridges on it, then what the water cuts, size after size.
+            let steps = if strength > 0.0 { wearing(reach, texel, WIDEST_VALLEYS) } else { Vec::new() };
+            let widest = steps.first().map_or(reach, |s| s.half) + 2.0 * LIE;
+            let (lie_half, lie_side) = (widest / r as f32, (2.0 * widest / LIE).ceil() as u32);
+            let lie = grid(if strength > 0.0 { lie_side } else { 1 });
+            if strength > 0.0 {
+                run(&mut enc, &pipes.lie, lie_side, Some([lie_half, 0.0, lie_half, texel]), vec![(3, whole[0]), (6, whole[1]), (9, &lie)], &[]);
+            }
+            let (worn, half) = match steps.first() {
+                Some(s) => {
+                    let (to, half) = (grid(s.side), s.half / r as f32);
+                    run(&mut enc, &pipes.stand, s.side, Some([half, 0.0, lie_half, texel]), vec![(9, &to), (11, &lie)], &[]);
+                    carve(&mut enc, &steps[1..], to, half, s.side)
+                }
+                None => (grid(1), t.spec.half_tan),
+            };
+            run(&mut enc, &pipes.raise, self.size, Some([half, 0.0, lie_half, texel]), vec![(1, &raw), (2, &material), (5, &out), (8, &worn), (11, &lie)], &[(16, &beds)]);
         }
-        let worn = worn.unwrap_or_else(|| grid(1));
-        run(&pipes.raise, self.size, [half, 0.0, lie_half, texel], vec![(1, &raw), (2, &material), (5, &out), (8, &worn), (11, &lie)]);
-        drop(run);
+        let soaked = soaked.filter(|_| waters.is_some_and(|w| have_beds(w.1)));
+        let [albedo, material] = soaked.as_ref().map_or([&t.albedo, &t.material], |s| [&s[0], &s[1]]);
+        for (from, to) in [&t.surface, albedo, material].into_iter().zip(&self.tex) {
+            for mip in 0..to.mip_level_count() {
+                let s = (self.size >> mip).max(1);
+                enc.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo { texture: from, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    wgpu::TexelCopyTextureInfo { texture: to, mip_level: mip, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
+                    wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 1 },
+                );
+            }
+        }
         queue.submit([enc.finish()]);
     }
+}
+
+/// Whether the streams of these squares are drawn (a whole country's are not: its cells are a
+/// kilometre wide).
+fn have_beds(squares: &[Arc<Ready>]) -> bool {
+    squares[0].square.scale > 0
 }
 
 /// A grid on which the water wears the mountains of a patch (ground_raise.wgsl): the size of what it
@@ -1793,10 +1890,16 @@ struct Wear {
     side: u32,
 }
 
+/// How much of the mountains' own relief a world takes. (The one walked on at eye height has its rock
+/// modelled already; table mountains are flat.)
+fn strength(p: &Preset) -> f32 {
+    if up_close(p) || p.is_city_world() { 0.0 } else if p.biota() == TEPUIS { 0.35 } else { 1.0 }
+}
+
 /// The grids of a patch, from the widest valleys to the finest ravines it can hold. Each spreads past
 /// the next one by as far as that one looks.
-fn wearing(half: f32, texel: f32) -> Vec<Wear> {
-    let sizes: Vec<f32> = (0..7).map(|k| WIDEST_VALLEYS / (1 << k) as f32).filter(|lam| lam / texel > 3.0).collect();
+fn wearing(half: f32, texel: f32, widest: f32) -> Vec<Wear> {
+    let sizes: Vec<f32> = (0..7).map(|k| WIDEST_VALLEYS / (1 << k) as f32).filter(|&lam| lam <= widest && lam / texel > 3.0).collect();
     let mut out = Vec::new();
     let mut wide = half + 4.0 * texel;
     for (k, &lam) in sizes.iter().enumerate().rev() {
@@ -2102,6 +2205,7 @@ impl Pipes {
         let raise_text = format!("{LATTICE_NOISE}\n{RAISE}");
         let raise_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("raised patch"), source: wgpu::ShaderSource::Wgsl(raise_text.as_str().into()) });
         let [raise, lie, stand, soften_x, soften_y, cut] = [("ground-raise", "raise"), ("ground-lie", "lie"), ("ground-stand", "stand"), ("ground-soften-x", "soften_x"), ("ground-soften-y", "soften_y"), ("ground-cut", "cut")].map(|(name, entry)| planetgen_core::pipelines::compute(device, name, &raise_text, &raise_module, None, entry));
+        let waters = [("ground-collect", "collect"), ("ground-pour", "pour"), ("ground-course", "course"), ("ground-soak", "soak"), ("ground-halve", "halve")].map(|(name, entry)| planetgen_core::pipelines::compute(device, name, &raise_text, &raise_module, None, entry));
         let raise_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("raised patch"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -2144,6 +2248,7 @@ impl Pipes {
             flora_vertices: buffer_init(device, "flora vertices", bytemuck::cast_slice(&f.vertices), U::VERTEX),
             flora_indices: buffer_init(device, "flora indices", bytemuck::cast_slice(&f.indices), U::INDEX),
             raise,
+            waters,
             lie,
             stand,
             soften: [soften_x, soften_y],

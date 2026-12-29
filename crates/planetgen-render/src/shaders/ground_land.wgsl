@@ -110,6 +110,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     // (The sheet of water shows a little past the shore, under the edge of a coarse mesh.)
     if (up_close() && in.level >= 32u) { big.x = min(big.x, -0.04); }
     let soil = soil_at(q, fp);
+    let stream = smoothstep(0.90, 0.99, watered);
     let near = closeness();
     let L = light_at(up_l);
     let p = in.rel + G.eye.xyz;
@@ -227,6 +228,8 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         net_sun = shade * smoothstep(0.02, 0.25, G.sun.y);
         // From far up, the colour the generator gives; nearer, water of that colour.
         var body = mix(soil.albedo, through_water(lp, soil.albedo, depth, v, gl, fp), near);
+        // (A river of the mountains is no lagoon: its water is dark over the stones, but for the foam.)
+        body = mix(body, min(body, max(soil.albedo * 0.75, body * 0.42)), stream * near * step(wet, 0.5));
         var matte = 0.0;
         if (TROPIC) {
             var w = vec4f(0.0);

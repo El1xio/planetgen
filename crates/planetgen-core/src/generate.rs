@@ -871,6 +871,16 @@ impl Generator {
         }
     }
 
+    /// The same for the ground view (start_ground_patch), at once.
+    pub fn generate_ground(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, spec: PatchSpec) -> PatchTextures {
+        let mut job = self.start_ground_patch(device, queue, preset, spec);
+        loop {
+            if let Some(p) = self.advance_patch(device, queue, &mut job, u32::MAX) {
+                return p;
+            }
+        }
+    }
+
     /// Starts generating a patch a band of rows at a time (see advance_patch), so that an
     /// interactive view keeps drawing frames meanwhile.
     pub fn start_patch(&self, device: &wgpu::Device, queue: &wgpu::Queue, preset: &Preset, spec: PatchSpec) -> PatchJob {
