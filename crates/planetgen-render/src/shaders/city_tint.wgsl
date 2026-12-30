@@ -128,8 +128,8 @@ fn may_snow(d: vec3f) -> bool {
 fn ember_of(style: i32, deep: f32) -> vec3f {
     // (Rose, then violet, under the racks.)
     if (style == 2) { return mix(vec3f(0.56, 0.20, 0.28), vec3f(0.26, 0.16, 0.46), smoothstep(90.0, 1100.0, deep)); }
-    // (Ice blue, then violet, under the glass; blue-green, then gold, under the shells.)
-    if (style == 7) { return mix(vec3f(0.20, 0.46, 0.66), vec3f(0.30, 0.17, 0.62), smoothstep(120.0, 1300.0, deep)); }
+    // (Ice blue, then deep blue, under the glass; blue-green, then gold, under the shells.)
+    if (style == 7) { return mix(vec3f(0.20, 0.46, 0.66), vec3f(0.12, 0.26, 0.62), smoothstep(120.0, 1300.0, deep)); }
     if (style == 8) { return mix(vec3f(0.16, 0.56, 0.62), vec3f(0.90, 0.46, 0.16), smoothstep(150.0, 1000.0, deep)); }
     if (style == 9) { return mix(vec3f(0.42, 0.52, 0.60), vec3f(0.62, 0.42, 0.24), smoothstep(200.0, 1500.0, deep)); }
     // (Paler and cooler under the ice.)

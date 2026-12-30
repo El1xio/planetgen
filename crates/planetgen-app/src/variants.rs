@@ -8,7 +8,7 @@ pub fn variant_text(prefix: &str) -> Option<&'static str> {
         "ECR" => "Une ruche d'acier sombre et de bronze, dense à perte de vue, où les tours s'allument en blanc froid.",
         "ECI" => "Un monde-usine bâti comme un chantier naval : plaques d'acier rouillé, proues ocre penchées sur le vide, grues et hauts fourneaux sous une poussière rousse.",
         "ECN" => "Des logements empilés entre des pylônes sombres, des enseignes en japonais, des places mouillées où se reflètent les néons : un monde qui vit la nuit.",
-        "ECV" => "Une forêt de gratte-ciel de verre et d'acier au-dessus de quartiers serrés sur leurs socles : façades miroir, enseignes, écrans géants, et une brume bleue où se perdent les lumières.",
+        "ECV" => "Une ville basse et régulière, toute dans la même teinte de verre et d'acier, d'où montent de rares forêts de gratte-ciel : façades miroir, enseignes pâles, et une brume bleue où se perdent les lumières.",
         "ECF" => "Des colosses aux coques claires, ouverts comme des fleurs, au-dessus d'une ville basse couverte de jardins et de terrains de jeu ; entre les toits, des gorges de lumière où filent les vaisseaux.",
         "ECA" => "Un monde de tôles grises : de hautes tours aveugles, plaquées d'acier du pied à la cime, où brillent quelques fenêtres ; à leurs pieds, des ponts usinés à perte de vue sous une brume froide que percent des projecteurs.",
         "ECJ" => "Une ville basse et verte, semée de jardins et de bosquets entre les constructions.",

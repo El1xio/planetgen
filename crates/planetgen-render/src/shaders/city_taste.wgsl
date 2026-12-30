@@ -36,21 +36,12 @@ fn racks_roof(own: vec2f, zone: vec2f) -> vec3f {
     return c;
 }
 
-// The roofs of the towns of glass: gravel, pale pavers, slabs, sheets that drink the sun, brick, boards. A
-// district has two of them it likes best.
-fn panes_roof(own: vec2f, zone: vec2f) -> vec3f {
+// The one hue of a town of glass, that of its planet (`rock`), softened: houses differ by how light they are alone.
+fn panes_hue(rock: vec3f) -> vec3f { return mix(vec3f(1.0), rock / max(dot(rock, vec3f(0.30, 0.55, 0.15)), 1e-3), 0.45); }
+// Their roofs, one in five dark. (Their mean is told in map.rs: roofs_mean.)
+fn panes_roof(own: vec2f, rock: vec3f) -> vec3f {
     let h = fract(own.y * 12.7 + own.x);
-    var k = fract(own.x * 21.3 + zone.x * 2.0);
-    let mine = fract(own.y * 27.1 + own.x * 3.7);
-    if (mine < 0.34) { k = fract(zone.x * 7.0 + zone.y * 3.0); } else if (mine < 0.52) { k = fract(zone.y * 11.0); }
-    if (k < 0.20) { return mix(vec3f(0.185, 0.185, 0.182), vec3f(0.262, 0.255, 0.240), h); }
-    if (k < 0.40) { return vec3f(0.440, 0.436, 0.424) * (0.80 + 0.30 * h); }
-    if (k < 0.58) { return mix(vec3f(0.150, 0.146, 0.142), vec3f(0.330, 0.318, 0.300), h); }
-    if (k < 0.67) { return vec3f(0.040, 0.058, 0.096) * (0.85 + 0.5 * h); }
-    if (k < 0.75) { return vec3f(0.092, 0.094, 0.098) * (0.8 + 0.5 * h); }
-    if (k < 0.84) { return vec3f(0.300, 0.140, 0.088) * (0.75 + 0.4 * h); }
-    if (k < 0.93) { return vec3f(0.330, 0.245, 0.150) * (0.75 + 0.4 * h); }
-    return vec3f(0.105, 0.170, 0.168) * (0.8 + 0.4 * h);
+    return panes_hue(rock) * select(mix(0.17, 0.34, h), 0.09, fract(own.x * 21.3) < 0.2);
 }
 
 // The metals of the towns of steel. Half the houses are of the grey they all once were; of the others most

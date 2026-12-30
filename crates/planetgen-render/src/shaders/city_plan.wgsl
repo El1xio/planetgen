@@ -314,7 +314,8 @@ fn plan_tint(q: Lies, fp: f32) -> vec3f {
     let c = plan_own(q.province, 3u);
     let realm = plan_realm(q.province);
     let light = (0.87 + 0.26 * a.x) * (0.84 + 0.32 * w.x) * (0.94 + 0.12 * b.x) * (0.92 + 0.16 * c.x + 0.24 * realm.x);
-    let warm = 0.10 * a.y + 0.14 * w.y + 0.06 * b.y + 0.14 * c.y + 0.24 * realm.y;
+    var warm = 0.10 * a.y + 0.14 * w.y + 0.06 * b.y + 0.14 * c.y + 0.24 * realm.y;
+    if (chart.rock.w > 6.5 && chart.rock.w < 7.5) { warm *= 0.2; }
     return light * vec3f(1.0 + warm, 1.0, 1.0 - warm);
 }
 

@@ -8,8 +8,9 @@ fn to_come() -> bool { return city_style() == 8; }
 // Style 9: blind towers of steel, a few hard lights.
 fn of_steel() -> bool { return city_style() == 9; }
 
-// Of the towns of glass: ice, teal, warm white, amber, red, magenta, green, violet, white floodlight.
-const PANE_HUES: array<vec3f, 9> = array<vec3f, 9>(vec3f(0.30, 0.62, 1.0), vec3f(0.04, 0.86, 0.78), vec3f(1.0, 0.76, 0.50), vec3f(1.0, 0.45, 0.05), vec3f(1.0, 0.055, 0.03), vec3f(1.0, 0.05, 0.40), vec3f(0.10, 0.95, 0.28), vec3f(0.40, 0.15, 1.0), vec3f(1.05, 1.25, 1.45));
+// Of the towns of glass: ice, pale ice, warm white, a warmer one, then blues where others have red, magenta, green and
+// violet, white floodlight.
+const PANE_HUES: array<vec3f, 9> = array<vec3f, 9>(vec3f(0.30, 0.62, 1.0), vec3f(0.30, 0.78, 1.0), vec3f(1.0, 0.76, 0.50), vec3f(1.0, 0.66, 0.36), vec3f(0.42, 0.70, 1.0), vec3f(0.40, 0.56, 1.0), vec3f(0.24, 0.72, 0.95), vec3f(0.30, 0.46, 1.0), vec3f(1.05, 1.25, 1.45));
 // Of the towns to come: cyan, warm white, amber, orange, white floodlight, red, green, violet.
 const SHELL_HUES: array<vec3f, 8> = array<vec3f, 8>(vec3f(0.06, 0.82, 0.95), vec3f(1.0, 0.80, 0.56), vec3f(1.0, 0.52, 0.10), vec3f(1.0, 0.27, 0.04), vec3f(1.15, 1.20, 1.25), vec3f(1.0, 0.05, 0.03), vec3f(0.14, 0.95, 0.42), vec3f(0.42, 0.24, 1.0));
 
@@ -21,49 +22,29 @@ fn town_hue(which: i32, own: vec2f) -> vec3f {
 
 // ---- what they are made of
 
+// (All of the one hue of their planet, a few shades of it; ports paler.)
 fn panes_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
-    let c = city_stone(mix(G.rock.rgb, G.beach.rgb, 0.10));
+    let hue = panes_hue(G.rock.rgb);
     let h = fract(own.x * 7.7 + own.y * 3.1);
-    let k = select(fract(own.y * 19.3 + tone.x * 3.0), 0.55, of_port);
-    let worn = 0.86 + 0.28 * fract(own.y * 5.3);
-    // Tiles of the flats: cream, pink, grey, sea green, washed out by the rain.
-    var tile = vec3f(0.42, 0.395, 0.345);
-    if (k > 0.18) { tile = vec3f(0.385, 0.300, 0.255); }
-    if (k > 0.30) { tile = vec3f(0.360, 0.365, 0.360); }
-    if (k > 0.44) { tile = vec3f(0.245, 0.300, 0.285); }
-    if (k > 0.53) { tile = vec3f(0.560, 0.552, 0.530); }
-    // (And of late: brick, ochre, the blue of the bay, coral.)
-    if (k > 0.70) { tile = vec3f(0.330, 0.130, 0.082); }
-    if (k > 0.79) { tile = vec3f(0.460, 0.300, 0.120); }
-    if (k > 0.87) { tile = vec3f(0.165, 0.255, 0.330); }
-    if (k > 0.94) { tile = vec3f(0.480, 0.215, 0.165); }
-    tile = mix(tile, c, 0.15) * worn;
-    // Cladding: pale stone, grey granite, now and then a dark one.
-    var clad = mix(vec3f(0.44, 0.43, 0.41), vec3f(0.31, 0.31, 0.32), h);
-    if (h > 0.60) { clad = vec3f(0.590, 0.585, 0.570); }
-    if (h > 0.78) { clad = vec3f(0.420, 0.330, 0.235); }
-    if (h > 0.88) { clad = vec3f(0.115, 0.112, 0.115); }
-    if (h < 0.10) { clad = vec3f(0.340, 0.235, 0.170); }
-    clad = mix(clad, c, 0.20) * worn;
-    // Metal of the frames: bare, white, bronze or black by houses.
-    var frame = vec3f(0.36, 0.38, 0.40);
-    if (k > 0.40) { frame = vec3f(0.62, 0.63, 0.64); }
-    if (k > 0.62) { frame = vec3f(0.070, 0.074, 0.082); }
-    if (k > 0.74) { frame = vec3f(0.340, 0.225, 0.095); }
-    if (k > 0.85) { frame = vec3f(0.300, 0.120, 0.070); }
-    if (k > 0.92) { frame = vec3f(0.095, 0.150, 0.146); }
-    let steel = vec3f(0.33, 0.345, 0.36) * worn;
+    let k = fract(own.y * 19.3);
+    let worn = 0.90 + 0.20 * fract(own.y * 5.3);
+    // Tiles of the flats; cladding, now and then a dark one; metal of the frames.
+    var tile = hue * mix(0.34, 0.48, k) * worn;
+    var clad = hue * select(mix(0.32, 0.48, h), 0.13, h > 0.90) * worn;
+    var frame = hue * select(mix(0.34, 0.52, k), 0.085, k > 0.80);
+    if (of_port) { tile = vec3f(0.54, 0.55, 0.555); clad = vec3f(0.57, 0.58, 0.585); frame = vec3f(0.60, 0.61, 0.62); }
+    let steel = hue * 0.34 * worn;
     var alb = clad;
     switch (id) {
         case 0: { alb = tile; }
         case 1: { alb = frame; }
         case 3: { alb = mix(frame, clad, step(0.6, h)); }
-        case 4: { alb = select(mix(panes_roof(own, tone.xy), G.rock.rgb, 0.30), vec3f(0.400, 0.400, 0.395), of_port); }
-        case 5: { alb = mix(vec3f(0.235, 0.235, 0.240), vec3f(0.290, 0.275, 0.255), h) * 0.85; }
+        case 4: { alb = select(panes_roof(own, G.rock.rgb), vec3f(0.400, 0.400, 0.395), of_port); }
+        case 5: { alb = hue * 0.215; }
         case 6: { alb = mix(frame, vec3f(0.66, 0.67, 0.68), 0.6); }
-        case 7: { alb = select(steel, vec3f(0.085, 0.088, 0.094), h > 0.62); }
-        case 8: { alb = vec3f(0.30, 0.305, 0.31) * worn; }
-        case 9: { alb = vec3f(0.115, 0.118, 0.122); }
+        case 7: { alb = select(steel, hue * 0.088, h > 0.62); }
+        case 8: { alb = hue * 0.30 * worn; }
+        case 9: { alb = hue * 0.118; }
         default: {}
     }
     return Made(clad, vec3f(0.12, 0.125, 0.13), vec3f(0.42, 0.43, 0.44), alb, 0.0);
@@ -96,21 +77,11 @@ fn steel_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     return Made(plate * 1.2, plate * 0.5, bare, alb, 0.0);
 }
 
-// What coated glass sends back, by houses, a third of them as their district likes it: blue, silver, grey, sea
-// green, bronze, gold, rose, emerald, violet, nearly white. (`f0` of a mirror.)
-fn pane_coat(own: vec2f, zone: vec2f) -> vec3f {
-    var h = fract(own.x * 17.7 + own.y * 5.9);
-    if (fract(own.y * 41.3 + own.x * 7.7) < 0.34) { h = fract(zone.x * 9.0 + zone.y * 4.0); }
-    if (h < 0.20) { return vec3f(0.115, 0.165, 0.215); }
-    if (h < 0.34) { return vec3f(0.290, 0.315, 0.335); }
-    if (h < 0.42) { return vec3f(0.150, 0.160, 0.170); }
-    if (h < 0.53) { return vec3f(0.105, 0.180, 0.190); }
-    if (h < 0.62) { return vec3f(0.240, 0.160, 0.090); }
-    if (h < 0.71) { return vec3f(0.370, 0.275, 0.135); }
-    if (h < 0.79) { return vec3f(0.290, 0.190, 0.165); }
-    if (h < 0.87) { return vec3f(0.095, 0.170, 0.130); }
-    if (h < 0.93) { return vec3f(0.150, 0.145, 0.200); }
-    return vec3f(0.430, 0.450, 0.460);
+// What coated glass sends back: the hue of the planet, lighter or darker by houses, one in eight silvered. (`f0` of a mirror.)
+fn pane_coat(own: vec2f) -> vec3f {
+    let h = fract(own.x * 17.7 + own.y * 5.9);
+    if (h > 0.875) { return panes_hue(G.rock.rgb) * 0.31; }
+    return G.rock.rgb / max(dot(G.rock.rgb, vec3f(0.30, 0.55, 0.15)), 1e-3) * mix(0.12, 0.22, h);
 }
 
 // (Whether what is drawn is a starport, or its control tower: never of the dark houses.)
@@ -215,7 +186,7 @@ fn glass_wall(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, axes: A
     let n = normalize(N + (pane - 0.5) * 0.016 * near_);
     let nv = clamp(dot(n, v), 0.02, 1.0);
     let open = 0.30 + 0.70 * i.part.y / (1.0 - 0.45 * (1.0 - i.part.y));
-    let coat = pane_coat(own, fract(i.tone.xy));
+    let coat = pane_coat(own);
     let fr = coat + (1.0 - coat) * pow(1.0 - nv, 5.0);
     // Behind the pane: rooms one hardly makes out by day, blinds here and there, the edge of each floor.
     let floor_ = smoothstep(0.95 + fv, 0.95 - fv, q.y);
@@ -530,10 +501,13 @@ fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32,
         }
         // (By day hardly more than the dark glass it hangs on.)
         let nv = clamp(dot(N, v), 0.02, 1.0);
-        let glass_ = city_seen(reflect(-v, N), L, 0.12) * (pane_coat(own, fract(i.tone.xy)) + 0.8 * pow(1.0 - nv, 5.0)) + vec3f(0.012, 0.014, 0.016) * around(N, L);
+        let glass_ = city_seen(reflect(-v, N), L, 0.12) * (pane_coat(own) + 0.8 * pow(1.0 - nv, 5.0)) + vec3f(0.012, 0.014, 0.016) * around(N, L);
         return glass_ + light_net(i.uv, which, own, f, which >= 12) * (0.010 * u.sun.w + 0.70 * night);
     }
-    if (which < 8 && !to_come()) { return neon_sign(code, i.uv, fw, own, fixed_) * strong * 0.55; }
+    if (which < 8 && !to_come()) { 
+        let sign_ = neon_sign(code, i.uv, fw, own, fixed_) * strong * 0.55;
+        return select(sign_, town_hue(which & 3, own) * dot(sign_, vec3f(0.4)), of_glass());
+    }
     if (which < 8) { return lit_hall(i.uv, which, own, f) * vec3f(0.92, 1.0, 1.08) * (0.16 * u.sun.w + 0.85 * night); }
     if (!to_come()) { return lit_hall(i.uv, which, own, f) * (0.12 * u.sun.w + 0.80 * night); }
     // The core of a colossus: light that climbs behind its ribs, storey over storey.

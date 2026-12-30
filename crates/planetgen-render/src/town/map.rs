@@ -65,7 +65,11 @@ fn roofs_mean(p: &Preset) -> [f32; 3] {
         Style::Carried => [0.2441, 0.2363, 0.2198],
         Style::Racks => [0.1027, 0.0887, 0.0866],
         Style::Yards => [0.1590, 0.1210, 0.0890],
-        Style::Panes => [0, 1, 2].map(|k| [0.0944, 0.0877, 0.0820][k] + 0.18 * rock[k]),
+        Style::Panes => {
+            // (`panes_hue`, city_taste.wgsl.)
+            let g = rock[0] * 0.30 + rock[1] * 0.55 + rock[2] * 0.15;
+            rock.map(|c| 0.122 * (0.55 + 0.45 * c / g.max(1e-3)))
+        }
         Style::Shells => [0.2246, 0.2293, 0.1854],
         Style::Steel => [0.0890, 0.0963, 0.1062],
         Style::Cleft => {

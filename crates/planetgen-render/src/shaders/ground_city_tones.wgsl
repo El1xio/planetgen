@@ -395,7 +395,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     if (of_steel() && id < 9) { col += city_seen(reflect(rel / dist, N), L, 0.45) * mix(vec3f(0.115, 0.140, 0.167), 0.06 + 0.75 * made.alb, 0.7 * steel_metal(own, fract(i.tone.xy)).w) * open; }
     if (of_glass() && a.a > 0.02) {
         let nv = clamp(-dot(N, rel) / dist, 0.02, 1.0);
-        let coat = pane_coat(own, fract(i.tone.xy));
+        let coat = pane_coat(own);
         col += city_seen(reflect(rel / dist, N), L, 0.15) * (coat + (1.0 - coat) * pow(1.0 - nv, 5.0)) * a.a * open;
     }
     let night = city_night();
@@ -456,7 +456,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let spark = dist * u.screen.z > select(1.1, 5.5, kind == 15);
     let far = vec4f(0.0, 0.0, 0.0, select(max(dist * 1e-3, 1e-6), min(-dist * 1e-3, -1e-6) - select(0.0, 100.0, spark), ship));
     var own = vec2f(i.look.y, fract(i.tone.w));
-    // (Towns of glass and of steel have houses of every colour; their ports are white and silver, or of cold grey.)
+    // (Towns of glass and of steel have houses of many shades; their ports are white and silver, or of cold grey.)
     if (of_port && of_glass()) { own = vec2f(0.009, 0.5); }
     if (of_port && of_steel()) { own = vec2f(0.24, 0.9); }
     var id = i32(i.part.x + 0.5) - 30;
@@ -778,8 +778,8 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         if (city_style() == 3) { alb = yards_paint(own) * 1.3; }
         if (to_come() && !ship) { alb = shells_paint(own) * 1.3; }
         if ((of_glass() || of_steel()) && !ship) {
-            // (White or pale grey for the most part; what stands on a square always.)
-            let k = select(fract(own.x * 13.7), 0.0, (kind >= 16 && kind < 24) || (kind > 88 && kind < 95) || kind == 59 || kind == 61 || (kind >= 64 && kind < 76 && of_glass()));
+            // (White or pale grey for the most part; what stands on a square always, and all of the towns of glass.)
+            let k = select(fract(own.x * 13.7), 0.0, of_glass() || (kind >= 16 && kind < 24) || (kind > 88 && kind < 95) || kind == 59 || kind == 61);
             alb = vec3f(0.60, 0.61, 0.62) * 1.3;
             if (k > 0.66) { alb = vec3f(0.27, 0.115, 0.080); }
             if (k > 0.76) { alb = vec3f(0.46, 0.27, 0.050); }
@@ -1004,7 +1004,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // Mirrors: sharp glass, dull metal, polished floors.
     let nv = clamp(dot(nn, v), 0.02, 1.0);
     var f0 = mix(vec3f(select(0.035, 0.05, id == 5)), alb, metal);
-    f0 = mix(f0, select(vec3f(0.07, 0.075, 0.085), pane_coat(own, fract(i.tone.xy)), of_glass()), max(glass, panes));
+    f0 = mix(f0, select(vec3f(0.07, 0.075, 0.085), pane_coat(own), of_glass()), max(glass, panes));
     // (Bare steel: each plate has the sky or the towers across in it, dimly, duller where it is stained.)
     if (of_steel() && !ship && id != 5 && id != 9 && id != 10) {
         let own_ = steel_metal(own, fract(i.tone.xy)).w;

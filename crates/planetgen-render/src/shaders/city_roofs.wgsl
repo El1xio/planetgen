@@ -46,7 +46,7 @@ fn bare_roof(tone: vec3f, own: vec2f) -> vec3f {
     if (Q.rock.w > 7.5) {
         return planted(shells_roof(own, tone.xy) * 0.95, own);
     }
-    if (Q.rock.w > 6.5) { return mix(panes_roof(own, tone.xy) * 0.92, Q.rock.rgb, 0.30) * 0.60; }
+    if (Q.rock.w > 6.5) { return panes_roof(own, Q.rock.rgb) * 0.55; }
     if (Q.rock.w > 2.5) { return yards_roof(own, tone.xy); }
     let c = city_stone(tone);
     let g = dot(c, vec3f(0.30, 0.55, 0.15));

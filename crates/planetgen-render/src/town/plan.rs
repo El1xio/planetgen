@@ -134,9 +134,12 @@ fn natural(kind: u8) -> [f32; 2] {
 fn is_block(kind: u8) -> bool {
     kind != PLAZA && crate::flora_city::is_block(kind as usize)
 }
+/// Blocks of the towns of glass one knows again at every corner, and that go with nothing: dishes, a flying saucer, a heap
+/// of boxes, a snail, a star, a ring, round fields, a sunflower, basins, shells, a dome of glass, tents. No longer built.
+const ODD: [u8; 12] = [31, 34, 35, 64, 65, 66, 70, 71, 72, 73, 74, 75];
 /// Those that may stand for a kind in a style: itself, then its cousins.
 fn cousins(kind: u8, style: Style) -> impl Iterator<Item = u8> {
-    (0..crate::flora_city::CITY_KINDS as u8).filter(move |&k| crate::flora_city::cousin(k as usize) == kind as usize && crate::flora_city::is_built(k as usize, style))
+    (0..crate::flora_city::CITY_KINDS as u8).filter(move |&k| crate::flora_city::cousin(k as usize) == kind as usize && !(style == Style::Panes && ODD.contains(&k)) && crate::flora_city::is_built(k as usize, style))
 }
 
 /// What a world asks of its city.
@@ -159,6 +162,8 @@ pub struct Temper {
     /// Share of its blocks that are lone towers (0: as on most), and how high most of these go.
     lone: f32,
     spire: f32,
+    /// Where every roof stops outside of the centres of affairs, metres (infinite: nowhere).
+    roofline: f32,
     /// Whether anything may grow in it.
     green: bool,
     /// Whether the great rings and axes cross it: not where its towns stand apart.
@@ -188,6 +193,7 @@ impl Temper {
             crust: 0.94 + 0.08 * c.density,
             lone: 0.0,
             spire: 0.0,
+            roofline: f32::INFINITY,
             green: false,
             giants: c.coverage >= 0.999 || c.oceans >= 0.999,
             trades: [0.12, 0.05 + 0.13 * c.density, 0.21, 0.15, 0.08, 0.04 + 0.05 * c.monuments, 0.12, 0.05 + 0.12 * c.greenery, 0.06],
@@ -202,8 +208,8 @@ impl Temper {
             "ECI" => Temper { trades: [0.06, 0.09, 0.15, 0.42, 0.13, 0.03, 0.10, 0.01, 0.03], towers: 0.7, marks: 0.3, squares: 0.5, rings: 0.08, garden: 0.02, ..usual },
             "ECN" => Temper { trades: [0.10, 0.20, 0.23, 0.14, 0.07, 0.03, 0.17, 0.02, 0.11], towers: 1.45, ..usual },
             "ECJ" => Temper { trades: [0.07, 0.09, 0.22, 0.03, 0.05, 0.08, 0.09, 0.35, 0.05], garden: 0.72, towers: 0.6, squares: 2.6, rings: 0.4, crust: 0.88, ..usual },
-            // Of glass: towers everywhere, in whole woods here, by ones and twos there.
-            "ECV" => Temper { trades: [0.12, 0.33, 0.15, 0.11, 0.07, 0.05, 0.06, 0.08, 0.09], towers: 2.3, lone: 0.13 * c.density, spire: 330.0, garden: 0.10, marks: 0.45, squares: 1.3, rings: 0.10, crust: 1.04, ..usual },
+            // Of glass: a low, even town, and its towers in the centres of affairs alone.
+            "ECV" => Temper { trades: [0.12, 0.33, 0.15, 0.11, 0.07, 0.05, 0.06, 0.08, 0.09], towers: 2.3, roofline: 125.0, garden: 0.10, marks: 0.45, squares: 1.3, rings: 0.10, crust: 0.88, ..usual },
             // To come: a low town under a few colossi.
             "ECF" => Temper { trades: [0.12, 0.11, 0.21, 0.09, 0.08, 0.09, 0.08, 0.20, 0.08], towers: 0.85, lone: 0.004, spire: 180.0, garden: 0.42, marks: 1.3, squares: 2.2, rings: 0.34, crust: 0.90, ..usual },
             // Of steel: broad low decks, blind towers standing far apart or in dark knots.
@@ -231,6 +237,10 @@ impl Temper {
 }
 
 impl Temper {
+    /// Whether towers of the common kinds may stand among a trade.
+    fn rises(&self, trade: Trade) -> bool {
+        if self.roofline.is_finite() { trade == Trade::Affairs } else { trade.tall() }
+    }
     /// How many of `MASSES` its style has.
     fn masses(&self) -> usize {
         if self.style.has_more() { 10 } else { 8 }
@@ -842,6 +852,8 @@ pub fn tint(t: &Temper, radius: f64, n: Number) -> [f32; 3] {
     let realm = realm(t, site(t, radius, 1, province));
     let light = (0.87 + 0.26 * q[0]) * (0.84 + 0.32 * w[0]) * (0.94 + 0.12 * a[0]) * (0.92 + 0.16 * b[0] + 0.24 * realm[0]);
     let warm = 0.10 * q[1] + 0.14 * w[1] + 0.06 * a[1] + 0.14 * b[1] + 0.24 * realm[1];
+    // (The towns of glass are of one colour.)
+    let warm = if t.style == Style::Panes { 0.2 * warm } else { warm };
     [light * (1.0 + warm), light, light * (1.0 - warm)]
 }
 
@@ -1100,7 +1112,7 @@ impl Maker {
             let dome = self.summit.map_or(0.0, |s| 1.0 - smooth(200.0, 3000.0, s.distance(c)));
             return Some((kind, (tall * (0.80 + 1.20 * dome)).clamp(210.0 + 260.0 * dome, (side * (9.0 + 3.5 * dome)).min(1350.0 + 700.0 * dome))));
         }
-        if z.lone <= 0.0 {
+        if z.lone <= 0.0 || self.t.roofline.is_finite() {
             return None;
         }
         // (On the worlds that ask for many, by districts and by kilometres.)
@@ -1151,7 +1163,10 @@ impl Maker {
             }
             // (Every quarter has its own: no tower of affairs among the homes.)
             let trade = self.trade_at(c);
-            if !trade.tall() && !trade.alone().iter().any(|a| a.0 == kind || a.0 as usize == crate::flora_city::cousin(kind as usize)) || trade == Trade::Games && tall > 760.0 {
+            if trade != Trade::Affairs && tall > self.t.roofline {
+                continue;
+            }
+            if !self.t.rises(trade) && !trade.alone().iter().any(|a| a.0 == kind || a.0 as usize == crate::flora_city::cousin(kind as usize)) || trade == Trade::Games && tall > 760.0 {
                 continue;
             }
             if let Some(q) = court {
@@ -1310,9 +1325,7 @@ impl Maker {
             }
             // (Two of the four are more to its taste; now and then one of another trade slips in.)
             let taste = |n: usize| if (n + zone as usize * 7 + zone as usize / 3 + kind as usize) % 4 < 2 { 1.0 } else { 0.45 };
-            // (What one knows again from far off is not to be met at every corner.)
-            let loud = |k: u8| if style == Style::Panes && matches!(k, 66 | 75) { 0.32 } else { 1.0 };
-            let mut left: Vec<(u8, f32)> = cousins(kind, style).enumerate().map(|(n, k)| (k, taste(n) * loud(k))).collect();
+            let mut left: Vec<(u8, f32)> = cousins(kind, style).enumerate().map(|(n, k)| (k, taste(n))).collect();
             let other = if self.zones[zone as usize].trade == Trade::Mixed { 0.11 } else { 0.015 };
             // (The furthest from its like wins below: strangers would win everywhere among the homes in steps, few as they are.)
             let strange = kind != SLOPE || self.d.chance(0.16);
@@ -1368,6 +1381,13 @@ impl Maker {
             _ => Zone { lone: 1.0, kinds: [(COURT, 0.9), (TERRACE, 0.8), (WORKS, 0.55), (VAULTS, 0.20)], high: d.range(0.84, 1.10), rough: 0.12, grain: d.range(84.0, 134.0), ..usual },
             },
         };
+        let mut zone = zone;
+        if t.roofline.is_finite() {
+            zone.most = zone.most.min(t.roofline);
+            if trade == Trade::Homes {
+                (zone.high, zone.least) = (zone.high * 0.72, 70.0);
+            }
+        }
         self.zones.push(zone);
         self.zones.len() - 1
     }
@@ -2410,7 +2430,8 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
         // Squares at its feet, out along the avenues.
         m.forecourts(own, way, places);
     };
-    let kinds = [(SHELL, 1.0), (NAVE, 0.55), (ASSEMBLY, 0.6)];
+    let high = if t.roofline.is_finite() { 0.0 } else { 1.0 };
+    let kinds = [(SHELL, 1.0), (NAVE, 0.55 * high), (ASSEMBLY, 0.6 * high)];
     // (Some rings lie round a well.)
     if ringed && m.d.chance(0.4) {
         let well = m.d.range(260.0, 450.0);
@@ -2649,7 +2670,8 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         }
     }
     let all = share.iter().sum::<f32>().max(1.0);
-    let crowd = (share[Trade::Mixed as usize] + 2.6 * share[Trade::Affairs as usize] + 0.5 * share[Trade::Games as usize]) / all;
+    let crowd = if t.roofline.is_finite() { 0.0 } else { share[Trade::Mixed as usize] };
+    let crowd = (crowd + 2.6 * share[Trade::Affairs as usize] + if t.roofline.is_finite() { 0.0 } else { 0.5 * share[Trade::Games as usize] }) / all;
     for (many, apart, high, around) in [(1.05, 7000.0, (1500.0, 2400.0), (11, 9)), (2.1, 4700.0, (850.0, 1400.0), (7, 6)), (1.9, 3700.0, (460.0, 760.0), (3, 3))] {
         let many = many * t.towers * size * crowd;
         let count = many.floor() as usize + usize::from(m.d.chance(many.fract()));
@@ -2658,7 +2680,7 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
                 let p = vec2(m.d.range(lo.x, hi.x), m.d.range(lo.y, hi.y));
                 let trade = m.trade_at(p);
                 let apart = apart * if trade == Trade::Affairs { 0.42 } else { 1.0 };
-                if !trade.tall() || trade == Trade::Games && high.0 > 700.0 || !m.ground.inside(p, 420.0) || clusters.iter().any(|c| c.0.distance(p) < apart) || marks.iter().any(|c| c.0.distance(p) < 1500.0) {
+                if !t.rises(trade) || trade == Trade::Games && high.0 > 700.0 || !m.ground.inside(p, 420.0) || clusters.iter().any(|c| c.0.distance(p) < apart) || marks.iter().any(|c| c.0.distance(p) < 1500.0) {
                     continue;
                 }
                 let tall = m.d.range(high.0, high.1) * (0.85 + 0.15 * t.towers);
@@ -2692,7 +2714,7 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         };
         let kind = m.d.pick(&[(SHELL, 1.0), (STRATA, 1.0), (CASCADE, 0.6), (LANTERN, 1.0)]);
         if own > 0 {
-            m.tower(c, 20.0, own, natural(own)[1], Vec2::X);
+            m.tower(c, 20.0, own, natural(own)[1].min(t.roofline), Vec2::X);
         } else if kind == SHELL && m.rounds[k].r > 640.0 {
             let s = Square::new(c, 380.0, Vec2::X);
             if m.free(&s, 20.0, None) {
@@ -2700,7 +2722,7 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             }
         } else {
             let tall = m.d.range(reach(kind.max(ARCH))[0], reach(kind.max(ARCH))[1]);
-            m.tower(c, 60.0, if kind == SHELL { STRATA } else { kind }, tall.min(620.0), Vec2::X);
+            m.tower(c, 60.0, if kind == SHELL { STRATA } else { kind }, tall.min(620.0).min(t.roofline), Vec2::X);
         }
     }
     m.hearts = clusters.clone();
@@ -2708,13 +2730,14 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     let km = (hi - lo).x * (hi - lo).y * 1e-6;
     let mut wonders: Vec<(Vec2, f32)> = Vec::new();
     for trade in TRADES.into_iter().filter(|&t| share[t as usize] > 0.0) {
-        for &(kind, often, k) in trade.alone() {
+        // (Under a roofline only what would not look crushed by it.)
+        for &(kind, often, k) in trade.alone().iter().filter(|a| natural(a.0)[1] < 2.2 * t.roofline) {
             for _ in 0..(often * km) as usize {
                 let p = vec2(m.d.range(lo.x, hi.x), m.d.range(lo.y, hi.y));
                 if m.trade_at(p) != trade || !m.ground.inside(p, 60.0) {
                     continue;
                 }
-                let tall = natural(kind)[1] * k * m.d.range(0.84, 1.16);
+                let tall = (natural(kind)[1] * k * m.d.range(0.84, 1.16)).min(t.roofline);
                 let own = m.great.len();
                 // (None twice near itself.)
                 if wonders.iter().any(|w| w.0.distance(p) < 420.0) {
@@ -2764,6 +2787,9 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     sights.sort_by(|a, b| b.1.total_cmp(&a.1));
     // (What stands alone in its quarter is worth a look too.)
     sights.extend(wonders.iter().step_by((wonders.len() / 24).max(1)));
+    if sights.is_empty() && t.roofline.is_finite() {
+        sights.push(((lo + hi) * 0.5, t.roofline));
+    }
     for &(c, high) in &sights {
         let n = (if high > 900.0 { 2.0 } else { 1.0 } * t.squares).round() as usize;
         for _ in 0..n {
@@ -2932,7 +2958,7 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     if t.giants {
         let table = giants(t);
         for b in m.great.iter_mut().chain(&mut m.crust) {
-            if b.lift == 0.0 && !matches!(b.kind, PLAZA | STARPORT | BRIDGE | POWER | STACKS | TILE..=QUAY) && !crate::flora_city::is_small(b.kind as usize) && wall(&table, radius, (at + (x * b.s.c.x as f64 + z * b.s.c.y as f64) / radius).normalize()) {
+            if b.lift == 0.0 && (b.tall > t.roofline || t.roofline.is_infinite()) && !matches!(b.kind, PLAZA | STARPORT | BRIDGE | POWER | STACKS | TILE..=QUAY) && !crate::flora_city::is_small(b.kind as usize) && wall(&table, radius, (at + (x * b.s.c.x as f64 + z * b.s.c.y as f64) / radius).normalize()) {
                 b.tall = (b.tall + 1.3 * b.tall.min(500.0)).min(b.tall.max(2500.0));
             }
         }
@@ -3181,6 +3207,21 @@ mod tests {
                 assert_eq!(with, 0);
             }
         }
+    }
+
+    /// In the towns of glass nothing goes over the roofline but the towers of a centre of affairs, and the ports.
+    #[test]
+    fn glass_keeps_its_roofline() {
+        let p = Preset::from_code("ECV-00000001").unwrap();
+        let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+        let (mut low, mut high) = (0, 0);
+        for (_, n) in near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 40_000.0) {
+            let q = plan(&t, r, n);
+            let over = q.roofs.iter().filter(|b| (b.own >> 24) as u8 != STARPORT && b.tall > t.roofline + 0.1).count();
+            assert!(q.roofs.len() < 1000 || !q.places.is_empty(), "{n:?}");
+            if core(&t, n) { high += over } else { low += over }
+        }
+        assert!(low == 0 && high > 0, "{low} {high}");
     }
 
     /// The plates that hover: some on every world, few of them, each beside a tower and clear of all the rest. With
