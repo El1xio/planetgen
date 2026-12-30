@@ -187,3 +187,13 @@ programme : `recettes_beton.py`.
 - Les arêtes vives sont arrondies à l'image (`edges_worn` dans low_city.wgsl), de 5,5 cm : ne pas ajouter de chanfrein pour cela.
 - Néon : `town/signs.rs` mesure chaque enseigne et chaque écran au chargement. Une recette n'a qu'à poser `board(...)` avec LETTERS, SHEET ou SCREEN :
   les mots s'ajustent au nombre de lettres, et un écran montre deux ou trois pubs à tour de rôle, ou les fait défiler s'il est très long.
+
+## Les boutiques
+
+- `etals.py` (avec `etals_table.py`, `etals_rue.py`, `etals_cafe.py`) modèle au hasard dans Blender vingt intérieurs de boutiques et les photographie de face en trois plans ;
+  il dessine aussi leurs enseignes et leurs affiches : `python tools/ville/etals.py --planche apercu.jpg` (4 minutes, écrit `assets/etals-*`). Un essai : `--seul 16 --grains 32`.
+- `shaders/ground_city_shops.wgsl` remet ces plans en profondeur derrière toute vitre `STALL` (néon, verre, acier) ; le métier est tiré de la maison et du numéro de la vitrine.
+  Un métier de plus : un module dans `PLUS`, puis `TRADES` dans ce shader.
+- `town/shops.rs` pose au chargement ce qui est devant (enseignes, stores, câbles, terrasses, caisses, distributeurs…), matières 44 et suivantes, dessinées par `ware`.
+  Une recette n'a qu'à poser une feuille `STALL` avec un sol devant ; sans sol, elle devient un étage éclairé.
+- Budgets : `MOST`, `MOST_WARE` et `EACH` dans shops.rs. Voir une vitrine : `ECA-00000001@12.74319,18.15809,2,180 --lean 88 --sun 150`.

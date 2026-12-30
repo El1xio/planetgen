@@ -53,22 +53,22 @@ fn manner(style: Style) -> Manner {
     }
 }
 
-struct Tri {
-    p: [Vec3; 3],
-    n: Vec3,
-    sky: f32,
+pub(super) struct Tri {
+    pub(super) p: [Vec3; 3],
+    pub(super) n: Vec3,
+    pub(super) sky: f32,
 }
 
 /// The mesh as it is, in metres, told by where it is seen from above.
-struct Shape {
-    tris: Vec<Tri>,
-    cells: Vec<Vec<u32>>,
-    side: usize,
+pub(super) struct Shape {
+    pub(super) tris: Vec<Tri>,
+    pub(super) cells: Vec<Vec<u32>>,
+    pub(super) side: usize,
     large: f32,
 }
 
 impl Shape {
-    fn new(m: &CityMesh, [large, tall]: [f32; 2]) -> Shape {
+    pub(super) fn new(m: &CityMesh, [large, tall]: [f32; 2]) -> Shape {
         let side = ((large / 2.0) as usize).clamp(16, 128);
         let mut s = Shape { tris: Vec::with_capacity(m.i.len() / 3), cells: vec![Vec::new(); side * side], side, large };
         for t in m.i.chunks_exact(3) {
@@ -86,12 +86,12 @@ impl Shape {
         s
     }
 
-    fn cell(&self, x: f32) -> usize {
+    pub(super) fn cell(&self, x: f32) -> usize {
         (((x / self.large + 0.5) * self.side as f32).max(0.0) as usize).min(self.side - 1)
     }
 
     /// The heights at which a plumb line goes through it.
-    fn levels(&self, p: Vec3) -> impl Iterator<Item = f32> {
+    pub(super) fn levels(&self, p: Vec3) -> impl Iterator<Item = f32> {
         self.cells[self.cell(p.z) * self.side + self.cell(p.x)].iter().filter_map(move |&k| {
             let t = &self.tris[k as usize];
             if t.n.y.abs() < 0.02 {
@@ -347,11 +347,11 @@ fn moved(p: &[Vec3], inward: f32, up: f32) -> Vec<(Vec3, Vec3)> {
 }
 
 /// Lays bars and boxes in the mesh of a building.
-struct Smith<'a> {
-    m: &'a mut CityMesh,
-    size: Vec3,
-    sky: f32,
-    bare: usize,
+pub(super) struct Smith<'a> {
+    pub(super) m: &'a mut CityMesh,
+    pub(super) size: Vec3,
+    pub(super) sky: f32,
+    pub(super) bare: usize,
 }
 
 /// How it goes away with the distance: not at all, drawn in to its middle line, or down into the roof it lies on.
@@ -363,13 +363,13 @@ enum Fades {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Cut {
+pub(super) enum Cut {
     Flat,
     Round,
 }
 
 impl Smith<'_> {
-    fn spent(&self) -> usize {
+    pub(super) fn spent(&self) -> usize {
         self.m.i.len() / 3 - self.bare
     }
 
@@ -440,7 +440,7 @@ impl Smith<'_> {
     }
 
     /// What is thin.
-    fn rod(&mut self, a: Vec3, b: Vec3, side: Vec3, half: [f32; 2], cut: Cut) {
+    pub(super) fn rod(&mut self, a: Vec3, b: Vec3, side: Vec3, half: [f32; 2], cut: Cut) {
         let n = (b - a).normalize();
         self.cut_bar([(a, n), (b, n)], side, half, cut, TRIM, Fades::In, false);
     }

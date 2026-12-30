@@ -8,6 +8,7 @@ mod dress;
 mod signs;
 pub mod map;
 mod plan;
+mod shops;
 pub mod roofs;
 pub mod walls;
 
@@ -183,14 +184,17 @@ impl Town {
             lamps.add(kind, &forms[0]);
             mouths.add(kind, style, &forms[0]);
         }
-        // (Those above look for flat roofs and tips: only then come handrails and ladders.)
-        let bare = std::sync::Mutex::new(all.iter_mut().zip(CITY_FORMS).filter(|(_, form)| dress::takes(*form)));
+        // (Those above look for flat roofs and tips: only then come handrails and ladders, and what stands before the shops.)
+        let bare = std::sync::Mutex::new(all.iter_mut().zip(CITY_FORMS));
         std::thread::scope(|s| {
             for _ in 0..8 {
                 s.spawn(|| loop {
                     let Some((forms, form)) = bare.lock().expect("a building").next() else { break };
                     if let Some(f) = forms {
-                        dress::dress(&mut f[0], form, style);
+                        if dress::takes(form) {
+                            dress::dress(&mut f[0], form, style);
+                        }
+                        shops::fit(f, form, style);
                     }
                 });
             }

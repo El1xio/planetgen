@@ -35,7 +35,9 @@ fn cast_for(style: Style) -> Vec<(u32, [Vec<u8>; 3])> {
     let own = own(style).map_or_else(Vec::new, |f| cast(f, &[]));
     let had: Vec<u32> = own.iter().map(|c| c.0).collect();
     let signs = if style == Style::Racks { signs() } else { Vec::new() };
-    own.into_iter().chain(cast(CAST, &had)).chain(signs).collect()
+    // (Only these have shop windows: `STALL` in tools/ville/recettes_neon.py.)
+    let shops = if matches!(style, Style::Racks | Style::Panes | Style::Steel) { shops(CLOSE + GRAINS + signs.len() as u32) } else { Vec::new() };
+    own.into_iter().chain(cast(CAST, &had)).chain(signs).chain(shops).collect()
 }
 
 const CLOSE: u32 = 100;
@@ -47,6 +49,16 @@ fn signs() -> Vec<(u32, [Vec<u8>; 3])> {
     let read = |p: &[u8]| image::load_from_memory_with_format(p, image::ImageFormat::Png).expect("signs").into_rgba8().into_raw();
     let all = [read(include_bytes!("assets/enseignes-lettres.png")), read(include_bytes!("assets/enseignes-pubs.png"))].concat();
     all.chunks_exact((SIDE * SIDE * 4) as usize).zip(CLOSE + GRAINS..).map(|(t, k)| (k, [t.to_vec(), Vec::new(), Vec::new()])).collect()
+}
+
+/// The shops of ground_city_shops.wgsl (tools/ville/etals.py): twenty walls, twenty of what stands before them, cut out, six sheets of signs.
+fn shops(first: u32) -> Vec<(u32, [Vec<u8>; 3])> {
+    let read = |p: &[u8]| image::load_from_memory(p).expect("shops").into_rgba8().into_raw();
+    let mut before = read(include_bytes!("assets/etals-devants.jpg"));
+    let mask = image::load_from_memory(include_bytes!("assets/etals-masque.png")).expect("shops").into_luma8().into_raw();
+    before.chunks_exact_mut(4).zip(mask).for_each(|(t, a)| t[3] = a);
+    let all = [read(include_bytes!("assets/etals-fonds.jpg")), before, read(include_bytes!("assets/etals-enseignes.jpg"))].concat();
+    all.chunks_exact((SIDE * SIDE * 4) as usize).zip(first..).map(|(t, k)| (k, [t.to_vec(), Vec::new(), Vec::new()])).collect()
 }
 
 /// The tiles that were cast, their texels; not those of `but`.

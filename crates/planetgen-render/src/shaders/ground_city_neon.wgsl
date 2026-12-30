@@ -216,21 +216,10 @@ fn neon_sign(code: i32, c: vec2f, fw: vec2f, own: vec2f, fixed_: bool) -> vec3f 
         let dots = mix(1.0, 1.7 * smoothstep(0.62, 0.20, length(p - floor(p) - 0.5)), 0.6 * smoothstep(0.0030, 0.0010, f));
         return ad_at(c, which, own, fixed_, fw) * dots * 0.24;
     }
-    // The inside of a stall: its back wall lit from above, shelves, what is on them.
-    let bay = floor(c.x / 2.6);
-    let k = grain3(vec3f(bay, f32(which), floor(own.x * 61.0)));
-    let light = mix(mix(vec3f(1.0, 0.52, 0.22), vec3f(1.0, 0.80, 0.55), k.x), hue + 0.12, step(0.72, k.y) * select(0.7, 0.0, city_style() == 2 && rack_neon(own, 0) == 0));
-    let row = floor(c.y / 0.55);
-    let y = c.y - row * 0.55;
-    let item = grain3(vec3f(floor(c.x / 0.21), row, f32(which) + 40.0));
-    let thing = step(y, 0.12 + 0.34 * item.y) * step(0.24, item.x) * step(0.4, c.y);
-    let shown = smoothstep(0.30, 0.10, f);
-    var see_ = (0.18 + 0.10 * c.y) * mix(vec3f(mix(1.0, 0.34, shown)), 0.12 + 1.9 * item * item, thing * shown);
-    see_ *= mix(1.0, 0.25, smoothstep(0.05, 0.03, y) * shown);
-    // (Someone stands before it.)
-    let who = abs(c.x - (bay + 0.3 + 0.4 * k.z) * 2.6);
-    see_ *= mix(1.0, 0.08, step(k.y, 0.55) * smoothstep(0.02 + f, -f, max(who - 0.24, c.y - 1.50)) );
-    return light * see_ * 0.15;
+    // The inside of a stall (ground_city_shops.wgsl); less of it on the racks, that have the brighter signs.
+    // (By day their lamps are up, or one would see but black panes.)
+    let eve = clamp(city_night() / max(u.city.w * u.sun.w, 1e-4), 0.0, 1.0);
+    return shop_inside(c, which, own) * select(1.0, 0.65, city_style() == 2) * mix(2.6, 1.0, eve);
 }
 
 // What the signs of a square throw on all that stands there (`plaza` in recettes_neon.py: SOURCES): `p` in

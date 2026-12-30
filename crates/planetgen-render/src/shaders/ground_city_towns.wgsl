@@ -535,7 +535,8 @@ fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32,
     }
     if (which < 8 && !to_come()) { 
         let sign_ = neon_sign(code, i.uv, fw, own, fixed_) * strong * 0.55;
-        return select(sign_, town_hue(which & 3, own) * dot(sign_, vec3f(0.4)), of_glass());
+        // (Shops keep some of their own colours, drawn towards the hue of the planet.)
+        return mix(sign_, town_hue(which & 3, own) * dot(sign_, vec3f(0.4)), select(0.0, 0.45, of_glass()));
     }
     if (which < 8) { return lit_hall(i.uv, which, own, f) * vec3f(0.92, 1.0, 1.08) * (0.16 * u.sun.w + 0.85 * night); }
     if (!to_come()) { return lit_hall(i.uv, which, own, f) * (0.12 * u.sun.w + 0.80 * night); }

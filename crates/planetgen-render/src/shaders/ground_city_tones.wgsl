@@ -476,8 +476,17 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     if (id == 13 && city_style() == 2) { return vec4f(abyss_air(monolith(i, N, v, vec2f(length(vec2f(uv_x.x, uv_y.x)), length(vec2f(uv_x.y, uv_y.y))), own, L, night, ship), rel, dist, deep, L), far.w); }
     if (id == 13 && of_glass()) { return vec4f(abyss_air(glass_wall(i, N, v, uv_x, uv_y, axes_of(N, uv_x, uv_y, at_x, at_y), dist, own, L, night), rel, dist, deep, L), far.w); }
     if (id == 13) { return vec4f(abyss_air(basin(i, v, dist, L, night), rel, dist, deep, L), far.w); }
+    shop_own = i.look.y;
+    if (id > 13) { return vec4f(abyss_air(ware(i, N, v, uv_x, uv_y, L, own, night), rel, dist, deep, L), far.w); }
     if (id == 11 || id == 12) {
         var c = vec3f(0.0);
+let stall = id == 12 && !ship && shop_pane(i.part.y);
+        if (stall) {
+            // (Told by the wall itself: its uv carry too large a number for their differences to be true.)
+            let up = normalize(vec3f(0.0, 1.0, 0.0) - N * N.y + vec3f(0.0, 0.0, 1e-5));
+            shop_way = way_to(Axes(cross(up, N), up), N, v, 6.0);
+            shop_fine = sqrt(max(length(cross(at_x, at_y)), 1e-10));
+        }
         if (city_style() == 3 && !ship) { c = yards_lamp(id == 12, N.y, own, i.model, night); }
         else if (city_style() == 1 && id == 11 && !ship) { c = carried_lamp(own, night); }
         else if (city_style() == 2 && !ship) { c = rack_lamp(id == 12, i, N, v, L, own, max(abs(uv_x), abs(uv_y)), kind, night); }
@@ -501,6 +510,8 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
             look_inside(i.uv + floor(own.x * 97.0) * vec2f(0.0, 4.0), way_to(axes_of(N, uv_x, uv_y, at_x, at_y), N, v, 6.0), own, fp_);
             c *= mix(vec3f(1.0), behind.rgb * 1.5 + 0.06, behind.a);
         }
+        // (The pane itself: the street in it, more at a slant.)
+        if (stall) { c += city_seen(reflect(-v, N), L, 0.08) * (0.05 + 0.95 * pow(1.0 - clamp(dot(N, v), 0.02, 1.0), 5.0)) * 0.7; }
         // (It is never day down there.)
         c *= mix(1.0, 3.0, smoothstep(60.0, 260.0, deep) * (1.0 - eve));
         return vec4f(abyss_air(c, rel, dist, deep, L), far.w);

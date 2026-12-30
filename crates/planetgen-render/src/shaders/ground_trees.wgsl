@@ -29,6 +29,8 @@ fn built(i: PlantIn, deep: f32) -> vec3f {
     let kind = i32(floor(i.look.x / 10.0));
     if (i.pos.y < 0.0 && (kind < 14 || kind > 19)) { v.y = i.pos.y / 0.35 * deep; }
     if (is_thin(i)) { v += thickness(i, v); }
+    // (What belongs to a shop of another trade shrinks to a point: town/shops.rs.)
+    else if (i.part.x > 43.5 && ware_gone(i.part, i.look.y)) { v = vec3f(0.0); }
     return v;
 }
 
