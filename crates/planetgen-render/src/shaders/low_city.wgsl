@@ -183,6 +183,52 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
     return Smog(light, left, far);
 }
 
+// ---------------------------------------------------------------- the light of the town on its sky
+
+// What the lamps of the whole town light in the air over them: a dome, bright at the horizon and thin
+// overhead, that drowns the stars. How high that air reaches, how bright it is where it is thick, how
+// much of it hides the stars and the galaxy.
+const DOME_H: f32 = 1700.0;
+const DOME_GLOW: f32 = 0.0085;
+const DOME_VEIL: f32 = 11.0;
+
+// (Blue light as strong as that of the other towns would pass for day over the glass, rose for a sunset over the racks.)
+fn dome_share() -> f32 { return select(mix(1.0, 0.5, C.more.w), 0.5, glassy()) * dome_set(); }
+// (As the light of the towns is set by hand, 0.2 being the usual, but less steeply: it stays seen in dark nights.)
+fn dome_set() -> f32 { return 1.8 * sqrt(u.tune.y); }
+
+// How much of that air a ray goes through: about 0.09 straight up from the streets.
+fn dome_along(ro: vec3f, rd: vec3f, t1: f32) -> f32 {
+    let R = u.occl_n.z;
+    let h_eye = (length(ro) - 1.0) * R;
+    let base = h_eye - C.up.w;
+    let mu = dot(rd, normalize(ro));
+    var sum = 0.0;
+    var was = 0.0;
+    var a = max(C.up.w, 0.0);
+    for (var k = 0; k < 4; k++) {
+        let to = min(t1, array<f32, 4>(3000.0, 12000.0, 40000.0, 110000.0)[k]);
+        if (to <= was) { break; }
+        let b = max(height_on(h_eye, mu, to, R) - base, 0.0);
+        let mean = select((exp(-a / DOME_H) - exp(-b / DOME_H)) * DOME_H / (b - a), exp(-(a + b) * 0.5 / DOME_H), abs(b - a) < 2.0);
+        sum += mean * (to - was);
+        was = to;
+        a = b;
+    }
+    return sum / 19000.0;
+}
+
+// Its light, for so much of it. Brighter over some quarters than others.
+fn dome_light(ro: vec3f, rd: vec3f, much: f32, mus: f32) -> vec3f {
+    let R = u.occl_n.z;
+    let there = spin(ro + rd * (14000.0 / R), -u.ring_color.w) * R;
+    let lively = mix(0.65, 1.45, smoothstep(0.35, 0.72, textureSampleLevel(fluff, soft, there / 47000.0 + 0.19, 0.0).r));
+    // (Paler where the air is thin: the blue of it spreads further up.)
+    let thick = 1.0 - exp(-much);
+    let hue = mix(mix(embers(), vec3f(0.55, 0.62, 0.78), 0.45), embers(), smoothstep(0.05, 0.55, thick));
+    return hue * thick * lively * dome_share() * DOME_GLOW * town_night(mus);
+}
+
 // Share of the sun that comes to the air before a pixel, past what stands between: rays between
 // the towers. Told from the picture, so only as long as the sun is in it or not far.
 fn between_towers(px: vec2f, l_w: vec3f, grain: f32) -> f32 {
@@ -238,7 +284,7 @@ fn clouds_over(ro: vec3f, rd: vec3f, l: vec3f, t_hit: f32, e: vec3f, jitter: f32
     let sun = e * sunlight(cloud_low() + 0.5 * CLOUD_DEEP, mus + 0.02, a_);
     let day = smoothstep(-0.16, 0.3, mus);
     let sky_ = e * day * vec3f(0.50, 0.58, 0.70) * 0.125;
-    let ground = e * day * max(mus, 0.0) * vec3f(0.040, 0.038, 0.034) + embers() * town_night(mus) * 0.0014;
+    let ground = e * day * max(mus, 0.0) * vec3f(0.040, 0.038, 0.034) + embers() * town_night(mus) * dome_share() * 0.0036;
     let sigma = 0.030 * clamp(u.haze.w, 0.4, 2.0);
     var last = 0.0;
     let clear_ = mix(1600.0, 6500.0, smoothstep(cloud_low() - 900.0, cloud_low() - 100.0, h0) * (1.0 - smoothstep(cloud_low() + 0.5 * CLOUD_DEEP, cloud_low() + 1.1 * CLOUD_DEEP, h0)));
@@ -318,7 +364,7 @@ fn streaks(ro: vec3f, rd: vec3f, l: vec3f, e: vec3f, a_: Air) -> vec4f {
         }
         d *= exp(-t / 150000.0) * smoothstep(0.015, 0.10, dot(rd, up));
         // (A low sun lights them from under.)
-        let lit = e * sunlight(high, mus + 0.03, a_) * (0.45 * hg(nu, 0.75) + 0.55 * hg(nu, 0.1)) * 1.9 + e * vec3f(0.010, 0.012, 0.015) * smoothstep(-0.2, 0.2, mus) + embers() * town_night(mus) * 0.00025;
+        let lit = e * sunlight(high, mus + 0.03, a_) * (0.45 * hg(nu, 0.75) + 0.55 * hg(nu, 0.1)) * 1.9 + e * vec3f(0.010, 0.012, 0.015) * smoothstep(-0.2, 0.2, mus) + embers() * town_night(mus) * dome_share() * 0.0006;
         sum += left * d * lit;
         left *= 1.0 - d;
     }
@@ -423,7 +469,10 @@ fn fs_veil(in: ScreenOut) -> Both {
     if (u.atm2.y > 0.5 && near > 0.001) {
         let air = town_air();
         let t_air = min(min(t_hit, into_the_depths(r.up, r.rd)), air_ends(r.ro, r.rd));
+        let dome = dome_along(r.ro, r.rd, t_air);
         if (!on_ground) {
+            // (The stars drown in the light of the town.)
+            col.left *= mix(1.0, exp(-dome * DOME_VEIL), clamp(u.city.w * dome_set(), 0.0, 1.0) * (1.0 - smoothstep(-0.10, 0.16, mus)));
             col = before(col, vec3f(1.0 - exp(-max(length(r.ro) - 1.0, 0.0) * R / 12000.0) * smoothstep(-0.25, -0.05, mus) * (1.0 - smoothstep(0.9990, 0.9999, dot(r.rd_w, r.l_w)))), vec3f(0.0));
             if (u.cloud.y > 0.0 && under > 0.0) {
                 let c = streaks(r.ro, r.rd, r.l, e, air);
@@ -445,6 +494,8 @@ fn fs_veil(in: ScreenOut) -> Both {
         let open = between_towers(pos, r.l_w, grain);
         let smog = smog_along(r.ro, r.rd, r.l, t_air, e, air, open);
         seen_ = before(seen_, vec3f(smog.left), smog.light * (1.0 - smog.left));
+        // (Seen from high above the ground shows its own lamps: less of it there.)
+        seen_.light += dome_light(r.ro, r.rd, dome, mus) * mix(1.0, smog.left, 0.5) * select(1.0, mix(1.0, 0.2, smoothstep(1200.0, 6000.0, C.up.w)), on_ground);
         // By night, a sky of deep blue.
         let violet = mix(vec3f(1.0), vec3f(2.3, 0.85, 1.25), C.more.w);
         let dark = smoothstep(0.04, -0.18, mus) * (1.0 - exp(-min(t_air, 60000.0) / 22000.0)) * mix(1.0, smog.left, 0.8);
