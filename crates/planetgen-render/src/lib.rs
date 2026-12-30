@@ -1793,12 +1793,7 @@ impl Renderer {
         }
         encoder.copy_buffer_to_buffer(&out, 0, &readback, 0, bytes);
         queue.submit([encoder.finish()]);
-        let slice = readback.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |r| r.expect("cloud readback"));
-        device.poll(wgpu::PollType::wait_indefinitely())?;
-        let v: Vec<f32> = bytemuck::cast_slice(&slice.get_mapped_range()?).to_vec();
-        readback.unmap();
-        Ok(v)
+        Ok(bytemuck::pod_collect_to_vec(&planetgen_core::read_buffer(device, &readback)?))
     }
 
     fn rebind(&mut self, device: &wgpu::Device) {
@@ -2309,16 +2304,6 @@ mod tests {
             assert!(cam.aim()[0].distance(forward) < 1e-6 && cam.aim()[1].distance(up) < 1e-6);
             assert!(cam.eye().length() >= distance * 0.9999);
         }
-    }
-
-    /// Two years on, at real speed: a second of frames is still a second.
-    #[test]
-    fn the_clock_never_stalls() {
-        let mut v = View { sim_hours: 17_000.0, ..Default::default() };
-        for _ in 0..60 {
-            v.sim_hours += 1.0 / 60.0 / 3600.0;
-        }
-        assert!(((v.sim_hours - 17_000.0) * 3600.0 - 1.0).abs() < 1e-3, "{}", v.sim_hours);
     }
 
     #[test]

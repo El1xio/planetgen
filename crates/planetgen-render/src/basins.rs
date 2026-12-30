@@ -29,14 +29,16 @@ enum State {
     Read(PatchSpec, [Vec<u8>; 2]),
     AtWork,
     Ready(Arc<Ready>),
+    /// It could not be worked out: not tried again while it is in view, the wider ground stands for it.
+    Failed,
 }
 
 pub(crate) struct Basins {
     pub survey: Survey,
     squares: HashMap<Square, (State, u64)>,
     job: Option<(Square, PatchJob)>,
-    tell: Sender<Waters>,
-    heard: Receiver<Waters>,
+    tell: Sender<(Square, Option<Waters>)>,
+    heard: Receiver<(Square, Option<Waters>)>,
     at_work: usize,
     turn: u64,
 }
@@ -107,22 +109,22 @@ impl Basins {
         let now = rows == u32::MAX;
         loop {
             self.advance(device, queue, generator, p, &all, rows);
-            let left = all.iter().any(|s| !matches!(self.squares.get(s), Some((State::Ready(_), _))));
+            let left = all.iter().any(|s| !matches!(self.squares.get(s), Some((State::Ready(_) | State::Failed, _))));
             if !left || !now {
                 self.forget();
                 return left;
             }
             if self.at_work > 0 && self.job.is_none() {
-                if let Ok(w) = self.heard.recv_timeout(std::time::Duration::from_millis(20)) {
-                    self.keep(device, queue, w);
+                if let Ok((s, w)) = self.heard.recv_timeout(std::time::Duration::from_millis(20)) {
+                    self.keep(device, queue, s, w);
                 }
             }
         }
     }
 
     fn advance(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, generator: &Generator, p: &Preset, all: &[Square], rows: u32) {
-        while let Ok(w) = self.heard.try_recv() {
-            self.keep(device, queue, w);
+        while let Ok((s, w)) = self.heard.try_recv() {
+            self.keep(device, queue, s, w);
         }
         // One square drawn at a time.
         if self.job.is_none() {
@@ -147,8 +149,7 @@ impl Basins {
             }
         }
         let _ = device.poll(if rows == u32::MAX { wgpu::PollType::wait_indefinitely() } else { wgpu::PollType::Poll });
-        let mut lost = Vec::new();
-        for (s, (state, _)) in self.squares.iter_mut() {
+        for (state, _) in self.squares.values_mut() {
             let State::Reading { spec, buffers, told } = state else { continue };
             match told.load(Ordering::Acquire) {
                 0 => continue,
@@ -156,11 +157,8 @@ impl Basins {
                     let bytes = [0, 1].map(|k| buffers[k].slice(..).get_mapped_range().map(|d| d[..].to_vec()).unwrap_or_default());
                     *state = State::Read(*spec, bytes);
                 }
-                _ => lost.push(*s),
+                _ => *state = State::Failed,
             }
-        }
-        for s in lost {
-            self.squares.remove(&s);
         }
         // Then the water, on as many threads as leave the program at ease.
         let most = (std::thread::available_parallelism().map_or(4, |n| n.get()) / 2).clamp(1, 6);
@@ -171,7 +169,12 @@ impl Basins {
             if !matches!(self.squares.get(s), Some((State::Read(..), _))) {
                 continue;
             }
-            let from: Option<Vec<Arc<Waters>>> = self.survey.sources(*s).iter().map(|q| match self.squares.get(q) {
+            let sources = self.survey.sources(*s);
+            if sources.iter().any(|q| matches!(self.squares.get(q), Some((State::Failed, _)))) {
+                self.squares.insert(*s, (State::Failed, self.turn));
+                continue;
+            }
+            let from: Option<Vec<Arc<Waters>>> = sources.iter().map(|q| match self.squares.get(q) {
                 Some((State::Ready(r), _)) => r.waters.clone(),
                 _ => None,
             }).collect();
@@ -184,14 +187,20 @@ impl Basins {
                 let height = height.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
                 let material = material.chunks_exact(8).map(|b| [0, 2, 4, 6].map(|k| half(u16::from_le_bytes([b[k], b[k + 1]])))).collect();
                 let from: Vec<&Waters> = from.iter().map(|w| &**w).collect();
-                let _ = tell.send(streams::work(&survey, s, &Fields { spec, height, material }, &from));
+                let fields = Fields { spec, height, material };
+                let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| streams::work(&survey, s, &fields, &from)));
+                let _ = tell.send((s, worked.ok()));
             });
         }
     }
 
     /// What a square leaves, on the graphics card.
-    fn keep(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mut w: Waters) {
+    fn keep(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, square: Square, w: Option<Waters>) {
         self.at_work -= 1;
+        let Some(mut w) = w else {
+            self.squares.insert(square, (State::Failed, self.turn));
+            return;
+        };
         let n = KEPT as u32;
         let texture = |format, bytes: u32, data: &[u8]| {
             let size = wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 };
@@ -202,14 +211,13 @@ impl Basins {
         let height = texture(wgpu::TextureFormat::Rg32Float, 8, bytemuck::cast_slice(&w.height));
         let streams = texture(wgpu::TextureFormat::Rgba32Float, 16, bytemuck::cast_slice(&w.streams));
         (w.height, w.streams) = (Vec::new(), Vec::new());
-        let square = w.square;
         let waters = (square.scale < streams::LAND).then(|| Arc::new(w));
         self.squares.insert(square, (State::Ready(Arc::new(Ready { square, height, streams, waters })), self.turn));
     }
 
     /// Lets go of the squares left behind, the oldest first.
     fn forget(&mut self) {
-        let mut old: Vec<(u64, Square)> = self.squares.iter().filter(|(_, (s, t))| *t < self.turn && matches!(s, State::Ready(_) | State::Read(..))).map(|(s, (_, t))| (*t, *s)).collect();
+        let mut old: Vec<(u64, Square)> = self.squares.iter().filter(|(_, (s, t))| *t < self.turn && matches!(s, State::Ready(_) | State::Read(..) | State::Failed)).map(|(s, (_, t))| (*t, *s)).collect();
         if old.len() > SPARE {
             old.sort_by_key(|o| o.0);
             for (_, s) in &old[..old.len() - SPARE] {

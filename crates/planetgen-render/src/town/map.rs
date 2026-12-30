@@ -185,7 +185,7 @@ pub struct Map {
     sketches: HashMap<Number, (DVec3, DVec3, DVec3, [u32; 3])>,
     strokes: wgpu::Buffer,
     used: u32,
-    asked: Option<mpsc::Receiver<Vec<(Number, Sketch)>>>,
+    asked: Option<mpsc::Receiver<Vec<(Number, Option<Sketch>)>>>,
 }
 
 /// Room for corners of sketches.
@@ -292,7 +292,11 @@ impl Map {
         if let Some(rx) = &self.asked {
             if let Ok(all) = if now { rx.recv().map_err(|_| mpsc::TryRecvError::Disconnected) } else { rx.try_recv() } {
                 for (n, s) in all {
-                    self.keep(queue, n, &s);
+                    match s {
+                        Some(s) => self.keep(queue, n, &s),
+                        // Its drawing failed: left blank rather than asked for again and again.
+                        None => drop(self.sketches.insert(n, (DVec3::ZERO, DVec3::ZERO, DVec3::ZERO, [0; 3]))),
+                    }
                 }
                 self.asked = None;
             }
@@ -314,7 +318,7 @@ impl Map {
         let (tx, rx) = mpsc::channel();
         let t = *t;
         std::thread::spawn(move || {
-            let _ = tx.send(missing.into_iter().map(|n| (n, plan::sketch(&t, radius, n))).collect());
+            let _ = tx.send(missing.into_iter().map(|n| (n, std::panic::catch_unwind(|| plan::sketch(&t, radius, n)).ok())).collect());
         });
         self.asked = Some(rx);
         if now { self.update(queue, &t, radius, dir, true) } else { true }

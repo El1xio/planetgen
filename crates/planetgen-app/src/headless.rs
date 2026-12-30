@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use anyhow::Context;
 use eframe::egui;
 use eframe::egui_wgpu;
 use eframe::wgpu;
@@ -58,9 +59,12 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     if a.test_crash.as_deref() == Some("avis") {
         app.crash_notice = Some("crash.txt".into());
     }
-    if let Some(p) = a.code.as_deref().and_then(|c| planetgen_core::Preset::from_code(c).ok()) {
-        app.set_from_code(p);
+    if let Some(p) = &a.code {
+        app.set_from_code(p.clone());
         app.dirty = true;
+    }
+    if let Some(id) = a.select {
+        anyhow::ensure!(app.system.sys.body(id).is_some(), "--select {id} : pas de corps de ce numéro dans {}", app.system.sys.code());
     }
     // `--mode planete --select ID`: that body of the system opened in the planet editor.
     if let (Some(id), Some("planete" | "planet")) = (a.select, a.mode.as_deref()) {
@@ -92,8 +96,8 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     if let Some(p) = a.pitch {
         app.view.camera.pitch = p;
     }
-    if let Some(l) = a.layer.and_then(|k| planetgen_render::Layer::ALL.get(k)) {
-        app.view.layer = *l;
+    if let Some(l) = a.layer {
+        app.view.layer = l;
     }
     if let Some(m) = a.altitude {
         let mut g = GroundCam::from_orbit(&app.preset, &app.view);
@@ -383,33 +387,8 @@ fn paint(
 
 /// The pixels of a texture.
 fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> anyhow::Result<image::RgbaImage> {
-    let (w, h) = (texture.width(), texture.height());
-    let mut enc = device.create_command_encoder(&Default::default());
-    let row = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("capture readback"),
-        size: (row * h) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    enc.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
-        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-    );
-    queue.submit([enc.finish()]);
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |r| r.expect("map capture"));
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let data = slice.get_mapped_range()?;
-    let mut img = image::RgbaImage::new(w, h);
-    for y in 0..h {
-        let src = &data[(y * row) as usize..(y * row + w * 4) as usize];
-        img.as_mut()[(y * w * 4) as usize..((y + 1) * w * 4) as usize].copy_from_slice(src);
-    }
-    drop(data);
-    readback.unmap();
-    Ok(img)
+    let bytes = planetgen_core::read_texture(device, queue, texture)?;
+    image::RgbaImage::from_raw(texture.width(), texture.height(), bytes).context("taille d'image")
 }
 
 /// `--icones FILE.png`: the picture of every type, side by side on a transparent ground, and

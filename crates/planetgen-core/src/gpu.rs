@@ -52,6 +52,45 @@ impl Gpu {
     }
 }
 
+/// The bytes of a buffer made to be read (MAP_READ), once the GPU is done with it.
+pub fn read_buffer(device: &wgpu::Device, buffer: &wgpu::Buffer) -> anyhow::Result<Vec<u8>> {
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    rx.recv().context("lecture de la carte graphique sans réponse")?.context("lecture de la carte graphique")?;
+    let bytes = slice.get_mapped_range()?.to_vec();
+    buffer.unmap();
+    Ok(bytes)
+}
+
+/// The texels of a texture (COPY_SRC, one layer), its first level, row after row without padding.
+pub fn read_texture(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> anyhow::Result<Vec<u8>> {
+    let (w, h) = (texture.width(), texture.height());
+    let tight = w * texture.format().block_copy_size(None).context("format de texture illisible")?;
+    let row = tight.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("texture readback"),
+        size: row as u64 * h as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("texture readback") });
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    queue.submit([encoder.finish()]);
+    let mut bytes = read_buffer(device, &buffer)?;
+    if row != tight {
+        bytes = bytes.chunks_exact(row as usize).flat_map(|r| &r[..tight as usize]).copied().collect();
+    }
+    Ok(bytes)
+}
+
 /// With PLANETGEN_MEMOIRE: what the GPU holds, the heaviest first, by name (a path: written after
 /// what that file has).
 pub fn memory_report(device: &wgpu::Device, when: &str) {

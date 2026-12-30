@@ -39,225 +39,169 @@ const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Texels per cube face while a slider is being dragged.
 const PREVIEW_RESOLUTION: u32 = 512;
 
-/// Command line: `--system CODE`, `--mode relatif|complet|planete`, `--select ID`,
-/// `--size LxH`, `--screenshot FICHIER.png` (saves a frame once everything is drawn, then quits).
-#[derive(Default, Clone)]
+/// Générateur de planètes. Sans option : la fenêtre, sur un système tiré au hasard. Les
+/// autres options servent surtout aux captures (`--screenshot`).
+#[derive(clap::Parser, Clone)]
+#[command(version, allow_negative_numbers = true)]
 struct Args {
-    system: Option<String>,
+    /// Code du système montré.
+    #[arg(long, value_parser = planetgen_core::StarSystem::from_code)]
+    system: Option<planetgen_core::StarSystem>,
+    /// Vue : planche, plan, planète seule (ou le corps de --select), système en 3D.
+    #[arg(long, value_parser = ["relatif", "complet", "full", "planete", "planet", "systeme"])]
     mode: Option<String>,
+    /// Numéro du corps choisi.
+    #[arg(long)]
     select: Option<u32>,
+    /// LxH, en points.
+    #[arg(long, value_parser = |s: &str| list::<f32, 2>(s, 'x'))]
     size: Option<[f32; 2]>,
+    /// Enregistre l'image une fois tout dessiné, sans fenêtre, puis quitte.
+    #[arg(long)]
     screenshot: Option<PathBuf>,
-    /// Pixels per point of the screenshot (1 by default).
+    /// Pixels par point de la capture (1 par défaut).
+    #[arg(long)]
     scale: Option<f32>,
-    /// Frames drawn at least before the screenshot (to catch layouts that drift).
+    /// Images dessinées au moins avant la capture (pour voir une mise en page qui dérive).
+    #[arg(long)]
     frames: Option<u32>,
-    /// `--distance D`: the planet editor's camera this many radii from the centre.
+    /// Distance de la caméra au centre, en rayons.
+    #[arg(long)]
     distance: Option<f32>,
-    /// `--zoom BAND:Z`: zoom a band of the plate (0 sizes, 1 distances, 2 worlds) on its centre.
+    /// BANDE:Z : une bande de la planche (0 tailles, 1 distances, 2 mondes) grossie en son centre.
+    #[arg(long, value_parser = zoom)]
     zoom: Option<(usize, f32)>,
-    /// `--lecture V`: the simulation playing at V times real time (with --screenshot).
+    /// La simulation tourne à tant de fois le temps réel (avec --screenshot).
+    #[arg(long = "lecture", alias = "play")]
     play: Option<f32>,
-    /// `--onglet K` or `--onglet K:DEPUIS:P`: the band of the plate in front (0 sizes,
-    /// 1 distances, 2 worlds), caught partway (P, 0 to 1) through the swap from another.
-    tab: Option<(usize, Option<(usize, f32)>)>,
-    /// `--cap Y` and `--hauteur P`: the editor's camera turned to that yaw and pitch (radians).
+    /// K, ou K:DEPUIS:P : la bande de la planche devant (0 à 2), prise en cours de passage (P de
+    /// 0 à 1) depuis une autre.
+    #[arg(long = "onglet", alias = "tab", value_parser = tab)]
+    tab: Option<Tab>,
+    /// Caméra tournée de cet angle (radians).
+    #[arg(long = "cap", alias = "yaw")]
     yaw: Option<f32>,
+    /// Caméra levée de cet angle (radians).
+    #[arg(long = "hauteur", alias = "pitch")]
     pitch: Option<f32>,
-    /// `--calque K`: the display layer, by its place in the menu (0: none).
-    layer: Option<usize>,
-    /// `--altitude M`: flying M metres over the ground (living worlds).
+    /// Calque affiché, par sa place dans le menu (0 : aucun).
+    #[arg(long = "calque", alias = "layer", value_parser = layer)]
+    layer: Option<Layer>,
+    /// Vol à tant de mètres du sol (mondes vivants).
+    #[arg(long)]
     altitude: Option<f64>,
-    /// `--code CODE`: that planet, alone (with --mode planete).
-    code: Option<String>,
-    /// `--lieu LAT,LON,ALT,CAP`: flying there (degrees, metres), and `--gestes Z:60,-:20`: once all is there,
-    /// keys held, or the wheel turned (+ up, - down, . nothing), for so many frames each, one after the other,
-    /// a picture after each (FILE-01.png and on).
+    /// Code d'une planète, seule (avec --mode planete).
+    #[arg(long, value_parser = Preset::from_code)]
+    code: Option<Preset>,
+    /// LAT,LON,ALT,CAP : vol à cet endroit (degrés, mètres).
+    #[arg(long = "lieu", allow_hyphen_values = true, value_parser = |s: &str| list::<f64, 4>(s, ','))]
     place: Option<[f64; 4]>,
+    /// Z:60,-:20 : une fois tout là, touches tenues ou molette tournée (+ haut, - bas, . rien)
+    /// pendant tant d'images chacune, une image après chacune (FICHIER-01.png et suivants).
+    #[arg(long = "gestes", allow_hyphen_values = true, value_delimiter = ',', value_parser = pair::<char, u32>)]
     moves: Vec<(char, u32)>,
-    /// `--se-poser`: the button of that name pressed, down to the ground.
+    /// Le bouton de ce nom enfoncé, jusqu'au sol.
+    #[arg(long = "se-poser")]
     land: bool,
-    /// `--contempler SECS:EVERY`: the contemplative mode for so long, a picture every so often
-    /// (FILE-01.png and on), the way of the camera in FILE.csv.
+    /// SECS:TOUTES : le mode contemplatif si longtemps, une image de temps en temps
+    /// (FICHIER-01.png et suivants), le chemin de la caméra dans FICHIER.csv.
+    #[arg(long = "contempler", value_parser = pair::<f32, f32>)]
     contemplate: Option<(f32, f32)>,
-    /// `--eclipse`: the editor's clock moved on to the next eclipse.
+    /// L'horloge avancée jusqu'à la prochaine éclipse.
+    #[arg(long)]
     eclipse: bool,
-    /// `--jour D`: the system's clock at day D (the editor of a system body starts there).
+    /// L'horloge du système à ce jour.
+    #[arg(long = "jour", alias = "day")]
     day: Option<f64>,
-    /// `--drag X0,Y0,X1,Y1`: the mouse pressed at one point and moved to the other, still
-    /// held at the screenshot; `--drop` lets it go first.
+    /// X0,Y0,X1,Y1 : la souris enfoncée en un point, menée à l'autre, encore tenue à la capture.
+    #[arg(long, allow_hyphen_values = true, value_parser = |s: &str| list::<f32, 4>(s, ','))]
     drag: Option<[f32; 4]>,
-    /// `--clic-droit`: that drag with the right button; `--recentrer`: a middle click after it.
+    /// Ce glissement avec le bouton droit.
+    #[arg(long = "clic-droit")]
     right_drag: bool,
-    /// `--ctrl`: that drag with Ctrl held.
+    /// Ce glissement avec Ctrl.
+    #[arg(long = "ctrl")]
     ctrl_drag: bool,
+    /// Un clic du milieu après ce glissement.
+    #[arg(long = "recentrer")]
     recentre: bool,
+    /// Ce glissement relâché avant la capture.
+    #[arg(long)]
     drop: bool,
-    /// `--touches ZD` or `--touches ZD:N`: those keys held for 30 frames, after N notches of
-    /// Ctrl + wheel over the middle of the window. Or one key by its name: F2, Escape.
+    /// ZD ou ZD:N : ces touches tenues 30 images, après N crans de Ctrl + molette au milieu de la
+    /// fenêtre. Ou une touche par son nom : F2, Escape.
+    #[arg(long = "touches", alias = "keys", value_parser = keys)]
     keys: Option<(String, f32)>,
-    /// `--clics X,Y:X,Y`: clicks one after the other (menus stay open for the screenshot).
+    /// X,Y:X,Y : des clics l'un après l'autre (les menus restent ouverts pour la capture).
+    #[arg(long = "clics", value_delimiter = ':', value_parser = |s: &str| list::<f32, 2>(s, ','))]
     clicks: Vec<[f32; 2]>,
-    /// `--rapides`: those clicks as fast as a double or a triple click.
+    /// Ces clics aussi vite qu'un double ou un triple clic.
+    #[arg(long = "rapides")]
     quick: bool,
-    /// `--icones FILE.png`: renders the sheet of type pictures (see types.rs), then quits.
+    /// Dessine la planche des images de types (voir types.rs), puis quitte.
+    #[arg(long = "icones")]
     icons: Option<PathBuf>,
-    /// `--lumiere-relative`: every world under the Earth's light.
+    /// Tous les mondes sous la lumière de la Terre.
+    #[arg(long = "lumiere-relative", alias = "relative-light")]
     relative_light: bool,
-    /// `--par-type`: the gallery of one planet per type, open.
+    /// La galerie d'une planète par type, ouverte.
+    #[arg(long = "par-type")]
     gallery: bool,
-    /// `--sans-interface`: the capture mode, nothing over the picture.
+    /// Le mode capture : rien par-dessus l'image.
+    #[arg(long = "sans-interface")]
     bare: bool,
-    /// `--chargement P`: the loading screen, that far (0 to 1), with --screenshot.
+    /// L'écran de chargement, rendu à ce point (0 à 1), avec --screenshot.
+    #[arg(long = "chargement")]
     loading: Option<f32>,
-    /// `--lumieres A,B,C`: the light set by hand (lights.rs), its window open.
+    /// A,B,C : la lumière réglée à la main (lights.rs), sa fenêtre ouverte.
+    #[arg(long = "lumieres", value_parser = |s: &str| list(s, ',').map(|[around, towns, beams]| planetgen_render::Lights { around, towns, beams }))]
     lights: Option<planetgen_render::Lights>,
-    /// `--test-crash KIND`: crashes on purpose, to check the reports (see `crash::test`).
+    /// Plante exprès, pour essayer les rapports (voir `crash::test`).
+    #[arg(long)]
     test_crash: Option<String>,
 }
 
-fn args() -> Args {
-    let mut a = Args::default();
-    let v: Vec<String> = std::env::args().skip(1).collect();
-    let mut i = 0;
-    while i < v.len() {
-        let next = v.get(i + 1).cloned();
-        match v[i].as_str() {
-            "--system" => a.system = next,
-            "--mode" => a.mode = next,
-            "--code" => a.code = next,
-            "--chargement" => a.loading = next.and_then(|x| x.parse().ok()),
-            "--test-crash" => a.test_crash = next,
-            "--lumieres" => {
-                let v: Vec<f32> = next.iter().flat_map(|x| x.split(',')).filter_map(|n| n.trim().parse().ok()).collect();
-                a.lights = (v.len() == 3).then(|| planetgen_render::Lights { around: v[0], towns: v[1], beams: v[2] });
-            }
-            "--select" => a.select = next.and_then(|x| x.parse().ok()),
-            "--screenshot" => a.screenshot = next.map(PathBuf::from),
-            "--scale" => a.scale = next.and_then(|x| x.parse().ok()),
-            "--frames" => a.frames = next.and_then(|x| x.parse().ok()),
-            "--distance" => a.distance = next.and_then(|x| x.parse().ok()),
-            "--lecture" | "--play" => a.play = next.and_then(|x| x.parse().ok()),
-            "--jour" | "--day" => a.day = next.and_then(|x| x.parse().ok()),
-            "--cap" | "--yaw" => a.yaw = next.and_then(|x| x.parse().ok()),
-            "--calque" | "--layer" => a.layer = next.and_then(|x| x.parse().ok()),
-            "--altitude" => a.altitude = next.and_then(|x| x.parse().ok()),
-            "--lieu" => {
-                a.place = next.and_then(|x| {
-                    let v: Vec<f64> = x.split(',').filter_map(|n| n.trim().parse().ok()).collect();
-                    <[f64; 4]>::try_from(v).ok()
-                })
-            }
-            "--gestes" => {
-                let one = |p: &str| p.split_once(':').and_then(|(k, n)| Some((k.chars().next()?, n.parse().ok()?)));
-                a.moves = next.map(|x| x.split(',').filter_map(one).collect()).unwrap_or_default();
-            }
-            "--se-poser" => {
-                a.land = true;
-                i += 1;
-                continue;
-            }
-            "--contempler" => {
-                a.contemplate = next.and_then(|x| {
-                    let (secs, every) = x.split_once(':')?;
-                    Some((secs.parse().ok()?, every.parse().ok()?))
-                })
-            }
-            "--eclipse" => {
-                a.eclipse = true;
-                i += 1;
-                continue;
-            }
-            "--par-type" => {
-                a.gallery = true;
-                i += 1;
-                continue;
-            }
-            "--sans-interface" => {
-                a.bare = true;
-                i += 1;
-                continue;
-            }
-            "--lumiere-relative" | "--relative-light" => {
-                a.relative_light = true;
-                i += 1;
-                continue;
-            }
-            "--hauteur" | "--pitch" => a.pitch = next.and_then(|x| x.parse().ok()),
-            "--onglet" | "--tab" => {
-                a.tab = next.and_then(|x| {
-                    let mut it = x.split(':');
-                    let k = it.next()?.parse().ok()?;
-                    let from = it.next().and_then(|f| Some((f.parse().ok()?, it.next()?.parse().ok()?)));
-                    Some((k, from))
-                })
-            }
-            "--zoom" => {
-                a.zoom = next.and_then(|x| {
-                    let (k, z) = x.split_once(':')?;
-                    Some((k.parse().ok()?, z.parse().ok()?))
-                })
-            }
-            "--touches" | "--keys" => {
-                a.keys = next.map(|x| match x.split_once(':') {
-                    Some((k, n)) => (k.to_owned(), n.parse().unwrap_or(0.0)),
-                    None => (x, 0.0),
-                })
-            }
-            "--icones" => a.icons = next.map(PathBuf::from),
-            "--clics" => {
-                let point = |p: &str| p.split_once(',').and_then(|(x, y)| Some([x.parse().ok()?, y.parse().ok()?]));
-                a.clicks = next.map(|x| x.split(':').filter_map(point).collect()).unwrap_or_default();
-            }
-            "--drop" => {
-                a.drop = true;
-                i += 1;
-                continue;
-            }
-            "--rapides" => {
-                a.quick = true;
-                i += 1;
-                continue;
-            }
-            "--clic-droit" => {
-                a.right_drag = true;
-                i += 1;
-                continue;
-            }
-            "--ctrl" => {
-                a.ctrl_drag = true;
-                i += 1;
-                continue;
-            }
-            "--recentrer" => {
-                a.recentre = true;
-                i += 1;
-                continue;
-            }
-            "--drag" => {
-                a.drag = next.and_then(|x| {
-                    let v: Vec<f32> = x.split(',').filter_map(|n| n.trim().parse().ok()).collect();
-                    (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
-                })
-            }
-            "--size" => {
-                a.size = next.and_then(|x| {
-                    let (w, h) = x.split_once('x')?;
-                    Some([w.parse().ok()?, h.parse().ok()?])
-                })
-            }
-            _ => {
-                i += 1;
-                continue;
-            }
-        }
-        i += 2;
+/// `N` values between separators.
+fn list<T: std::str::FromStr, const N: usize>(s: &str, by: char) -> Result<[T; N], String> {
+    let v: Option<Vec<T>> = s.split(by).map(|x| x.trim().parse().ok()).collect();
+    v.and_then(|v| v.try_into().ok()).ok_or_else(|| format!("il faut {N} valeurs séparées par « {by} »"))
+}
+
+/// `A:B`.
+fn pair<A: std::str::FromStr, B: std::str::FromStr>(s: &str) -> Result<(A, B), String> {
+    s.split_once(':').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).ok_or_else(|| "il faut deux valeurs séparées par « : »".into())
+}
+
+/// A band of the plate.
+fn band(s: &str) -> Result<usize, String> {
+    s.parse().ok().filter(|k| *k < 3).ok_or_else(|| "les bandes vont de 0 à 2".into())
+}
+
+fn zoom(s: &str) -> Result<(usize, f32), String> {
+    let (k, z) = pair::<String, f32>(s)?;
+    Ok((band(&k)?, z))
+}
+
+/// The band in front; where it comes from and how far it is, if caught on the way.
+type Tab = (usize, Option<(usize, f32)>);
+
+fn tab(s: &str) -> Result<Tab, String> {
+    match s.split_once(':') {
+        Some((k, from)) => Ok((band(k)?, Some(zoom(from)?))),
+        None => Ok((band(s)?, None)),
     }
-    a
+}
+
+fn layer(s: &str) -> Result<Layer, String> {
+    s.parse().ok().and_then(|k: usize| Layer::ALL.get(k).copied()).ok_or_else(|| format!("les calques vont de 0 à {}", Layer::ALL.len() - 1))
+}
+
+fn keys(s: &str) -> Result<(String, f32), String> {
+    if s.contains(':') { pair(s) } else { Ok((s.to_owned(), 0.0)) }
 }
 
 fn main() -> eframe::Result<()> {
-    let a = args();
+    let a = <Args as clap::Parser>::parse();
     if let Some(path) = &a.icons {
         if let Err(e) = headless::type_sheet(path) {
             eprintln!("planche impossible : {e:#}");
@@ -544,11 +488,9 @@ impl App {
         let presets = types::list_presets(&presets_dir);
         let preset = Preset::generate(&ARCHETYPES[0], 0x2c4d2c02).simulated().faulted();
         let code_input = preset.exact_code();
-        let a = args();
+        let a = <Args as clap::Parser>::parse();
         let sys = a
             .system
-            .as_deref()
-            .and_then(|c| planetgen_core::StarSystem::from_code(c).ok())
             .unwrap_or_else(|| planetgen_core::StarSystem::random(launch_seed(), None).simulated().faulted());
         let systems_dir = presets_dir.parent().map_or_else(|| PathBuf::from("systemes"), |p| p.join("systemes"));
         // Every shader the first pictures need, all at once.
@@ -1882,24 +1824,7 @@ impl App {
             Self::ensure_viewport(&mut self.viewport, &rs, size);
             self.aspect = size[0] as f32 / size[1].max(1) as f32;
 
-            if self.playing {
-                // Simulated hours run at the chosen speed; the animation clock (waves,
-                // pulses, lightning flicker) in real time. Both stop on pause.
-                let dt = ctx.input(|i| i.stable_dt).min(0.1);
-                let hours = dt * self.sim_speed / 3600.0;
-                self.view.sim_hours += hours as f64;
-                self.view.time += dt;
-                if self.editing.is_none() {
-                    advance_year(&mut self.preset, self.year, hours);
-                }
-                ctx.request_repaint();
-            }
-            if !self.playing && (self.contemplation.is_some() || self.view.ground.is_some_and(|g| g.altitude < if self.preset.is_city_world() { 12_000.0 } else { 120.0 })) && ctx.input(|i| i.focused) {
-                // Down there the wind, the waves and the traffic never stop, nor do the lamps on the
-                // towers of a city blink any less, seen from higher up.
-                self.view.time += ctx.input(|i| i.stable_dt).min(0.1);
-                ctx.request_repaint();
-            }
+            self.run_clocks(&ctx);
             self.update_sky();
             self.update_motion(ctx.input(|i| i.stable_dt).min(0.1));
             if let Some(f) = &mut self.flight {
@@ -2093,10 +2018,6 @@ impl App {
                 ui.painter().text(at, egui::Align2::CENTER_BOTTOM, &text, font, egui::Color32::from_white_alpha(220));
                 ctx.request_repaint_after(std::time::Duration::from_millis(200));
             }
-            let farthest = match self.editing.and_then(|id| self.system.sys.body(id)) {
-                Some(b) => (MAX_DISTANCE_KM / b.info.radius_km.max(1.0)) as f32,
-                None => MAX_DISTANCE,
-            };
             // The user takes the camera back from the descent whenever they like.
             if travel.is_some() || recentre || response.dragged() || (response.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0) {
                 self.descent = None;
@@ -2104,140 +2025,182 @@ impl App {
             if self.descend(&ctx, &rs) {
                 return;
             }
-            if let Some(mut g) = self.view.ground {
-                let was = g;
-                let pace = self.low_pace(&g);
-                let d = response.drag_delta();
-                if response.dragged_by(egui::PointerButton::Primary) {
-                    // The ground follows the pointer (at the middle of the view).
-                    let m = 2.0 * pace * (g.fov() * 0.5).tan() / response.rect.height().max(1.0) as f64 / g.tilt.cos().max(0.35);
-                    g.glide(&self.preset, -d.x as f64 * m, d.y as f64 * m);
-                } else if response.dragged_by(egui::PointerButton::Secondary) {
-                    g.heading += d.x as f64 * 0.005;
-                    self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, std::f64::consts::PI) - GroundCam::natural_tilt(g.altitude);
-                    self.lean_left = 0.0;
-                    g.lean(self.lean);
-                }
-                if recentre {
-                    // As the camera stands by itself: the same way up as from orbit.
-                    let c = self.view.camera;
-                    let (yaw, pitch, distance) = g.to_orbit(&self.preset, &self.view);
-                    let above = View { camera: planetgen_render::Camera { yaw, pitch, distance, ..c }, ..self.view };
-                    g.heading = GroundCam::from_orbit(&self.preset, &above).heading;
-                    self.lean = 0.0;
-                    self.lean_left = 0.0;
-                    g.lean(0.0);
-                    ctx.request_repaint();
-                }
-                if let Some([right, ahead]) = travel {
-                    // The height above the ground each second: the same pace on screen at any altitude.
-                    g.glide(&self.preset, right * pace, ahead * pace);
-                }
-                let scroll = if response.hovered() { ctx.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
-                // (Near a plate the wheel goes by the distance to it.)
-                let factor = 1.0 + ((-scroll as f64 * 0.004).exp() - 1.0) * pace / g.altitude;
-                let low = scroll == 0.0 || g.rise(&self.preset, &self.view, factor, &mut self.lean);
-                if low {
-                    self.meet_plates(was, &mut g, ctx.input(|i| i.stable_dt).min(0.05) as f64);
-                    self.view.ground = Some(g);
-                } else {
-                    let c = &mut self.view.camera;
-                    (c.yaw, c.pitch, c.distance) = g.to_orbit(&self.preset, &View { camera: *c, ..self.view });
-                    self.view.ground = None;
-                }
-                if g != was || self.lean_left != 0.0 || scroll != 0.0 || response.dragged() {
-                    ctx.request_repaint();
-                }
-                return;
-            }
-            if self.flight.as_ref().is_some_and(|f| f.turned()) {
-                // The user takes the camera back.
-                let taken = response.drag_delta() != egui::Vec2::ZERO || travel.is_some() || (response.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0);
-                if taken {
-                    self.flight = None;
-                    self.descent = None;
-                }
-            }
-            if self.flight.is_some() {
-                return;
-            }
-            // The living worlds let one down to their ground, made ready as one comes near.
-            let lands = planetgen_render::can_land(&self.preset);
-            let ready = lands && self.view.camera.distance < PREPARE_BELOW && self.renderer.prepare_ground(&rs.device, &rs.queue, &self.generator, &self.preset);
-            let closest = if ready { GROUND_BELOW * 0.99 } else if lands { GROUND_BELOW } else { 1.15 };
-            if lands && !ready && self.view.camera.distance < GROUND_BELOW * 1.02 {
-                if !self.bare {
-                    let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
-                    ui.painter().text(at, egui::Align2::CENTER_BOTTOM, "Préparation du sol…", egui::FontId::proportional(13.0), egui::Color32::from_white_alpha(220));
-                }
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            }
-            let cam = &mut self.view.camera;
-            if response.dragged_by(egui::PointerButton::Secondary) {
-                // The camera turns on itself, where it stands.
-                let d = response.drag_delta();
-                cam.look[0] = (cam.look[0] + d.x * LOOK_SPEED + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-                cam.look[1] = (cam.look[1] - d.y * LOOK_SPEED).clamp(-1.5, 1.5);
-                self.recentring = false;
-            }
-            self.recentring |= recentre;
-            if self.recentring {
-                let k = (-10.0 * ctx.input(|i| i.stable_dt).min(0.1)).exp();
-                self.recentring = !cam.ease_back(k, 0.0005);
-                ctx.request_repaint();
-            }
-            if response.dragged_by(egui::PointerButton::Primary) {
-                let d = response.drag_delta();
-                if ctx.input(|i| i.modifiers.command) {
-                    // Ctrl: the camera slides sideways, the planet following the pointer.
-                    if let Some(at) = response.interact_pointer_pos().filter(|_| d != egui::Vec2::ZERO) {
-                        let half = response.rect.height().max(1.0) * 0.5;
-                        let from = (at - d - response.rect.center()) / half;
-                        cam.slide_by([from.x, -from.y], [d.x / half, -d.y / half]);
-                        self.recentring = false;
-                    }
-                } else {
-                    cam.yaw -= d.x * 0.006;
-                    cam.pitch = (cam.pitch + d.y * 0.006).clamp(-1.5, 1.5);
-                }
-            }
-            if let Some([right, ahead]) = travel {
-                // As over the ground, but no faster than the eye follows once far out.
-                let pace = (cam.distance as f64 - 1.0).min(0.8);
-                let turn = |x: f64| (x * pace).clamp(-0.25, 0.25) as f32;
-                cam.yaw += turn(right) / cam.pitch.cos().max(0.2);
-                cam.pitch = (cam.pitch + turn(ahead)).clamp(-1.5, 1.5);
-            }
-            if response.hovered() {
-                let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
-                if scroll != 0.0 {
-                    // Larger steps far out: there are up to nine powers of ten to cross.
-                    let step = 0.002 + 0.004 * ((cam.distance - 20.0) / 200.0).clamp(0.0, 1.0);
-                    // Close in, the steps follow the height rather than the distance.
-                    cam.distance = if lands && cam.distance < 1.5 {
-                        1.0 + (cam.distance - 1.0) * (-scroll * 0.004).exp()
-                    } else {
-                        cam.distance * (-scroll * step).exp()
-                    };
-                    cam.distance = cam.distance.clamp(closest, farthest);
-                    if let Some(s) = &self.sky {
-                        cam.distance = s.clear_distance(cam, Some(scroll < 0.0));
-                    }
-                    // On the way down to the ground the view comes back to the planet, which the
-                    // low flight takes over looking straight down.
-                    if lands && scroll > 0.0 && cam.distance < 1.5 {
-                        let k = (-scroll * 0.012).exp();
-                        cam.ease_back(k, 0.02);
-                    }
-                    if ready && scroll > 0.0 && cam.distance < GROUND_BELOW && cam.centred() {
-                        self.lean = 0.0;
-                        self.view.ground = Some(GroundCam::from_orbit(&self.preset, &self.view));
-                        ctx.request_repaint();
-                    }
-                }
+            if let Some(g) = self.view.ground {
+                self.ground_camera(&ctx, &response, g, travel, recentre);
+            } else {
+                self.orbit_camera(&ctx, &rs, &response, travel, recentre);
             }
         });
     }
+
+    /// The clocks move on: the simulation's while it plays, and that of what always moves.
+    fn run_clocks(&mut self, ctx: &egui::Context) {
+        if self.playing {
+            let hours = tick(&mut self.view, ctx.input(|i| i.stable_dt).min(0.1), self.sim_speed);
+            if self.editing.is_none() {
+                advance_year(&mut self.preset, self.year, hours);
+            }
+            ctx.request_repaint();
+        }
+        if !self.playing && (self.contemplation.is_some() || self.view.ground.is_some_and(|g| g.altitude < if self.preset.is_city_world() { 12_000.0 } else { 120.0 })) && ctx.input(|i| i.focused) {
+            // Down there the wind, the waves and the traffic never stop, nor do the lamps on the
+            // towers of a city blink any less, seen from higher up.
+            self.view.time += ctx.input(|i| i.stable_dt).min(0.1);
+            ctx.request_repaint();
+        }
+    }
+
+    /// The camera low over the ground, moved by the mouse, the wheel and the keys (`travel`: to
+    /// the right and ahead).
+    fn ground_camera(&mut self, ctx: &egui::Context, response: &egui::Response, mut g: GroundCam, travel: Option<[f64; 2]>, recentre: bool) {
+        let was = g;
+        let pace = self.low_pace(&g);
+        let d = response.drag_delta();
+        if response.dragged_by(egui::PointerButton::Primary) {
+            // The ground follows the pointer (at the middle of the view).
+            let m = 2.0 * pace * (g.fov() * 0.5).tan() / response.rect.height().max(1.0) as f64 / g.tilt.cos().max(0.35);
+            g.glide(&self.preset, -d.x as f64 * m, d.y as f64 * m);
+        } else if response.dragged_by(egui::PointerButton::Secondary) {
+            g.heading += d.x as f64 * 0.005;
+            self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, std::f64::consts::PI) - GroundCam::natural_tilt(g.altitude);
+            self.lean_left = 0.0;
+            g.lean(self.lean);
+        }
+        if recentre {
+            // As the camera stands by itself: the same way up as from orbit.
+            let c = self.view.camera;
+            let (yaw, pitch, distance) = g.to_orbit(&self.preset, &self.view);
+            let above = View { camera: planetgen_render::Camera { yaw, pitch, distance, ..c }, ..self.view };
+            g.heading = GroundCam::from_orbit(&self.preset, &above).heading;
+            self.lean = 0.0;
+            self.lean_left = 0.0;
+            g.lean(0.0);
+            ctx.request_repaint();
+        }
+        if let Some([right, ahead]) = travel {
+            // The height above the ground each second: the same pace on screen at any altitude.
+            g.glide(&self.preset, right * pace, ahead * pace);
+        }
+        let scroll = if response.hovered() { ctx.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        // (Near a plate the wheel goes by the distance to it.)
+        let factor = 1.0 + ((-scroll as f64 * 0.004).exp() - 1.0) * pace / g.altitude;
+        let low = scroll == 0.0 || g.rise(&self.preset, &self.view, factor, &mut self.lean);
+        if low {
+            self.meet_plates(was, &mut g, ctx.input(|i| i.stable_dt).min(0.05) as f64);
+            self.view.ground = Some(g);
+        } else {
+            let c = &mut self.view.camera;
+            (c.yaw, c.pitch, c.distance) = g.to_orbit(&self.preset, &View { camera: *c, ..self.view });
+            self.view.ground = None;
+        }
+        if g != was || self.lean_left != 0.0 || scroll != 0.0 || response.dragged() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The camera round the planet, moved by the mouse, the wheel and the keys, down to where the
+    /// low flight takes over.
+    fn orbit_camera(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState, response: &egui::Response, travel: Option<[f64; 2]>, recentre: bool) {
+        if self.flight.as_ref().is_some_and(|f| f.turned()) {
+            // The user takes the camera back.
+            let taken = response.drag_delta() != egui::Vec2::ZERO || travel.is_some() || (response.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0);
+            if taken {
+                self.flight = None;
+                self.descent = None;
+            }
+        }
+        if self.flight.is_some() {
+            return;
+        }
+        // The living worlds let one down to their ground, made ready as one comes near.
+        let lands = planetgen_render::can_land(&self.preset);
+        let ready = lands && self.view.camera.distance < PREPARE_BELOW && self.renderer.prepare_ground(&rs.device, &rs.queue, &self.generator, &self.preset);
+        let closest = if ready { GROUND_BELOW * 0.99 } else if lands { GROUND_BELOW } else { 1.15 };
+        if lands && !ready && self.view.camera.distance < GROUND_BELOW * 1.02 {
+            if !self.bare {
+                let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
+                ctx.layer_painter(response.layer_id).text(at, egui::Align2::CENTER_BOTTOM, "Préparation du sol…", egui::FontId::proportional(13.0), egui::Color32::from_white_alpha(220));
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let farthest = match self.editing.and_then(|id| self.system.sys.body(id)) {
+            Some(b) => (MAX_DISTANCE_KM / b.info.radius_km.max(1.0)) as f32,
+            None => MAX_DISTANCE,
+        };
+        let cam = &mut self.view.camera;
+        if response.dragged_by(egui::PointerButton::Secondary) {
+            // The camera turns on itself, where it stands.
+            let d = response.drag_delta();
+            cam.look[0] = (cam.look[0] + d.x * LOOK_SPEED + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            cam.look[1] = (cam.look[1] - d.y * LOOK_SPEED).clamp(-1.5, 1.5);
+            self.recentring = false;
+        }
+        self.recentring |= recentre;
+        if self.recentring {
+            let k = (-10.0 * ctx.input(|i| i.stable_dt).min(0.1)).exp();
+            self.recentring = !cam.ease_back(k, 0.0005);
+            ctx.request_repaint();
+        }
+        if response.dragged_by(egui::PointerButton::Primary) {
+            let d = response.drag_delta();
+            if ctx.input(|i| i.modifiers.command) {
+                // Ctrl: the camera slides sideways, the planet following the pointer.
+                if let Some(at) = response.interact_pointer_pos().filter(|_| d != egui::Vec2::ZERO) {
+                    let half = response.rect.height().max(1.0) * 0.5;
+                    let from = (at - d - response.rect.center()) / half;
+                    cam.slide_by([from.x, -from.y], [d.x / half, -d.y / half]);
+                    self.recentring = false;
+                }
+            } else {
+                cam.yaw -= d.x * 0.006;
+                cam.pitch = (cam.pitch + d.y * 0.006).clamp(-1.5, 1.5);
+            }
+        }
+        if let Some([right, ahead]) = travel {
+            // As over the ground, but no faster than the eye follows once far out.
+            let pace = (cam.distance as f64 - 1.0).min(0.8);
+            let turn = |x: f64| (x * pace).clamp(-0.25, 0.25) as f32;
+            cam.yaw += turn(right) / cam.pitch.cos().max(0.2);
+            cam.pitch = (cam.pitch + turn(ahead)).clamp(-1.5, 1.5);
+        }
+        if response.hovered() {
+            let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                // Larger steps far out: there are up to nine powers of ten to cross.
+                let step = 0.002 + 0.004 * ((cam.distance - 20.0) / 200.0).clamp(0.0, 1.0);
+                // Close in, the steps follow the height rather than the distance.
+                cam.distance = if lands && cam.distance < 1.5 {
+                    1.0 + (cam.distance - 1.0) * (-scroll * 0.004).exp()
+                } else {
+                    cam.distance * (-scroll * step).exp()
+                };
+                cam.distance = cam.distance.clamp(closest, farthest);
+                if let Some(s) = &self.sky {
+                    cam.distance = s.clear_distance(cam, Some(scroll < 0.0));
+                }
+                // On the way down to the ground the view comes back to the planet, which the
+                // low flight takes over looking straight down.
+                if lands && scroll > 0.0 && cam.distance < 1.5 {
+                    let k = (-scroll * 0.012).exp();
+                    cam.ease_back(k, 0.02);
+                }
+                if ready && scroll > 0.0 && cam.distance < GROUND_BELOW && cam.centred() {
+                    self.lean = 0.0;
+                    self.view.ground = Some(GroundCam::from_orbit(&self.preset, &self.view));
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+}
+
+/// Simulated hours run at the chosen speed; the animation clock (waves, pulses, lightning
+/// flicker) in real time. The hours gone by.
+fn tick(view: &mut View, dt: f32, speed: f32) -> f32 {
+    let hours = dt * speed / 3600.0;
+    view.sim_hours += hours as f64;
+    view.time += dt;
+    hours
 }
 
 /// A body's year, from its orbit in the system (a moon's is its planet's).
@@ -2858,5 +2821,36 @@ fn save(dir: &Path, preset: &Preset) -> String {
     match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, preset.to_json())) {
         Ok(()) => format!("Enregistré : {}", path.display()),
         Err(e) => format!("Erreur : {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::{CommandFactory, Parser};
+
+    /// Two years on, at real speed: a second of frames is still a second.
+    #[test]
+    fn the_clock_never_stalls() {
+        let mut v = View { sim_hours: 17_000.0, ..Default::default() };
+        for _ in 0..60 {
+            tick(&mut v, 1.0 / 60.0, 1.0);
+        }
+        assert!(((v.sim_hours - 17_000.0) * 3600.0 - 1.0).abs() < 1e-3, "{}", v.sim_hours);
+    }
+
+    #[test]
+    fn options_are_read_or_refused() {
+        Args::command().debug_assert();
+        let read = |line: &str| Args::try_parse_from(std::iter::once("app").chain(line.split(' ')));
+        let a = read("--code TER-0000002A --mode planete --lieu -12.5,30,1.8,90 --gestes Z:60,-:20,.:5 --clics 1,2:3,4 --cap -0.95 --onglet 1:0:0.5 --touches ZD:3 --size 1600x1000 --lumieres 1,2,0.5 --eclipse").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(a.code.unwrap().code, "TER-0000002A");
+        assert_eq!((a.place, a.yaw, a.size), (Some([-12.5, 30.0, 1.8, 90.0]), Some(-0.95), Some([1600.0, 1000.0])));
+        assert_eq!((a.moves, a.clicks), (vec![('Z', 60), ('-', 20), ('.', 5)], vec![[1.0, 2.0], [3.0, 4.0]]));
+        assert_eq!((a.tab, a.keys), (Some((1, Some((0, 0.5)))), Some(("ZD".into(), 3.0))));
+        assert!(a.eclipse && !a.bare && a.lights.is_some_and(|l| l.beams == 0.5));
+        for wrong in ["--code XYZ-1", "--system SYS-", "--mode planette", "--sceenshot a.png", "--size 1600", "--clics 1,2:3", "--calque 99", "--zoom 3:2", "--frames dix", "--select"] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
     }
 }

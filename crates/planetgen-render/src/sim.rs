@@ -368,10 +368,7 @@ impl Atmosphere {
                 wgpu::Extent3d { width: n, height: n, depth_or_array_layers: layers },
             );
             queue.submit([enc.finish()]);
-            let slice = buf.slice(..);
-            slice.map_async(wgpu::MapMode::Read, |r| r.expect("atmosphere readback"));
-            device.poll(wgpu::PollType::wait_indefinitely())?;
-            let v: Vec<f32> = bytemuck::cast_slice(&slice.get_mapped_range()?).to_vec();
+            let v: Vec<f32> = bytemuck::pod_collect_to_vec(&planetgen_core::read_buffer(device, &buf)?);
             halves.push(v);
         }
         let f = (n * n * 6) as usize;

@@ -827,14 +827,6 @@ fn render_frames(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &Vie
     });
     let target_view = target.create_view(&Default::default());
 
-    let row = (size * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("readback"),
-        size: (row * size) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-
     for _ in 0..frames {
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.render(device, &gpu.queue, &mut encoder, &target_view, size, size, preset, view);
@@ -844,29 +836,8 @@ fn render_frames(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &Vie
             break;
         }
     }
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        target.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(size) },
-        },
-        wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
-    );
-    gpu.queue.submit([encoder.finish()]);
-
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |r| r.expect("map readback"));
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let data = slice.get_mapped_range()?;
-    let mut img = image::RgbaImage::new(size, size);
-    for y in 0..size {
-        let src = &data[(y * row) as usize..(y * row + size * 4) as usize];
-        img.as_mut()[(y * size * 4) as usize..((y + 1) * size * 4) as usize].copy_from_slice(src);
-    }
-    drop(data);
-    readback.unmap();
-    Ok(img)
+    let bytes = planetgen_core::read_texture(device, &gpu.queue, &target)?;
+    image::RgbaImage::from_raw(size, size, bytes).context("taille d'image")
 }
 
 fn print_system(sys: &planetgen_core::StarSystem) {

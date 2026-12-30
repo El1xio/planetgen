@@ -305,8 +305,10 @@ pub struct Streets {
     giants: [[f32; 4]; plan::GIANTS],
     free: Vec<usize>,
     asked: Vec<Number>,
-    done: mpsc::Receiver<(Number, Quarter)>,
-    tell: mpsc::Sender<(Number, Quarter)>,
+    /// Quarters whose plan failed: left empty rather than asked for again and again.
+    failed: Vec<Number>,
+    done: mpsc::Receiver<(Number, Option<Quarter>)>,
+    tell: mpsc::Sender<(Number, Option<Quarter>)>,
     sites: wgpu::Buffer,
     batches: wgpu::Buffer,
     seen: wgpu::Buffer,
@@ -315,6 +317,11 @@ pub struct Streets {
     pub fades: wgpu::Buffer,
     pub bg: wgpu::BindGroup,
     pub map: map::Map,
+}
+
+/// The plan of a quarter; none if it failed (a panic is reported all the same).
+fn try_plan(t: &Temper, radius: f64, n: Number) -> Option<Quarter> {
+    std::panic::catch_unwind(|| plan::plan(t, radius, n)).ok()
 }
 
 impl Streets {
@@ -335,7 +342,7 @@ impl Streets {
         let entries: Vec<_> = [&sites, &batches, &seen, &plan, &fades].into_iter().enumerate().map(|(k, b)| wgpu::BindGroupEntry { binding: k as u32, resource: b.as_entire_binding() }).collect();
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("streets"), layout, entries: &entries });
         let (tell, done) = mpsc::channel();
-        Streets { temper: Temper::of(p), radius, held: HashMap::new(), giants: plan::giants(&Temper::of(p)), free: (0..SLOTS).rev().collect(), asked: Vec::new(), done, tell, sites, batches, seen, plan, fades, bg, map: map::Map::new(device, p, radius) }
+        Streets { temper: Temper::of(p), radius, held: HashMap::new(), giants: plan::giants(&Temper::of(p)), free: (0..SLOTS).rev().collect(), asked: Vec::new(), failed: Vec::new(), done, tell, sites, batches, seen, plan, fades, bg, map: map::Map::new(device, p, radius) }
     }
 
     /// Whether these are the streets of that world.
@@ -373,28 +380,35 @@ impl Streets {
         // (One at a time: a quarter is most of a megabyte.)
         if let Ok((n, q)) = self.done.try_recv() {
             self.asked.retain(|a| *a != n);
-            if wanted.contains(&n) { self.keep(device, queue, n, q); }
+            match q {
+                Some(q) if wanted.contains(&n) => self.keep(device, queue, n, q),
+                Some(_) => {}
+                None => self.failed.push(n),
+            }
         }
         let gone: Vec<Number> = self.held.iter().filter(|(_, h)| h.quarter.at.distance(dir) * self.radius > KEPT * 1.12).map(|(n, _)| *n).collect();
         for n in gone {
             self.free.extend(self.held.remove(&n).map(|h| h.slot));
         }
-        let missing: Vec<Number> = wanted.into_iter().filter(|n| !self.held.contains_key(n)).collect();
+        let missing: Vec<Number> = wanted.into_iter().filter(|n| !self.held.contains_key(n) && !self.failed.contains(n)).collect();
         if now {
             let next = std::sync::atomic::AtomicUsize::new(0);
             let (missing, t, r) = (&missing, &self.temper, self.radius);
-            let made: Vec<(Number, Quarter)> = std::thread::scope(|s| {
+            let made: Vec<(Number, Option<Quarter>)> = std::thread::scope(|s| {
                 let hands: Vec<_> = (0..6).map(|_| s.spawn(|| {
                     let mut made = Vec::new();
                     while let Some(&n) = missing.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                        made.push((n, plan::plan(t, r, n)));
+                        made.push((n, try_plan(t, r, n)));
                     }
                     made
                 })).collect();
                 hands.into_iter().flat_map(|h| h.join().expect("quarter")).collect()
             });
             for (n, q) in made {
-                self.keep(device, queue, n, q);
+                match q {
+                    Some(q) => self.keep(device, queue, n, q),
+                    None => self.failed.push(n),
+                }
             }
             return false;
         }
@@ -402,7 +416,7 @@ impl Streets {
             self.asked.push(n);
             let (t, r, tell) = (self.temper, self.radius, self.tell.clone());
             std::thread::spawn(move || {
-                let _ = tell.send((n, plan::plan(&t, r, n)));
+                let _ = tell.send((n, try_plan(&t, r, n)));
             });
         }
         !missing.is_empty() || sketching

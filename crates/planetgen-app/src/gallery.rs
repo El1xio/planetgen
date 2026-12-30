@@ -76,6 +76,17 @@ impl Gallery {
             });
         self.open = open;
         if all != was {
+            // Another window may have written since: only what changed here goes in.
+            if self.path.exists() {
+                match Collection::load(&self.path) {
+                    Ok(mut disk) => {
+                        disk.bring(&was, &all);
+                        all = disk;
+                    }
+                    // Unreadable: `read` puts a copy aside before it is written over.
+                    Err(_) => drop(self.read()),
+                }
+            }
             self.status = match all.save(&self.path) {
                 Ok(()) => format!("Enregistré dans {}", self.path.display()),
                 Err(e) => format!("Erreur : {e:#}"),

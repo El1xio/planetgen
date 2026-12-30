@@ -94,7 +94,30 @@ impl Collection {
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        std::fs::write(path, serde_json::to_string_pretty(self)? + "\n").with_context(|| format!("écriture de {}", path.display()))
+        // Whole or not at all: another window may be reading it.
+        let part = path.with_extension(format!("{}.part", std::process::id()));
+        let written = std::fs::write(&part, serde_json::to_string_pretty(self)? + "\n").and_then(|()| std::fs::rename(&part, path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        written.with_context(|| format!("écriture de {}", path.display()))
+    }
+
+    /// Brings in what changed from `was` to `now`, and nothing else: the rest may have been
+    /// changed meanwhile by another window.
+    pub fn bring(&mut self, was: &Collection, now: &Collection) {
+        for new in &now.planets {
+            let (Some(old), Some(own)) = (was.get(&new.prefix), self.get_mut(&new.prefix)) else { continue };
+            if new.code != old.code {
+                own.code = new.code.clone();
+            }
+            if new.habitable != old.habitable {
+                own.habitable = new.habitable;
+            }
+            if new.extreme != old.extreme {
+                own.extreme = new.extreme;
+            }
+        }
     }
 
     /// Where the file is: next to a program shipped with its presets, else the current folder.
@@ -158,6 +181,25 @@ mod tests {
         c.redraw_all(0xbeef);
         assert!(c.planets.iter().zip(&before.planets).all(|(a, b)| a.code != b.code && a.habitable == b.habitable && a.extreme == b.extreme));
         assert_eq!(Collection::from_json(&serde_json::to_string(&c).unwrap()).unwrap(), c);
+    }
+
+    #[test]
+    fn two_windows_keep_each_others_choices() {
+        let path = std::env::temp_dir().join(format!("planetgen-collection-{}.json", std::process::id()));
+        let was = Collection::default();
+        let (mut one, mut two) = (was.clone(), was.clone());
+        one.get_mut("TER").unwrap().habitable = false;
+        two.get_mut("TER").unwrap().extreme = Some(true);
+        two.redraw("LAV", 7);
+        one.save(&path).unwrap();
+        let mut disk = Collection::load(&path).unwrap();
+        disk.bring(&was, &two);
+        disk.save(&path).unwrap();
+        let both = Collection::load(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let earth = both.get("TER").unwrap();
+        assert!(!earth.habitable && earth.is_extreme());
+        assert_eq!(both.get("LAV"), two.get("LAV"));
     }
 
     #[test]

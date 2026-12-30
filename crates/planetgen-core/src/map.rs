@@ -174,7 +174,6 @@ impl MapMaker {
         th: u32,
     ) -> anyhow::Result<Vec<u8>> {
         let format = if stats { wgpu::TextureFormat::Rgba32Float } else { wgpu::TextureFormat::Rgba8Unorm };
-        let bpp = if stats { 16 } else { 4 };
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("map tile"),
             size: wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 },
@@ -210,13 +209,6 @@ impl MapMaker {
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&tv) },
             ],
         });
-        let row = (tw * bpp).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("map readback"),
-            size: (row * th) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("map") });
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("map"), timestamp_writes: None });
@@ -224,27 +216,8 @@ impl MapMaker {
             pass.set_bind_group(0, &bg, &[]);
             pass.dispatch_workgroups(tw.div_ceil(8), th.div_ceil(8), 1);
         }
-        encoder.copy_texture_to_buffer(
-            target.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(th) },
-            },
-            wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 },
-        );
         queue.submit([encoder.finish()]);
-        let slice = readback.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |r| r.expect("map readback"));
-        device.poll(wgpu::PollType::wait_indefinitely())?;
-        let data = slice.get_mapped_range()?;
-        let mut out = vec![0u8; (tw * th * bpp) as usize];
-        for y in 0..th {
-            let src = &data[(y * row) as usize..(y * row + tw * bpp) as usize];
-            out[(y * tw * bpp) as usize..((y + 1) * tw * bpp) as usize].copy_from_slice(src);
-        }
-        drop(data);
-        readback.unmap();
-        Ok(out)
+        crate::read_texture(device, queue, &target)
     }
 
     fn uniforms(preset: &Preset, planet: &PlanetTextures, tile: [u32; 4], full: [u32; 2], proj: Projection, mode: MapMode, grid: bool) -> MapUniforms {
