@@ -9,13 +9,22 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
 }
 
+/// Without the check wgpu makes on the GPU, before each pass, of every count the GPU itself worked out:
+/// it took 2 to 4 ms a frame over a city, with its hundreds of lists. Ours never go past their room (the
+/// shaders that sow stop at it: `add_to` in ground_city_sow.wgsl).
+pub fn unchecked(flags: wgpu::InstanceFlags) -> wgpu::InstanceFlags {
+    if std::env::var_os("WGPU_VALIDATION_INDIRECT_CALL").is_some() { flags } else { flags - wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL }
+}
+
 impl Gpu {
     pub fn headless() -> anyhow::Result<Self> {
         pollster::block_on(Self::headless_async())
     }
 
     pub async fn headless_async() -> anyhow::Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let mut wanted = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        wanted.flags = unchecked(wanted.flags);
+        let instance = wgpu::Instance::new(wanted);
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,

@@ -11,7 +11,8 @@ struct PlantIn {
 }
 
 struct PlantOut {
-    @builtin(position) pos: vec4f,
+    // (The same to the bit in every pipeline: what stands is drawn twice, ground.rs.)
+    @builtin(position) @invariant pos: vec4f,
     @location(0) normal: vec3f,
     @location(1) at: vec3f,
     @location(2) part: vec2f,

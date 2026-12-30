@@ -493,6 +493,8 @@ struct Stock {
     plants_bg: wgpu::BindGroup,
     plants: wgpu::Buffer,
     args: wgpu::Buffer,
+    /// The draws of `args` before any plant is sown.
+    full: wgpu::Buffer,
     /// The same plants in fewer triangles, for the wider maps of the shadows.
     lean: wgpu::Buffer,
     /// The plants each map of the shadows can show (ground_casts.wgsl).
@@ -1286,6 +1288,7 @@ impl Ground {
         let town = town.as_deref();
         let all = town.map_or_else(|| draws(&pipes.parts, &pipes.between, &pipes.distant, kin(p)), |t| t.draws(false));
         queue.write_buffer(&stock.args, 0, bytemuck::cast_slice(&all));
+        queue.write_buffer(&stock.full, 0, bytemuck::cast_slice(&all));
         let kinds = forms(kin(p));
         let lists: Vec<[u32; 4]> = town.map_or_else(|| pipes.rooms.iter().zip(&kinds).map(|(l, &form)| [l[0], l[1], pipes.girth[form as usize].to_bits(), 0]).collect(), |t| t.rooms.clone());
         let count = lists.len();
@@ -1402,10 +1405,7 @@ impl Ground {
             }
             let casts = &stock.casts;
             if plants {
-                encoder.copy_buffer_to_buffer(if k == 0 { &stock.args } else { &stock.lean }, 0, &casts.draws, 0, count as u64 * 20);
-                for list in 0..count as u64 {
-                    encoder.clear_buffer(&casts.draws, list * 20 + 4, Some(4));
-                }
+                encoder.copy_buffer_to_buffer(if k == 0 { &stock.full } else { &stock.lean }, 0, &casts.draws, 0, count as u64 * 20);
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: crate::clock::worked("plants casting shadows") });
                 pass.set_bind_group(0, &casts.bg, &[]);
                 pass.set_pipeline(&pipes.casts.choose);
@@ -1438,14 +1438,17 @@ impl Ground {
             }
         }
         let flags = std::env::var("PGX").unwrap_or_default();
-        // (From high up, where a pixel holds many of them; close by it costs as much as it spares.)
         if let (true, Some(t)) = (plants, town) {
             t.beacons.count(queue, encoder, &stock.args);
         }
         if let Some(t) = town {
             t.plumes.count(encoder, &stock.args);
         }
-        let first = programs.stand.as_ref().filter(|_| plants && cam.altitude > 900.0 && !flags.contains('p'));
+        // (Kind and level of the near squares, where there are trees on them.)
+        let square = programs.leafy.as_ref().filter(|_| matches!(Style::of(p), Style::Panes | Style::Shells)).map(|l| (l, CityForm::Plaza as usize * 4));
+        // The depth of the buildings alone first: a wall costs far more to colour than to place, and most
+        // of them are hidden. (Not the squares with trees, whose crowns are cut out of their triangles.)
+        let first = programs.stand.as_ref().filter(|_| plants && !flags.contains('p'));
         if let Some(stand) = first {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("what stands"),
@@ -1459,7 +1462,7 @@ impl Ground {
             pass.set_pipeline(stand);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            for list in (0..5).flat_map(ranked) {
+            for list in (0..5).flat_map(ranked).filter(|&l| square.is_none_or(|s| s.1 != l)) {
                 pass.set_vertex_buffer(1, stock.plants.slice(firsts[list] as u64 * 48..));
                 pass.draw_indexed_indirect(&stock.args, list as u64 * 20);
             }
@@ -1487,8 +1490,6 @@ impl Ground {
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             let x = std::env::var("PGX").unwrap_or_default();
-            // (Kind and level of the near squares, where there are trees on them.)
-            let square = programs.leafy.as_ref().filter(|_| matches!(Style::of(p), Style::Panes | Style::Shells)).map(|l| (l, CityForm::Plaza as usize * 4));
             for list in (0..5).flat_map(ranked).filter(|&l| !x.contains(&format!("r{}", rank(l))) && square.is_none_or(|s| s.1 != l)) {
                 pass.set_vertex_buffer(1, stock.plants.slice(firsts[list] as u64 * 48..));
                 pass.draw_indexed_indirect(&stock.args, list as u64 * 20);
@@ -1979,7 +1980,7 @@ impl Stock {
         let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         let plants = buffer("plants", pipes.total as u64 * 48, U::STORAGE | U::VERTEX);
         let args = buffer("plant draws", (MOST_LISTS as u64 * 20).next_multiple_of(16), U::STORAGE | U::INDIRECT | U::COPY_DST | U::COPY_SRC);
-        let lean = buffer("plant shadow draws", MOST_LISTS as u64 * 20, U::COPY_SRC | U::COPY_DST);
+        let [full, lean] = [(); 2].map(|_| buffer("plant shadow draws", MOST_LISTS as u64 * 20, U::COPY_SRC | U::COPY_DST));
         let casts = Casts::new(device, &pipes.casts, &plants, &args, pipes.total, cast_layout);
         let plants_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("plants"),
@@ -2024,7 +2025,7 @@ impl Stock {
                 wgpu::BindGroupEntry { binding: 2, resource: pipes.caves.as_entire_binding() },
             ],
         });
-        Stock { shadow_views, shadow_bg, plants_bg, plants, args, lean, casts }
+        Stock { shadow_views, shadow_bg, plants_bg, plants, args, full, lean, casts }
     }
 }
 

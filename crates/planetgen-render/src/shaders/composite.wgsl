@@ -438,8 +438,10 @@ fn march_clouds(ro: vec3f, rd: vec3f, l: vec3f, jitter: f32, t_ground: f32, hits
         let p = ro + rd * t;
         var wk = top_cover;
         if (top_on < 1.0) { wk = mix(weather(spin(normalize(p), -rot), lod), top_cover, top_on); }
-        let c = carve(combed(spin(normalize(p), -rot), wk.x) * u.cloud.y);
         let tp = wk.y;
+        // (Over the highest top such a cover could have, no need to know how the winds comb it: `cumulus`.)
+        if (u.city.w > 0.0 && (length(p) - sh.x) / H > clamp(tp * mix(0.7, 1.05, wk.x * u.cloud.y) * 1.15, 0.08, 1.0) + 1e-4) { t += dt; continue; }
+        let c = carve(combed(spin(normalize(p), -rot), wk.x) * u.cloud.y);
         let d = cumulus(p, c, tp, true);
         if (d > 0.003) {
             // Optical thickness close to proportional to the cover (with the density and the

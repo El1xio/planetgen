@@ -777,6 +777,7 @@ fn bench(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &View, size:
         view_formats: &[],
     });
     let target_view = target.create_view(&Default::default());
+    let mut spent: [Vec<f64>; 4] = Default::default();
     let mut frame = |k: u32| -> anyhow::Result<()> {
         let mut v = *view;
         v.camera.yaw += k as f32 * 0.002;
@@ -787,9 +788,16 @@ fn bench(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &View, size:
             v.time += k as f32 / 60.0;
         }
         let mut encoder = device.create_command_encoder(&Default::default());
+        let t0 = Instant::now();
         renderer.render(device, &gpu.queue, &mut encoder, &target_view, size, size, preset, &v);
-        gpu.queue.submit([encoder.finish()]);
+        let t1 = Instant::now();
+        let done = encoder.finish();
+        let t2 = Instant::now();
+        gpu.queue.submit([done]);
+        let t3 = Instant::now();
         device.poll(wgpu::PollType::wait_indefinitely())?;
+        let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
+        for (s, x) in spent.iter_mut().zip([ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, Instant::now())]) { s.push(x); }
         Ok(())
     };
     // Warm-up: pipelines, cloud calibration and baked fields.
@@ -804,6 +812,8 @@ fn bench(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &View, size:
         worst = worst.max(f.elapsed().as_secs_f64() * 1000.0);
     }
     let ms = t.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    let [a, b, c, d] = spent.map(|mut s| { s.sort_by(f64::total_cmp); s[s.len() / 2] });
+    eprintln!("  milieu : {:.2} ms (préparer {a:.2}, finir {b:.2}, envoyer {c:.2}, attendre la carte {d:.2})", a + b + c + d);
     eprintln!("  bench {size}x{size} : {ms:.2} ms/frame ({:.0} fps), pire {worst:.1} ms", 1000.0 / ms);
     Ok(())
 }

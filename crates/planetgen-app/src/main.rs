@@ -225,6 +225,7 @@ fn main() -> eframe::Result<()> {
     // The device egui would ask for, with the cache of compiled shaders besides.
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup {
+        setup.instance_descriptor.flags = planetgen_core::unchecked(setup.instance_descriptor.flags);
         let usual = setup.device_descriptor.clone();
         setup.device_descriptor = std::sync::Arc::new(move |adapter| {
             let mut d = usual(adapter);

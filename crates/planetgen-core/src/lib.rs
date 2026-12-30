@@ -29,7 +29,7 @@ pub use generate::{Generator, PatchJob, PatchSpec, PatchTextures, PlanetTextures
 pub use map::{MapImage, MapMaker, MapMode, MapStats, Projection};
 pub use physics::{EARTH_MASS_KG, EARTH_RADIUS_KM, Facts, JUPITER_MASS_KG, JUPITER_RADIUS_KM, SUN_MASS_KG, SUN_RADIUS_KM, facts, kelvin};
 pub use physics::kind_of as physics_kind;
-pub use gpu::{Gpu, memory_report, read_buffer, read_texture};
+pub use gpu::{Gpu, memory_report, read_buffer, read_texture, unchecked};
 pub use system::{AU_KM, BeltKind, Belt, Body, BodyInfo, LIGHT_YEAR_KM, Layout, Orbit, Role, StarInfo, StarSystem, SYSTEM_LIGHT, Zone, light_color, role_label, star_intensity, Spin};
 pub use preset::*;
 pub use rivers::cell_dir;

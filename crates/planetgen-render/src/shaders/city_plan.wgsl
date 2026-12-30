@@ -157,6 +157,8 @@ fn plan_lies(d: vec3f, fp: f32) -> Lies {
         let to = round_to[k];
         let away = (dot(to, to) - dot(own, own)) / (2.0 * length(to - own)) * chart.more.z;
         if (away > 490.0 + fp) { continue; }
+        // (Whose province it is takes long to find out: only where the wider avenue would show.)
+        if (plan_cover(away, 480.0, fp) <= o.avenue) { continue; }
         // (From very far many are near, and what parts two provinces is no wider than the others to the eye.)
         var half = 290.0;
         if (fp < 20000.0) { half = select(230.0, 480.0, any(plan_province(normalize(to + d)) != o.province)); }

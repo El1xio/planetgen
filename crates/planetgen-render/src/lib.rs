@@ -845,7 +845,8 @@ fn planet_layer(device: &wgpu::Device, name: &str, text: &str, module: &wgpu::Sh
             compilation_options: Default::default(),
             targets: &[Some(HDR_FORMAT.into())],
         }),
-        primitive: wgpu::PrimitiveState::default(),
+        // (The far side of the globe is hidden: not worth colouring. Its triangles turn clockwise.)
+        primitive: wgpu::PrimitiveState { front_face: wgpu::FrontFace::Cw, cull_mode: Some(wgpu::Face::Back), ..Default::default() },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(true),
