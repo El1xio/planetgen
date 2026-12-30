@@ -1,0 +1,7 @@
+# The quarry: a great block out of whose one corner step after step has been cut, square-edged, each wider and higher than the last,
+# so that two blind walls, one thick and one thin, hold a stair of decks open to the corner.
+_block = loft([(0, rect2d(204, 204)), (330, rect2d(188, 188))]) | mat("PIERS", color=(.46,.48,.5))
+# (Metres along x, metres along y, from what height up. From afar every other one.)
+_steps = [(60, 48, 98), (82, 62, 126), (102, 80, 154), (121, 92, 182), (138, 110, 210), (154, 121, 238), (168, 137, 266), (180, 147, 294)]
+masse = _block
+  | cut(union([box(q[0] + 40, q[1] + 40, 400, z0=q[2]) | move(104 + 20 - q[0] / 2, -104 - 20 + q[1] / 2, 0) for q in (_steps[1::2] if lod == 2 else _steps)]) | mat("PLATES", color=(.32,.34,.36)))

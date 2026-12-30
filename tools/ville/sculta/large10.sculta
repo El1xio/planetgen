@@ -1,0 +1,13 @@
+# The buttresses: a high blind keel of steel, and on either side four piers that lean on it with long bent struts, the sky
+# under them.
+_keel = loft([(0, [(-34,-92),(34,-92),(34,92),(-34,92)]), (530, [(-15,-72),(15,-72),(15,72),(-15,72)])]) | mat("PIERS", color=(.46,.48,.5))
+# Its ridge climbs from one end to the other in one hollow line.
+_wheel = cyl(520, 300, segs=by(160, 80, 24), axis=x) | move(0, -160, 950) | add(box(300, 900, 600, z0=950))
+masse = _keel | cut(_wheel | mat("ROOF", color=(.3,.32,.34)))
+_under = [(18, 40), (106, 40), (106, 158), (74, 262), (18, 330)]
+def fin(y, w, s) = extrude2d([(14, 0), (138, 0), (127, 176), (118, 188), (24, 396), (14, 396)], y - w / 2, y + w / 2, plane="xz")
+  | mat("PLATES", color=(.36,.38,.4))
+  | cut(extrude2d(_under, y - w, y + w, plane="xz") | mat("STONE", color=(.6,.6,.6)))
+  | rot(0, 0, s)
+# (From afar the recipe says them itself, in fewer faces.)
+arcs = union([fin(y, 13, s) for y in ([-75] if lod == 2 else [-75, -25, 25, 75]) for s in [0, 180]])

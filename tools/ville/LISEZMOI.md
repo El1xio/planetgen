@@ -33,7 +33,10 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `paquets.py` | les fichiers que le programme embarque : compressés sans perte, un par famille (`famille` dans `sortes.py`) |
 | `recettes_<style>_blocs.py`, `recettes_<style>_tours.py` | ses douze mégablocs, ses dix tours et ses quatre grandes tours de plus |
 | `recettes_<style>_quartiers.py` | ses quatorze bâtiments propres aux quartiers |
-| `recettes_<style>_plus_blocs.py`, `recettes_<style>_plus_tours.py` | acier et verre : douze mégablocs, huit tours et quatre grandes tours de plus |
+| `recettes_<style>_plus_blocs.py` | acier et verre : douze mégablocs de plus |
+| `recettes_<style>_plus_tours.py` | huit tours et quatre grandes tours de plus, dans tous les styles |
+| `recettes_verre_nouvelles_tours.py`, `recettes_acier_nouvelles_tours.py`, `recettes_acier_sculta.py` | verre et acier : encore six tours et deux grandes |
+| `sculta_pieces.py`, `sculta/` | des masses taillées avec [sculta](https://github.com/wrong-nebula/sculta) : sources, formes déjà faites (il n'est pas nécessaire pour générer) et de quoi les habiller ; `sculta/faire.py` les refait |
 | `sans_vert.py` | retire des bâtiments ce qui pousse, sauf dans les parcs et le style utopie |
 | `recettes_<style>_gradins.py` | ses six immeubles d'habitation en gradins, faits de cellules |
 | `recettes_<style>_port.py` | son spatioport et la tour de contrôle |
@@ -54,6 +57,9 @@ les maillages de loin ont perdu une partie du corps. Une sorte de tour ajoutée 
 
 Une tour ne pend jamais dans le vide : si ce qui descend sous elle est plus étroit que son corps, le programme met à la place,
 en la chargeant, un socle à son contour (`footed` dans `flora_city.rs`).
+
+Depuis le 30 décembre 2026, une nouvelle tour n'a pas non plus de trou rond : ni œil, ni hublot, ni anneau, ni puits rond ouvert.
+Pour l'alléger : fentes droites, retraits, portiques à angles vifs, étages ouverts entre des piliers.
 
 ## Des cousins
 

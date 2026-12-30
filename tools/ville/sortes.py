@@ -85,7 +85,8 @@ SORTES = {
     "tour_port": dict(numero=56, large=90, haut=260, toits=None, croute=48, triangles=(26000, 3000, 300), fin=2.0, params={}),
     "spatioport": dict(numero=88, large=960, haut=300, toits=None, croute=84, triangles=(120000, 24000, 2600), fin=5.0, params={}),
     "parc2": dict(numero=63, large=110, haut=95, toits=70, triangles=BLOC, fin=1.4, params={}),
-    # More again, for the styles that have them (flora_city.rs: `has_more`): recettes_<style>_plus_blocs.py, _plus_tours.py.
+    # More again: recettes_<style>_plus_blocs.py, for the styles that have them (flora_city.rs: `has_more`), and
+    # recettes_<style>_plus_tours.py, for all.
     "bloc13": dict(numero=64, cousin="court", large=110, haut=90, toits=75, triangles=BLOC, fin=1.6, params={}),
     "bloc14": dict(numero=65, cousin="court", large=110, haut=90, toits=75, triangles=BLOC, fin=1.6, params={}),
     "bloc15": dict(numero=66, cousin="court", large=110, haut=90, toits=75, triangles=BLOC, fin=1.6, params={}),
@@ -118,6 +119,15 @@ SORTES = {
     "plaque4": dict(numero=92, large=58, haut=20, toits=None, croute="air", triangles=(6000, 800, 120), fin=0.8, params={}),
     "plaque5": dict(numero=93, large=80, haut=20, toits=None, croute="air", triangles=(6000, 700, 60), fin=0.9, params={}),
     "plaque6": dict(numero=94, large=34, haut=14, toits=None, croute="air", triangles=(4000, 600, 100), fin=0.6, params={}),
+    # And again, for the styles that had tower11 to large8 before the others: recettes_<style>_nouvelles_tours.py.
+    "tour19": dict(numero=99, cousin="deco", large=170, haut=940, toits=None, croute=72, triangles=TOUR, fin=3.0, params={}),
+    "tour20": dict(numero=100, cousin="twin", large=180, haut=700, toits=None, croute=72, triangles=TOUR, fin=3.0, params={}),
+    "tour21": dict(numero=101, cousin="fin", large=130, haut=980, toits=None, croute=72, triangles=TOUR, fin=3.0, params={}),
+    "tour22": dict(numero=102, cousin="arch", large=140, haut=420, toits=None, croute=72, triangles=TOUR, fin=2.5, params={}),
+    "tour23": dict(numero=103, cousin="lantern_tower", large=150, haut=480, toits=None, croute=72, triangles=TOUR, fin=2.5, params={}),
+    "tour24": dict(numero=104, cousin="cascade", large=240, haut=360, toits=None, croute=72, triangles=TOUR, fin=2.5, params={}),
+    "large9": dict(numero=105, large=260, haut=700, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
+    "large10": dict(numero=106, large=300, haut=540, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
 }
 
 # Those that must go from the widest, at their foot, to the finest (silhouette.py): all towers.

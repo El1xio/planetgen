@@ -40,7 +40,7 @@ const CASCADE: u8 = 21;
 const LEDGE: u8 = 22;
 const STEPS: u8 = 23;
 /// Towers as wide as three or four blocks.
-const MASSES: [u8; 8] = [46, 47, 48, 49, 84, 85, 86, 87];
+const MASSES: [u8; 10] = [46, 47, 48, 49, 84, 85, 86, 87, 105, 106];
 const PADS: u8 = 50;
 const HANGARS: u8 = 51;
 const TANKS: u8 = 52;
@@ -211,7 +211,7 @@ impl Temper {
 impl Temper {
     /// How many of `MASSES` its style has.
     fn masses(&self) -> usize {
-        if self.style.has_more() { 8 } else { 4 }
+        if self.style.has_more() { 10 } else { 8 }
     }
     /// Up to where a throw means each trade but the last (`plan_thrown` in city_plan.wgsl).
     fn upto(&self) -> [f32; 8] {
@@ -1042,7 +1042,7 @@ impl Maker {
             let side = side * AIRY;
             let near = self.hearts.iter().map(|h| 1.0 - smooth(250.0, 2600.0, h.0.distance(c))).fold(0.0, f32::max);
             let wave = 0.5 + 0.5 * (c.x * 0.0031 + z.tone[0] * 9.0).sin() * (c.y * 0.0027 + z.tone[1] * 9.0).sin();
-            let mass = if self.t.style.has_more() { self.d.below(8) } else { self.t.seed as usize % 4 };
+            let mass = self.d.below(self.t.masses());
             let kind = self.d.pick(&[(DECO, 1.5), (TWIN, 1.4), (FIN, 1.1), (ARCH, 0.8), (LANTERN, 0.8), (CASCADE, if side > 120.0 { 0.5 } else { 0.0 }), (MASSES[mass], if side > 170.0 { 2.0 } else { 0.0 })]);
             let kind = self.cousin(kind);
             let [w, h] = natural(kind);
@@ -1927,7 +1927,7 @@ fn reach(kind: u8) -> [f32; 2] {
         NEEDLE => [520.0, 2100.0],
         LANTERN => [330.0, 900.0],
         STRATA => [210.0, 470.0],
-        46..=49 | 84..=87 => [300.0, 1250.0],
+        46..=49 | 84..=87 | 105 | 106 => [300.0, 1250.0],
         WATCH => [200.0, 330.0],
         POWER => [95.0, 145.0],
         STACKS => [115.0, 185.0],

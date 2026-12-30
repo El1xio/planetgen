@@ -1,0 +1,26 @@
+# The gouge: a square spire, a long hollow struck out of each face by one stroke of a round gouge; a round core laid bare in them.
+def sq(w) = [(-w,-w), (w,-w), (w,w), (-w,w)]
+def pl(w, c) = [(-w+c,-w), (w-c,-w), (w,-w+c), (w,w-c), (w-c,w), (-w+c,w), (-w,w-c), (-w,-w+c)]
+def outer(w, c) = pl(w, c) if lod == 0 else sq(w - c * 0.3)
+# Half its width: 58 at the foot, 25 at 870 m.
+_spire = loft([(0, outer(58, 5)), (870, outer(25.4, 2.2))]) | mat("PIERS", color=(.46,.48,.5))
+def half(z) = 58 - 0.03747 * z
+# A gouge: a round tool of 39 m whose axis leans in; its edge enters the face at z0 and is d metres from the middle at z1.
+def tool(z0, z1, d, a) = cyl(39, 1700, segs=by(36, 20, 8)) | rot(0, 0, by(5, 9, 22.5)) | rot(0, -atan((half(z0) - d) / (z1 - z0)) * 180 / pi, 0) | move(half(z0) + 39 * by(1, 1, 0.94), 0, z0) | rot(0, 0, a) | mat("STONE", color=(.62,.64,.66))
+# Its four points end one after the other, planed aslant.
+def plane(x, y, z) = box(100, 100, 400, z0=z - 12, at=(x * 50, y * 50, 0)) if lod == 2 else box(160, 160, 400, z0=0) | rot(-24 * y, 24 * x, 0) | move(x * 30, y * 30, z) | mat("ROOF", color=(.2,.2,.22))
+def tip(x, y, z) = plane(x, y, z) | intersect(box(200, 200, 900, z0=0) | move(100 * x, 100 * y, 0))
+masse = _spire
+  | cut(tool(115, 700, 8, -90))
+  | cut(tool(195, 760, 8, 0))
+  | cut(tool(275, 820, 8, 90))
+  | cut(tool(355, 880, 8, 180))
+  | cut(tip(1, -1, 640))
+  | cut(tip(1, 1, 715))
+  | cut(tip(-1, 1, 785))
+  | cut(tip(-1, -1, 850))
+# The core: eight flats that draw in to an edge, a thing of its own, let into the spire; it comes out where the hollows are
+# deep enough, and one long slant ends it.
+fut = loft([(460, regpoly2d(by(8, 8, 6), 20)), (912, regpoly2d(by(8, 8, 6), 5.5))])
+  | mat("PLATES", color=(.36,.38,.4))
+  | cut(box(60, 60, 200, z0=0) | rot(0, 74, 0) | move(-6, 0, 902) | mat("STONE", color=(.6,.6,.6)))

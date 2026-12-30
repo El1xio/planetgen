@@ -471,7 +471,7 @@ de la tour pour la navette, et des feux rouges anticollision aux coins et sous l
 traverser une, d'en haut, de côté ou d'en dessous, s'y pose à hauteur d'homme ; on y marche, et l'on repart en montant ou
 par-dessus le bord. Elle ralentit d'elle-même à leur approche.
 
-Chaque style a une soixantaine de sortes de bâtiments ou plus, modelés et texturés dans Blender par un générateur (`tools/ville`). Une ville
+Chaque style a de quatre-vingts à cent sortes de bâtiments, modelés et texturés dans Blender par un générateur (`tools/ville`). Une ville
 posée au sol demande environ 4,8 Go de mémoire vidéo.
 
 **Les mégastructures**, dorées le jour, lumineuses la nuit, forment un réseau : anneaux concentriques autour de phares,

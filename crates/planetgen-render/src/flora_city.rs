@@ -93,7 +93,7 @@ pub enum CityForm {
     Palace,
     Arena,
     Park2,
-    // More megablocks, towers and masses, for the styles that have them (`has_more`).
+    // More megablocks, for the styles that have them (`has_more`); more towers and masses, for all.
     Block13,
     Block14,
     Block15,
@@ -133,9 +133,18 @@ pub enum CityForm {
     Slope4,
     Slope5,
     Slope6,
+    // Towers and masses again, for the styles that had the last ones first (`has_more`).
+    Tower19,
+    Tower20,
+    Tower21,
+    Tower22,
+    Tower23,
+    Tower24,
+    Mass9,
+    Mass10,
 }
 
-pub const CITY_KINDS: usize = 99;
+pub const CITY_KINDS: usize = 107;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -146,7 +155,7 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Pads, Hangars, Tanks, Slope1, Slope2, Park, Watch, Power, Stacks, Belfry, Hive, Palace, Arena, Park2,
         Block13, Block14, Block15, Block16, Block17, Block18, Block19, Block20, Block21, Block22, Block23, Block24,
         Tower11, Tower12, Tower13, Tower14, Tower15, Tower16, Tower17, Tower18, Mass5, Mass6, Mass7, Mass8, Starport, Plate1, Plate2, Plate3, Plate4, Plate5, Plate6,
-        Slope3, Slope4, Slope5, Slope6,
+        Slope3, Slope4, Slope5, Slope6, Tower19, Tower20, Tower21, Tower22, Tower23, Tower24, Mass9, Mass10,
     ]
 };
 
@@ -169,7 +178,7 @@ pub fn is_plate(kind: usize) -> bool {
 }
 /// Whether it is as wide as several blocks.
 pub fn is_mass(kind: usize) -> bool {
-    matches!(kind, 46..=49 | 84..=87)
+    matches!(kind, 46..=49 | 84..=87 | 105 | 106)
 }
 /// The old one whose place it takes.
 pub fn cousin(kind: usize) -> usize {
@@ -179,6 +188,7 @@ pub fn cousin(kind: usize) -> usize {
         54 | 95..=98 => 53,
         64..=75 => (kind - 64) / 3,
         76..=83 => [4, 4, 5, 6, 7, 9, 10, 21][kind - 76],
+        99..=104 => [4, 5, 6, 7, 9, 21][kind - 99],
         _ => kind,
     }
 }
@@ -187,7 +197,7 @@ pub fn cousin(kind: usize) -> usize {
 fn elder(kind: usize) -> CityForm {
     use CityForm::*;
     match kind {
-        46..=49 | 84..=87 => Cascade,
+        46..=49 | 84..=87 | 105 | 106 => Cascade,
         88 => Assembly,
         95..=98 => Terrace,
         50..=63 => [Works, Works, Works, Terrace, Terrace, Terrace, Lantern, Cascade, Deco, Arch, Cascade, Assembly, Shell, Terrace][kind - 50],
@@ -197,7 +207,7 @@ fn elder(kind: usize) -> CityForm {
 
 /// Whether a style builds a kind at all.
 pub fn is_built(kind: usize, style: Style) -> bool {
-    kind < 64 || kind >= 88 || style.has_more()
+    !matches!(kind, 64..=75 | 99..=106) || style.has_more()
 }
 
 /// How wide and tall each stands, metres (tools/ville/sortes.py).
@@ -274,6 +284,14 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Mass6 => [320.0, 380.0],
         CityForm::Mass7 => [280.0, 900.0],
         CityForm::Mass8 => [300.0, 540.0],
+        CityForm::Tower19 => natural(CityForm::Tower11),
+        CityForm::Tower20 => natural(CityForm::Tower13),
+        CityForm::Tower21 => natural(CityForm::Tower14),
+        CityForm::Tower22 => natural(CityForm::Tower15),
+        CityForm::Tower23 => natural(CityForm::Tower16),
+        CityForm::Tower24 => natural(CityForm::Tower18),
+        CityForm::Mass9 => natural(CityForm::Mass5),
+        CityForm::Mass10 => natural(CityForm::Mass8),
         CityForm::Starport => [960.0, 300.0],
         // (Its quay, at z = -0.5, looks at the tower.)
         CityForm::Plate1 => [54.0, 20.0],
@@ -322,7 +340,7 @@ impl Style {
         }
     }
 
-    /// Whether it has the kinds from 64 on, besides those every style has.
+    /// Whether it has the megablocks 64 to 75 and the towers 99 to 106, besides what every style has.
     pub fn has_more(self) -> bool {
         matches!(self, Style::Panes | Style::Steel)
     }
@@ -683,8 +701,8 @@ mod tests {
             20 => [19000, 2000, 220],
             22 => [3000, 260, 44],
             56 => [26000, 3000, 300],
-            4..=10 | 21 | 36..=45 | 57..=59 | 76..=83 => [14000, 2000, 220],
-            46..=49 | 60 | 84..=87 => [18000, 2400, 260],
+            4..=10 | 21 | 36..=45 | 57..=59 | 76..=83 | 99..=104 => [14000, 2000, 220],
+            46..=49 | 60 | 84..=87 | 105 | 106 => [18000, 2400, 260],
             11..=13 | 61 | 62 => [26000, 3000, 300],
             88 => [120000, 24000, 2600],
             89 => [5000, 500, 60],

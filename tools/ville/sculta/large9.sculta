@@ -1,0 +1,9 @@
+# The sheaths: three drums with flat sides, solid, one standing out of another, the head of each cut down in broad level steps and
+# turned a third of the way round from the last; a square-cut bay stands open in the two outer ones, from the deck to their lowest step.
+# Steps along x: s0 where the lowest ends, g metres from one to the next, z the lowest, h from one to the next.
+def stair(n, s0, g, z, h) = union([box(400, 400, 900, z0=z + h * i) | move(200 + s0 - g * i, 0, 0) for i in range(n)] + [box(800, 400, 900, z0=z + h * n)]) | mat("PLATES", color=(.3,.32,.34))
+def drum(r0, r1, h, w, d, low) = cone(r0, r1, h, segs=8, z0=0) | rot(0, 0, 22.5) | mat("PIERS", color=(.46,.48,.5))
+  | cut(box(200, w, 900, z0=low) | move(100 + d, 0, 0) | mat("STONE", color=(.62,.64,.66)))
+masse = drum(122, 108, 420, 46, 74, 92) | cut(stair(5, 66, 32, 232, 30) if lod < 2 else stair(3, 58, 52, 240, 44)) | rot(0, 0, -100)
+milieu = drum(80, 68, 560, 28, 44, 97) | cut(stair(4, 36, 24, 412, 30) if lod < 2 else stair(2, 28, 48, 420, 50)) | rot(0, 0, 20) | move(10, 7, 0)
+noyau = cone(42, 32, 680, segs=8, z0=0) | rot(0, 0, 22.5) | mat("PIERS", color=(.5,.52,.54)) | cut(stair(2, 12, 20, 560, 34)) | rot(0, 0, 140) | move(12, 10, 0)
