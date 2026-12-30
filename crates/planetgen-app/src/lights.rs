@@ -12,11 +12,12 @@ fn file() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join("reglages-lumiere.json"))
 }
 
-/// What was set last, 1 for whatever is missing or makes no sense.
+/// What was set last, the usual light for whatever is missing or makes no sense.
 fn read(text: &str) -> Lights {
     let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-    let k = |name: &str| v[name].as_f64().map_or(1.0, |x| (x as f32).clamp(0.0, MOST));
-    Lights { around: k("ambiante"), towns: k("villes_la_nuit"), beams: k("projecteurs") }
+    let usual = Lights::default();
+    let k = |name: &str, usual: f32| v[name].as_f64().map_or(usual, |x| (x as f32).clamp(0.0, MOST));
+    Lights { around: k("ambiante", usual.around), towns: k("villes_la_nuit", usual.towns), beams: k("projecteurs", usual.beams) }
 }
 
 fn write(l: Lights) -> String {
@@ -44,7 +45,7 @@ impl super::App {
                 super::slider_with(ui, &mut l.beams, 0.0..=MOST, "Projecteurs des villes", true);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(*l != Lights::default(), egui::Button::new("Remettre à 100 %")).clicked() {
+                    if ui.add_enabled(*l != Lights::default(), egui::Button::new("Remettre par défaut")).clicked() {
                         *l = Lights::default();
                     }
                     ui.small("Gardé pour toutes les générations. F3 : fermer");

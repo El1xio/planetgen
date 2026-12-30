@@ -179,7 +179,7 @@ impl Camera {
     }
 }
 
-/// Light set by hand over every world alike, 1: as each was made.
+/// Light set by hand over every world alike, 1: as each was first made.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lights {
     /// What comes from all round: the sky, the night, the towns.
@@ -192,7 +192,8 @@ pub struct Lights {
 
 impl Default for Lights {
     fn default() -> Self {
-        Lights { around: 1.0, towns: 1.0, beams: 1.0 }
+        // (Chosen by eye on a city by night: as first made, nights were too bright.)
+        Lights { around: 0.4, towns: 0.2, beams: 0.3 }
     }
 }
 
