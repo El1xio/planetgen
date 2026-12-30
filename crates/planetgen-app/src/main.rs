@@ -25,6 +25,7 @@ mod gallery;
 mod info;
 mod loading;
 mod perch;
+mod recherche;
 mod sky;
 mod system_view;
 mod types;
@@ -103,6 +104,9 @@ struct Args {
     /// Le bouton de ce nom enfoncé, jusqu'au sol.
     #[arg(long = "se-poser")]
     land: bool,
+    /// Ces mots cherchés dans la ville (touche X), puis le vol jusqu'au plus proche.
+    #[arg(long = "chercher")]
+    search: Option<String>,
     /// SECS:TOUTES : le mode contemplatif si longtemps, une image de temps en temps
     /// (FICHIER-01.png et suivants), le chemin de la caméra dans FICHIER.csv.
     #[arg(long = "contempler", value_parser = pair::<f32, f32>)]
@@ -278,6 +282,8 @@ struct App {
     /// The window of the light set by hand (lights.rs), and what the disk holds of it.
     lights_open: bool,
     lights_kept: Option<planetgen_render::Lights>,
+    /// What is looked for in a city (recherche.rs).
+    search: recherche::Search,
     resolution: u32,
     /// Resolution the current fields were generated at: lower while a slider is dragged.
     generated_res: u32,
@@ -581,6 +587,7 @@ impl App {
             view: View { lights: a.lights.unwrap_or_else(|| if a.screenshot.is_none() { lights::load() } else { Default::default() }), ..View::default() },
             lights_open: a.lights.is_some(),
             lights_kept: None,
+            search: Default::default(),
             resolution: 2048,
             generated_res: 0,
             dirty: true,
@@ -1589,7 +1596,7 @@ impl App {
             self.system.thumbs.busy() || self.system.thumbs.wants_more()
         } else {
             let sky = self.editing.is_some() && (self.system.thumbs.busy() || self.system.thumbs.wants_more());
-            self.dirty || self.set_down || self.descent.is_some() || self.ground_busy || self.patch_job.is_some() || self.patch_fade_start.is_some() || sky
+            self.dirty || self.set_down || self.search.busy() || self.descent.is_some() || self.ground_busy || self.patch_job.is_some() || self.patch_fade_start.is_some() || sky
         }
     }
 
@@ -1761,6 +1768,7 @@ impl App {
                 ctx.request_repaint();
             }
         }
+        self.search_key(&ctx);
         if !self.bare {
             self.side_panels(&ctx, root);
         } else if self.preset.gas.enabled || self.preset.stellar.enabled {
@@ -1982,6 +1990,10 @@ impl App {
             if self.sky.is_some() && self.sky_inset && !self.bare {
                 self.inset(&ctx, response.rect);
             }
+            if !self.bare {
+                self.search_panel(&ctx, &rs, response.rect);
+            }
+            self.key_hints(ui, response.rect);
             if let Some(g) = self.view.ground.filter(|_| !self.bare) {
                 let tall = g.altitude + self.renderer.ground_elevation();
                 let km = |m: f64| if m < 10.0 { format!("{m:.1} m").replace('.', ",") } else if m < 10_000.0 { format!("{:.0} m", m) } else { format!("{:.0} km", m / 1000.0) };
@@ -2364,9 +2376,11 @@ impl App {
             });
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(8, 11, 19))).show(root, |ui| {
+            let view = ui.max_rect();
             if let Some(a) = self.system.central(ui) {
                 action = Some(a);
             }
+            self.key_hints(ui, view);
         });
         if let Some(system_view::Action::Edit(id)) = action {
             if self.editing == Some(id) && self.home == self.system.sys.code() {

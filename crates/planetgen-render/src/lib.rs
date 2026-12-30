@@ -6,7 +6,7 @@
 use glam::{Mat4, Vec2, Vec3};
 use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
 
-pub use town::{DECK, decks::Plate, roofs::{Perch, Rooftops}, walls::{FEEL, Walls}};
+pub use town::{DECK, decks::Plate, roofs::{Perch, Rooftops}, seek::{Found, Offer, Seeker, Sought}, walls::{FEEL, Walls}};
 pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_close};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");

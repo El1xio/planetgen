@@ -6,6 +6,8 @@
 //!
 //! What it makes goes to the GPU as `sites`, sixty-four to a batch (ground_city_sow.wgsl draws them).
 
+pub mod seek;
+
 use glam::{DVec3, Vec2, vec2};
 use planetgen_core::Preset;
 

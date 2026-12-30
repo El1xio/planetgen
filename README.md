@@ -279,6 +279,9 @@ la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchan
 - **Mode contemplatif** : la touche C (ou « Contempler ») laisse la caméra se promener toute seule. Elle regarde de droite à
   gauche, marche, bondit de toit en toit dans les villes, survole le paysage, fait des pauses, puis change d'endroit. Autour des
   mondes sans sol où se poser, elle tourne et s'approche. C, Échap, la souris ou ZQSD pour reprendre la main.
+- **Recherche dans les villes** : sur une écuménopole, la touche X ouvre un petit panneau à droite. Quartier d'affaires, esplanade,
+  quartier industriel, astroport, palais ou modèle de tour précis : il donne les douze plus proches, un clic y vole.
+  Ce que la recherche sait trouver est listé dans `town/plan/seek.rs` ; les futurs points d'intérêt s'y ajouteront.
 - **Toujours le même endroit** : chaque arbre et chaque rocher dépend de la graine du monde, on les retrouve en revenant.
 
 En ligne de commande : `--altitude 300 --lat -10 --lon 40`, avec `--heading` et `--lean` pour orienter la caméra.

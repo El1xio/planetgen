@@ -15,19 +15,25 @@ pub(crate) struct Descent {
     pace: f64,
     /// Whether the very spot has been picked, once the ground there is known.
     picked: bool,
+    /// Where it stops in the air instead, how high and how the camera is tilted then.
+    stop: Option<(f64, f64)>,
 }
 
 impl Descent {
+    /// Down to a view from the air.
+    pub(crate) fn above(g: GroundCam) -> Descent {
+        Descent { dir: g.dir.into(), heading: g.heading, pace: 0.0, picked: true, stop: Some((g.altitude, g.tilt)) }
+    }
+
     /// Down from a low flight, to about there.
     pub(crate) fn to(dir: DVec3, heading: f64) -> Descent {
-        Descent { dir, heading, pace: 0.0, picked: false }
+        Descent { dir, heading, pace: 0.0, picked: false, stop: None }
     }
 }
 
 impl App {
     /// Heads for a fine place of the world in view, another one each time.
     pub(crate) fn land(&mut self, rs: &eframe::egui_wgpu::RenderState) {
-        self.leave_plate();
         let Some(planet) = self.planet.as_ref().filter(|_| planetgen_render::can_land(&self.preset)) else { return };
         let sun = planetgen_render::sun_over(&self.preset, &self.view).to_array();
         // (On a world that keeps one face to its star, the mild lands decide.)
@@ -36,20 +42,25 @@ impl App {
         self.landings = self.landings.wrapping_add(1);
         match place {
             Ok(Some([lat, lon, heading])) => {
-                self.flight = None;
-                self.recentring = false;
-                self.view.camera.recentre();
-                if self.view.ground.take().is_some() {
-                    // From one place to the next, by way of the sky.
-                    self.view.camera.distance = GROUND_BELOW * 1.35;
-                }
-                self.lean = 0.0;
-                self.lean_left = 0.0;
-                self.descent = Some(Descent { dir: DVec3::new(lat.cos() * lon.sin(), lat.sin(), lat.cos() * lon.cos()), heading, pace: 0.0, picked: false });
+                self.come_down(Descent::to(DVec3::new(lat.cos() * lon.sin(), lat.sin(), lat.cos() * lon.cos()), heading));
             }
             Ok(None) => self.status = "Pas de terre ferme où se poser sur ce monde".into(),
             Err(e) => self.status = format!("Atterrissage impossible : {e}"),
         }
+    }
+
+    /// Sets out for a place, by way of the sky.
+    pub(crate) fn come_down(&mut self, to: Descent) {
+        self.leave_plate();
+        self.flight = None;
+        self.recentring = false;
+        self.view.camera.recentre();
+        if self.view.ground.take().is_some() {
+            self.view.camera.distance = GROUND_BELOW * 1.35;
+        }
+        self.lean = 0.0;
+        self.lean_left = 0.0;
+        self.descent = Some(to);
     }
 
     /// Moves the camera on its way down. True as long as it has it.
@@ -92,10 +103,11 @@ impl App {
             }
         }
         // Down to eye height, slower while the ground is being worked out, and at the end.
-        let left = (g.altitude / LOWEST).ln().max(0.0);
+        let low = d.stop.map_or(LOWEST, |s| s.0);
+        let left = (g.altitude / low).ln().max(0.0);
         let rate = d.pace * if self.ground_busy && g.altitude < 40_000.0 { 0.75 } else { 1.7 } * (0.25 + left / 1.2).min(1.0);
         // (No lower than this before it knows where.)
-        let floor = if d.picked { LOWEST } else { 400.0 };
+        let floor = if d.picked { low } else { 400.0 };
         // (Nor than the GPU has told of the ground: when it is late, one waits for it instead of going under.)
         let floor = if g.altitude < 2000.0 { self.renderer.safe_altitude(&self.preset, &g).max(floor) } else { floor };
         g.altitude = (g.altitude * (-dt * rate).exp()).max(floor.min(g.altitude));
@@ -103,9 +115,12 @@ impl App {
         let at = DVec3::from(g.dir);
         g.dir = (at + (d.dir - at) * k).normalize().to_array();
         g.heading += wrap(d.heading - g.heading) * (1.0 - (-dt * 1.1).exp());
-        g.lean(0.0);
+        if let Some((_, tilt)) = d.stop.filter(|s| g.altitude < s.0 * 6.0) {
+            self.lean += (tilt - GroundCam::natural_tilt(g.altitude) - self.lean) * (1.0 - (-dt * 1.8).exp());
+        }
+        g.lean(if d.stop.is_some() { self.lean } else { 0.0 });
         self.view.ground = Some(g);
-        if g.altitude <= LOWEST * 1.01 {
+        if g.altitude <= low * 1.01 {
             self.descent = None;
         }
         true

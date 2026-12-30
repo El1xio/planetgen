@@ -175,7 +175,8 @@ fn stats_main(@builtin(global_invocation_id) id: vec3u) {
     let mx = max(c.r, max(c.g, c.b));
     let mn = min(c.r, min(c.g, c.b));
     let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-    let wet = textureSampleLevel(material_tex, lin, d, 0.0).r;
+    let made = textureSampleLevel(material_tex, lin, d, 0.0);
+    let wet = made.r;
     let ice = select(0.0, 1.0, lum > 0.45 && (mx - mn) < 0.18 * mx && wet < 0.5);
-    textureStore(out_img, vec2i(id.xy), vec4f(wet, ice, height_at(d), 1.0));
+    textureStore(out_img, vec2i(id.xy), vec4f(wet, ice, height_at(d), made.g));
 }

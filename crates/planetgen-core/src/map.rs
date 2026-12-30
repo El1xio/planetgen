@@ -348,6 +348,26 @@ impl MapMaker {
         }))
     }
 
+    /// Where the city of a world stands, away from its shores: a test on planet-fixed directions. (As `built_at` in
+    /// ground_city.wgsl: all over, or on dry land, or only where the fields have their lights.)
+    pub fn towns(&self, device: &wgpu::Device, queue: &wgpu::Queue, planet: &PlanetTextures, preset: &Preset) -> anyhow::Result<impl Fn([f64; 3]) -> bool + Send + Sync + use<>> {
+        use std::f64::consts::{PI, TAU};
+        let (w, h) = (2048u32, 1024u32);
+        let mut built: Vec<bool> = Vec::new();
+        if preset.city.oceans < 0.999 {
+            let u = Self::uniforms(preset, planet, [w, h, 0, 0], [w, h], Projection::Equirectangular, MapMode::Satellite, false);
+            let raw = self.run(device, queue, planet, u, true, w, h)?;
+            let apart = preset.city.coverage < 0.999;
+            built = bytemuck::cast_slice::<u8, [f32; 4]>(&raw).iter().map(|p| p[0] < 0.12 && (!apart || p[3] > 0.05)).collect();
+        }
+        Ok(move |d: [f64; 3]| {
+            let (x, y) = ((d[0].atan2(d[2]) / TAU + 0.5) * w as f64, (0.5 - d[1].clamp(-1.0, 1.0).asin() / PI) * h as f64);
+            built.is_empty() || [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(a, b)| {
+                built[(y as i32 + b).clamp(0, h as i32 - 1) as usize * w as usize + (x as i32 + a).rem_euclid(w as i32) as usize]
+            })
+        })
+    }
+
     /// Measures liquid, ice and the height range on the generated fields.
     pub fn stats(&self, device: &wgpu::Device, queue: &wgpu::Queue, planet: &PlanetTextures, preset: &Preset) -> anyhow::Result<MapStats> {
         let (w, h) = (1024u32, 512u32);

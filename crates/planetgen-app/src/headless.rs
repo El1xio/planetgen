@@ -121,6 +121,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     let mut t = 0.0;
     let mut walk: Option<(f64, u32, String)> = None;
     let mut acts: Option<u32> = None;
+    let mut sought = false;
     for frame in 0..(4000 + min_frames + a.contemplate.map_or(0, |c| c.0 as u32 * 60)) {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
@@ -147,8 +148,16 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             walk = Some((t, 0, "t,x,y,z,oeil,altitude,cap,inclinaison,distance\n".into()));
         }
         app.set_down |= a.land && frame == 6;
-        if app.descent.is_some() {
-            // (The shaders of the ground are compiled in real time, whatever the frames say.)
+        if let Some(text) = a.search.as_ref().filter(|_| frame == 6) {
+            anyhow::ensure!(app.search_for(&rs, &ctx, text), "--chercher {text} : rien de ce nom dans cette ville");
+            sought = true;
+        }
+        if sought && frame > 6 && !app.search.busy() {
+            sought = false;
+            anyhow::ensure!(app.go_to(0), "--chercher : rien de trouvé");
+        }
+        if app.descent.is_some() || app.search.busy() {
+            // (The shaders of the ground are compiled, and the cities searched, in real time, whatever the frames say.)
             std::thread::sleep(std::time::Duration::from_millis(12));
             // (A screen holds the pictures back; here they would pile up, seconds ahead of the GPU.)
             let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
@@ -159,7 +168,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
             let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
             eprintln!("SYNC frame {frame} {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
         }
-        let mut done = frame > min_frames && !app.busy() && a.contemplate.is_none() && (a.moves.is_empty() || acts.is_some() && act.is_none());
+        let mut done = frame > min_frames && !sought && !app.busy() && a.contemplate.is_none() && (a.moves.is_empty() || acts.is_some() && act.is_none());
         let mut shoot = None;
         if let (Some(n), Some((k, _, ended))) = (acts.as_mut(), act) {
             if *n % 6 == 0 || ended.is_some() {
