@@ -258,7 +258,7 @@ fn main() -> anyhow::Result<()> {
         time: args.anim,
         rotation: args.rotation.to_radians(),
         interactive: args.interactive,
-        sim_hours: args.hours.max(0.0),
+        sim_hours: args.hours.max(0.0) as f64,
         layer: match args.layer.as_deref() {
             Some("vent" | "wind") => Layer::Wind,
             Some("jet" | "vent-altitude") => Layer::WindHigh,
@@ -486,7 +486,7 @@ fn main() -> anyhow::Result<()> {
                     img.save(dir.join(format!("{stem}-f{f:03}.png")))?;
                 }
                 prev = Some(img);
-                v.sim_hours += args.frame_step;
+                v.sim_hours += args.frame_step as f64;
             }
             if args.sim_stats {
                 evolution.print(args.frame_step, preset.rotation.period, planetgen_core::facts(&preset).radius_km);
@@ -782,7 +782,7 @@ fn bench(gpu: &Gpu, renderer: &mut Renderer, preset: &Preset, view: &View, size:
         v.rotation += k as f32 * 0.001;
         if play {
             // Fast simulation (a day every 300 frames), to cross several weather keyframes.
-            v.sim_hours += k as f32 * 24.0 / 300.0;
+            v.sim_hours += k as f64 * 24.0 / 300.0;
             v.time += k as f32 / 60.0;
         }
         let mut encoder = device.create_command_encoder(&Default::default());

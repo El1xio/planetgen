@@ -220,14 +220,14 @@ impl Default for Rotation {
 impl Rotation {
     /// Spin angle (radians) after `hours` of simulated time. A locked world does not turn:
     /// its hot face, generated towards the star, stays there.
-    pub fn angle(&self, hours: f32, locked: bool) -> f32 {
+    pub fn angle(&self, hours: f64, locked: bool) -> f32 {
         if locked {
             return 0.0;
         }
         let phase = self.phase.to_radians();
         // Past 90 degrees of tilt the axis points south, so the same spin is seen backwards
         // (as on Venus and Uranus): nothing to flip here.
-        let turns = (hours as f64 / self.period.max(0.05) as f64).fract() as f32;
+        let turns = (hours / self.period.max(0.05) as f64).fract() as f32;
         (phase + turns * std::f32::consts::TAU).rem_euclid(std::f32::consts::TAU)
     }
 }

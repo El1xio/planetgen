@@ -92,6 +92,9 @@ impl Flight {
     }
 }
 
+/// Said when unapplied changes to a body stand in the way.
+pub(crate) const HELD: &str = "Applique ou abandonne d'abord la retouche en cours";
+
 impl App {
     /// The clicks on the bodies of the system in 3D: two to centre one, three to go there.
     pub(crate) fn body_clicks(&mut self, ctx: &egui::Context, response: &egui::Response, pointed: Option<u32>) {
@@ -128,7 +131,7 @@ impl App {
     pub(crate) fn held(&mut self) -> bool {
         let held = self.touched();
         if held {
-            self.notice = Some(("Applique ou abandonne d'abord la retouche en cours".into(), 4.0));
+            self.notice = Some((HELD.into(), 4.0));
         }
         held
     }

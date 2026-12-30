@@ -500,6 +500,8 @@ struct Dot {
 
 pub struct SystemUi {
     pub sys: StarSystem,
+    /// The systems replaced by another one, the latest last, to go back to.
+    replaced: Vec<StarSystem>,
     pub mode: SysMode,
     pub selected: Option<u32>,
     code_input: String,
@@ -641,6 +643,7 @@ impl SystemUi {
         let mut ui = SystemUi {
             code_input: sys.code(),
             sys,
+            replaced: Vec::new(),
             mode: SysMode::Relative,
             selected: None,
             star_class: None,
@@ -744,7 +747,19 @@ impl SystemUi {
             .collect();
     }
 
-    pub fn set_system(&mut self, sys: StarSystem) {
+    /// Another system in place of this one, which is kept to go back to. Not while `held`:
+    /// the retouched body is known by its number alone, and would land in the new system.
+    fn replace(&mut self, sys: StarSystem, status: String, held: bool) {
+        if held {
+            self.status = crate::flight::HELD.into();
+            return;
+        }
+        self.replaced.push(self.sys.clone());
+        self.set_system(sys);
+        self.status = status;
+    }
+
+    fn set_system(&mut self, sys: StarSystem) {
         self.sys = sys;
         self.drag = None;
         self.orbit_dirty = None;
@@ -891,8 +906,9 @@ impl SystemUi {
 
     // ------------------------------------------------------------ left panel
 
-    /// The system's controls: code, new system, the list of bodies.
-    pub fn controls(&mut self, ui: &mut egui::Ui, fresh: u32) {
+    /// The system's controls: code, new system, the list of bodies. `held`: a retouched body
+    /// waits to be applied to this system.
+    pub fn controls(&mut self, ui: &mut egui::Ui, fresh: u32, held: bool) {
         ui.add_space(6.0);
         ui.heading("Système stellaire");
         // Button first, from the right; the field then takes exactly the room left. (A field
@@ -906,8 +922,8 @@ impl SystemUi {
             if load || enter {
                 match StarSystem::from_code(&self.code_input) {
                     Ok(s) => {
-                        self.status = format!("Système {} chargé", s.name);
-                        self.set_system(s);
+                        let status = format!("Système {} chargé", s.name);
+                        self.replace(s, status, held);
                     }
                     Err(e) => self.status = format!("Code invalide : {e}"),
                 }
@@ -915,15 +931,15 @@ impl SystemUi {
         });
         ui.horizontal(|ui| {
             if ui.button("🎲 Nouveau système").on_hover_text("Tire un système complet : étoiles, planètes, lunes, ceintures").clicked() {
-                self.set_system(match self.star_count {
+                let s = match self.star_count {
                     Draw::Any => StarSystem::random(fresh, self.star_class),
                     Draw::Stars(n) => StarSystem::generate_multiple(fresh, self.star_class, n),
                     Draw::TwinSuns => StarSystem::twin_suns(fresh, self.star_class),
                     Draw::BrownDwarf => StarSystem::brown_dwarf(fresh),
                 }
                 .simulated()
-                .faulted());
-                self.status.clear();
+                .faulted();
+                self.replace(s, String::new(), held);
             }
             egui::ComboBox::from_id_salt("star_class")
                 .selected_text(CLASSES.iter().find(|c| c.0 == self.star_class).map_or("au hasard", |c| c.1))
@@ -936,6 +952,14 @@ impl SystemUi {
                 .response
                 .on_hover_text("Type de l'étoile principale des prochains systèmes tirés");
         });
+        if !self.replaced.is_empty() && ui.button("↶ Système précédent").on_hover_text("Reprend le système d'avant le dernier tirage ou chargement, changements compris").clicked() {
+            if held {
+                self.status = crate::flight::HELD.into();
+            } else if let Some(s) = self.replaced.pop() {
+                self.status = format!("Retour au système {}", s.name);
+                self.set_system(s);
+            }
+        }
         ui.horizontal(|ui| {
             ui.label("Nombre d'étoiles");
             egui::ComboBox::from_id_salt("star_count")
@@ -1088,8 +1112,7 @@ impl SystemUi {
             if let Some(p) = chosen {
                 match std::fs::read_to_string(&p).map_err(anyhow::Error::from).and_then(|s| StarSystem::from_json(&s)) {
                     Ok(s) => {
-                        self.status = format!("Ouvert : {}", p.display());
-                        self.set_system(s);
+                        self.replace(s, format!("Ouvert : {}", p.display()), held);
                     }
                     Err(e) => self.status = format!("Erreur : {e}"),
                 }

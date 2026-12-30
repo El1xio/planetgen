@@ -212,7 +212,8 @@ pub struct View {
     pub interactive: bool,
     /// Simulated time, hours: the planet turns (its day, Preset::rotation), its clouds are
     /// carried by the wind and evolve, volcanoes erupt, storms flash, stars flare.
-    pub sim_hours: f32,
+    /// In f64: a frame's few microhours would round to nothing in f32 after some days.
+    pub sim_hours: f64,
     /// Map of the simulated climate laid over the globe, and how opaque it is.
     pub layer: Layer,
     pub layer_opacity: f32,
@@ -738,7 +739,7 @@ impl Frame {
             // w: how often the volcanoes of a solid world without lava seas erupt.
             axis: [ca, sa, 0.0, if p.gas.enabled || p.stellar.enabled || p.liquid.emission > 0.0 { 0.0 } else { (p.terrain.volcanoes * 0.6).clamp(0.0, 0.6) }],
             // Weather time in days.
-            wclock: [view.sim_hours.max(0.0) / 24.0, 0.0, 0.0, 0.0],
+            wclock: [(view.sim_hours.max(0.0) / 24.0) as f32, 0.0, 0.0, 0.0],
             lean: [cl, sl, view.sky_turn.cos(), view.sky_turn.sin()],
             view2: [view.layer as u32 as f32, view.layer_opacity.clamp(0.0, 1.0), if view.transparent || view.part == Part::Body { 1.0 } else { 0.0 }, view.part as u32 as f32],
             clim: [p.climate.equator_temperature, p.climate.pole_temperature, p.climate.lapse_rate, p.climate.moisture_frequency],
@@ -1945,7 +1946,7 @@ impl Renderer {
                     self.overturning = Some(c);
                 }
                 let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("atmosphere") });
-                if self.atmos.advance(queue, &mut enc, &bg, &key, view.sim_hours.max(0.0) as f64) {
+                if self.atmos.advance(queue, &mut enc, &bg, &key, view.sim_hours.max(0.0)) {
                     queue.submit([enc.finish()]);
                 }
             }
@@ -2308,6 +2309,16 @@ mod tests {
             assert!(cam.aim()[0].distance(forward) < 1e-6 && cam.aim()[1].distance(up) < 1e-6);
             assert!(cam.eye().length() >= distance * 0.9999);
         }
+    }
+
+    /// Two years on, at real speed: a second of frames is still a second.
+    #[test]
+    fn the_clock_never_stalls() {
+        let mut v = View { sim_hours: 17_000.0, ..Default::default() };
+        for _ in 0..60 {
+            v.sim_hours += 1.0 / 60.0 / 3600.0;
+        }
+        assert!(((v.sim_hours - 17_000.0) * 3600.0 - 1.0).abs() < 1e-3, "{}", v.sim_hours);
     }
 
     #[test]

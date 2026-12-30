@@ -408,6 +408,9 @@ struct App {
     home: String,
     /// The planet of no system that was in the editor before the system's bodies.
     alone: Option<Preset>,
+    /// The planets replaced by another one in the editor, the latest last, to go back to: the
+    /// body each was (none: a planet of its own), itself and its year.
+    replaced: Vec<(Option<u32>, Preset, Option<Year>)>,
     /// The camera on its way to a body, and the double click a third one may still follow.
     flight: Option<flight::Flight>,
     /// The way down to the ground, and the places landed on so far.
@@ -594,6 +597,7 @@ impl App {
             opened: String::new(),
             home: String::new(),
             alone: None,
+            replaced: Vec::new(),
             flight: None,
             descent: None,
             landings: 0,
@@ -766,7 +770,7 @@ impl App {
                 self.jump_to_eclipse();
             }
         }
-        let secs = (self.view.sim_hours.max(0.0) as f64 * 3600.0) as u64;
+        let secs = (self.view.sim_hours.max(0.0) * 3600.0) as u64;
         ui.horizontal(|ui| {
             ui.small(format!(
                 "Jour {}, {:02} h {:02} min {:02} s",
@@ -777,7 +781,7 @@ impl App {
             ))
             .on_hover_text("Temps simulé depuis le début");
             if self.editing.is_some() {
-                ui.small(format!("· jour {} du système", info::num(self.days0 + self.view.sim_hours as f64 / 24.0, 1)))
+                ui.small(format!("· jour {} du système", info::num(self.days0 + self.view.sim_hours / 24.0, 1)))
                     .on_hover_text("L'horloge du système : orbites, lunes et saisons avancent avec la simulation");
             }
             if ui.small_button("Remettre à 0").on_hover_text("Revenir au temps 0 de la simulation").clicked() {
@@ -858,7 +862,7 @@ impl App {
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if load || enter {
                 match Preset::from_code(&self.code_input) {
-                    Ok(p) => self.set_from_code(p),
+                    Ok(p) => self.replace_planet(p),
                     Err(e) => self.status = format!("Code invalide : {e}"),
                 }
             }
@@ -869,7 +873,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Planète au hasard").clicked() {
                 let p = Preset::random(fresh_seed(ui)).simulated().faulted();
-                self.set_from_code(p);
+                self.replace_planet(p);
             }
             // Same kind of planet, new seed: the type is read from the current planet's code.
             let current = parse_code(&self.preset.code).ok().map(|(a, _)| a);
@@ -886,12 +890,16 @@ impl App {
             if button.clicked() {
                 if let Some(a) = current {
                     let p = Preset::generate(a, fresh_seed(ui)).simulated().faulted();
-                    self.set_from_code(p);
+                    self.replace_planet(p);
                 }
+            }
+            let can = self.replaced.last().is_some_and(|r| r.0 == self.editing);
+            if ui.add_enabled(can, egui::Button::new("↶ Planète précédente")).on_hover_text("Reprend la planète d'avant le dernier tirage ou chargement, réglages compris").clicked() {
+                self.previous_planet();
             }
             if let Some(a) = types::type_menu(ui, &self.icons) {
                 let p = Preset::generate(a, fresh_seed(ui)).simulated().faulted();
-                self.set_from_code(p);
+                self.replace_planet(p);
             }
         });
 
@@ -928,6 +936,7 @@ impl App {
         if let Some(p) = load_path {
             match load(&p) {
                 Ok(preset) => {
+                    self.keep_planet();
                     self.code_input = preset.exact_code();
                     self.preset = preset;
                     self.year = None;
@@ -1567,6 +1576,28 @@ impl App {
         }
     }
 
+    /// Notes the planet in the editor, about to be replaced.
+    fn keep_planet(&mut self) {
+        self.replaced.push((self.editing, self.body_preset(), self.year));
+    }
+
+    /// Another planet in the editor, the present one kept to go back to.
+    fn replace_planet(&mut self, p: Preset) {
+        self.keep_planet();
+        self.set_from_code(p);
+    }
+
+    /// Back to the planet before the last replacement.
+    fn previous_planet(&mut self) {
+        let Some((_, p, year)) = self.replaced.pop() else { return };
+        self.set_from_code(p);
+        self.year = year;
+        // Its own light, not the moment's (see `body_preset`).
+        self.light_scale = 1.0;
+        self.base_intensity = self.preset.star.intensity;
+        self.set_intensity = self.preset.star.intensity;
+    }
+
     fn set_from_code(&mut self, p: Preset) {
         self.view.ground = None;
         self.flight = None;
@@ -1752,7 +1783,11 @@ impl App {
                 Ok(p) => {
                     // A planet of its own: it does not take the place of a body of the system.
                     if self.leave_system() {
-                        self.set_from_code(p);
+                        // The planet of its own that was there is the one replaced.
+                        if let Some(alone) = self.alone.take() {
+                            self.set_from_code(alone);
+                        }
+                        self.replace_planet(p);
                         self.dirty = true;
                         self.gallery.open = false;
                     }
@@ -1764,7 +1799,7 @@ impl App {
             self.system_ui(root, &rs);
             // The edited body keeps to the system's clock while the system is shown.
             if self.editing.is_some() {
-                self.days0 = self.system.days - self.view.sim_hours as f64 / 24.0;
+                self.days0 = self.system.days - self.view.sim_hours / 24.0;
             }
             return;
         }
@@ -1852,7 +1887,7 @@ impl App {
                 // pulses, lightning flicker) in real time. Both stop on pause.
                 let dt = ctx.input(|i| i.stable_dt).min(0.1);
                 let hours = dt * self.sim_speed / 3600.0;
-                self.view.sim_hours += hours;
+                self.view.sim_hours += hours as f64;
                 self.view.time += dt;
                 if self.editing.is_none() {
                     advance_year(&mut self.preset, self.year, hours);
@@ -1916,7 +1951,7 @@ impl App {
                     c.fov_y,
                     self.view.rotation,
                     self.view.exposure,
-                    self.view.sim_hours,
+                    self.view.sim_hours as f32,
                     self.view.time,
                     self.view.layer as u32 as f32,
                     self.view.layer_opacity,
@@ -2352,7 +2387,8 @@ impl App {
         if !self.bare {
             egui::Panel::left("sys_controls").resizable(true).default_size(340.0).size_range(260.0..=560.0).show(root, |ui| {
                 let f = fresh_seed(ui);
-                self.system.controls(ui, f);
+                let held = self.touched();
+                self.system.controls(ui, f, held);
             });
             egui::Panel::right("sys_info").resizable(true).default_size(320.0).size_range(240.0..=560.0).show(root, |ui| {
                 let f = fresh_seed(ui);
@@ -2386,6 +2422,7 @@ impl App {
             self.alone = Some(self.preset.clone());
         }
         self.preset = b.preset.clone();
+        self.replaced.retain(|r| r.0.is_none());
         self.code_input = self.preset.exact_code();
         self.dirty = true;
         self.editing = Some(id);
@@ -2400,7 +2437,7 @@ impl App {
         self.view.camera.distance = framing_distance(&self.preset);
         self.status = format!("{} : après une retouche, « Appliquer au système » la garde", b.name);
         self.system.selected = Some(id);
-        self.days0 = self.system.days - self.view.sim_hours as f64 / 24.0;
+        self.days0 = self.system.days - self.view.sim_hours / 24.0;
         self.edit_season = self.preset.rotation.season;
         self.light_scale = 1.0;
         self.base_intensity = self.preset.star.intensity;
@@ -2431,6 +2468,7 @@ impl App {
             self.code_input = self.preset.exact_code();
         }
         self.editing = None;
+        self.replaced.retain(|r| r.0.is_none());
         self.edited = false;
         self.flight = None;
         self.descent = None;
@@ -2507,7 +2545,7 @@ impl App {
             self.view.eclipse = Default::default();
             return;
         };
-        let days = self.days0 + self.view.sim_hours as f64 / 24.0;
+        let days = self.days0 + self.view.sim_hours / 24.0;
         self.system.days = days;
         self.sky = sky::Sky::compute(&self.system.sys, id, days, &self.preset);
         match &self.sky {
@@ -2529,10 +2567,10 @@ impl App {
     /// Moves the system's clock on to the next eclipse.
     pub(crate) fn jump_to_eclipse(&mut self) {
         let Some(id) = self.editing else { return };
-        let now = self.days0 + self.view.sim_hours as f64 / 24.0;
+        let now = self.days0 + self.view.sim_hours / 24.0;
         match sky::Sky::next_eclipse(&self.system.sys, id, now, 730.0, &self.preset) {
             Some((day, what)) => {
-                self.view.sim_hours = ((day - self.days0) * 24.0) as f32;
+                self.view.sim_hours = (day - self.days0) * 24.0;
                 self.sky_yaw = None;
                 self.status = format!("Jour {} : {what}", info::num(day, 2));
                 self.update_sky();
@@ -2544,7 +2582,7 @@ impl App {
     /// How far a body of the system is from the edited one now, km.
     fn sky_distance_km(&self, id: u32) -> f64 {
         let Some(me) = self.editing else { return 0.0 };
-        let days = self.days0 + self.view.sim_hours as f64 / 24.0;
+        let days = self.days0 + self.view.sim_hours / 24.0;
         let (a, b) = (self.system.sys.position(me, days), self.system.sys.position(id, days));
         let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
         (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() * planetgen_core::AU_KM
