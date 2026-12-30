@@ -70,6 +70,13 @@ const MONUMENTS: [u8; 4] = [125, 126, 127, 128];
 const BENCH: u8 = 129;
 const KIOSK: u8 = 130;
 const STATION: u8 = 131;
+/// Between two floors of it: a wall, a stair, seats in steps, each `UNIT` long.
+const LEVEL_WALL: u8 = 132;
+const LEVEL_STAIR: u8 = 133;
+const LEVEL_SEATS: u8 = 134;
+const UNIT: f32 = 40.0;
+/// Share of the slab that lies higher or lower than the rest, at most, where the towers leave room for it.
+const UNEVEN: f32 = 0.30;
 /// Share of the centres of affairs that have one, of those not laid out in rings (these never do): half of all.
 const SLABS: f32 = 0.56;
 /// Those that hover beside the towers: with cut corners, two in one, a small hexagon, a great disc, a long rectangle, a
@@ -494,6 +501,29 @@ pub struct Place {
     pub view: Vec2,
     /// How fine that view is, 0 to 1.
     pub fine: f32,
+}
+
+/// A part of the slab higher or lower than the rest, square to its tiles; `up`: metres (in fifths, as `lift` is told).
+#[derive(Clone, Copy, Debug)]
+struct Level {
+    lo: Vec2,
+    hi: Vec2,
+    up: f32,
+}
+impl Level {
+    /// Whether a square is wholly in it, or wholly out of it, this far from its edge.
+    fn clear_of(&self, s: &Square, by: f32) -> bool {
+        let r = vec2(s.span(Vec2::X), s.span(Vec2::Y));
+        self.holds(s, by) || (s.c + r + by).cmple(self.lo).any() || (s.c - r - by).cmpge(self.hi).any()
+    }
+    fn holds(&self, s: &Square, by: f32) -> bool {
+        let r = vec2(s.span(Vec2::X), s.span(Vec2::Y));
+        (s.c - r - by).cmpge(self.lo).all() && (s.c + r + by).cmple(self.hi).all()
+    }
+}
+/// How much higher than the deck the slab is at a place.
+fn up_at(levels: &[Level], p: Vec2) -> f32 {
+    levels.iter().find(|l| p.cmpgt(l.lo).all() && p.cmplt(l.hi).all()).map_or(0.0, |l| l.up)
 }
 
 /// Sixty-four sites, a stretch of a skylane, or what stands on a square.
@@ -1490,6 +1520,7 @@ impl Maker {
 
         // The podiums: as wide as the next one leaves room for.
         let mut feet: Vec<Square> = Vec::new();
+        let podiums = self.wares.len();
         for (k, s) in towers.iter().enumerate() {
             let wider = |by: f32| Square { half: s.half + by, ..*s };
             let fits = |by: &f32| lot.side(&wider(by + 2.0)) == Side::In && towers.iter().enumerate().all(|(o, t)| o == k || !t.meets(&wider(*by), 3.0)) && feet.iter().chain(&mouths).all(|f| !f.meets(&wider(*by), 2.0));
@@ -1511,6 +1542,14 @@ impl Maker {
                 cells.push(vec2(x0, y0) + (vec2(i as f32, j as f32) + 0.5) * TILE_WIDE);
             }
         }
+        // Some of it two or three metres higher or lower.
+        let still: Vec<Square> = mouths.iter().copied().chain(moats.iter().map(|m| Square { half: m.half + WALK + 1.0, ..*m })).chain(stands.iter().map(|p| Square::new(*p, 60.0, Vec2::X))).collect();
+        let levels = self.levels(lot, vec2(x0, y0), &feet, &still);
+        for b in &mut self.wares[podiums..] {
+            b.lift += up_at(&levels, b.s.c);
+        }
+        let steps = self.edges_of(&levels, zone);
+
         // What is set on them.
         let mut taken: Vec<(Square, u8)> = Vec::new();
         let free = |s: &Square, taken: &[(Square, u8)]| {
@@ -1519,6 +1558,7 @@ impl Maker {
                 && moats.iter().all(|m| !m.meets(s, 12.0))
                 && stands.iter().all(|p| s.away(*p) > 24.0)
                 && taken.iter().all(|t| !t.0.meets(s, 6.0))
+                && steps.iter().all(|t| !t.meets(s, 0.9))
         };
         let mut order: Vec<Vec2> = cells.iter().flat_map(|c| [*c, *c + TILE_WIDE * 0.5]).collect();
         for k in (1..order.len()).rev() {
@@ -1571,18 +1611,77 @@ impl Maker {
             let whole = Square::new(c, TILE_WIDE + 0.04, low.map_or(turned(Vec2::X, d.below(4)), |t| t.0.way));
             let kind = if low.is_some() { TILE_LOW } else { TILE };
             let mut rest = vec![(whole, kind)];
+            // (Split by whole metres: places are told to a decimetre, a hair more would open a joint now and then.)
             while let Some((s, kind)) = rest.pop() {
                 let side = lot.side(&s);
-                match if side == Side::In && moats.iter().any(|m| m.meets(&s, 0.0)) { Side::Cut } else { side } {
-                    Side::In => self.crust.push(Built { s, tall: DECK, lift: 0.0, kind, seed: d.next() as u32, zone, rim: 0.0 }),
-                    Side::Cut if s.half > 15.0 => rest.extend((0..4).map(|k| (Square { c: s.c + vec2(if k & 1 == 0 { -0.5 } else { 0.5 }, if k & 2 == 0 { -0.5 } else { 0.5 }) * s.half, half: s.half * 0.5, way: s.way }, TILE_SMALL))),
+                let up = up_at(&levels, s.c + 1.0);
+                match if side == Side::In && (moats.iter().any(|m| m.meets(&s, 0.0)) || !levels.iter().all(|l| l.clear_of(&s, -0.1))) { Side::Cut } else { side } {
+                    Side::In => self.crust.push(Built { s, tall: DECK + up, lift: 0.0, kind, seed: d.next() as u32, zone, rim: 0.0 }),
+                    Side::Cut if s.half > 15.0 => rest.extend((0..4).map(|k| (Square { c: s.c + vec2(if k & 1 == 0 { -1.0 } else { 1.0 }, if k & 2 == 0 { -1.0 } else { 1.0 }) * (s.half * 0.5).round(), half: s.half * 0.5, way: s.way }, TILE_SMALL))),
                     _ => {}
                 }
             }
         }
         // (Each of a steel of its own.)
         let own_seed = |c: Vec2| Dice(((c.x as i64 as u64) << 32) ^ c.y as i64 as u64).next() as u32;
-        self.wares.extend(taken.into_iter().filter(|t| t.1 != TILE_LOW).map(|(s, kind)| Built { s, tall: natural(kind)[1] * s.half * 2.0 / natural(kind)[0], lift: DECK, kind, seed: own_seed(s.c), zone, rim: 0.0 }));
+        self.wares.extend(taken.into_iter().filter(|t| t.1 != TILE_LOW).map(|(s, kind)| Built { s, tall: natural(kind)[1] * s.half * 2.0 / natural(kind)[0], lift: DECK + up_at(&levels, s.c), kind, seed: own_seed(s.c), zone, rim: 0.0 }));
+    }
+
+    /// The parts of a lot's slab that lie higher or lower, on lines `UNIT` apart from `from` on. None cuts the foot of a tower, nor
+    /// comes near what must stay level with the deck (`still`: footbridges, moats, where people land) or the walk along the void.
+    fn levels(&self, lot: &Lot, from: Vec2, feet: &[Square], still: &[Square]) -> Vec<Level> {
+        // (Dice of its own: the towers and the podiums stay as they were.)
+        let d = &mut dice(&self.t, self.n, 30_000 + plot(&self.avenues, lot.middle()) as u64);
+        let ((x0, x1), (y0, y1)) = (lot.along(Vec2::X), lot.along(Vec2::Y));
+        let (nx, ny) = (((x1 - x0) / UNIT) as usize, ((y1 - y0) / UNIT) as usize);
+        let mut out: Vec<Level> = Vec::new();
+        let mut left = lot.area() * UNEVEN;
+        // The great ones first, then small ones in what they leave.
+        for (long, deep, tries) in [(8, 6, 60), (6, 5, 80), (6, 4, 80), (5, 3, 100), (4, 3, 100), (4, 2, 100), (3, 2, 100), (2, 2, 60)] {
+            for _ in 0..tries {
+                let (w, h) = if d.chance(0.5) { (long, deep) } else { (deep, long) };
+                let at = vec2(d.below(nx.max(1)) as f32, d.below(ny.max(1)) as f32) * UNIT;
+                let size = vec2(w as f32, h as f32) * UNIT;
+                let up = d.pick(&[(2.0, 1.0), (2.4, 1.0), (2.8, 1.0)]) * if d.chance(0.5) { 1.0 } else { -1.0 };
+                let l = Level { lo: from + at, hi: from + at + size, up };
+                let whole = [l.lo, l.hi, vec2(l.lo.x, l.hi.y), vec2(l.hi.x, l.lo.y)].iter().all(|p| lot.inside(*p, 52.0));
+                // (Room for a stair and to go round it.)
+                let apart = |o: &Level| (o.lo - 30.0).cmpge(l.hi).any() || (o.hi + 30.0).cmple(l.lo).any();
+                if size.x * size.y <= left && whole && out.iter().all(apart) && feet.iter().all(|f| l.clear_of(f, 10.0)) && still.iter().all(|s| l.clear_of(s, 10.0) && !l.holds(s, 0.0)) {
+                    left -= size.x * size.y;
+                    out.push(l);
+                }
+            }
+        }
+        out
+    }
+
+    /// Closes them: on each side a stair at least, else walls and seats. Gives what must stay free before and on these.
+    fn edges_of(&mut self, levels: &[Level], zone: u16) -> Vec<Square> {
+        let mut out = Vec::new();
+        for l in levels {
+            let d = &mut Dice(((l.lo.x as i64 as u64) << 32) ^ l.lo.y as i64 as u64);
+            let (mid, half) = ((l.lo + l.hi) * 0.5, (l.hi - l.lo) * 0.5);
+            for q in 0..4 {
+                let side = turned(Vec2::X, q);
+                let along = side.perp();
+                let (reach, n) = (half.dot(side.abs()), (half.dot(along.abs()) * 2.0 / UNIT).round() as usize);
+                // (One looks down on a sunk place from its seats.)
+                let (low, seats) = if l.up > 0.0 { (side, 0.12) } else { (-side, 0.40) };
+                let stair = d.below(n);
+                for k in 0..n {
+                    let c = mid + side * reach + along * UNIT * (k as f32 + 0.5 - n as f32 * 0.5);
+                    let kind = if k == stair || d.chance(0.12) { LEVEL_STAIR } else if d.chance(seats) { LEVEL_SEATS } else { LEVEL_WALL };
+                    let s = Square::new(c, UNIT, -low.perp());
+                    self.wares.push(Built { s, tall: natural(kind)[1] * l.up.abs() / 2.4, lift: DECK + l.up.min(0.0), kind, seed: d.next() as u32, zone, rim: 0.0 });
+                    // (A stair goes out seven metres; one gets to it.)
+                    let wide = if kind == LEVEL_WALL { UNIT / 8.0 } else { UNIT / 2.0 };
+                    let m = (UNIT / wide) as usize;
+                    out.extend((0..m).map(|j| Square::new(c + along * wide * (j as f32 + 0.5 - m as f32 * 0.5) + low * (wide * 0.5 - 3.0), wide, side)));
+                }
+            }
+        }
+        out
     }
 
     /// Opens a great cleft in the middle of a large piece of ground, now and then.
@@ -3051,6 +3150,16 @@ mod tests {
                         assert!(floor.iter().any(|b| b.0.away(p) <= 0.0), "{code}: a hole at {p}");
                     }
                 }
+                // Between two floors, as far apart as it is told: the pieces of an edge.
+                let (edges, wares): (Vec<&(Square, f32, u8)>, Vec<_>) = wares.into_iter().partition(|b| b.2 >= LEVEL_WALL);
+                let floor_at = |p: Vec2| floor.iter().filter(|b| b.0.away(p) <= 0.0).map(|b| b.1).fold(0.0, f32::max);
+                for b in &edges {
+                    let up = -b.0.way.perp();
+                    let rise = floor_at(b.0.c + up * 2.0) - floor_at(b.0.c - up * 2.0);
+                    assert!((1.9..2.9).contains(&rise) && (rise - b.1 * 0.5).abs() < 0.11, "{code}: {} of {} m, {rise} m from floor to floor", b.2, b.1);
+                    assert!(!towers.iter().any(|o| o.0.meets(&Square { half: 3.0, ..b.0 }, 0.0)), "{code}: an edge in a tower");
+                }
+                assert!(edges.iter().any(|b| b.2 == LEVEL_STAIR));
                 for (k, b) in wares.iter().enumerate() {
                     assert!(PODIUMS.contains(&b.2) || b.2 == FOOTBRIDGE || !towers.iter().any(|o| o.0.meets(&b.0, 0.0)), "{code}: {} in a tower", b.2);
                     // (A footbridge is far narrower than its square: its landings are kept clear.)
@@ -3058,8 +3167,8 @@ mod tests {
                 }
                 let count = |k: u8| all.iter().filter(|b| b.2 == k).count();
                 let deg = |p: Vec2| { let d = q.dir(p, r); format!("{:.5},{:.5}", d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees()) };
-                println!("{code}: {} lots, {} of them on a slab, of each kind {:?}, {} sites", l.lots.iter().filter(|o| l.m.central(plot(&l.m.avenues, o.middle()))).count(), slabs.len(), (TILE..=STATION).map(count).collect::<Vec<_>>(), q.sites.len());
-                for kind in MONUMENTS.into_iter().chain(SHOPS).chain([FOOTBRIDGE, QUAY]) {
+                println!("{code}: {} lots, {} of them on a slab, of each kind {:?}, {} sites", l.lots.iter().filter(|o| l.m.central(plot(&l.m.avenues, o.middle()))).count(), slabs.len(), (TILE..=LEVEL_SEATS).map(count).collect::<Vec<_>>(), q.sites.len());
+                for kind in MONUMENTS.into_iter().chain(SHOPS).chain([FOOTBRIDGE, QUAY, LEVEL_WALL, LEVEL_STAIR, LEVEL_SEATS]) {
                     if let Some(b) = all.iter().filter(|b| b.2 == kind).min_by(|a, b| a.0.c.length().total_cmp(&b.0.c.length())) {
                         println!("  {kind} {code}@{}", deg(b.0.c));
                     }

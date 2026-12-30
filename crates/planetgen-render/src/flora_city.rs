@@ -170,9 +170,13 @@ pub enum CityForm {
     Bench,
     Kiosk,
     Station,
+    // Between two floors of the slab: a wall, a stair, seats in steps.
+    LevelWall,
+    LevelStair,
+    LevelSeats,
 }
 
-pub const CITY_KINDS: usize = 132;
+pub const CITY_KINDS: usize = 135;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -185,7 +189,7 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Tower11, Tower12, Tower13, Tower14, Tower15, Tower16, Tower17, Tower18, Mass5, Mass6, Mass7, Mass8, Starport, Plate1, Plate2, Plate3, Plate4, Plate5, Plate6,
         Slope3, Slope4, Slope5, Slope6, Tower19, Tower20, Tower21, Tower22, Tower23, Tower24, Mass9, Mass10,
         Star1, Star2, Star3, Star4, Star5, Star6, Star7, Star8,
-        Slab1, Slab2, Slab3, Quay, Footbridge, Podium1, Podium2, Shops1, Shops2, Shops3, Monument1, Monument2, Monument3, Monument4, Bench, Kiosk, Station,
+        Slab1, Slab2, Slab3, Quay, Footbridge, Podium1, Podium2, Shops1, Shops2, Shops3, Monument1, Monument2, Monument3, Monument4, Bench, Kiosk, Station, LevelWall, LevelStair, LevelSeats,
     ]
 };
 
@@ -204,7 +208,7 @@ pub fn is_small(kind: usize) -> bool {
 }
 /// Whether it is set on that floor: footbridges, podiums, shops, monuments (`is_ware` in ground_city_sow.wgsl).
 pub fn is_ware(kind: usize) -> bool {
-    matches!(kind, 119..=131)
+    matches!(kind, 119..=134)
 }
 /// Whether it is a piece of the floor between the towers of affairs, level with the deck.
 pub fn is_slab(kind: usize) -> bool {
@@ -236,7 +240,7 @@ fn elder(kind: usize) -> CityForm {
         95..=98 => Terrace,
         107..=114 => Starport,
         115..=118 => Plaza,
-        119..=131 => Steps,
+        119..=134 => Steps,
         50..=63 => [Works, Works, Works, Terrace, Terrace, Terrace, Lantern, Cascade, Deco, Arch, Cascade, Assembly, Shell, Terrace][kind - 50],
         _ => CITY_FORMS[cousin(kind)],
     }
@@ -247,7 +251,7 @@ pub fn is_built(kind: usize, style: Style) -> bool {
     match kind {
         64..=75 | 99..=106 => style.has_more(),
         107..=114 => false,
-        115..=131 => style.has_slab(),
+        115..=134 => style.has_slab(),
         _ => true,
     }
 }
@@ -352,6 +356,8 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Bench => [36.0, 9.0],
         CityForm::Kiosk => [34.0, 9.0],
         CityForm::Station => [36.0, 10.0],
+        // (Half as tall as this from floor to floor; the low one at z = 0.5.)
+        CityForm::LevelWall | CityForm::LevelStair | CityForm::LevelSeats => [40.0, 4.8],
         // (Its quay, at z = -0.5, looks at the tower.)
         CityForm::Plate1 => [54.0, 20.0],
         CityForm::Plate2 => [84.0, 20.0],
@@ -830,6 +836,7 @@ mod tests {
             125..=128 => [9000, 1200, 160],
             129 => [3500, 400, 40],
             130 | 131 => [4500, 600, 70],
+            132..=134 => [3500, 450, 90],
             _ => [1600, 230, 24],
         }
     }

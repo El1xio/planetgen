@@ -39,7 +39,7 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `sculta_pieces.py`, `sculta/` | des masses taillées avec [sculta](https://github.com/wrong-nebula/sculta) : sources, formes déjà faites (il n'est pas nécessaire pour générer) et de quoi les habiller ; `sculta/faire.py` les refait |
 | `sans_vert.py` | retire des bâtiments ce qui pousse, sauf dans les parcs et le style utopie |
 | `recettes_<style>_gradins.py` | ses six immeubles d'habitation en gradins, faits de cellules |
-| `recettes_acier_dalle_sols.py`, `recettes_acier_dalle_lieux.py` | la dalle des quartiers d'affaires (acier seulement) : ses sols, puis ce qui y est posé ; formes de sculta `dalle_*`, `lieu_*` |
+| `recettes_acier_dalle_sols.py`, `recettes_acier_dalle_lieux.py`, `recettes_acier_dalle_niveaux.py` | la dalle des quartiers d'affaires (acier seulement) : ses sols, ce qui y est posé, puis les bords de ses parties hautes et basses ; formes de sculta `dalle_*`, `lieu_*` |
 | `recettes_<style>_port.py` | son spatioport et la tour de contrôle |
 | `recettes_place.py`, `recettes_<style>_place.py`, `recettes_mobilier.py` | les places vues à hauteur d'homme : arêtes adoucies, bancs, étals, garde-corps (néon et consortium : dans leurs recettes, avec `recettes_mobilier.py`) |
 | `enseignes.py` | la planche de caractères japonais des enseignes du néon et les douze fausses pubs en français de ses écrans (à relancer après avoir changé `MOTS` ou `PUBS` ; Blender apporte la police) |
@@ -111,7 +111,9 @@ Une fois sur deux, en acier, les tours d'un centre d'affaires sortent d'un grand
 `town/plan.rs` ; `SLABS` : combien ; `Style::has_slab` : quels styles). Sortes 115 à 131 : carreaux (`dalle1` à `dalle3`) et promenade du bord (`quai`, le
 vide en -y), qui descendent dans le noir comme les blocs et ont leur dessus à 90 m ; puis ce qui est posé dessus, z = 0 au pavé :
 `passerelle` d'une dalle à l'autre (marchable à 6 m), `socle1` et `socle2` au pied des tours, `boutiques1` à `3`, `monument1` à `4`, `mobilier`, `kiosque`, `bouche`.
-Pour un autre style : ces dix-sept recettes, puis `has_slab`. Le test `slabs_hold` dit où en voir (`AT=ECA-00000001`).
+Une partie du sol est 2,0 à 2,8 m plus haut ou plus bas (`levels` ; `UNEVEN` : combien au plus). Trois pièces de 40 m la bordent, sortes 132 à 134, le côté bas en -y :
+`niveau_mur` (parapet, siège), `niveau_marches` (au moins un escalier par côté), `niveau_assises` (gradins) ; `edges_of` les choisit.
+Pour un autre style : ces vingt recettes, puis `has_slab`. Le test `slabs_hold` dit où en voir (`AT=ECA-00000001`).
 Les sortes 107 à 114 sont gardées pour les spatioports en étoile.
 
 ## Ajouter une sorte

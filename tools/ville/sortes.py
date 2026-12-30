@@ -8,7 +8,7 @@ the height of its foot, which stays: all over it is brought down to the size sai
 BLOC, TOUR, REPERE, MASSIF = (16000, 2000, 220), (14000, 2000, 220), (26000, 3000, 300), (18000, 2400, 260)
 
 # Where the recipes of a style are looked for, in this order: recettes_<style><end>.py, for each of these ends.
-SUITES = ("", "_blocs", "_tours", "_quartiers", "_plus_blocs", "_plus_tours", "_nouvelles_tours", "_sculta", "_port", "_astroports", "_gradins", "_dalle_sols", "_dalle_lieux", "_place")
+SUITES = ("", "_blocs", "_tours", "_quartiers", "_plus_blocs", "_plus_tours", "_nouvelles_tours", "_sculta", "_port", "_astroports", "_gradins", "_dalle_sols", "_dalle_lieux", "_dalle_niveaux", "_place")
 
 SORTES = {
     "court": dict(numero=0, large=110, haut=90, toits=75, triangles=BLOC, fin=1.6, params={}),
@@ -156,6 +156,8 @@ for _n, (_nom, _large, _haut, _tri, _fin) in enumerate((
     ("boutiques1", 72, 14, (14000, 2000, 220), 0.7), ("boutiques2", 72, 14, (14000, 2000, 220), 0.7), ("boutiques3", 72, 18, (14000, 2000, 220), 0.7),
     ("monument1", 90, 70, (9000, 1200, 160), 0.9), ("monument2", 90, 60, (9000, 1200, 160), 0.9), ("monument3", 90, 34, (9000, 1200, 160), 0.9), ("monument4", 80, 45, (9000, 1200, 160), 0.9),
     ("mobilier", 36, 9, (3500, 400, 40), 0.4), ("kiosque", 34, 9, (4500, 600, 70), 0.4), ("bouche", 36, 10, (4500, 600, 70), 0.4),
+    # (The edges of what is some two metres higher or lower: the low side at -y, 2.4 m from floor to floor.)
+    ("niveau_mur", 40, 4.8, (3500, 450, 90), 0.4), ("niveau_marches", 40, 4.8, (3500, 450, 90), 0.4), ("niveau_assises", 40, 4.8, (3500, 450, 90), 0.4),
 )):
     SORTES[_nom] = dict(numero=115 + _n, large=_large, haut=_haut, toits=90 if _n < 4 else None, marche=True, **(dict(croute="air") if _nom == "passerelle" else {}), triangles=_tri, fin=_fin, params={})
 

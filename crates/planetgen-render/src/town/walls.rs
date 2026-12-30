@@ -307,22 +307,32 @@ mod tests {
         // (The ground at nought: the floor is as high as its tiles.)
         let w = Walls::new(House::round(&q, here, r, WIDE + 50.0).map(|h| (h, 0.0)), solids, here, r);
         let slab = |k: u8| flora_city::is_slab(k as usize);
-        let deck = w.walls.iter().find(|x| slab(x.kind)).unwrap().tall;
+        let deck = super::super::DECK as f64;
         let away = |x: &Wall, p: Vec2| { let d = p - x.c; (vec2(d.dot(x.way), x.way.perp_dot(d)).abs() - x.half).max(Vec2::ZERO).length() };
         // Step by step, two metres each, to all one can walk to from the middle.
         let n = WIDE as i32;
         let at = |c: (i32, i32)| vec2((c.0 - n / 2) as f32, (c.1 - n / 2) as f32) * 2.0;
         let mut been = vec![false; (n * n) as usize];
-        let free = |p: Vec2| w.tight(p, deck).is_none() && w.under(p, deck + 1.0).is_some_and(|h| h > deck - 1.5);
-        let first = (0..n * n).map(|k| (k % n, k / n)).filter(|c| free(at(*c))).min_by(|a, b| at(*a).length().total_cmp(&at(*b).length())).unwrap();
-        let (mut next, mut walked) = (vec![first], Vec::new());
-        while let Some(c) = next.pop() {
-            if c.0.min(c.1) < 0 || c.0.max(c.1) >= n || std::mem::replace(&mut been[(c.1 * n + c.0) as usize], true) || !free(at(c)) {
+        // (Where the feet are once there, coming from a height; the floor is up to three metres higher or lower.)
+        let step = |p: Vec2, feet: f64| w.under(p, feet).filter(|h| *h > feet - 1.5 && (*h - deck).abs() < 5.0 && w.tight(p, *h).is_none());
+        let first = (0..n * n).map(|k| (k % n, k / n)).filter(|c| step(at(*c), deck).is_some()).min_by(|a, b| at(*a).length().total_cmp(&at(*b).length())).unwrap();
+        let (mut next, mut walked, mut other) = (vec![(first, deck)], Vec::new(), [0, 0]);
+        while let Some((c, feet)) = next.pop() {
+            if c.0.min(c.1) < 0 || c.0.max(c.1) >= n || been[(c.1 * n + c.0) as usize] {
                 continue;
             }
+            let Some(feet) = step(at(c), feet) else { continue };
+            been[(c.1 * n + c.0) as usize] = true;
             walked.push(at(c));
-            next.extend([(c.0 + 1, c.1), (c.0 - 1, c.1), (c.0, c.1 + 1), (c.0, c.1 - 1)]);
+            // (On the floor of a part higher, or lower.)
+            let tile = w.walls.iter().filter(|x| slab(x.kind) && away(x, at(c)) <= 0.0).map(|x| x.tall).fold(0.0, f64::max);
+            if (feet - tile).abs() < 0.3 && (tile - deck).abs() > 1.5 {
+                other[usize::from(tile > deck)] += 1;
+            }
+            next.extend([(c.0 + 1, c.1), (c.0 - 1, c.1), (c.0, c.1 + 1), (c.0, c.1 - 1)].map(|c| (c, feet)));
         }
+        println!("{} m2 of it lower, {} m2 higher", other[0] * 4, other[1] * 4);
+        assert!(other[0] + other[1] > 1000);
         let on = |p: Vec2| w.walls.iter().any(|x| slab(x.kind) && away(x, p) < 10.0);
         let towers: Vec<&Wall> = w.walls.iter().filter(|x| x.foot == 0.0 && !is_block(x.kind as usize) && !flora_city::is_small(x.kind as usize) && x.c.abs().max_element() < WIDE - 80.0 && on(x.c)).collect();
         let reached = towers.iter().filter(|x| walked.iter().any(|p| away(x, *p) < 25.0)).count();

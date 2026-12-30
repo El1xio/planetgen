@@ -4,14 +4,14 @@
 
 struct Batch { at: vec4f, what: vec4u, tone: vec4f, lane: vec4f }
 struct Quarter { a: vec4f, b: vec4f, c: vec4f }
-struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 528>, giants: array<vec4f, 41> }
+struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 540>, giants: array<vec4f, 41> }
 fn giant_table(i: i32) -> vec4f { return P.giants[i]; }
 
 @group(3) @binding(0) var<storage, read> sites: array<vec4u>;
 @group(3) @binding(1) var<storage, read> batches: array<Batch>;
 @group(3) @binding(2) var<storage, read> seen: array<u32>;
 @group(3) @binding(3) var<uniform> P: Plan;
-@group(3) @binding(4) var<storage, read_write> fades: array<Args, 528>;
+@group(3) @binding(4) var<storage, read_write> fades: array<Args, 540>;
 
 const BATCHES: u32 = 7000u;
 
@@ -21,7 +21,7 @@ fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36) || 
 fn is_slope(kind: i32) -> bool { return kind == 53 || kind == 54 || (kind > 94 && kind < 99); }
 fn is_small(kind: i32) -> bool { return (kind > 13 && kind < 20) || kind == 22 || kind == 23 || is_plate(kind) || is_ware(kind); }
 // (What is set on the slab of the quarters of affairs: shops, monuments, podiums... `Ware` in town/plan.rs.)
-fn is_ware(kind: i32) -> bool { return kind > 118 && kind < 132; }
+fn is_ware(kind: i32) -> bool { return kind > 118 && kind < 135; }
 // (The plates that hover beside the towers.)
 fn is_plate(kind: i32) -> bool { return kind > 88 && kind < 95; }
 

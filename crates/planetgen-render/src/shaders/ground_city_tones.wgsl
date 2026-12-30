@@ -450,7 +450,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let kind = i32(floor(i.look.x / 10.0));
     let ship = kind == 14 || kind == 15;
     // (And the slab of the quarters of affairs, one floor from end to end: no tile of another steel than the next, no plant on it.)
-    of_port = kind == 88 || kind == 56 || (kind > 114 && kind < 122);
+    of_port = kind == 88 || kind == 56 || (kind > 114 && kind < 122) || (kind > 131 && kind < 135);
     // (Below nought: it flies by itself, and the picture must not look for it where it was; a hundred further
     // off, it is but a spark, thinner than a pixel: settle_city in finish.rs.)
     let spark = dist * u.screen.z > select(1.1, 5.5, kind == 15);
@@ -468,7 +468,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let painted = id == 8;
     if (metalwork) { id = 8; }
     // (Metres under the deck. The small things carry theirs, tens of metres, with their number.)
-    let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88 && kind < 95 || kind > 118 && kind < 132;
+    let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88 && kind < 95 || kind > 118 && kind < 135;
     let deep = select(DECK_AT - i.model.y, floor(i.tone.w) * 10.0 + select(-1.0, 90.0, i.tone.w >= 1.0) - i.model.y, small);
     // How wide the gap is it stands on: streets, or the great wells.
     let gap = select(select(24.0, floor(i.tone.w) * 10.0, i.tone.w >= 1.0), 60.0, small);

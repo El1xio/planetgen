@@ -37,7 +37,7 @@ def flanc(k, x0, x1, prof, mat, top=None):
     """A shape of the plane (y, z) drawn out along x."""
     n = len(prof)
     v = [(x, y, z) for x in (x0, x1) for y, z in prof]
-    f = [((j, (j + 1) % n, n + (j + 1) % n, n + j), mat, 0, None) for j in range(n)] + [(tuple(range(n)), mat, 0, None), (tuple(reversed(range(n, 2 * n))), mat, 0, None)]
+    f = [((j, (j + 1) % n, n + (j + 1) % n, n + j), mat, 0, None) for j in range(n)] + [(tuple(reversed(range(n))), mat, 0, None), (tuple(range(n, 2 * n)), mat, 0, None)]
     k.put(v, f)
     if top is not None:
         s = k.heaps[k.into][-1]
