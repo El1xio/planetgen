@@ -2048,6 +2048,20 @@ def speeder(k, p, s):
                     k.box(x - .5, x + .5, y, y + .5, .02, .34, TRIM)
             k.box(-2.9, -1.9, -.9, .9, 1.0, 1.35, MACHINE)
             k.box(-3.2, -2.9, -1.2, 1.2, 1.28, 1.36, HULL)
+            # What its owner put on it: a rack and a bag, fins, a scoop, mirrors, an aerial.
+            for y in (-.42, .34):
+                k.box(-1.5, .1, y, y + .08, 1.70, 1.78, TRIM)
+            k.box(-1.3, -.5, -.34, .30, 1.76, 1.97, MACHINE)
+            for y in (-1.06, 1.0):
+                k.box(-3.0, -2.4, y, y + .06, .9, 1.62, SHELL)
+                k.box(.45, .6, y - .12, y + .18, 1.12, 1.26, TRIM)
+            for y in (-1.33, 1.29):
+                for x in (-.95, .5):
+                    k.box(x, x + .04, y, y + .04, .5, .8, TRIM)
+            k.box(1.5, 2.1, -.3, .3, .8, 1.06, MACHINE)
+            for i in range(3):
+                k.box(3.28, 3.40, -.5 + .4 * i, -.3 + .4 * i, .62, .72, TRIM)
+            k.mast(-2.5, .5, 1.3, .015, .65, 3)
 
 
 def barge(k, p, s):

@@ -1701,6 +1701,18 @@ def speeder(k, p, s):
                     k.box(x - .5, x + .5, *sorted((y * 1.0, y * 1.26)), .38, .45, TRIM)
                     lit(k, ICE)
             k.box(-2.7, -1.5, -.5, .5, 1.2, 1.5, MACHINE)
+            # Seams of its doors, louvres behind, a bumper, an aerial.
+            for y in (-1, 1):
+                for x in (-1.1, .55):
+                    k.box(x, x + .04, *sorted((y * .9, y * 1.13)), .5, .92, TRIM)
+                k.box(-.95, -.75, *sorted((y * .95, y * 1.14)), .80, .84, TRIM)
+                k.box(-3.0, .2, *sorted((y * .70, y * .84)), 1.18, 1.31, PLATES)
+                k.box(2.2, 2.7, *sorted((y * .38, y * .50)), .84, .92, MACHINE)
+            for i in range(4):
+                k.box(-2.6 + .25 * i, -2.46 + .25 * i, -.42, .42, 1.48, 1.56, TRIM)
+            k.box(3.2, 3.42, -.42, .42, .40, .50, TRIM)
+            k.box(-2.4, 2.0, -.35, .35, .12, .26, MACHINE)
+            k.mast(-1.9, .36, 1.5, .012, .45, 3)
 
 
 def barge(k, p, s):

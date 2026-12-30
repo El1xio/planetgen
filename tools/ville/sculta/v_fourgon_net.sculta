@@ -1,0 +1,16 @@
+# The van: a tall box with a planed brow, its cab all glass ahead (speeder models: recettes.py sets them up; the same file but for `rond` makes the round one.)
+rond = 0
+seg = by(3, 1, 1) if rond else 1
+c = by(1.7, 0, 0) if rond else by(0.35, 0, 0)
+def cote(p, w) = extrude2d(fillet2d([(x, z, q * c) for (x, z, q) in p], segs=seg), -w, w, plane="xz")
+def plan(p) = extrude2d(fillet2d([(x, y, q * c) for (x, y, q) in p], segs=seg), 0, 2.5)
+def face(p) = extrude2d(fillet2d([(y, z, q * c) for (y, z, q) in p], segs=seg), -4, 4, plane="yz")
+def deux(p) = p + [(p[len(p) - 1 - i][0], -p[len(p) - 1 - i][1], p[len(p) - 1 - i][2]) for i in range(len(p))]
+def flancs(p) = p + [(-p[len(p) - 1 - i][0], p[len(p) - 1 - i][1], p[len(p) - 1 - i][2]) for i in range(len(p))]
+def dedans(m, z) = m | move(0, 0, -z) | scale(0.985, 0.95, 0.95) | move(0, 0, z) | mat("WATER", color=(.05,.08,.1))
+def vitre(p) = extrude2d(p, -3, 3, plane="xz") | mat("WATER", color=(.05,.08,.1))
+_c = cote([(-2.8,.36,.1), (2.3,.30,.2), (2.8,.62,.12), (2.74,.98,.12), (1.72,1.90,.25), (-2.55,1.97,.2), (-2.8,1.7,.1)], 1.2)
+  | intersect(plan(deux([(-2.8,-1.0,.15), (2.2,-1.06,.4), (2.8,-.74,.2)])))
+  | intersect(face(flancs([(-1.0,.3,.1), (-1.08,.85,.15), (-.86,1.98,.2)])))
+  | mat("HULL", color=(.6,.3,.2))
+caisse = _c | cut(vitre([(.72,1.12), (3.2,1.12), (3.2,2.2), (1.5,1.74), (.95,1.74)]) | cut(dedans(_c, 1.1)))

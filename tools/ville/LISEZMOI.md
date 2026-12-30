@@ -201,3 +201,10 @@ programme : `recettes_beton.py`.
 - `town/shops.rs` pose au chargement ce qui est devant (façade en boiserie, carreaux, bois ou plaques ; enseignes, stores, câbles, terrasses, caisses, distributeurs…), matières 44 et suivantes, dessinées par `ware`.
   Une recette n'a qu'à poser une feuille `STALL` avec un sol devant ; sans sol, elle devient un étage éclairé.
 - Budgets : `MOST`, `MOST_WARE` et `EACH` dans shops.rs. Voir une vitrine : `ECA-00000001@12.74319,18.15809,2,180 --lean 88 --sun 150`.
+
+## Speeders
+
+Huit modèles par style : `speeder` (le premier, propre à chaque style) et `speeder2` à `speeder8` (fourgon, moto, limousine, ailée, catamaran, police, ambulance), communs à tous.
+- Carrosseries : `sculta/v_<nom>_net.sculta` (anguleuses) et `_rond` (néon, verre, utopie), refaites par `sculta/faire.py`. Recettes dans `recettes.py` ; `parure` y met la marque de chaque style, `carrosse` ses matières.
+- Leurs numéros (1000 et plus) ne sont pas des sortes de ville : le programme en fait des listes du speeder, près et moyen (`MODELS` dans `flora_city.rs`, `SPEEDERS` dans `town.rs`). De loin, tous ont le maillage du premier. Quand `CITY_KINDS` change, `SPEEDERS` de `ground_city_sow.wgsl` doit valoir quatre fois autant (un test le dit).
+- Qui est quoi, et combien de chacun : `speeder_model` dans `ground_city.wgsl` (police 3,5 %, ambulance 2,5 %). Livrées et gyrophares : `ground_city_tones.wgsl` (`speeder_flash`) ; un gyrophare est ce qui brille en ENGINE au-dessus de 1,47 m.

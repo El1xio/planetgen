@@ -1878,6 +1878,17 @@ def speeder(k, p, s):
         k.box(3.1, 3.46, -.5, .5, .72, .86, LAMP)
         k.box(-2.8, -2.5, -.5, .5, 1.0, 1.2, LAMP)
         k.box(-1.9, 1.2, -.3, .3, .2, .5, TRIM)
+        # Seams and handles, ribs over the pods, a hatch, a ram.
+        for g in (-1, 1):
+            for x in (-1.5, -.2):
+                k.box(x, x + .05, *pair(g * .60, g * .665), 1.32, 1.86, TRIM)
+            for i in range(3):
+                k.box(-2.2 + .55 * i, -2.0 + .55 * i, *pair(g * .80, g * 1.35), 1.05, 1.16, MACHINE)
+            k.box(-2.8, .4, *pair(g * 1.40, g * 1.49), .56, .66, TRIM)
+            k.box(-1.6, -.9, *pair(g * .9, g * 1.25), .24, .36, ENGINE)
+            k.bar((1.5, g * .55, 1.36), (2.9, g * .40, 1.05), .05, .06, TRIM)
+        k.box(-1.0, -.3, -.35, .35, 1.88, 1.96, TRIM)
+        k.box(3.3, 3.48, -.62, .62, .56, .64, TRIM)
 
 
 def barge(k, p, s):

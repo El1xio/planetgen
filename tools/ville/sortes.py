@@ -26,7 +26,7 @@ SORTES = {
     "shell": dict(numero=11, large=420, haut=75, toits=None, croute=20, triangles=REPERE, fin=5.0, params={}),
     "assembly": dict(numero=12, large=900, haut=260, toits=None, croute=40, triangles=REPERE, fin=8.0, params={}),
     "nave": dict(numero=13, large=700, haut=420, toits=None, croute=40, triangles=REPERE, fin=7.0, params={}),
-    "speeder": dict(numero=14, large=7, haut=2, toits=None, croute="air", triangles=(1200, 230, 12), fin=0.3, params={}),
+    "speeder": dict(numero=14, large=7, haut=2, toits=None, croute="air", triangles=(1600, 230, 12), fin=0.3, params={}),
     "barge": dict(numero=15, large=45, haut=10, toits=None, croute="air", triangles=(1200, 200, 12), fin=0.9, params={}),
     "mast": dict(numero=16, large=1.2, haut=14, toits=None, triangles=(1200, 100, 16), fin=0.4, params={}),
     "bridge": dict(numero=17, large=40, haut=9, toits=None, croute="air", triangles=(1500, 120, 12), fin=0.8, params={}),
@@ -133,6 +133,11 @@ SORTES = {
     "large10": dict(numero=106, large=300, haut=540, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
 }
 
+# More models of the speeder, the same silhouettes for every style, each dressed its own way (recettes.py). Their numbers are
+# not of CityForm: in the program they are lists of the speeder (flora_city.rs: MODELS), which draws them all alike from afar.
+for _n in range(7):
+    SORTES[f"speeder{_n + 2}"] = dict(SORTES["speeder"], numero=1000 + _n)
+
 # The blocks of the first style are full of ribs, vaults and drums, looked at from the squares: near, as many sides to
 # what is round as it takes not to see them (Mason.sides), and the room for it.
 for _n in ("court", "terrace", "works", "vaults", *(f"bloc{_i}" for _i in range(1, 13))):
@@ -174,7 +179,7 @@ def famille(nom):
         return "gradins"
     if nom in ("port1", "port2", "spatioport", "tour_port"):
         return "port"
-    if nom in ("cuves", "parc", "parc2", "centrale", "cheminees", "campanile", "ruche", "palais", "arene") or s["numero"] >= 115:
+    if nom in ("cuves", "parc", "parc2", "centrale", "cheminees", "campanile", "ruche", "palais", "arene") or 115 <= s["numero"] < 1000:
         return "quartiers"
     if s["toits"]:
         return "blocs"

@@ -1,0 +1,22 @@
+# The catamaran: two long hulls, a bubble of a cabin slung between them on a deck (speeder models: recettes.py sets them up; the same file but for `rond` makes the round one.)
+rond = 0
+seg = by(3, 1, 1) if rond else 1
+c = by(1.7, 0, 0) if rond else by(0.35, 0, 0)
+def cote(p, w) = extrude2d(fillet2d([(x, z, q * c) for (x, z, q) in p], segs=seg), -w, w, plane="xz")
+def plan(p) = extrude2d(fillet2d([(x, y, q * c) for (x, y, q) in p], segs=seg), 0, 2.5)
+def face(p) = extrude2d(fillet2d([(y, z, q * c) for (y, z, q) in p], segs=seg), -4, 4, plane="yz")
+def deux(p) = p + [(p[len(p) - 1 - i][0], -p[len(p) - 1 - i][1], p[len(p) - 1 - i][2]) for i in range(len(p))]
+def flancs(p) = p + [(-p[len(p) - 1 - i][0], p[len(p) - 1 - i][1], p[len(p) - 1 - i][2]) for i in range(len(p))]
+def dedans(m, z) = m | move(0, 0, -z) | scale(0.985, 0.95, 0.95) | move(0, 0, z) | mat("WATER", color=(.05,.08,.1))
+def vitre(p) = extrude2d(p, -3, 3, plane="xz") | mat("WATER", color=(.05,.08,.1))
+def coque(s) = cote([(-3.0,.40,.08), (2.0,.30,.2), (2.95,.54,.05), (2.90,.68,.05), (1.1,.93,.3), (-3.0,1.0,.08)], 1)
+  | intersect(plan([(-3.0,-.30,.08), (1.2,-.33,.3), (2.95,-.10,.04), (2.95,.10,.04), (1.2,.33,.3), (-3.0,.30,.08)]))
+  | move(0, s * 1.12, 0) | mat("HULL", color=(.6,.3,.2))
+gauche = coque(1)
+droite = coque(-1)
+pont = box(2.5, 2.0, .14, z0=.62) | move(-.75, 0, 0) | mat("TRIM", color=(.2,.2,.2))
+_c = cote([(-1.7,.50,.1), (1.1,.46,.2), (1.65,.78,.15), (.85,1.52,.3), (-.3,1.80,.4), (-1.35,1.62,.2), (-1.7,1.2,.15)], 1)
+  | intersect(face(flancs([(-.60,.44,.15), (-.76,.95,.2), (-.50,1.82,.25)] if lod == 0 else [(-.78,.44,0), (-.50,1.82,0)])))
+  | intersect(plan(deux([(-1.7,-.62,.2), (.3,-.78,.5), (1.65,-.45,.25)])))
+  | mat("SHELL", color=(.4,.4,.4))
+cabine = _c | cut(vitre([(-.9,1.04), (2.2,.82), (2.2,2.2), (.7,1.60), (-.35,1.60), (-.9,1.45)]) | cut(dedans(_c, 1.1)))

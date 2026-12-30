@@ -1293,6 +1293,17 @@ def speeder(k, p, s):
         k.box(-3.18, -3.0, g * 0.5 - 0.2, g * 0.5 + 0.2, 1.0, 1.1, LAMP)
     k.box(-2.9, -1.95, -0.62, 0.62, 1.18, 1.34, MACHINE, TRIM)
     k.box(2.0, 2.7, -0.4, 0.4, 0.9, 1.06, TRIM)
+    # Moulds of its flanks, a slot in its brow, lifting eyes, the wheel, skids.
+    for g in (-1, 1):
+        k.box(-1.5, 0.7, *sorted((g * 0.98, g * 1.12)), 0.84, 0.90, TRIM)
+        k.box(-0.5, -0.3, *sorted((g * 0.95, g * 1.10)), 0.98, 1.03, TRIM)
+        k.box(-1.6, 1.9, g * 0.7 - 0.14, g * 0.7 + 0.14, 0.16, 0.36, STONE)
+        for x in (-2.55, 1.45):
+            k.box(x, x + 0.16, g * 0.8 - 0.05, g * 0.8 + 0.05, 1.1, 1.30, TRIM)
+    for i in range(3):
+        k.box(-2.8 + 0.3 * i, -2.64 + 0.3 * i, -0.5, 0.5, 1.30, 1.40, TRIM)
+    k.box(0.44, 0.50, 0.18, 0.54, 1.08, 1.14, TRIM)
+    k.mast(-2.0, -0.7, 1.15, 0.015, 0.7, 3)
 
 
 def barge(k, p, s):

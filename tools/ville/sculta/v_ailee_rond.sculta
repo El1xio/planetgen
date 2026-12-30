@@ -1,0 +1,21 @@
+# The racer: a needle, its cockpit far back, swept wings, an engine at the end of each (speeder models: recettes.py sets them up; the same file but for `rond` makes the sharp one.)
+rond = 1
+seg = by(3, 1, 1) if rond else 1
+c = by(1.7, 0, 0) if rond else by(0.35, 0, 0)
+def cote(p, w) = extrude2d(fillet2d([(x, z, q * c) for (x, z, q) in p], segs=seg), -w, w, plane="xz")
+def plan(p) = extrude2d(fillet2d([(x, y, q * c) for (x, y, q) in p], segs=seg), 0, 2.5)
+def face(p) = extrude2d(fillet2d([(y, z, q * c) for (y, z, q) in p], segs=seg), -4, 4, plane="yz")
+def deux(p) = p + [(p[len(p) - 1 - i][0], -p[len(p) - 1 - i][1], p[len(p) - 1 - i][2]) for i in range(len(p))]
+def flancs(p) = p + [(-p[len(p) - 1 - i][0], p[len(p) - 1 - i][1], p[len(p) - 1 - i][2]) for i in range(len(p))]
+def dedans(m, z) = m | move(0, 0, -z) | scale(0.985, 0.95, 0.95) | move(0, 0, z) | mat("WATER", color=(.05,.08,.1))
+def vitre(p) = extrude2d(p, -3, 3, plane="xz") | mat("WATER", color=(.05,.08,.1))
+_c = cote([(-2.4,.52,.06), (1.3,.42,.2), (3.35,.60,.03), (3.35,.68,.03), (1.1,.98,.3), (.25,1.32,.25), (-.8,1.30,.3), (-2.4,1.0,.08)], 1)
+  | intersect(plan(deux([(-2.4,-.42,.08), (-.6,-.60,.4), (.9,-.50,.4), (3.35,-.10,.04)])))
+  | mat("HULL", color=(.6,.3,.2))
+caisse = _c | cut(vitre([(-.75,1.02), (1.05,1.02), (.25,1.5), (-.55,1.5)]) | cut(dedans(_c, .9)))
+ailes = extrude2d([(-2.2,-1.45), (-1.0,-1.45), (.75,-.35), (.75,.35), (-1.0,1.45), (-2.2,1.45)], .66, .77) | mat("SHELL", color=(.4,.4,.4))
+def nacelle(s) = cote([(-2.95,.50,.06), (-.5,.46,.08), (-.1,.60,.06), (-.1,.80,.06), (-.6,.98,.1), (-2.95,.94,.06)], 1)
+  | intersect(plan([(-2.95,-.22,.08), (-.5,-.24,.12), (-.1,-.15,.05), (-.1,.15,.05), (-.5,.24,.12), (-2.95,.22,.08)]))
+  | move(0, s * 1.5, 0) | mat("HULL", color=(.6,.3,.2))
+gauche = nacelle(1)
+droite = nacelle(-1)

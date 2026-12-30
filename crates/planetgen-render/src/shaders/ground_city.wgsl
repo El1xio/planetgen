@@ -5,6 +5,13 @@
 
 fn urban() -> bool { return true; }
 
+// Which model a speeder is (flora_city.rs: MODELS), from its own number: the first, a van, a bike, a limousine, a racer,
+// a catamaran; seldom a patrol car (6) or an ambulance (7).
+fn speeder_model(own: f32) -> i32 {
+    let x = fract(own * 61.0);
+    return i32(x > 0.22) + i32(x > 0.38) + i32(x > 0.53) + i32(x > 0.67) + i32(x > 0.81) + i32(x > 0.94) + i32(x > 0.975);
+}
+
 // Whether there is a city there, 0 to 1: everywhere on a world built over, on dry land on the others,
 // and where the fields have their lights on those with countries left between the towns. `own`: a
 // number of what stands there, the outskirts fray out.

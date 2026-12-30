@@ -475,7 +475,7 @@ const FAMILIES: [&str; 6] = ["blocs", "tours", "quartiers", "gradins", "port", "
 /// Bytes of a corner.
 const CORNER: usize = 14;
 
-fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
+fn packed(kind: u32, lod: u32, style: Style) -> Option<CityMesh> {
     style.tried().iter().chain(style.packs()).find_map(|p| found(p, kind, lod, style))
 }
 
@@ -483,7 +483,7 @@ fn packed(kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
 /// and their span, then how long is what follows, squeezed (tools/ville/paquets.py says how). "VIL1", which trial packs may
 /// be: the same but for the corners (14 bytes) and the indices (16 bits, or 32 where they do not reach) plain, up to a
 /// multiple of 4.
-fn found(pack: &[u8], kind: CityForm, lod: u32, style: Style) -> Option<CityMesh> {
+fn found(pack: &[u8], kind: u32, lod: u32, style: Style) -> Option<CityMesh> {
     let int = |at: usize| u32::from_le_bytes(pack[at..at + 4].try_into().expect("four bytes"));
     let squeezed = pack.starts_with(b"VIL2");
     let mut at = 8;
@@ -497,7 +497,7 @@ fn found(pack: &[u8], kind: CityForm, lod: u32, style: Style) -> Option<CityMesh
             let long = corners * CORNER + indices * wide;
             (at + 32, at + 32 + long, at + 32 + long.next_multiple_of(4))
         };
-        if int(at) != kind as u32 || int(at + 4) != lod | (style as u32) << 8 {
+        if int(at) != kind || int(at + 4) != lod | (style as u32) << 8 {
             at = next;
             continue;
         }
@@ -572,13 +572,22 @@ fn loosened(stream: &[u8], corners: usize, indices: usize) -> (Vec<u8>, Vec<u32>
 /// then those of the first style.
 pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
     let elder = elder(kind as usize);
-    let forms = [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in the packs: tools/ville/generer.py tout")));
+    let forms = [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind as u32, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in the packs: tools/ville/generer.py tout")));
     let mut forms = if stands_alone(kind as usize) { footed(forms, natural(kind)[1]) } else { forms };
     // (Nothing is sown on the ports nor on small things.)
     for m in forms.iter_mut().filter(|_| !is_small(kind as usize) && kind != CityForm::Starport) {
         narrow(m, natural(kind));
     }
     forms
+}
+
+/// How many models of speeders there are; the first is `CityForm::Speeder`. Which one a car is: speeder_model in
+/// ground_city.wgsl. From afar all are drawn as the first.
+pub const MODELS: usize = 8;
+
+/// The meshes, near and middle, of the models but the first (speeder2 and on in tools/ville/sortes.py).
+pub fn speeders(style: Style) -> [[CityMesh; 2]; MODELS - 1] {
+    std::array::from_fn(|k| [0, 1].map(|lod| packed(1000 + k as u32, lod, style).unwrap_or_else(|| panic!("no speeder{} of {style:?} in the packs", k + 2))))
 }
 
 /// Whether what goes down under it must be as wide as itself: towers and landmarks. (Blocks have only their
@@ -850,7 +859,7 @@ mod tests {
 
     /// What each style builds itself.
     fn every() -> impl Iterator<Item = (Style, CityForm, [CityMesh; 3])> {
-        Style::ALL.into_iter().flat_map(|style| CITY_FORMS.into_iter().filter(move |&kind| packed(kind, 0, style).is_some()).map(move |kind| (style, kind, meshes(kind, style))))
+        Style::ALL.into_iter().flat_map(|style| CITY_FORMS.into_iter().filter(move |&kind| packed(kind as u32, 0, style).is_some()).map(move |kind| (style, kind, meshes(kind, style))).chain(speeders(style).map(|[a, b]| { let [_, _, c] = meshes(CityForm::Speeder, style); (style, CityForm::Speeder, [a, b, c]) })))
     }
 
     #[test]

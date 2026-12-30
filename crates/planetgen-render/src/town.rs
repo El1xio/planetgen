@@ -32,7 +32,16 @@ pub const ABYSS: f64 = 4000.0;
 /// Meshes a form is drawn with: near, middle, far, and far again up to the horizon (without shadow
 /// from the finest maps).
 pub const LODS: usize = 4;
-pub const LISTS: usize = CITY_KINDS * LODS;
+pub const LISTS: usize = SPEEDERS + 2 * (flora_city::MODELS - 1);
+/// After those of the kinds, the other models of the speeders: near and middle of each (the same in ground_city_sow.wgsl).
+pub const SPEEDERS: usize = CITY_KINDS * LODS;
+const SPEEDER: usize = flora_city::CityForm::Speeder as usize;
+const ROOM_SPEEDERS: [u32; 2] = [500, 4_000];
+
+/// What a list holds: its kind, and which mesh of it.
+pub fn list_of(list: usize) -> (usize, usize) {
+    if list < SPEEDERS { (list / LODS, list % LODS) } else { (SPEEDER, (list - SPEEDERS) % 2) }
+}
 
 /// Room for each kind: near, middle, far, horizon.
 fn room(kind: usize) -> [u32; LODS] {
@@ -221,17 +230,23 @@ impl Town {
                 parts.push(parts[parts.len() - 1]);
             }
         }
+        for m in flora_city::speeders(style).iter().flatten() {
+            parts.push((i.len() as u32, m.i.len() as u32, v.len() as i32));
+            v.extend(&m.v);
+            i.extend(&m.i);
+        }
         let room = |kind: usize| if flora_city::is_built(kind, style) { room(kind) } else { [1; LODS] };
         let passing = |kind: usize| if flora_city::is_built(kind, style) { passing(kind) } else { [0; LODS] };
-        let wanted: u64 = (0..CITY_KINDS).flat_map(|k| room(k).into_iter().chain(passing(k))).map(|n| n as u64).sum();
+        let more = || (1..flora_city::MODELS).flat_map(|_| ROOM_SPEEDERS);
+        let wanted: u64 = (0..CITY_KINDS).flat_map(|k| room(k).into_iter().chain(passing(k))).chain(more()).map(|n| n as u64).sum();
         let fit = |n: u32| if wanted <= most as u64 { n } else { ((n as u64 * most as u64 / wanted) as u32).max(n.min(1)) };
         let (mut firsts, mut rooms, mut total) = (Vec::new(), Vec::new(), 0);
-        for n in (0..CITY_KINDS).flat_map(room).map(fit) {
+        for n in (0..CITY_KINDS).flat_map(room).chain(more()).map(fit) {
             firsts.push(total);
             rooms.push([total, n, 0, 0]);
             total += n;
         }
-        let fades = (0..CITY_KINDS).flat_map(passing).map(fit).map(|n| { total += n; [total - n, n, 0, 0] }).collect();
+        let fades = (0..CITY_KINDS).flat_map(passing).chain(more().map(|_| 0)).map(fit).map(|n| { total += n; [total - n, n, 0, 0] }).collect();
         let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
         Town {
             style,
@@ -255,8 +270,8 @@ impl Town {
     pub fn draws(&self, lean: bool) -> Vec<u32> {
         (0..LISTS)
             .flat_map(|k| {
-                let lod = (k % LODS).max(lean as usize);
-                let (first, count, base) = self.parts[k / LODS * LODS + lod];
+                let lod = list_of(k).1;
+                let (first, count, base) = self.parts[k - lod + lod.max(lean as usize)];
                 [count, 0, first, base as u32, 0]
             })
             .collect()

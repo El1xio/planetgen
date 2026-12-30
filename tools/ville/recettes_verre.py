@@ -2013,6 +2013,17 @@ def speeder(k, p, s):
             for y in (-1.04, 1.0):
                 tube(k, (-2.4, y, .42), (2.4, y, .42), .025, ICE)
             k.box(-3.1, -2.5, -.85, .85, 1.0, 1.07, HULL)
+            # Its frames, handles, the struts of its fans, a keel, a fin.
+            k.box(-.42, -.36, -.68, .68, 1.10, 1.72, HULL)
+            for y in (-1.02, .98):
+                for x in (-.85, .5):
+                    k.box(x, x + .03, y, y + .04, .6, .9, TRIM)
+                k.box(-.65, -.45, y - .03, y + .07, .82, .86, TRIM)
+            for x in (-2.1, 1.95):
+                k.box(x - .06, x + .06, -1.0, 1.0, .50, .56, TRIM)
+            k.box(-1.6, 1.6, -.3, .3, .10, .26, TRIM)
+            k.box(-3.05, -2.55, -.03, .03, 1.05, 1.45, HULL)
+            k.box(3.1, 3.27, -.34, .34, .72, .80, MACHINE)
 
 
 def barge(k, p, s):

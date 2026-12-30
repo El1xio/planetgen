@@ -4,16 +4,18 @@
 
 struct Batch { at: vec4f, what: vec4u, tone: vec4f, lane: vec4f }
 struct Quarter { a: vec4f, b: vec4f, c: vec4f }
-struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 540>, giants: array<vec4f, 41> }
+struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 554>, giants: array<vec4f, 41> }
 fn giant_table(i: i32) -> vec4f { return P.giants[i]; }
 
 @group(3) @binding(0) var<storage, read> sites: array<vec4u>;
 @group(3) @binding(1) var<storage, read> batches: array<Batch>;
 @group(3) @binding(2) var<storage, read> seen: array<u32>;
 @group(3) @binding(3) var<uniform> P: Plan;
-@group(3) @binding(4) var<storage, read_write> fades: array<Args, 540>;
+@group(3) @binding(4) var<storage, read_write> fades: array<Args, 554>;
 
 const BATCHES: u32 = 7000u;
+// First list of the other models of speeders, two to each (town.rs).
+const SPEEDERS: u32 = 540u;
 
 // (As flora_city::is_block, without the squares, and is_small.)
 fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36) || (kind > 49 && kind < 56) || (kind > 62 && kind < 76) || (kind > 94 && kind < 99) || (kind > 114 && kind < 119); }
@@ -84,7 +86,11 @@ fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: ve
     let k = away * P.count.z / (part * (0.88 + 0.24 * r.x)) * select(1.0, 1.25, is_slope(kind));
     var lod = select(select(select(3u, 2u, k < 62.0), 1u, k < 18.0), 0u, k < 3.6);
     if (is_small(kind)) { lod = min(lod, 2u); }
-    let list = u32(kind) * 4u + lod;
+    var list = u32(kind) * 4u + lod;
+    if (kind == 14 && lod < 2u) {
+        let model = speeder_model(r.x);
+        if (model > 0) { list = SPEEDERS + u32(model - 1) * 2u + lod; }
+    }
     let lit = cloud_shade(q);
     // (The mesh is turned by the whole of it, kind and all.)
     let yaw = fract((yaw_ - f32(kind) * 10.0) / 6.2831853) * 6.2831853;

@@ -1,0 +1,18 @@
+# The bike: a spine with a hollow for the rider, a long nose, two outriders on arms (speeder models: recettes.py sets them up; the same file but for `rond` makes the sharp one.)
+rond = 1
+seg = by(3, 1, 1) if rond else 1
+c = by(1.7, 0, 0) if rond else by(0.35, 0, 0)
+def cote(p, w) = extrude2d(fillet2d([(x, z, q * c) for (x, z, q) in p], segs=seg), -w, w, plane="xz")
+def plan(p) = extrude2d(fillet2d([(x, y, q * c) for (x, y, q) in p], segs=seg), 0, 2.5)
+def face(p) = extrude2d(fillet2d([(y, z, q * c) for (y, z, q) in p], segs=seg), -4, 4, plane="yz")
+def deux(p) = p + [(p[len(p) - 1 - i][0], -p[len(p) - 1 - i][1], p[len(p) - 1 - i][2]) for i in range(len(p))]
+def flancs(p) = p + [(-p[len(p) - 1 - i][0], p[len(p) - 1 - i][1], p[len(p) - 1 - i][2]) for i in range(len(p))]
+def dedans(m, z) = m | move(0, 0, -z) | scale(0.985, 0.95, 0.95) | move(0, 0, z) | mat("WATER", color=(.05,.08,.1))
+def vitre(p) = extrude2d(p, -3, 3, plane="xz") | mat("WATER", color=(.05,.08,.1))
+caisse = cote([(-2.1,.52,.08), (.5,.36,.1), (2.0,.50,.08), (2.15,.66,.05), (1.0,1.04,.12), (.62,1.0,.06), (.25,.74,.1), (-.75,.76,.1), (-1.15,1.0,.1), (-2.2,.98,.08)], 1)
+  | intersect(plan(deux([(-2.2,-.22,.08), (-.9,-.34,.15), (.6,-.30,.2), (2.15,-.09,.04)])))
+  | mat("HULL", color=(.6,.3,.2))
+def flotteur(s) = cote([(-1.5,.34,.08), (.9,.30,.08), (1.35,.44,.05), (.7,.62,.1), (-1.5,.64,.08)], .15) | move(0, s * .74, 0) | mat("SHELL", color=(.4,.4,.4))
+gauche = flotteur(1)
+droite = flotteur(-1)
+bras = box(.34, 1.4, .09, z0=.47) | move(-.75, 0, 0) | mat("TRIM", color=(.2,.2,.2))

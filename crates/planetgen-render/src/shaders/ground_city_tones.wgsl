@@ -438,6 +438,18 @@ fn metalwork_of(painted: bool, made: Made) -> vec3f {
     return select(c, mix(c * 1.35, made.stone, 0.40), painted);
 }
 
+// How long a speeder is drawn, metres, as `fly` in ground_city_sow.wgsl has it.
+fn speeder_long(own: f32, dist: f32) -> f32 { return max(5.5 + 3.5 * fract(own * 37.0), min(0.0011 * dist, 14.0)); }
+
+// The lights of a patrol car, blue on one side and red on the other, or of an ambulance, blue: two quick flashes a side,
+// each side in its turn. Never quite out.
+fn speeder_flash(own: vec2f, side: f32) -> vec3f {
+    let left = side < 0.0;
+    let t = fract(u.cam.w * 1.3 + own.y * 17.0 + select(0.0, 0.5, left));
+    let lit_ = 0.05 + 0.95 * (smoothstep(0.0, 0.03, t) * smoothstep(0.16, 0.11, t) + smoothstep(0.22, 0.25, t) * smoothstep(0.38, 0.33, t));
+    return select(vec3f(0.03, 0.16, 1.0), vec3f(1.0, 0.03, 0.02), left && speeder_model(own.x) == 6) * lit_;
+}
+
 fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec4f {
     mist_at = turned / 6.2831853;
     let rel = i.at - G.eye.xyz;
@@ -473,7 +485,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // How wide the gap is it stands on: streets, or the great wells.
     let gap = select(select(24.0, floor(i.tone.w) * 10.0, i.tone.w >= 1.0), 60.0, small);
     let power = u.city.w * u.sun.w;
-    if (id == 13 && city_style() == 2) { return vec4f(abyss_air(monolith(i, N, v, vec2f(length(vec2f(uv_x.x, uv_y.x)), length(vec2f(uv_x.y, uv_y.y))), own, L, night, ship), rel, dist, deep, L), far.w); }
+    if (id == 13 && (city_style() == 2 || ship)) { return vec4f(abyss_air(monolith(i, N, v, vec2f(length(vec2f(uv_x.x, uv_y.x)), length(vec2f(uv_x.y, uv_y.y))), own, L, night, ship), rel, dist, deep, L), far.w); }
     if (id == 13 && of_glass()) { return vec4f(abyss_air(glass_wall(i, N, v, uv_x, uv_y, axes_of(N, uv_x, uv_y, at_x, at_y), dist, own, L, night), rel, dist, deep, L), far.w); }
     if (id == 13) { return vec4f(abyss_air(basin(i, v, dist, L, night), rel, dist, deep, L), far.w); }
     shop_own = i.look.y;
@@ -492,6 +504,10 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         else if (city_style() == 2 && !ship) { c = rack_lamp(id == 12, i, N, v, L, own, max(abs(uv_x), abs(uv_y)), kind, night); }
         else if (city_style() > 6 && id == 12 && !ship) { c = town_shine(i, N, v, own, max(abs(uv_x), abs(uv_y)), dist, L, kind, night); }
         else if (city_style() > 6 && id == 11 && !ship) { c = town_lamp(own, night); }
+        else if (id == 12 && kind == 14 && speeder_model(own.x) > 5 && i.model.y > speeder_long(own.y, dist) * 0.21) {
+            // (The bar on its roof, day and night.)
+            c = speeder_flash(own, i.model.z) * (0.5 * u.sun.w + 0.5 * night);
+        }
         else if (id == 12) { c = vec3f(0.45, 0.72, 1.0) * (0.10 * u.sun.w + 0.25 * night); }
         else if (ship) {
             // Lights ahead white, behind red.
@@ -800,6 +816,18 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
             if (of_steel()) { alb *= 0.6; }
         }
         alb = mix(alb * 0.72, vec3f(0.16, 0.155, 0.145), select(0.15, 0.60, kind == 15));
+        if (kind == 14) {
+            let model = speeder_model(own.x);
+            // (In metres of the mesh, 7 long.)
+            let at = i.model * 7.0 / speeder_long(own.y, dist);
+            if (model == 6) {
+                // White doors on midnight blue.
+                alb = select(vec3f(0.012, 0.022, 0.070), vec3f(0.55, 0.56, 0.58), at.x > -1.0 && at.x < 0.8 && abs(N.y) < 0.8);
+            } else if (model == 7) {
+                // White, a broad red band round it, a thin one over that.
+                alb = select(vec3f(0.62, 0.63, 0.63), vec3f(0.42, 0.018, 0.012), at.y > 0.62 && at.y < 0.92 || at.y > 1.0 && at.y < 1.05);
+            }
+        }
         // (From afar they are drawn larger than they are: quieter too.)
         alb *= mix(1.0, 0.55, smoothstep(250.0, 1500.0, dist));
     }
@@ -1172,15 +1200,18 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         // White ahead, red behind, a line of light under the flanks; in the depths by day too. From afar
         // nothing else is left of them, strings of points that come or go.
         // (As long as `fly` in ground_city_sow.wgsl made it.)
-        let long = max(select(5.5 + 3.5 * fract(own.y * 37.0), 34.0 + 22.0 * fract(own.y * 91.0), kind == 15), min(0.0011 * dist, 14.0));
+        let long = select(speeder_long(own.y, dist), max(34.0 + 22.0 * fract(own.y * 91.0), min(0.0011 * dist, 14.0)), kind == 15);
         let x = i.model.x / long;
         let on = max(night, u.city.w * u.sun.w * 0.30 * smoothstep(60.0, 260.0, deep));
         let small_ = smoothstep(120.0, 900.0, dist);
         let big = f32(kind == 15);
-        let nose = smoothstep(mix(0.44 + 0.045 * big, 0.16, small_), mix(0.475 + 0.02 * big, 0.30, small_), x) * mix(1.0, 0.45, big);
+        let nose = smoothstep(mix(0.44 + 0.045 * big, 0.16, small_), mix(0.475 + 0.02 * big, 0.30, small_), x) * mix(1.0, 0.45, big)
+            * select(1.0, small_, kind == 14 && speeder_model(own.x) > 5);
         let tail = smoothstep(mix(0.43, 0.16, small_), mix(0.47, 0.30, small_), -x);
         let under = smoothstep(-0.3, -0.9, N.y) * (1.0 - nose - tail);
         col += on * (nose * vec3f(1.0, 0.92, 0.78) * mix(0.20, 0.34, small_) + tail * vec3f(1.0, 0.045, 0.02) * mix(0.22, 0.36, small_) + under * vec3f(0.35, 0.62, 1.0) * 0.012);
+        // (Too far for its bar to be seen: all its top flashes.)
+        if (kind == 14 && speeder_model(own.x) > 5) { col += speeder_flash(own, i.model.z) * small_ * smoothstep(0.2, 0.9, N.y) * (0.12 * u.sun.w + 0.5 * on); }
     }
     return vec4f(abyss_air(max(col, vec3f(0.0)), rel, dist, deep, L), far.w);
 }

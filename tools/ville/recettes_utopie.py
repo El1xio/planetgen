@@ -2145,6 +2145,17 @@ def speeder(k, p, s):
             k.loft([(rect(-3.2, -2.5, -1.15, 1.15), 1.30), (rect(-3.35, -2.7, -1.2, 1.2), 1.38)], SHELL)
             for y in (-.9, .85):
                 k.box(-3.0, -2.8, y, y + .05, .8, 1.34, TRIM)
+            # Frames of its glass, handles, vents behind, a keel.
+            k.box(-.95, -.87, -.62, .62, 1.18, 1.74, SHELL)
+            for y in (-1.27, 1.22):
+                for x in (-.9, .55):
+                    k.box(x, x + .035, y, y + .05, .62, .84, TRIM)
+                k.box(-.7, -.5, y - .02, y + .07, .76, .80, STONE)
+            for i in range(4):
+                k.box(-2.75 + .2 * i, -2.64 + .2 * i, -.55, .55, .92, 1.02, TRIM)
+            k.box(-1.8, 1.6, -.25, .25, .10, .26, TRIM)
+            for y in (-.62, .5):
+                k.box(2.5, 2.95, y, y + .12, .84, .93, STONE)
 
 
 def barge(k, p, s):

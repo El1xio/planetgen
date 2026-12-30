@@ -8,6 +8,9 @@ from kit import (curve, BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLA
 from mathutils import Matrix, Vector
 from grammaire import (SINK, aerials, basin, basin_rim, bollard, bolts, by_hand, cabinet, cleft, clutter, conduits, cornice, coursed, door, eased, filleted, flute, fluted, gangway, glass_house,
                        grate, lantern, litter, lots, louvres, niche, nosed, pad, parapet, pier, rib_hall, rib_over, run, saw, seat, side_arcade, side_rhythm, skylight, span, spun, stratum, tank, tray, upright_, upright_section, without)
+from recettes_neon import laid
+from recettes_verre import raw
+from sculta_pieces import forme
 
 
 # ---- Megablocks ----
@@ -1390,6 +1393,324 @@ def speeder(k, p, s):
     if k.near:
         # One blade of a rudder, on the larger engine.
         k.loft([(rect(-3.2, -2.2, 1.37, 1.47), 1.1), (rect(-3.4, -2.85, 1.39, 1.45), 1.92)], HULL)
+        with k.heap("last"):
+            # Rails of bronze on the prows, vents over the engines, the bar one holds on to, wheel, belly.
+            for g in (-1, 1):
+                k.bar((0.9, g * 0.98, 1.14), (2.6, g * 0.78, 0.90), 0.04, 0.05, TRIM)
+                k.box(-1.5, 0.7, *sorted((g * 1.18, g * 1.27)), 0.62, 0.67, TRIM)
+                for x in (-2.6, -2.3, -2.0):
+                    k.box(x, x + 0.16, g * 0.62 - 0.3, g * 0.62 + 0.3, 1.1, 1.18, MACHINE)
+                k.box(-1.9, 1.6, g * 0.62 - 0.12, g * 0.62 + 0.12, 0.22, 0.40, TRIM)
+                k.box(-0.4, -0.2, *sorted((g * 1.2, g * 1.31)), 0.86, 0.90, TRIM)
+            k.box(-1.62, -1.54, -0.7, 0.7, 1.44, 1.50, TRIM)
+            k.box(0.34, 0.40, 0.2, 0.56, 1.12, 1.17, TRIM)
+
+
+# (The other models: bodies cut by sculta, sculta/v_*.sculta, for all styles; what is on them is told by the style.)
+
+def carrosse(k, net, rond, service=False):
+    """The pieces of a body as the style wants it, sharp or round, in its own matters; set up as they are."""
+    n = k.style["numero"]
+    q = rond if n in (2, 7, 8) else net
+    # (White cars with a stripe, painted in the shader, whatever the city: police, ambulance.)
+    robe = {} if service else {0: {}, 1: {SHELL: STONE}, 2: {}, 3: {}, 7: {SHELL: HULL}, 8: {HULL: SHELL, SHELL: HULL}, 9: {SHELL: STONE}}[n]
+    for x in q.values():
+        x.f = [(c, robe.get(m, m)) for c, m in x.f]
+        raw(k, [tuple(v) for v in x.v], [(c, m, 2 if k.near and q is rond else 0, None) for c, m in x.f])
+    return q
+
+
+def joint(k, piece, ways, w=0.03, mat=TRIM, both=True):
+    """A line along the skin of a piece, through the places seen from some points: a seam, a bead, a frame. both: on either side."""
+    for g in (1, -1) if both else (1,):
+        hs = [h[0] for h in (piece.hit((x, g * y, z), (a, g * b, c)) for (x, y, z), (a, b, c) in ways) if h]
+        for a, b in zip(hs, hs[1:]):
+            k.bar(a, b, w, w, mat)
+
+
+def tuyere(k, x, y, z, r, long=0.7):
+    """An engine whose light is behind, at x: round, or square where the style is."""
+    if k.style["numero"] in (1, 3, 9) or not k.near:
+        k.box(x, x + long, y - r, y + r, z - r, z + r, TRIM)
+        if k.near:
+            k.box(x - 0.03, x + 0.1, y - 0.7 * r, y + 0.7 * r, z - 0.7 * r, z + 0.7 * r, ENGINE)
+        return
+    with k.frame(Matrix(((0, 0, 1, x), (1, 0, 0, y), (0, 1, 0, z), (0, 0, 0, 1)))):
+        k.lathe([(0, 0.08), (0.7 * r, 0.08), (0.8 * r, 0), (r, 0.05), (r, 0.7 * long), (0.7 * r, long), (0, long)], 10, [ENGINE, TRIM, TRIM, TRIM, TRIM, TRIM])
+
+
+def feux(k, nez, queue, z0, z1, y, w):
+    """White ahead, red behind, one on each side."""
+    for g in (-1, 1):
+        k.box(nez - 0.12, nez + 0.03, g * y - w, g * y + w, z0, z0 + 0.08, LAMP)
+        k.box(queue - 0.03, queue + 0.12, g * y - w, g * y + w, z1, z1 + 0.08, LAMP)
+
+
+def pilote(k, x, y, z):
+    k.lathe([(0, z), (0.20, z + 0.05), (0.23, z + 0.38), (0.09, z + 0.52), (0.13, z + 0.60), (0.13, z + 0.72), (0, z + 0.80)], 6, TRIM, (x, y))
+
+
+def parure(k, x0, x1, y, z, dos):
+    """What tells the city it comes from: x0 to x1 its flanks, y how far out they are, at the height z; dos: where its back is, at x0."""
+    n = k.style["numero"]
+    for g in (-1, 1):
+        side = lambda a, b: sorted((g * a, g * b))
+        if n == 0:  # two ribs of bronze that leave the flank
+            k.box(x0, x1, *side(y - 0.10, y + 0.05), z + 0.10, z + 0.15, TRIM)
+            k.box(x0 + 0.3, x1 - 0.5, *side(y - 0.10, y + 0.05), z - 0.04, z + 0.01, TRIM)
+        elif n == 1:  # thick skirts, as if cast
+            for x in (x0, (x0 + x1) / 2 + 0.1):
+                k.box(x, x + (x1 - x0) / 2 - 0.15, *side(y - 0.12, y + 0.09), z - 0.16, z + 0.10, STONE)
+        elif n == 2:  # a line of light under each side
+            k.box(x0, x1, *side(y - 0.10, y + 0.03), z - 0.12, z - 0.05, ENGINE)
+        elif n == 3:  # plates on edge at the stern
+            k.box(x0 - 0.1, x0 + 0.75, *side(y - 0.10, y - 0.02), z, min(dos + 0.25, 1.96), HULL)
+            k.box(x0 + 0.75, x1, *side(y - 0.08, y + 0.04), z - 0.05, z + 0.05, TRIM)
+        elif n == 7:  # fans in rings
+            for x in (x0 + 0.3, x1 - 0.3):
+                k.hoop([(0.24, z - 0.06), (0.34, z - 0.06), (0.34, z + 0.08), (0.24, z + 0.08)], 8, [TRIM, HULL, TRIM, MACHINE], (x, g * (y + 0.18)))
+                k.box(x - 0.26, x + 0.26, g * (y + 0.18) - 0.03, g * (y + 0.18) + 0.03, z - 0.01, z + 0.03, MACHINE)
+        elif n == 8:  # a stripe, and light beneath it
+            k.box(x0, x1, *side(y - 0.10, y + 0.02), z + 0.04, z + 0.12, STONE)
+            k.box(x0 + 0.2, x1 - 0.2, *side(y - 0.10, y + 0.02), z - 0.08, z - 0.03, ENGINE)
+        else:  # plates bolted on, one a hair over the next
+            m = 3
+            for i in range(m):
+                a = lerp(x0, x1, i / m)
+                k.box(a, a + (x1 - x0) / m - 0.06, *side(y - 0.10, y + 0.03 + 0.03 * (i % 2)), z - 0.12, z + 0.14, (STONE, TRIM, PLATES)[i])
+
+
+def speeder2(k, p, s):
+    """The van: a tall box with a planed brow, its cab all glass ahead, what does not fit inside strapped to its roof."""
+    if k.far:
+        return k.box(-2.8, 2.7, -1.0, 1.0, 0.35, 1.9, HULL)
+    k.box(-2.4, 2.2, -0.5, 0.5, 0.28, 0.6, TRIM)
+    with laid(k):
+        q = carrosse(k, forme("v_fourgon_net", k.lod), forme("v_fourgon_rond", k.lod))
+        for g in (-1, 1):
+            tuyere(k, -3.1, g * 0.62, 0.66, 0.2, 0.5)
+        if not k.near:
+            return
+        b = q["caisse"]
+        for x in (-2.0, -0.75, 0.55):
+            joint(k, b, [((x, 5, z), (0, -1, 0)) for z in (0.5, 1.0, 1.7)])
+        joint(k, b, [((x, 5, 1.72), (0, -1, 0)) for x in (-2.0, 0.55)])
+        joint(k, b, [((-9, 0, z), (1, 0, 0)) for z in (0.9, 1.75)], both=False)
+        joint(k, b, [((9, 0, z), (-1, 0, 0)) for z in (1.16, 1.68)], 0.04, both=False)
+        for g in (-1, 1):
+            k.box(0.35, 0.5, *sorted((g * 1.0, g * 1.13)), 1.02, 1.07, TRIM)
+            k.box(1.3, 1.42, *sorted((g * 0.95, g * 1.3)), 1.12, 1.3, TRIM)
+            for x in (-1.9, 1.5):
+                k.box(x - 0.45, x + 0.45, *sorted((g * 0.45, g * 1.0)), 0.2, 0.42, TRIM)
+                k.box(x - 0.3, x + 0.3, *sorted((g * 0.55, g * 0.9)), 0.16, 0.22, ENGINE)
+        k.box(2.6, 2.9, -0.7, 0.7, 0.42, 0.55, TRIM)
+        k.box(2.55, 2.84, -0.42, 0.42, 0.66, 0.78, MACHINE)
+        k.box(-1.9, -0.9, -0.55, 0.1, 1.9, 1.99, MACHINE)
+        k.box(-0.6, 0.2, -0.2, 0.5, 1.9, 1.98, TRIM)
+        feux(k, 2.78, -2.8, 0.80, 1.55, 0.62, 0.16)
+        parure(k, -2.5, 1.7, 1.04, 0.78, 1.7)
+
+
+def speeder3(k, p, s):
+    """The bike: a spine with a hollow for who rides it, a long nose, two outriders on arms."""
+    if k.far:
+        return k.box(-2.2, 2.1, -0.6, 0.6, 0.4, 1.1, HULL)
+    k.box(-1.4, 0.6, -0.12, 0.12, 0.3, 0.6, TRIM)
+    with laid(k):
+        q = carrosse(k, forme("v_moto_net", k.lod), forme("v_moto_rond", k.lod))
+        tuyere(k, -2.45, 0, 0.78, 0.17, 0.5)
+        pilote(k, -0.32, 0, 0.78)
+        if not k.near:
+            return
+        k.box(-0.8, 0.05, -0.2, 0.2, 0.7, 0.85, STONE)
+        k.box(-1.0, -0.78, -0.18, 0.18, 0.8, 1.12, STONE)
+        with k.at(0.92, 0, 0.98), k.frame(Matrix.Rotation(-0.75, 4, "Y")):
+            k.box(-0.02, 0.02, -0.24, 0.24, 0, 0.42, WATER)
+        k.box(0.52, 0.58, -0.42, 0.42, 1.08, 1.13, TRIM)
+        for g in (-1, 1):
+            # Arms on the bars, legs on the rests.
+            k.bar((-0.30, g * 0.2, 1.18), (0.54, g * 0.34, 1.12), 0.09, 0.09, TRIM)
+            k.bar((-0.30, g * 0.18, 0.86), (0.12, g * 0.38, 0.72), 0.13, 0.13, TRIM)
+            k.bar((0.12, g * 0.38, 0.72), (-0.15, g * 0.42, 0.46), 0.11, 0.11, TRIM)
+            k.box(-0.35, 0.0, *sorted((g * 0.3, g * 0.6)), 0.40, 0.45, TRIM)
+            k.box(-1.3, 0.6, g * 0.74 - 0.08, g * 0.74 + 0.08, 0.26, 0.34, ENGINE)
+            k.box(-1.56, -1.4, g * 0.74 - 0.1, g * 0.74 + 0.1, 0.4, 0.58, ENGINE)
+            k.box(-1.1, -0.2, g * 0.74 - 0.1, g * 0.74 + 0.1, 0.6, 0.68, MACHINE)
+            k.box(-1.9, -1.25, *sorted((g * 0.2, g * 0.32)), 0.62, 0.86, MACHINE)
+        joint(k, q["caisse"], [((x, 5, 0.66), (0, -1, 0)) for x in (0.7, 1.3, 1.9)], 0.025)
+        feux(k, 2.1, -2.2, 0.56, 0.9, 0.05, 0.05)
+        parure(k, -1.2, 0.8, 0.88, 0.48, 0.6)
+
+
+def speeder4(k, p, s):
+    """The limousine: long and low, a cabin of glass drawn out over its back, a boot between two fins."""
+    if k.far:
+        return k.box(-3.4, 3.4, -0.95, 0.95, 0.3, 1.35, HULL)
+    k.box(-2.5, 2.3, -0.35, 0.35, 0.2, 0.6, TRIM)
+    with laid(k):
+        q = carrosse(k, forme("v_limousine_net", k.lod), forme("v_limousine_rond", k.lod))
+        for g in (-1, 1):
+            k.loft([(rect(-3.44, -2.1, *sorted((g * 0.70, g * 0.80))), 0.9), (rect(-3.48, -2.9, *sorted((g * 0.73, g * 0.78))), 1.42)], HULL if k.style["numero"] != 8 else STONE)
+        if not k.near:
+            return
+        b = q["caisse"]
+        for x in (-1.7, -0.35, 0.95):
+            joint(k, b, [((x, 5, z), (0, -1, 0)) for z in (0.42, 0.70, 0.95, 1.33)])
+        joint(k, b, [((x, 5, 0.97), (0, -1, 0)) for x in (-2.3, -0.8, 1.6)], 0.035)
+        joint(k, b, [((x, 0.45, 5), (0, 0, -1)) for x in (3.0, 2.0)], 0.02)
+        joint(k, b, [((x, 0.3, 5), (0, 0, -1)) for x in (-1.2, 0.9)], 0.03)
+        for x in (-1.5, -0.15):
+            for g in (-1, 1):
+                k.box(x, x + 0.18, *sorted((g * 0.93, g * 1.02)), 0.80, 0.84, TRIM)
+        for i in range(4):
+            k.box(3.36, 3.46, -0.36 + 0.2 * i, -0.24 + 0.2 * i, 0.52, 0.66, MACHINE)
+        k.box(-3.46, -3.3, -0.6, 0.6, 0.56, 0.72, ENGINE)
+        k.box(-3.47, -3.3, -0.66, 0.66, 0.72, 0.78, TRIM)
+        k.box(-3.0, -2.6, -0.4, 0.4, 0.98, 1.08, MACHINE)
+        for x in (-2.2, 1.7):
+            k.box(x - 0.6, x + 0.6, -0.7, 0.7, 0.16, 0.34, TRIM)
+            k.box(x - 0.4, x + 0.4, -0.5, 0.5, 0.12, 0.18, ENGINE)
+        k.mast(-2.2, 0.3, 1.1, 0.012, 0.6, 3)
+        feux(k, 3.38, -3.44, 0.56, 0.86, 0.5, 0.09)
+        parure(k, -2.4, 1.9, 0.94, 0.60, 1.0)
+
+
+def speeder5(k, p, s):
+    """The racer: a needle, its cockpit far back, swept wings, an engine at the end of each."""
+    if k.far:
+        return k.box(-2.9, 3.2, -1.3, 1.3, 0.55, 1.05, HULL)
+    k.box(-2.0, 0.9, -0.16, 0.16, 0.36, 0.7, TRIM)
+    with laid(k):
+        q = carrosse(k, forme("v_ailee_net", k.lod), forme("v_ailee_rond", k.lod))
+        if not k.near:
+            return
+        b = q["caisse"]
+        for g in (-1, 1):
+            tuyere(k, -3.12, g * 1.5, 0.73, 0.19, 0.35)
+            k.box(-0.14, -0.04, g * 1.5 - 0.1, g * 1.5 + 0.1, 0.64, 0.76, MACHINE)
+            for x in (-2.3, -1.9, -1.5):
+                k.box(x, x + 0.22, g * 1.5 - 0.15, g * 1.5 + 0.15, 0.93, 1.0, MACHINE)
+            k.loft([(rect(-3.0, -1.9, *sorted((g * 1.66, g * 1.72))), 0.55), (rect(-3.2, -2.6, *sorted((g * 1.74, g * 1.78))), 1.35)], HULL if k.style["numero"] != 8 else STONE)
+            k.bar((-1.05, g * 1.3, 0.78), (0.45, g * 0.55, 0.78), 0.05, 0.05, TRIM)
+            k.box(0.3, 0.9, *sorted((g * 0.45, g * 0.62)), 0.62, 0.84, MACHINE)
+        k.loft([(rect(-2.4, -1.2, -0.04, 0.04), 1.1), (rect(-2.6, -2.1, -0.025, 0.025), 1.85)], HULL)
+        tuyere(k, -2.55, 0, 0.76, 0.2, 0.4)
+        joint(k, b, [((x, 0, 5), (0, 0, -1)) for x in (-0.6, 0.2, 1.0)], 0.04, both=False)
+        joint(k, b, [((0.22, y, 5), (0, 0, -1)) for y in (0.0, 0.3, 0.5)], 0.03)
+        joint(k, b, [((x, 0.12, 5), (0, 0, -1)) for x in (1.4, 2.3, 3.0)], 0.02)
+        k.box(-1.0, 0.8, -0.3, 0.3, 0.3, 0.5, TRIM)
+        k.box(-0.8, 0.6, -0.2, 0.2, 0.26, 0.32, ENGINE)
+        feux(k, 3.3, -2.42, 0.61, 1.0, 0.04, 0.03)
+        parure(k, -2.1, -0.6, 0.62, 0.62, 1.0)
+
+
+def speeder6(k, p, s):
+    """The catamaran: two long hulls, a bubble of a cabin slung between them on a deck, baggage behind it."""
+    if k.far:
+        return k.box(-2.9, 2.6, -1.25, 1.25, 0.4, 1.3, HULL)
+    k.box(-1.4, 0.9, -0.4, 0.4, 0.4, 0.7, TRIM)
+    with laid(k):
+        q = carrosse(k, forme("v_catamaran_net", k.lod), forme("v_catamaran_rond", k.lod))
+        if not k.near:
+            return
+        for g in (-1, 1):
+            tuyere(k, -3.2, g * 1.12, 0.70, 0.22, 0.45)
+            joint(k, q["gauche" if g > 0 else "droite"], [((x, g * 5, 0.80), (0, -g, 0)) for x in (-2.6, 0.9, 2.2)], 0.03, both=False)
+            for x in (-2.2, 0.6):
+                k.box(x, x + 0.9, g * 1.12 - 0.2, g * 1.12 + 0.2, 0.2, 0.4, TRIM)
+                k.box(x + 0.15, x + 0.75, g * 1.12 - 0.13, g * 1.12 + 0.13, 0.16, 0.24, ENGINE)
+            for i in range(3):
+                k.box(-1.9 + 0.35 * i, -1.7 + 0.35 * i, g * 1.12 - 0.2, g * 1.12 + 0.2, 0.95, 1.03, MACHINE)
+            k.box(1.25, 1.4, *sorted((g * 0.4, g * 1.0)), 0.6, 0.68, TRIM)
+            k.box(0.0, 0.7, *sorted((g * 0.7, g * 0.95)), 0.70, 0.75, STONE)
+        c = q["cabine"]
+        for x in (-0.95, 0.15):
+            joint(k, c, [((x, 5, z), (0, -1, 0)) for z in (0.75, 1.0, 1.5)])
+        joint(k, c, [((9, 0, z), (-1, 0, 0)) for z in (0.95, 1.2, 1.48)], 0.04, both=False)
+        k.box(-1.98, -1.68, -0.5, 0.45, 0.74, 1.25, MACHINE)
+        k.box(-1.95, -1.7, -0.3, 0.4, 1.25, 1.5, STONE)
+        k.mast(-1.2, 0.3, 1.5, 0.012, 0.45, 3)
+        for g in (-1, 1):
+            k.box(2.85, 2.97, g * 1.12 - 0.06, g * 1.12 + 0.06, 0.57, 0.65, LAMP)
+            k.box(-3.04, -2.9, g * 1.12 - 0.12, g * 1.12 + 0.12, 0.93, 1.0, LAMP)
+        parure(k, -2.4, 1.0, 1.42, 0.62, 1.0)
+
+
+def gyrophare(k, x, z, w):
+    """The bar of lights on a roof: the highest light there is on a speeder, the shader makes it flash (speeder_flash)."""
+    k.box(x - 0.13, x + 0.13, -w, w, z - 0.06, z + 0.04, TRIM)
+    for g in (-1, 1):
+        k.box(x - 0.11, x + 0.11, *sorted((g * 0.10, g * (w - 0.03))), z + 0.04, z + 0.15, ENGINE)
+
+
+def speeder7(k, p, s):
+    """The patrol car: low, broad in its shoulders, drawn in at the doors, a ram ahead, its cabin all dark glass, a bar of lights."""
+    if k.far:
+        return k.box(-3.1, 3.0, -1.0, 1.0, 0.3, 1.4, HULL)
+    k.box(-2.5, 2.3, -0.4, 0.4, 0.2, 0.6, TRIM)
+    with laid(k):
+        q = carrosse(k, forme("v_police_net", k.lod), forme("v_police_rond", k.lod), True)
+        gyrophare(k, -0.25, 1.46, 0.62)
+        if not k.near:
+            return
+        b = q["caisse"]
+        for x in (-0.95, 0.75):
+            joint(k, b, [((x, 5, z), (0, -1, 0)) for z in (0.42, 0.62, 0.95, 1.36)])
+        joint(k, b, [((x, 5, 1.01), (0, -1, 0)) for x in (-1.7, -0.9, 0.9, 1.7)], 0.035)
+        joint(k, b, [((x, 0.4, 5), (0, 0, -1)) for x in (1.1, 0.75)], 0.03)
+        joint(k, b, [((x, 0.5, 5), (0, 0, -1)) for x in (1.7, 2.9)], 0.025)
+        # The ram, its uprights; searchlights on the brow; louvres, aerials.
+        k.box(3.12, 3.24, -0.7, 0.7, 0.40, 0.50, TRIM)
+        k.box(3.12, 3.24, -0.55, 0.55, 0.78, 0.86, TRIM)
+        for g in (-1, 1):
+            k.box(2.95, 3.22, g * 0.36 - 0.04, g * 0.36 + 0.04, 0.36, 0.90, TRIM)
+            k.box(0.62, 0.78, *sorted((g * 0.62, g * 0.76)), 1.2, 1.36, TRIM)
+            k.box(0.76, 0.80, *sorted((g * 0.63, g * 0.75)), 1.22, 1.34, LAMP)
+            tuyere(k, -3.3, g * 0.68, 0.80, 0.21, 0.5)
+            k.box(-0.2, 0.0, *sorted((g * 0.92, g * 1.0)), 0.80, 0.84, TRIM)
+            for x in (-2.1, 1.9):
+                k.box(x - 0.42, x + 0.42, *sorted((g * 0.45, g * 1.0)), 0.18, 0.36, TRIM)
+                k.box(x - 0.28, x + 0.28, *sorted((g * 0.55, g * 0.9)), 0.14, 0.2, ENGINE)
+            k.mast(-1.9, g * 0.55, 1.1, 0.012, 0.75, 3)
+        for i in range(4):
+            k.box(-2.9 + 0.2 * i, -2.78 + 0.2 * i, -0.38, 0.38, 1.05, 1.16, MACHINE)
+        feux(k, 3.06, -3.1, 0.62, 0.98, 0.42, 0.12)
+
+
+def speeder8(k, p, s):
+    """The ambulance: a high box for the stretcher behind a lower cab, doors at its back, a bar of lights on its brow."""
+    if k.far:
+        return k.box(-3.2, 3.1, -1.05, 1.05, 0.35, 1.8, HULL)
+    k.box(-2.7, 2.4, -0.5, 0.5, 0.24, 0.6, TRIM)
+    with laid(k):
+        q = carrosse(k, forme("v_ambulance_net", k.lod), forme("v_ambulance_rond", k.lod), True)
+        gyrophare(k, 0.95, 1.83, 0.78)
+        if not k.near:
+            return
+        b = q["caisse"]
+        for x in (-1.0, 0.1, 1.5, 2.35):
+            joint(k, b, [((x, 5, z), (0, -1, 0)) for z in (0.45, 0.62, 0.96 if x > 1.2 else 1.6)])
+        joint(k, b, [((x, 5, 1.6), (0, -1, 0)) for x in (-2.0, 0.1)], 0.045)
+        joint(k, b, [((-9, 0, z), (1, 0, 0)) for z in (0.5, 1.62)], both=False)
+        joint(k, b, [((9, 0, z), (-1, 0, 0)) for z in (1.0, 1.4)], 0.04, both=False)
+        for g in (-1, 1):
+            # Panes in the back doors, a window high in the flank, a handle, the step, blue lights at the back.
+            k.box(-3.24, -3.1, *sorted((g * 0.16, g * 0.72)), 1.08, 1.46, WATER)
+            k.box(-3.27, -3.1, *sorted((g * 0.05, g * 0.10)), 0.85, 1.05, TRIM)
+            k.box(-3.23, -3.0, *sorted((g * 0.62, g * 0.86)), 1.66, 1.77, ENGINE)
+            k.box(-0.85, -0.05, *sorted((g * 0.95, g * 1.095)), 1.16, 1.42, WATER)
+            k.box(-0.2, 0.0, *sorted((g * 1.0, g * 1.14)), 0.98, 1.02, TRIM)
+            k.box(-1.0, 0.1, *sorted((g * 0.9, g * 1.22)), 0.30, 0.36, TRIM)
+            k.box(1.9, 2.02, *sorted((g * 0.95, g * 1.25)), 1.02, 1.2, TRIM)
+            for x in (-2.2, 1.9):
+                k.box(x - 0.45, x + 0.45, *sorted((g * 0.45, g * 1.0)), 0.18, 0.40, TRIM)
+                k.box(x - 0.3, x + 0.3, *sorted((g * 0.55, g * 0.9)), 0.14, 0.2, ENGINE)
+        for y in (-0.62, 0.62):
+            tuyere(k, -3.4, y, 0.62, 0.17, 0.4)
+        k.box(-2.6, -1.6, -0.45, 0.45, 1.76, 1.90, MACHINE)
+        k.box(-1.2, -0.7, -0.6, -0.1, 1.76, 1.87, STONE)
+        k.box(3.1, 3.26, -0.6, 0.6, 0.42, 0.52, TRIM)
+        feux(k, 3.18, -3.2, 0.72, 0.78, 0.55, 0.14)
 
 
 def barge(k, p, s):

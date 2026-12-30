@@ -121,7 +121,7 @@ const HORIZON: usize = DISTANT + KINDS;
 const UNDERFOOT: usize = HORIZON + KINDS;
 const LISTS: usize = UNDERFOOT + flora::SMALL.len();
 /// Lists there is room for: those, or the ones of a city (town.rs). As in the shaders.
-const MOST_LISTS: usize = 540;
+const MOST_LISTS: usize = 554;
 const _: () = assert!(LISTS <= MOST_LISTS && town::LISTS <= MOST_LISTS);
 const ROOM_UNDERFOOT: [u32; flora::SMALL.len()] = [70_000, 14_000, 14_000, 20_000, 24_000];
 const ROOM_CAVES: u32 = 48;
@@ -1367,7 +1367,7 @@ impl Ground {
         let forms = forms(kin(p));
         let shows = |k: usize, list: usize| if town.is_some() {
             // (Speeders and what stands on the squares are too small for the wide maps.)
-            let (kind, lod) = (list / town::LODS, list % town::LODS);
+            let (kind, lod) = town::list_of(list);
             if crate::flora_city::is_small(kind) && !crate::flora_city::is_plate(kind) && !crate::flora_city::is_ware(kind) { lod == 0 && k < 2 || lod == 1 && k == 1 } else { lod < 3 || k == 3 }
         } else if list >= UNDERFOOT { k == 0 && u.near[2] > 0 } else { list < HORIZON && match k {
             0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
@@ -1389,8 +1389,10 @@ impl Ground {
         }
         queue.write_buffer(&stock.casts.each, 0, &each);
         // The nearest first: they hide much of the others, which are then never coloured.
-        let rank = |k: usize| if town.is_some() { k % town::LODS } else if k >= UNDERFOOT { 0 } else if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
-        let ranked = |r| (0..count).filter(move |&k| rank(k) == r);
+        let rank = |k: usize| if town.is_some() { town::list_of(k).1 } else if k >= UNDERFOOT { 0 } else if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
+        // (Nor those of a city with room for one: what its style does not build, and a level small things never have.)
+        let used = |k: usize| town.is_none_or(|t| t.rooms[k][1] > 1);
+        let ranked = |r| (0..count).filter(move |&k| rank(k) == r && used(k));
         if plants {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: crate::clock::worked("plants casting shadows") });
             pass.set_bind_group(0, &stock.casts.bg, &[]);
@@ -1398,6 +1400,11 @@ impl Ground {
             pass.set_bind_group(2, &stock.casts.groups_bg, &[]);
             pass.set_pipeline(&pipes.casts.measure);
             pass.dispatch_workgroups(1, 1, 1);
+            if town.is_some() {
+                // (The other models of the speeders, which come after two hundred lists.)
+                pass.set_bind_group(1, &stock.casts.each_bg, &[(town::SPEEDERS * CAST_STRIDE) as u32]);
+                pass.dispatch_workgroups(1, 1, 1);
+            }
         }
         for k in 0..SHADOWS {
             if kept[k] {
@@ -1409,7 +1416,7 @@ impl Ground {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: crate::clock::worked("plants casting shadows") });
                 pass.set_bind_group(0, &casts.bg, &[]);
                 pass.set_pipeline(&pipes.casts.choose);
-                for list in (0..count).filter(|&list| shows(k, list)) {
+                for list in (0..count).filter(|&list| shows(k, list) && used(list)) {
                     pass.set_bind_group(1, &casts.each_bg, &[((k * MOST_LISTS + list) * CAST_STRIDE) as u32]);
                     pass.dispatch_workgroups_indirect(&casts.groups, list as u64 * 12);
                 }
@@ -1661,8 +1668,8 @@ fn source(parts: &[&str], variant: usize) -> String {
             ("    o.normal = pn[1];\n", "    // (Those that pass from one mesh to the next only throw their shadow from here.)\n    if (i.look.w > 900.0) { o.pos = vec4f(0.0, 0.0, 0.0, 0.0); }\n    o.normal = pn[1];\n"),
             ("        o.uv.y += o.model.y - built(i,", "        // (A sign has measures of its own: neon_sign in ground_city_neon.wgsl.)\n        if ((abs(i.part.x - 42.0) < 0.5 && (city_style() == 2 || city_style() > 6)) || (i.part.x > 43.5 && i.part.x < 99.0)) { o.uv = i.uv * 64.0; return o; }\n        o.uv.y += o.model.y - built(i,"),
             ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21 || kind > 23)"),
-            ("array<Args, 47>", "array<Args, 540>"),
-            ("array<vec4u, 47>", "array<vec4u, 540>"),
+            ("array<Args, 47>", "array<Args, 554>"),
+            ("array<vec4u, 47>", "array<vec4u, 554>"),
             ("bad += 700.0 * city_shut(q);", "bad += 9000.0 * built_at(q, 0.5);"),
             ("probe[3] = to.y;", "probe[3] = to.y;\n    city_sound(top);"),
         ] {
@@ -2370,7 +2377,8 @@ mod tests {
         let [land, trees, plants] = parts(city).map(|p| source(&p, city));
         assert!(land.contains("e - sunk(q)") && land.contains("town_sun(cs") && land.contains("@group(3) @binding(0) var<uniform> chart"));
         assert!(trees.contains("@invariant pos") && trees.contains("i.look.w > 900.0") && trees.contains("kind == 20 || kind == 21 || kind > 23)"));
-        assert!(plants.contains("array<vec4u, 540>") && plants.contains("array<Args, 540>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
+        assert!(plants.contains(&format!("const SPEEDERS: u32 = {}u;", town::SPEEDERS)));
+        assert!(plants.contains("array<vec4u, 554>") && plants.contains("array<Args, 554>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
     }
 
     #[test]
