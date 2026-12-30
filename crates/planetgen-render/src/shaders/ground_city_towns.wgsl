@@ -378,10 +378,11 @@ var<private> cut_out: bool = false;
 
 // Crowns, hedges and lawns.
 fn leaves(i: PlantOut, N: vec3f, own: vec2f, fw: vec2f, L: Light, night: f32) -> vec3f {
-    let f = max(fw.x, fw.y);
+    // (Leaves finer than their metres: 110 / 64.)
+    let f = max(fw.x, fw.y) * 1.72;
     let place_ = floor(i.model.xz / 9.0);
     let h = grain3(vec3f(place_, own.x * 77.0));
-    let p = vec3f(i.uv, own.y * 40.0 + h.x * 9.0);
+    let p = vec3f(i.uv * 1.72, own.y * 40.0 + h.x * 9.0);
     let a = noised(p * vec3f(0.8, 0.8, 1.0), 1024) * smoothstep(3.0, 0.8, f);
     let b = noised(p * vec3f(3.1, 3.1, 1.0), 1024) * smoothstep(0.7, 0.18, f);
     let c = noised(p * vec3f(11.0, 11.0, 1.0), 4096) * smoothstep(0.18, 0.05, f);
@@ -451,6 +452,33 @@ fn landing_pad(i: PlantOut, N: vec3f, which: i32, own: vec2f, fw: vec2f, L: Ligh
     return c;
 }
 
+// Sheets that drink the sun: one module to each unit of uv, six cells by ten under glass, in a frame of pale metal.
+fn solar(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, L: Light, night: f32) -> vec3f {
+    let m = floor(i.uv);
+    let q = i.uv - m;
+    let h = grain3(vec3f(m, own.x * 83.0));
+    let w = max(fw, vec2f(1e-4));
+    // How much of a pixel each kind of line takes: never thinner than it is, only fainter.
+    let edge = min(q, 1.0 - q);
+    let rim = clamp((vec2f(0.028, 0.020) - edge) / w + 0.5, vec2f(0.0), vec2f(1.0)) * min(vec2f(1.0), vec2f(0.056, 0.040) / w);
+    let frame = max(rim.x, rim.y);
+    let c = q * vec2f(6.0, 10.0);
+    let wc = w * vec2f(6.0, 10.0);
+    let gap = abs(fract(c + 0.5) - 0.5);
+    let wire = clamp((vec2f(0.045) - gap) / wc + 0.5, vec2f(0.0), vec2f(1.0)) * min(vec2f(1.0), vec2f(0.09) / wc);
+    var alb = mix(vec3f(0.010, 0.018, 0.038), vec3f(0.014, 0.026, 0.055), h.x);
+    alb = mix(alb, vec3f(0.115, 0.135, 0.165), 0.75 * max(wire.x, wire.y));
+    alb = mix(alb, vec3f(0.46, 0.47, 0.48), frame);
+    // No two are laid quite alike: each has a sky of its own.
+    let n = normalize(N + (h - 0.5) * 0.030);
+    let fr = (0.035 + 0.965 * pow(1.0 - clamp(dot(n, v), 0.02, 1.0), 5.0)) * (1.0 - frame);
+    var col = dull_lit(i, N, N, alb, L, night, 0.95) + city_seen(reflect(-v, n), L, 0.08) * fr;
+    if (dot(n, G.sun.xyz) > 0.0 && L.sun.r > 1e-5) {
+        col += L.sun * i.look.w * tree_shade(i.at + N * 0.4 + G.sun.xyz * 0.3, N) * glint_of(n, v, G.sun.xyz, 0.05, vec3f(0.035)) * (1.0 - frame);
+    }
+    return col;
+}
+
 // What is painted whole on a board (a pitch, a pad, a hologram) goes from 0 to this over it.
 const BOARD: f32 = 16.0;
 
@@ -463,6 +491,7 @@ fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32,
     let fixed_ = kind == 20;
     let strong = 0.10 * u.sun.w + 0.62 * night;
     if (what == 0) {
+        if (which == 14) { return solar(i, N, v, own, fw, L, night); }
         if (which == select(15, 16, to_come())) { return leaves(i, N, own, fw, L, night); }
         if (to_come() && which == 15) { return pitch(i, N, own, fw, L, night); }
         if (which == 16) {

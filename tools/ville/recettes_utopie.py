@@ -8,7 +8,7 @@ still pools; ENGINE all that shines, and all that grows: `coded` says which."""
 import math
 import random
 from kit import BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, WATER, curve, grown, lerp, rect, ring, soft, square
-from recettes_neon import SUNK, board, coded, laid, less, stand
+from recettes_neon import SUNK, board, coded, laid, less, stand, sunned
 from recettes_neon import tube as rod
 from mathutils import Matrix, Vector
 
@@ -496,7 +496,7 @@ def life(k, o, z, r, n=24, edge=2.6):
             with k.at(x, y, z, r.choice((0, PI / 2))):
                 for i in (-1, 0, 1):
                     u, w = i * 1.5 - .6, i * 1.5 + .6
-                    k.put([(-2.2, u, .35), (2.2, u, .35), (2.2, w, 1.15), (-2.2, w, 1.15), (-2.2, w, -.05), (2.2, w, -.05), (-2.2, u, -.05), (2.2, u, -.05)], [((0, 1, 2, 3), MACHINE, 0, None), ((3, 2, 5, 4), STONE, 0, None), ((6, 7, 1, 0), STONE, 0, None), ((7, 5, 2, 1), STONE, 0, None), ((4, 6, 0, 3), STONE, 0, None)])
+                    k.put([(-2.2, u, .35), (2.2, u, .35), (2.2, w, 1.15), (-2.2, w, 1.15), (-2.2, w, -.05), (2.2, w, -.05), (-2.2, u, -.05), (2.2, u, -.05)], [((0, 1, 2, 3), ENGINE, 1, sunned(4.4, 1.44)), ((3, 2, 5, 4), STONE, 0, None), ((6, 7, 1, 0), STONE, 0, None), ((7, 5, 2, 1), STONE, 0, None), ((4, 6, 0, 3), STONE, 0, None)])
         elif what == "lamp":
             k.loft([(square(x, y, .22), z - .05), (square(x, y, .10), z + 3.6)], TRIM)
             less(k, -1, -2)

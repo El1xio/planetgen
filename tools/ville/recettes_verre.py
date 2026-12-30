@@ -12,7 +12,7 @@ import random
 from contextlib import contextmanager
 from kit import BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, STOREYS, TAU, TRIM, UNDER, WATER, Solid, facet, grown, lerp, rect, ring, soft, square, turned
 from mathutils import Matrix, Vector
-from recettes_neon import LETTERS, SCREEN, SHEET, STALL, SUNK, TUBE, board, cable, coded, laid, less, panel, stand, tube
+from recettes_neon import LETTERS, SCREEN, SHEET, STALL, SUNK, TUBE, board, cable, coded, laid, less, panel, stand, sunned, tube
 
 CAST = DECK  # stone without a window: small things, kerbs, benches (STONE is a wall, with its windows)
 
@@ -377,7 +377,7 @@ def panels(k, q, z, r):
         y = lerp(q[2], q[3], (i + .5) / n)
         v = [(q[0], y - .9, z + .5), (q[1], y - .9, z + .5), (q[1], y + .8, z + 1.5), (q[0], y + .8, z + 1.5)]
         v += [(a, b, c - .12) for a, b, c in v]
-        k.put(v, [((0, 1, 2, 3), WATER, 0, None), ((7, 6, 5, 4), TRIM, 0, None), ((0, 4, 5, 1), TRIM, 0, None), ((1, 5, 6, 2), TRIM, 0, None), ((2, 6, 7, 3), TRIM, 0, None), ((3, 7, 4, 0), TRIM, 0, None)])
+        k.put(v, [((0, 1, 2, 3), ENGINE, 1, sunned(q[1] - q[0], 1.97)), ((7, 6, 5, 4), TRIM, 0, None), ((0, 4, 5, 1), TRIM, 0, None), ((1, 5, 6, 2), TRIM, 0, None), ((2, 6, 7, 3), TRIM, 0, None), ((3, 7, 4, 0), TRIM, 0, None)])
         if k.near:
             for f in (.15, .85):
                 x = lerp(q[0], q[1], f)

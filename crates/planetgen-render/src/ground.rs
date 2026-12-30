@@ -1659,7 +1659,7 @@ fn source(parts: &[&str], variant: usize) -> String {
             ("let old = soil.albedo * (", "let old = town_top(q, p) * soil.albedo * ("),
             ("struct PlantOut {\n    @builtin(position) pos: vec4f,", "struct PlantOut {\n    @builtin(position) @invariant pos: vec4f,"),
             ("    o.normal = pn[1];\n", "    // (Those that pass from one mesh to the next only throw their shadow from here.)\n    if (i.look.w > 900.0) { o.pos = vec4f(0.0, 0.0, 0.0, 0.0); }\n    o.normal = pn[1];\n"),
-            ("        o.uv.y += o.model.y - built(i,", "        // (A sign has measures of its own: neon_sign in ground_city_neon.wgsl.)\n        if (abs(i.part.x - 42.0) < 0.5 && city_style() == 2) { o.uv = i.uv * 64.0; return o; }\n        o.uv.y += o.model.y - built(i,"),
+            ("        o.uv.y += o.model.y - built(i,", "        // (A sign has measures of its own: neon_sign in ground_city_neon.wgsl.)\n        if (abs(i.part.x - 42.0) < 0.5 && (city_style() == 2 || city_style() > 6)) { o.uv = i.uv * 64.0; return o; }\n        o.uv.y += o.model.y - built(i,"),
             ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21 || kind > 23)"),
             ("array<Args, 47>", "array<Args, 540>"),
             ("array<vec4u, 47>", "array<vec4u, 540>"),

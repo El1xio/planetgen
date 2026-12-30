@@ -4,8 +4,8 @@ market under petals, a school. The words are those of recettes_utopie.py."""
 import math
 import random
 from kit import BANDS, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, curve, grown, lerp, rect, ring
-from recettes_neon import board, laid, less, stand
-from recettes_utopie import AMBER, COLD, CORE, CYAN, FLAME, GREEN, INSIDE, LEAVES, VIOLET, WARM, aerials, arc_bed, bed, blade, carpet, claw, crane, cut, field, gorge, grove, halo, heart, holo, hoop_of, inside, leaf, life, lit, lodge, machine, mouth, only, pad, pavilion, pool, sheds, slab, someone, spike, street, tilted, tree, tube, vault, walkway, wing
+from recettes_neon import board, laid, less, stand, sunned
+from recettes_utopie import AMBER, COLD, CORE, CYAN, FLAME, GREEN, INSIDE, LEAVES, VIOLET, WARM, aerials, arc_bed, bed, blade, carpet, claw, crane, cut, field, gorge, grove, halo, heart, holo, hoop_of, inside, leaf, life, lit, lodge, machine, mouth, only, pad, pavilion, pool, sheds, slab, someone, spike, street, taken, tilted, tree, tube, vault, walkway, wing
 
 E, F = 51.2, 53.0  # half of a block at its street, at its shoulders
 
@@ -381,6 +381,7 @@ def bloc9(k, p, s):
     wing(k, low, 57.8, 67, 1, r=r, trails=(0,))
     with laid(k):
         street(k, o, 6, 50, r, 5, (GREEN, AMBER))
+        taken(k, -49, 34, -49, 6, 58)
         nx, ny = k.by(5, 3, 1), k.by(6, 4, 3)
         for j in range(ny):
             y0 = lerp(-49, 6, j / ny)
@@ -389,9 +390,9 @@ def bloc9(k, p, s):
                 x0, x1 = lerp(-49, 34, i / nx), lerp(-49, 34, (i + .95) / nx)
                 z0, z1 = 59.2, 59.2 + d * .42
                 v = [(x0, y0, z0), (x1, y0, z0), (x1, y0 + d, z1), (x0, y0 + d, z1)]
-                k.put(v + [(x, y, z - .35) for x, y, z in v], [((0, 1, 2, 3), MACHINE, 0, None), ((7, 6, 5, 4), STONE, 0, None), ((0, 4, 5, 1), STONE, 0, None), ((1, 5, 6, 2), STONE, 0, None), ((2, 6, 7, 3), STONE, 0, None), ((3, 7, 4, 0), STONE, 0, None)])
+                k.put(v + [(x, y, z - .35) for x, y, z in v], [((0, 1, 2, 3), ENGINE, 1, sunned(x1 - x0, d * 1.085, 2.6, 3.7)), ((7, 6, 5, 4), STONE, 0, None), ((0, 4, 5, 1), STONE, 0, None), ((1, 5, 6, 2), STONE, 0, None), ((2, 6, 7, 3), STONE, 0, None), ((3, 7, 4, 0), STONE, 0, None)])
                 if k.near:
-                    for e in (.2, .5, .8):
+                    for e in (1 / 3, 2 / 3):
                         x = lerp(x0, x1, e)
                         k.put([(x - .12, y0, z0 + .06), (x + .12, y0, z0 + .06), (x + .12, y0 + d, z1 + .06), (x - .12, y0 + d, z1 + .06), (x - .12, y0, z0 - .1), (x + .12, y0, z0 - .1), (x + .12, y0 + d, z1 - .1), (x - .12, y0 + d, z1 - .1)], [((0, 1, 2, 3), STONE, 0, None), ((0, 4, 5, 1), STONE, 0, None), ((0, 3, 7, 4), STONE, 0, None), ((1, 5, 6, 2), STONE, 0, None), ((3, 2, 6, 7), STONE, 0, None), ((4, 7, 6, 5), TRIM, 0, None)])
                         less(k, -1)

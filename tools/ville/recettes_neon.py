@@ -15,6 +15,7 @@ from recettes_mobilier import bench, bent, bin_, bolt, cooler, crate, fine, foot
 
 SUNK = 0.06  # how deep what is laid on goes into what bears it
 TUBE, LETTERS, SHEET, SCREEN, STALL = range(5)  # what a sign may be
+SOLAR = 14  # not a light: solar sheets (`sunned`)
 MAG, CYAN, ACID, RED = 0, 1, 3, 5  # numbers of signs that have that colour (hue_of in the shader); 8 more: upright
 GROW = 16  # a tube that is a glass house
 PAINTS = (SHELL, HULL, PLATES, SHELL, MACHINE)
@@ -53,6 +54,13 @@ def stand(k, x0, x1, y0, y1, z0, z1, mat, top=None):
 def coded(code, uv):
     """A place on a sign with the number of the sign (undone by `signs` in atelier.py)."""
     return [(u + 1000 * code, v) for u, v in uv]
+
+
+def sunned(w, d, a=1.6, b=1.7):
+    """The uv of a sheet that drinks the sun, w by d metres, from its first corner round: whole modules of about a by b
+    metres (`solar` in ground_city_towns.wgsl: towns of glass and to come)."""
+    m, n = max(1, round(w / a)), max(1, round(d / b))
+    return coded(SOLAR, [(0, 0), (m, 0), (m, n), (0, n)])
 
 
 def board(k, p, across, up, what, which, cells, thick=0.2, both=False, edge=TRIM):
