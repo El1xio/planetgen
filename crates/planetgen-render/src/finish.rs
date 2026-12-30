@@ -21,6 +21,8 @@ const SETTLE: &str = include_str!("shaders/low_settle.wgsl");
 const PICTURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Frames that make up a still picture.
 const STILL: u32 = 32;
+/// Frames without the view moving until all of the past is kept (settle_city), the first half of them as ever.
+const REST: u32 = 24;
 
 /// Where the camera is and looks: planet-fixed, metres.
 #[derive(Clone, Copy, PartialEq)]
@@ -76,6 +78,8 @@ pub struct Finish {
     still: u32,
     /// How many frames the last picture is worth.
     worth: u32,
+    /// Frames since the view moved, up to REST.
+    rested: u32,
     /// The clock of what moves, seconds.
     clock: f32,
     /// And that of the weather, days.
@@ -139,6 +143,10 @@ fn settle_city() -> String {
         // (Of a dark sky a hundredth is much.)
         ("mean - dev * 2.6 - 0.015", "mean - dev * 2.6 - min(0.015, 0.002 + 0.10 * mean.x)"),
         ("mean + dev * 2.6 + 0.015", "mean + dev * 2.6 + min(0.015, 0.002 + 0.10 * mean.x)"),
+        // (Once the view rests, a line of light thinner than a pixel, seen in some frames and missed in others,
+        // is no longer taken for gone at each miss: it would flicker. While it moves by less than a pixel, far off,
+        // for a few frames only, or what comes out from behind a tower would trail.)
+        ("let was = back(clamp(into(sharp(uv, size)), a, b));", "let kept = into(sharp(uv, size));\n    let was = back(mix(clamp(kept, a, b), kept, select(max(2.0 * S.fore.w, 0.8 * smoothstep(1.5, 0.3, length(uv * size - pos.xy)) * smoothstep(100.0, 250.0, d)), 0.0, sky || flies || left > 0.0)));"),
         ("select(max(lo, mean - dev)", "select(max(lo - 0.25 * dev, mean - dev)"),
         ("select(min(up_, mean + dev)", "select(min(up_ + 0.25 * dev, mean + dev)"),
     ] {
@@ -301,11 +309,14 @@ impl Finish {
         let sky = if same || ran < 0.2 { 0.0 } else { (0.045 + 0.06 * ran).min(0.45) };
         let v = |v: DVec3, w: f32| [v.x as f32, v.y as f32, v.z as f32, w];
         let before = self.before.as_ref().map(|b| b.0);
+        // (Not at once: what the way there left behind is cleared first.)
+        let rests = before.is_some_and(|b| b.eye.distance(sees.eye) < 0.002 && (b.fore.distance(sees.fore) + b.up.distance(sees.up)) * (size[1] as f64) < 0.1);
+        self.rested = if rests { (self.rested + 1).min(REST) } else { 0 };
         let m = before.unwrap_or(sees).clip(sees.eye).as_mat4().to_cols_array();
         let mut u = [0.0f32; 32];
         u[..4].copy_from_slice(&v(sees.right, share));
         u[4..8].copy_from_slice(&v(sees.up, if same { 1.0 } else { sky }));
-        u[8..12].copy_from_slice(&v(sees.fore, before.is_none() as u32 as f32));
+        u[8..12].copy_from_slice(&v(sees.fore, if before.is_none() { 1.0 } else { 0.5 * (self.rested as f32 / REST as f32 * 2.0 - 1.0).max(0.0) }));
         u[12..16].copy_from_slice(&[jitter[0], jitter[1], size[0] as f32, size[1] as f32]);
         u[16..].copy_from_slice(&m);
         queue.write_buffer(&pipes.settle_u, 0, bytemuck::cast_slice(&u));

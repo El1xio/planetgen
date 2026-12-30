@@ -4,7 +4,7 @@
 struct Settle {
     right: vec4f,   // the view's axes, planet-fixed, times the tangents of its half-angles; w: share of the new frame
     up: vec4f,      // w: 1: stands still, everything counts the same
-    fore: vec4f,    // w: 1: nothing to go by yet
+    fore: vec4f,    // w: 1: nothing to go by yet; up to 0.5: how long the view has been at rest (settle_city)
     jitter: vec4f,  // pixels; then the size of the picture
     before: mat4x4f, // clip space of the frame before, of positions relative to the eye now
 }
