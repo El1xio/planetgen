@@ -639,6 +639,13 @@ L'application écrit ses rapports dans `crashs/`, à côté de l'exécutable (`c
 
 Pour les essayer : `planetgen-app --test-crash panic|fil|gpu|natif|pile|brutal` (`PG_QUIET=1` : sans message à l'écran).
 
+Variables d'environnement pour la mise au point, sans effet si elles manquent :
+
+- `PG_SYNC=1`, avec `--screenshot` : le temps de carte graphique de chaque image ; `PG_SKY=1` : ce qu'il y a dans le ciel du corps ouvert ;
+- `PGLOD=2` : au sol des villes, les bâtiments changent de niveau de détail deux fois plus tôt (`ground_city_sow.wgsl`) ;
+- `PGX=...` : au sol, saute des passes de dessin pour mesurer ce qu'elles coûtent (`s0`, `s1`… l'ombre d'une cascade, `r0`, `r1`… un rang de
+  modèles, `p` la passe de profondeur, `L` les pans de terrain).
+
 ## Presets
 
 `presets/` contient 31 planètes prêtes à rendre : terrestre, écuménopolis continentale et totale, atoll, jungle, océan, désert, glace, lave, fournaise,

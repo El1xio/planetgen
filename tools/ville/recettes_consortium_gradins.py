@@ -4,34 +4,18 @@ that end in a prow, ochre gantries, lattices; hard white light to walk by, warm 
 A block is a field of columns on a grid (straight, or bent to a hull), each so many storeys of four metres."""
 import math
 import random
-from contextlib import contextmanager
 from kit import BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, lerp, rect
 from mathutils import Matrix, Vector
 from recettes_consortium import across, flood, lattice, laid, less, stack, stand, tole
 from recettes_consortium_blocs import ground, rim, stripes
+from recettes_acier import kept
+from recettes_beton_gradins import lines, pane, raw, roof
 
 F = 4.0  # a storey: that of the slits in BANDS (z must be a multiple of it)
 WAY = ((0, -1), (1, 0), (0, 1), (-1, 0))
 
 
 # ---- Words ----
-
-@contextmanager
-def kept(k):
-    """What is laid here goes before the rest when room is short."""
-    h = k.heaps[k.into]
-    m = len(h)
-    yield k
-    for x in h[m:]:
-        x.hi = [a + 900.0 for a in x.hi]
-
-
-def raw(k, v, f):
-    """Faces as they are given, open or not: (corners, matter)."""
-    f = [(tuple(c), m, 0, None) for c, m in f]
-    k.put(v, f)
-    k.heaps[k.into][-1].f = f
-
 
 class Field:
     """Columns on the lines xs, ys, each with the storeys it has: has(i, j) gives a number (that many from the ground), or pairs
@@ -127,21 +111,6 @@ def mass(k, A, wall=BANDS, top=DECK, high=ROOF, under=TRIM):
             f.append((tuple(p(e, h) for e in (o if up else o[::-1])), m))
     with kept(k):
         raw(k, v, f)
-
-
-def roof(A, i, j, h):
-    """Whether this level is the last, or a terrace with rooms over it."""
-    return all(h not in A.next(i, j, n) for n in range(4))
-
-
-def lines(a, b, step):
-    n = round((b - a) / step)
-    return [a + step * i for i in range(n + 1)]
-
-
-def pane(k, x0, x1, y0, y1, out, mat=LAMP):
-    """In the frame of a wall: one face of it."""
-    raw(k, [(x0, y0, out), (x1, y0, out), (x1, y1, out), (x0, y1, out)], [((0, 1, 2, 3), mat)])
 
 
 def strip(k, a, b, h, w=.3, mat=ENGINE):

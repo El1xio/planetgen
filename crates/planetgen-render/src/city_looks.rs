@@ -77,11 +77,6 @@ fn cast(file: &[u8], but: &[u32]) -> Vec<(u32, [Vec<u8>; 2])> {
 const SIDE: u32 = 1024;
 pub const LAYERS: u32 = 11;
 
-/// Matter of the first tile: the others follow (part.x of a mesh is `FIRST` + its tile).
-pub const FIRST: u32 = 30;
-/// Metres a side of each tile. A storey is 4 m.
-pub const METRES: [f32; LAYERS as usize] = [24.0, 32.0, 32.0, 24.0, 48.0, 24.0, 40.0, 8.0, 16.0, 32.0, 8.0];
-
 /// `a`: tone (0.5: neutral), ambient occlusion, roughness, glass.
 /// `b`: slope (-dh/du, -dh/dv in m/m, 0.5: flat), metal, a number of each window's own.
 #[derive(Clone)]

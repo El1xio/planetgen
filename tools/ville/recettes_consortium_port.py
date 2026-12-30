@@ -12,6 +12,7 @@ from recettes_consortium import SUNK, freight, gantry, laid, lattice, less, pane
 from recettes_consortium_blocs import drum, tank
 from recettes_consortium_quartiers import dish
 from recettes_consortium_tours import OFFICES, flat, plank, pylon
+from finish import holds as inside
 
 # The plan. The three trenches, from west to east, and half their width.
 SOUTH = [(-480, -238), (-140, -238), (-60, -318), (480, -318)]
@@ -117,14 +118,6 @@ def along(path, step, start=0.0):
             d += step
         d -= l
     return out
-
-
-def inside(o, x, y):
-    odd = False
-    for (ax, ay), (bx, by) in zip(o, o[1:] + o[:1]):
-        if (ay > y) != (by > y) and x < ax + (y - ay) / (by - ay) * (bx - ax):
-            odd = not odd
-    return odd
 
 
 def chamfered(x0, x1, y0, y1, c):

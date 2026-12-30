@@ -5,10 +5,10 @@ ribbed round shafts split by a line of light;
 cannons of light on the roofs. PIERS: hammered ribs; PLATES: coffers; BANDS: cells of windows; STONE: boards."""
 import math
 import random
-from contextlib import contextmanager
-from kit import (EMPTY, curve, BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, STONE, TAU, TRIM, UNDER, WATER, facet, grown, lerp, oval, rect, ring, soft, square)
+from kit import (curve, BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, STONE, TAU, TRIM, UNDER, WATER, facet, grown, lerp, oval, rect, ring, soft, square)
 from mathutils import Matrix, Vector
 from grammaire import SINK, basin, lots, parapet
+from recettes_neon import laid
 
 ACROSS = Matrix(((0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))  # an outline (y, z), drawn out along x
 
@@ -17,15 +17,6 @@ ACROSS = Matrix(((0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))  # an 
 
 def section(k):
     return k.frame(ACROSS)
-
-
-@contextmanager
-def laid(k):
-    """What is set on the mass as it stands, not made one with it: details by the hundred, for few triangles."""
-    was, k.heaps, into, k.into = k.heaps, EMPTY(), k.into, "add"
-    yield k
-    k.laid = getattr(k, "laid", []) + [s for h in k.heaps.values() for s in h]
-    k.heaps, k.into = was, into
 
 
 def sides(p):

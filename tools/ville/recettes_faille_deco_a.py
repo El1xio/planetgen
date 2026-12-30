@@ -5,15 +5,8 @@ import math
 from contextlib import contextmanager
 from kit import BANDS, LAMP, PI, ROOF, STONE, STOREYS, TRIM, UNDER, WATER, lerp
 from recettes_neon import laid, less
-from recettes_beton_gradins import kept
+from recettes_beton_gradins import kept, raw as brut
 from sculta_pieces import forme, masse
-
-
-def brut(k, v, f):
-    """Faces as they are given: (corners, matter)."""
-    f = [(tuple(c), m, 0, None) for c, m in f]
-    k.put(v, f)
-    k.heaps[k.into][-1].f = f
 
 
 @contextmanager

@@ -49,10 +49,6 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
 fn random_dir(r: &mut Rng) -> [f32; 3] {
     let z = r.range(-1.0, 1.0);
     let phi = r.range(0.0, std::f32::consts::TAU);
@@ -149,11 +145,6 @@ pub fn owner(plates: &[Plate], d: [f32; 3]) -> usize {
         }
     }
     bi
-}
-
-/// Velocity of a plate at a point of its surface.
-pub fn velocity(pl: &Plate, d: [f32; 3]) -> [f32; 3] {
-    cross(pl.spin, d)
 }
 
 /// Shader packing: three vec4 per plate.

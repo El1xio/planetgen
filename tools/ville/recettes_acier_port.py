@@ -11,6 +11,7 @@ from recettes_neon_blocs import clip, shift, sides
 from recettes_verre import dish, hem, line, raw, rod
 from recettes_acier import FLOOD, HALL, ICE, at_z, beacon, dress, folded, hull, kept, machined, mast_, matters, pips, plating, shaft, slab, slot, spot, through
 from recettes_acier_quartiers import globe_, holds_, lamp, radar, rail_, tank_
+from recettes_neon_port import poly
 
 LOW, DEEP = 60.0, -105.0  # the floor of the trenches; the foot of it all
 AXIS, HALF = 60.0, 26.0  # where the trench of light runs, all along y; half its width
@@ -35,20 +36,6 @@ DOORS = (
 # Fields of pale paint (plates of it, side by side) and bands of technique: floor, x0, x1, y0, y1.
 PALE = ((88, -436, -312, 394, 456), (94, 0, 25, -466, -27), (88, 0, 25, 19, 466), (88, 276, 322, -440, -176), (102, 160, 186, -110, 150), (80, 150, 330, 290, 312))
 WORKS = ((94, -366, -282, -462, -290), (94, -262, -158, -462, -372), (88, -290, -200, 300, 464), (88, -300, -270, -24, 90), (88, 150, 260, -466, -440), (102, 410, 468, -90, 150), (102, 150, 262, 176, 224), (80, 150, 430, 432, 464))
-
-
-def poly(*pts):
-    """An outline, its corners cut at 45 degrees by their third number."""
-    out, n = [], len(pts)
-    for i, p in enumerate(pts):
-        c = p[2] if len(p) > 2 else 0
-        if not c:
-            out.append((p[0], p[1]))
-            continue
-        for q in (pts[i - 1], pts[(i + 1) % n]):
-            l = math.dist(p[:2], q[:2])
-            out.append((p[0] + (q[0] - p[0]) * c / l, p[1] + (q[1] - p[1]) * c / l))
-    return out
 
 
 def moved(o, d):

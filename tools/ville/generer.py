@@ -17,7 +17,7 @@ import menage
 import paquets
 import sans_vert
 import silhouette
-from sortes import SORTES, TOURS
+from sortes import SORTES, SUITES, TOURS
 
 RACINE = os.path.dirname(os.path.dirname(ICI))
 RESERVE = os.path.join(RACINE, "target", "ville")
@@ -47,7 +47,7 @@ def noms_des_styles():
 
 def recettes_de(style, nom):
     """Le texte où est la recette : recettes_<style>.py si elle y est, ou _blocs.py, _tours.py, _quartiers.py, _gradins.py..., sinon celles de la ville."""
-    for propre in (f"recettes_{style}.py", f"recettes_{style}_blocs.py", f"recettes_{style}_tours.py", f"recettes_{style}_quartiers.py", f"recettes_{style}_plus_blocs.py", f"recettes_{style}_plus_tours.py", f"recettes_{style}_nouvelles_tours.py", f"recettes_{style}_sculta.py", f"recettes_{style}_port.py", f"recettes_{style}_gradins.py"):
+    for propre in (f"recettes_{style}{fin}.py" for fin in SUITES):
         if os.path.exists(os.path.join(ICI, propre)):
             texte = lire(propre)
             if any(isinstance(n, ast.FunctionDef) and n.name == nom for n in ast.parse(texte).body):
@@ -55,13 +55,23 @@ def recettes_de(style, nom):
     return lire("recettes.py")
 
 
+def mot_emprunte(module, nom):
+    """Un mot d'un autre fichier de recettes, ou de celui où ce fichier le prend lui-même."""
+    source = lire(module + ".py")
+    for n in ast.parse(source).body:
+        if isinstance(n, ast.ImportFrom) and n.module.startswith("recettes"):
+            for a in n.names:
+                if (a.asname or a.name) == nom:
+                    return mot_emprunte(n.module, a.name)
+    return recettes_et_mots(source, nom)
+
+
 def mots_empruntes(texte, recette):
     """Ce que la recette prend aux autres fichiers de recettes, par « from recettes... import »."""
     dits, out = {m.id for m in ast.walk(ast.parse(recette)) if isinstance(m, ast.Name)}, []
     for n in ast.parse(texte).body:
         if isinstance(n, ast.ImportFrom) and n.module.startswith("recettes"):
-            source = lire(n.module + ".py")
-            out += [recettes_et_mots(source, a.name) for a in sorted(n.names, key=lambda a: a.name) if (a.asname or a.name) in dits]
+            out += [mot_emprunte(n.module, a.name) for a in sorted(n.names, key=lambda a: a.name) if (a.asname or a.name) in dits]
     return "\n".join(out)
 
 

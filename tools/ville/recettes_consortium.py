@@ -8,42 +8,14 @@ leading edges, DECK landing decks, ROOF, TRIM lattices, HULL ships and freight; 
 LAMP a warm one (looking up: the mouth of a stack)."""
 import math
 import random
-from contextlib import contextmanager
-from kit import BANDS, DECK, EMPTY, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, facet, grown, lerp, rect, square
+from kit import BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, facet, grown, lerp, rect, square
 from mathutils import Matrix, Vector
+from recettes_neon import laid, less, panel, stand
 
 SUNK = 0.06  # how deep what is laid on goes into what bears it
 
 
 # ---- Words ----
-
-@contextmanager
-def laid(k):
-    """What is set on the mass as it stands, not made one with it: details by the hundred, for few triangles."""
-    was, k.heaps, into, k.into = k.heaps, EMPTY(), k.into, "add"
-    yield k
-    k.laid = getattr(k, "laid", []) + [s for h in k.heaps.values() for s in h]
-    k.heaps, k.into = was, into
-
-
-def less(k, *which):
-    """The last solid without some of its faces: those nobody will see."""
-    f = k.heaps[k.into][-1].f
-    for i in sorted((w % len(f) for w in which), reverse=True):
-        f.pop(i)
-
-
-def panel(k, x0, x1, y0, y1, out, mat, top=None, deep=SUNK):
-    """In the frame of a wall: a caisson, no back to it."""
-    k.box(x0, x1, y0, y1, -deep, out, mat, top)
-    less(k, 0)
-
-
-def stand(k, x0, x1, y0, y1, z0, z1, mat, top=None):
-    """On a level: a box without a bottom."""
-    k.box(x0, x1, y0, y1, z0 - SUNK, z1, mat, top)
-    less(k, 0)
-
 
 def tole(k, prof, y0, y1, side=PLATES, edge=None, top=DECK, under=TRIM):
     """A plate on edge: a profile (x, z), counter-clockwise seen from -y, as thick as from y0 to y1."""

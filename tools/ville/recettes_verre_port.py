@@ -11,7 +11,7 @@ from mathutils import Vector
 from recettes_neon import TUBE, coded, laid, less, stand, tube
 from recettes_neon_blocs import clip, shift
 from recettes_neon_blocs import sides as edges
-from recettes_neon_port import frame, holds, legs, poly
+from recettes_neon_port import frame, holds, legs, poly, way_of as at_door
 from recettes_neon_quartiers import band, strip
 from recettes_verre import FLOOD, ICE, POOL, WHITE, aerial, blinker, dish, line, lit, raw, sheet, someone
 from recettes_verre_quartiers import flat, flight, radar
@@ -132,14 +132,6 @@ def shine(k, q, z, turn=False):
         y0, y1 = lerp(q[2], q[3], i / n), lerp(q[2], q[3], (i + 1) / n)
         w, l = q[1] - q[0], y1 - y0
         raw(k, [(q[0], y0, z), (q[1], y0, z), (q[1], y1, z), (q[0], y1, z)], [((0, 1, 2, 3), ENGINE, 1, coded(TUBE * 17 + POOL, [(0, 0), (w, 0), (w, l), (0, l)]))])
-
-
-def at_door(d):
-    """The middle of the side one comes from, the way out, how wide it is."""
-    x, y, w, l, z, q, n, way = d
-    ex, ey = (w / 2, l / 2) if q % 2 == 0 else (l / 2, w / 2)
-    ux, uy = ((0, -1), (1, 0), (0, 1), (-1, 0))[way]
-    return (x + ux * ex, y + uy * ey), (ux, uy), 2 * (ex if uy else ey)
 
 
 def balustrade(k, a, b, z, out=-.7):

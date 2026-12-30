@@ -3,7 +3,7 @@ recettes.py: masses split by a lit cleft, slabs slid over one another, ribs that
 them are broadest at the foot and finest at the head; no two have the same outline."""
 import math
 import random
-from kit import (BANDS, DECK, LAMP, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, curve, facet, grown, lerp, rect, ring, soft, square)
+from kit import (BANDS, DECK, LAMP, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, curve, facet, grown, lerp, rect, ring, soft, square, turned)
 from grammaire import (SINK, basin, cleft, clutter, flute, glass_house, niche, pad, parapet, rib_hall, span, stratum)
 from recettes import rooted
 
@@ -13,11 +13,6 @@ from recettes import rooted
 def about(o, f, c=(0.0, 0.0), d=(0.0, 0.0)):
     """An outline drawn in round a point, and slid."""
     return [(c[0] + (x - c[0]) * f + d[0], c[1] + (y - c[1]) * f + d[1]) for x, y in o]
-
-
-def turned(o, a, c=(0.0, 0.0)):
-    s, t = math.sin(a), math.cos(a)
-    return [(c[0] + (x - c[0]) * t - (y - c[1]) * s, c[1] + (x - c[0]) * s + (y - c[1]) * t) for x, y in o]
 
 
 def sweep(k, path, w, h, side, n=(14, 6), mat=TRIM):

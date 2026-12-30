@@ -5,9 +5,10 @@ Shafts are ribbed and round, split by a line of light; on the roofs, cannons of 
 import math
 import random
 from kit import BANDS, DECK, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, STONE, TAU, TRIM, UNDER, lerp, rect, ring
-from contextlib import contextmanager
 from mathutils import Matrix, Vector
 from recettes_beton import laid, section, shaft
+from recettes_acier import kept
+from recettes_neon import less
 
 F = 4.0  # a storey: that of the rooms drawn in BANDS (z must be a multiple of it)
 WAY = ((0, -1), (1, 0), (0, 1), (-1, 0))
@@ -15,27 +16,11 @@ WAY = ((0, -1), (1, 0), (0, 1), (-1, 0))
 
 # ---- Words ----
 
-@contextmanager
-def kept(k):
-    """What is laid here goes before the rest when room is short."""
-    h = k.heaps[k.into]
-    m = len(h)
-    yield k
-    for x in h[m:]:
-        x.hi = [a + 900.0 for a in x.hi]
-
-
 def raw(k, v, f):
     """Faces as they are given, open or not: (corners, matter)."""
     f = [(tuple(c), m, 0, None) for c, m in f]
     k.put(v, f)
     k.heaps[k.into][-1].f = f
-
-
-def less(k, *which):
-    f = k.heaps[k.into][-1].f
-    for i in sorted((w % len(f) for w in which), reverse=True):
-        f.pop(i)
 
 
 def stand(k, x0, x1, y0, y1, z0, z1, mat, top=None):

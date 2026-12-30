@@ -8,6 +8,7 @@ from kit import BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROO
 from recettes_neon import ACID, CYAN, HUES, LETTERS, MAG, PAINTS, RED, SCREEN, SHEET, STALL, SUNK, TUBE, awning, blade, board, coded, huts, laid, lanterns, less, panel, screen, someone, stand, tank, tube
 from recettes_neon_blocs import clip, coolers, dishes, flight, front, line, market, pane, plant, post, shift, shops, sides, town, yard
 from recettes_neon_quartiers import about, band, dome, radar, sheet, strip
+from finish import holds
 
 LOW, DEEP = 60.0, -105.0  # the floor of the trenches; the foot of it all
 # Where the street runs: its corners.
@@ -1254,10 +1255,3 @@ def upon(k, r, hues):
             if z and not any(about_door(d, x, y, 8) for d in DOORS) and not any(holds(poly(*o), x, y) for o, _, _ in SHELVES):
                 someone(k, x, y, z, r.uniform(0, TAU), r)
 
-
-def holds(o, x, y):
-    odd = False
-    for (ax, ay), (bx, by) in zip(o, o[1:] + o[:1]):
-        if (ay > y) != (by > y) and x < ax + (y - ay) / (by - ay) * (bx - ax):
-            odd = not odd
-    return odd

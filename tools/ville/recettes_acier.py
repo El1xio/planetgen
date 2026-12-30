@@ -14,6 +14,7 @@ from kit import BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROO
 from mathutils import Matrix, Vector
 from recettes_neon import LETTERS, SCREEN, SHEET, STALL, SUNK, TUBE, board, coded, laid, less, stand, tube
 from recettes_verre import dish, hem, inset, line, lit, raw, rod, sheet, sides, strip
+from finish import holds
 
 # Lines of light (what 0).
 ICE, TEAL, WARM, AMBER, RED, ROSE, GREEN, VIOLET, FLOOD, BLINK = range(10)
@@ -771,15 +772,6 @@ def leaf(k, q, z, r, calm, high):
         for f in (.12, .88):
             u = lerp(*((i[2], i[3]) if v else (i[0], i[1])), f)
             stand(k, *along(q, v, *((i[0], i[1]) if v else (i[2], i[3])), u - .1, u + .1), z, z + .04, HULL)
-
-
-def holds(o, x, y):
-    """Whether a place is inside any outline."""
-    odd = False
-    for (ax, ay), (bx, by) in zip(o, o[1:] + o[:1]):
-        if (ay > y) != (by > y) and x < ax + (y - ay) / (by - ay) * (bx - ax):
-            odd = not odd
-    return odd
 
 
 def machined(k, q, z, r, grain=1.0, calm=.34, high=1.6, long=None, gap=.55, o=None):

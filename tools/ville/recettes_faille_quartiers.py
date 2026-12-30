@@ -12,6 +12,7 @@ from grammaire import (SINK, basin, cleft, clutter, fans, flute, gangway, glass_
 from recettes import hull, pod, rooted
 from recettes_faille_blocs import bow, flight, front, on, pavilion, slab, windows
 from recettes_faille_tours import about, bay, fly, gallery, spire, sweep, turned
+from finish import holds
 
 
 # ---- Words ----
@@ -95,15 +96,6 @@ def part(r, o, least, lean, out):
     for q in halves:
         part(r, q, least, lean, out)
     return out
-
-
-def holds(o, x, y):
-    """Whether a point is inside an outline."""
-    odd = False
-    for (ax, ay), (bx, by) in zip(o, o[1:] + o[:1]):
-        if (ay > y) != (by > y) and x < ax + (y - ay) / (by - ay) * (bx - ax):
-            odd = not odd
-    return odd
 
 
 def ribbon(path, w, n=0):

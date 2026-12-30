@@ -66,7 +66,6 @@ fn rbx(q: vec2f, lo: vec2f, hi: vec2f, r: f32) -> f32 {
     return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0) - k;
 }
 fn wrap(d: f32) -> f32 { return d - T * round(d / T); }
-fn wrap2(d: vec2f) -> vec2f { return d - T * round(d / T); }
 
 // A length cut in unequal parts, on a grid g: the part x is in.
 struct Span { lo: f32, hi: f32, x: f32, id: u32 }

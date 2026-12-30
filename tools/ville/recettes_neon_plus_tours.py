@@ -3,23 +3,13 @@ one against the sky, wide in the crust and thin at its end; dark piers bear the 
 laid on. None of them needs a sign: they stand by their masses."""
 import math
 import random
-from contextlib import contextmanager
 from kit import BANDS, HULL, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, WATER, grown, lerp, rect, ring, square
 from recettes_neon import PAINTS, SUNK, laid, less, stand
 from recettes_neon_tours import FLATS, drum, front, piece, yard
+from recettes_acier import kept
 
 
 # ---- Words ----
-
-@contextmanager
-def kept(k):
-    """What is laid here goes before the rest when room is short: the masses that make the figure."""
-    h = k.heaps[k.into]
-    m = len(h)
-    yield k
-    for x in h[m:]:
-        x.hi = [a + 900.0 for a in x.hi]
-
 
 def dice(*key):
     """Dice of their own for each thing: what is drawn for one level of detail leaves the others as they are."""

@@ -7,6 +7,9 @@ the height of its foot, which stays: all over it is brought down to the size sai
 
 BLOC, TOUR, REPERE, MASSIF = (16000, 2000, 220), (14000, 2000, 220), (26000, 3000, 300), (18000, 2400, 260)
 
+# Where the recipes of a style are looked for, in this order: recettes_<style><end>.py, for each of these ends.
+SUITES = ("", "_blocs", "_tours", "_quartiers", "_plus_blocs", "_plus_tours", "_nouvelles_tours", "_sculta", "_port", "_astroports", "_gradins")
+
 SORTES = {
     "court": dict(numero=0, large=110, haut=90, toits=75, triangles=BLOC, fin=1.6, params={}),
     "terrace": dict(numero=1, large=110, haut=100, toits=70, triangles=BLOC, fin=1.6, params={}),

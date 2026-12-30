@@ -176,10 +176,6 @@ pub fn is_small(kind: usize) -> bool {
 pub fn is_plate(kind: usize) -> bool {
     matches!(kind, 89..=94)
 }
-/// Whether it is as wide as several blocks.
-pub fn is_mass(kind: usize) -> bool {
-    matches!(kind, 46..=49 | 84..=87 | 105 | 106)
-}
 /// The old one whose place it takes.
 pub fn cousin(kind: usize) -> usize {
     match kind {

@@ -6,17 +6,10 @@ import random
 from kit import BANDS, DECK, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, STONE, TAU, TRIM, UNDER, WATER, lerp, rect, ring
 from grammaire import SINK, basin
 from recettes_beton import bed, blades, cannon, cannons, cells, corbel, front, hill, laid, plant, radial, rim, roofs, section, shaft, sides, street, thrown, tie
+from finish import holds as inside
 
 
 # ---- Words ----
-
-def inside(o, x, y):
-    odd = False
-    for (ax, ay), (bx, by) in zip(o, o[1:] + o[:1]):
-        if (ay > y) != (by > y) and x < ax + (y - ay) / (by - ay) * (bx - ax):
-            odd = not odd
-    return odd
-
 
 def lengths(a, b, cuts, z):
     """A side from a to b in lengths of one height: up to z, or to the floor of the hollow that comes out there."""
