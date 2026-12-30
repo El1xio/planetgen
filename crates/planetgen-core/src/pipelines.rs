@@ -17,7 +17,8 @@ pub fn progress() -> (usize, usize) {
 
 /// What a device needs for it, as far as the adapter has it.
 pub fn cache_features(adapter: &wgpu::Adapter) -> wgpu::Features {
-    adapter.features() & wgpu::Features::PIPELINE_CACHE
+    // (And squeezed pictures, for the shops of the cities.)
+    adapter.features() & (wgpu::Features::PIPELINE_CACHE | wgpu::Features::TEXTURE_COMPRESSION_BC)
 }
 
 /// Beside the program, as its presets and crash reports; in the user's own folder if it is

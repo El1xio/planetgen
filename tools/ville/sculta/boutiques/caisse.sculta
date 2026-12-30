@@ -1,0 +1,13 @@
+# Une caisse enregistreuse d'autrefois, en laiton : touches rondes, fronton, tiroir, manivelle.
+_flanc = fillet2d([(-.17, .10, .01), (.17, .10, .01), (.17, .40, .03), (.05, .44, .03), (-.02, .30, .04), (-.15, .20, .02)], segs=5)
+corps = extrude2d(_flanc, -.20, .20, plane="yz") | mat("chrome", color=(.62, .38, .13), metallic=1)
+socle = box(.46, .38, .10, z0=0) | bevel(all, .012, segs=2) | mat("bois", color=(.13, .045, .020))
+tiroir = box(.40, .012, .062, at=(0, -.194, .050)) | bevel(all, .005, segs=2) | mat("bois", color=(.20, .075, .032))
+poignee = union([sphere(.013, segs=14, at=(x, -.208, .050)) for x in [-.10, .10]]) | mat("chrome", color=(.80, .56, .22), metallic=1)
+touches = union([cyl(.0145, .016, segs=16, at=(-.135 + i * .054, -.150 + j * .044, .222 + j * .032 + .004), rot=(38, 0, 0)) for i in range(6) for j in range(4)]) | mat("laque", color=(.78, .74, .62))
+bagues = union([torus(.0155, .0030, segs=16, rings=6, at=(-.135 + i * .054, -.150 + j * .044, .222 + j * .032 + .012), rot=(38, 0, 0)) for i in range(6) for j in range(4)]) | mat("chrome", color=(.80, .56, .22), metallic=1)
+fronton = extrude2d(fillet2d([(-.18, .40, .01), (.18, .40, .01), (.18, .50, .03), (.09, .535, .03), (0, .585, .03), (-.09, .535, .03), (-.18, .50, .03)], segs=5), .06, .10, plane="xz") | mat("chrome", color=(.70, .45, .16), metallic=1)
+cadran = box(.25, .008, .062, at=(0, .056, .463)) | bevel(all, .003) | mat("lampe", color=(.80, .66, .40))
+chiffres = union([box(.022, .006, .040, at=(-.075 + i * .05, .051, .463)) for i in range(4)]) | mat("mat", color=(.05, .03, .02))
+volutes = union([torus(.030, .006, segs=24, rings=8, at=(x, -.02, .20), rot=(0, 90, 0)) for x in [-.202, .202]] + [torus(.020, .005, segs=20, rings=8, at=(x, .057, .500), rot=(90, 0, 0)) for x in [-.13, .13]]) | mat("chrome", color=(.82, .58, .24), metallic=1)
+manivelle = union([tube([(.20, .03, .26), (.245, .03, .26), (.245, -.07, .30)], r=.007), capsule(.013, .05, at=(.268, -.07, .30), rot=(0, 90, 0))]) | mat("chrome", color=(.80, .56, .22), metallic=1)

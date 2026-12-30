@@ -1,0 +1,5 @@
+# Un chou : feuilles en coupes serrées autour du cœur.
+coeur = sphere(.066, segs=24, rings=14, at=(0, 0, .075)) | mat("laque", color=(.40, .55, .20))
+def _k(s) = 1 + .035 * cos(s * 13)
+feuilles = union([sheet([[((.034 + .062 * v) * _k(s * v) * cos(a + s * 1.15) * (1 - .16 * v * v), (.034 + .062 * v) * _k(s * v) * sin(a + s * 1.15), .010 + h * v + .007 * sin(s * 13) * v - .020 * (2 * abs(s)) * (2 * abs(s)) * v) for s in [-.5 + i / 26 for i in range(27)]] for v in [0, .2, .4, .6, .8, 1]], t=.004) for (a, h) in [(4.71, .105), (3.4, .115), (6.0, .110), (2.2, .12), (.9, .12), (4.05, .092), (5.35, .092)]]) | mat("laque", color=(.16, .36, .09))
+nervures = union([tube([(.036 * cos(a), .036 * sin(a), .012), (.068 * cos(a), .068 * sin(a), .012 + h * .5), (.099 * cos(a), .099 * sin(a), .010 + h)], r=.0042) for (a, h) in [(4.71, .105), (3.4, .115), (6.0, .110)]]) | mat("laque", color=(.56, .66, .38))

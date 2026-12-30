@@ -1,0 +1,10 @@
+# Statuette : un chat assis, très droit, collier doré, sur son socle.
+socle = box(.150, .19, .022, z0=0) | bevel(all, .006, segs=2) | mat("laque", color=(.05, .10, .09))
+def _s(z, a, b, y) = (z, [(a * cos(2 * pi * i / 40), y + b * sin(2 * pi * i / 40)) for i in range(40)])
+corps = loft([_s(.020, .052, .070, .012), _s(.045, .060, .076, .014), _s(.085, .057, .066, .012), _s(.130, .046, .050, .000), _s(.170, .040, .040, -.010), _s(.200, .034, .034, -.014), _s(.225, .028, .029, -.016), _s(.245, .026, .027, -.016)]) | add(ellipsoid(.024, .036, .050, at=(-.040, -.005, .060))) | add(ellipsoid(.024, .036, .050, at=(.040, -.005, .060))) | mat("chrome", color=(.20, .11, .05))
+pattes = [union([capsule(.013, .12, at=(x, -.046, .095)), ellipsoid(.015, .026, .012, at=(x, -.060, .032))]) for x in [-.019, .019]] | mat("chrome", color=(.20, .11, .05))
+tete = union([ellipsoid(.036, .034, .032, at=(0, -.018, .268)), ellipsoid(.017, .022, .014, at=(0, -.046, .258))]) | mat("chrome", color=(.20, .11, .05))
+oreilles = [cone(.017, .002, .042, segs=20, at=(s * .021, -.014, .306), rot=(0, s * 10, 0)) for s in [-1, 1]] | mat("chrome", color=(.20, .11, .05))
+yeux = [ellipsoid(.0065, .004, .0045, at=(s * .015, -.046, .274)) for s in [-1, 1]] | mat("lampe", color=(.85, .60, .10))
+collier = torus(.031, .006, segs=36, at=(0, -.016, .232)) | mat("chrome", color=(.85, .58, .20))
+queue = tube([(.03, .075, .032), (.070, .045, .030), (.072, -.010, .030), (.055, -.052, .030)], r=.010) | mat("chrome", color=(.20, .11, .05))

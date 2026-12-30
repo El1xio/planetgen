@@ -4,7 +4,7 @@
 //! Nothing goes where something is already, before the door, nor over the void.
 //!
 //! These wares have matters of their own, 44 and on. `part[1]` holds five numbers: the light (6 bits), the trade that
-//! wants the thing (0: any, else its number + 1; the vertex shader drops it before another; 5 bits), the shop (6 bits,
+//! wants the thing (0: any, else its number + 1; the vertex shader drops it before another; 6 bits), the shop (6 bits,
 //! `key`: the trade is drawn from it and from the house), its colour or its picture (6 bits). Their uv are metres, or 0
 //! to 1 on a picture, 64 to the unit whatever the size of the house.
 
@@ -48,6 +48,7 @@ enum Of {
     Rubber,
     Chrome,
     Matte,
+    Tile,
 }
 use Of::*;
 
@@ -308,6 +309,8 @@ struct Shop<'a, 'b> {
     vendors: &'b mut Vec<Vec3>,
     /// (On the slab one walks beyond what the mesh has of its own.)
     ware: bool,
+    /// What its walls were dressed with: the rest comes over it.
+    clad: Vec<Room>,
 }
 
 impl Shop<'_, '_> {
@@ -334,7 +337,9 @@ impl Shop<'_, '_> {
     /// pavement stand further out than the wall is looked for.)
     fn first(&self, x: f32, y: f32, far: f32) -> f32 {
         let way = -self.front.transform_vector3(Vec3::Z);
-        hit(self.s, self.at(x, y, far), way, far + 0.9).map_or(-9.0, |d| far - d)
+        let bare = hit(self.s, self.at(x, y, far), way, far + 0.9).map_or(-9.0, |d| far - d);
+        let within = |r: [f32; 2], v: f32| r[0] <= v && v <= r[1];
+        self.clad.iter().filter(|c| within(c.x, x) && within(c.y, y) && bare > c.z[0] - 0.05).fold(bare, |r, c| r.max(c.z[1]))
     }
 
     fn relief(&self, x: f32, y: f32) -> f32 {
@@ -444,7 +449,7 @@ impl Shop<'_, '_> {
     fn corner(&mut self, p: Vec3, n: Vec3, uv: Vec2, of: Of, tint: u32) -> u32 {
         let pos = self.here.transform_point3(p) / self.smith.size;
         let normal = self.here.transform_vector3(n).normalize();
-        let load = (self.smith.sky * 63.0).round() as u32 + 64 * self.need + 2048 * self.key + 131_072 * tint;
+        let load = (self.smith.sky * 63.0).round() as u32 + 64 * self.need + 4096 * self.key + 262_144 * tint;
         self.smith.m.v.push(Vertex { pos: pos.to_array(), normal: normal.to_array(), part: [WARES + of as u8 as f32, load as f32], uv: (uv / UNIT).to_array() });
         self.smith.m.v.len() as u32 - 1
     }
@@ -628,6 +633,101 @@ impl Shop<'_, '_> {
         }
     }
 
+    /// The front itself, in place of bare concrete: painted joinery, tiles, slats or plates, below the panes, on the piers beside them and
+    /// over them, wherever the wall is flat there.
+    fn facade(&mut self) {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Kind { Joinery, Tiles, Slats, Plates }
+        let Some(kind) = self.d.of(&[None, Some(Kind::Joinery), Some(Kind::Joinery), Some(Kind::Tiles), Some(Kind::Slats), Some(Kind::Plates), None]) else { return };
+        let tint = if self.d.one(0.7) { OWN } else { self.d.of(&[GREEN, 5, 8, 9, CREAM, BLACK, RED, 21]) };
+        let trim = if self.d.one(0.5) { tint } else { self.d.of(&[CREAM, BLACK, 25]) };
+        let flat = |o: &Self, x: [f32; 2], y: [f32; 2]| { let [a, b] = o.firsts(x, y, 2.0); (b - a < 0.02 && (-0.3..1.6).contains(&b)).then_some(b) };
+        // One piece of it, `x` wide from the wall out.
+        let piece = |o: &mut Self, x: [f32; 2], y: [f32; 2], z: f32| {
+            let (w, h) = (x[1] - x[0], y[1] - y[0]);
+            o.set(vec3(x[0], y[0], z), 0.0, 0.0);
+            let deep = match kind {
+                Kind::Joinery => {
+                    // (A frame, a field sunk in it, a raised panel in the field.)
+                    let e = 0.085f32.min(w * 0.22).min(h * 0.22);
+                    for q in [room(0.0, e, 0.0, h, 0.0, 0.045), room(w - e, w, 0.0, h, 0.0, 0.045), room(e, w - e, 0.0, e, 0.0, 0.045), room(e, w - e, h - e, h, 0.0, 0.045)] {
+                        o.slab(q, Paint, tint, 0b11111);
+                    }
+                    o.picture(e, e, 0.012, w - 2.0 * e, h - 2.0 * e, Paint, tint);
+                    if w > 0.32 && h > 0.32 {
+                        o.slab(room(e * 1.7, w - e * 1.7, e * 1.7, h - e * 1.7, 0.012, 0.030), Paint, tint, 0b11111);
+                    }
+                    0.045
+                }
+                Kind::Tiles => {
+                    o.slab(room(0.0, w, 0.0, h, 0.0, 0.022), Tile, tint, 0b11111);
+                    0.022
+                }
+                Kind::Slats => {
+                    o.picture(0.0, 0.0, 0.008, w, h, Paint, BLACK);
+                    let n = (h / 0.11).round().max(1.0) as usize;
+                    for k in 0..n {
+                        let a = h * k as f32 / n as f32;
+                        o.slab(room(0.0, w, a + 0.007, a + h / n as f32 - 0.007, 0.008, 0.036), Wood, BROWN, 0b11111);
+                    }
+                    0.036
+                }
+                Kind::Plates => {
+                    o.slab(room(0.004, w - 0.004, 0.004, h - 0.004, 0.0, 0.026), Paint, tint, 0b11111);
+                    for (a, b) in [(0.05, 0.05), (w - 0.05, 0.05), (0.05, h - 0.05), (w - 0.05, h - 0.05)] {
+                        o.slab(room(a - 0.012, a + 0.012, b - 0.012, b + 0.012, 0.026, 0.034), Chrome, 0, 0b11111);
+                    }
+                    0.026
+                }
+            };
+            o.clad.push(Room { x, y, z: [z, z + deep] });
+            deep
+        };
+        // Under the panes.
+        let n = (self.w / 0.95).round().max(1.0) as usize;
+        for k in 0..n {
+            let x = [k as f32, k as f32 + 1.0].map(|t| self.w * t / n as f32);
+            let top = (3..17).map(|j| j as f32 * 0.06).take_while(|y| flat(self, x, [0.06, *y]).is_some_and(|z| z > 0.05)).last();
+            if let Some((top, z)) = top.filter(|t| *t > 0.2).and_then(|t| flat(self, x, [0.06, t]).map(|z| (t, z))) {
+                piece(self, [x[0] + 0.004, x[1] - 0.004], [0.05, top], z);
+            }
+        }
+        // The piers: as high as the wall is flat, a foot and a head to each.
+        for side in [-1.0f32, 1.0] {
+            let mut x = if side < 0.0 { -0.06 } else { self.w + 0.06 };
+            for _ in 0..4 {
+                let wide = 0.46;
+                let q = if side < 0.0 { [x - wide, x] } else { [x, x + wide] };
+                let top = [self.brow + 0.05, 2.9, 2.5].into_iter().find_map(|t| flat(self, q, [0.06, t]).map(|z| (t, z)));
+                if let Some((top, z)) = top {
+                    let deep = [0.05, 0.62, top].windows(2).map(|y| piece(self, q, [y[0], y[1]], z)).fold(0.0, f32::max);
+                    if kind == Kind::Joinery {
+                        self.set(vec3(q[0], 0.0, z + deep), 0.0, 0.0);
+                        self.slab(room(-0.015, wide + 0.015, 0.05, 0.20, 0.0, 0.03), Paint, trim, 0b11111);
+                        self.slab(room(-0.02, wide + 0.02, top - 0.10, top, 0.0, 0.05), Paint, trim, 0b11111);
+                        self.slab(room(0.0, wide, top - 0.17, top - 0.10, 0.0, 0.025), Paint, trim, 0b11111);
+                        self.clad.push(room(q[0], q[1], top - 0.17, top, z, z + deep + 0.05));
+                    }
+                }
+                x += side * (wide + 0.012);
+            }
+        }
+        // Over them: boards and a cornice.
+        let y = [self.h + 0.03, self.h + 0.55];
+        let n = (self.w / 1.2).round().max(1.0) as usize;
+        for k in 0..n {
+            let x = [k as f32, k as f32 + 1.0].map(|t| self.w * t / n as f32);
+            if let Some(z) = flat(self, x, y).filter(|z| *z < 0.6 && self.h < 4.7) {
+                let deep = piece(self, x, y, z);
+                self.set(vec3(x[0], y[1], z), 0.0, 0.0);
+                for (a, b, out) in [(0.0, 0.05, 0.04), (0.05, 0.09, 0.08), (0.09, 0.12, 0.13)] {
+                    self.slab(room(0.0, x[1] - x[0], a, b, 0.0, deep + out), if kind == Kind::Slats { Wood } else { Paint }, trim, 0b11111);
+                }
+                self.clad.push(room(x[0], x[1], y[1], y[1] + 0.12, z, z + deep + 0.13));
+            }
+        }
+    }
+
     /// Striped cloth on ribs, its hem in scallops.
     fn awning(&mut self) {
         let (x0, x1) = (0.05, self.w - 0.05);
@@ -729,7 +829,7 @@ impl Shop<'_, '_> {
                 continue;
             }
             if let Some([z, wall]) = self.over_wall([x, x + e], [y, y + e], 0.12) {
-                let tint = if self.d.one(0.3) { 0 } else { 9 + self.d.next() % 8 };
+                let tint = if self.d.one(0.3) { 0 } else { 25 + self.d.next() % 7 };
                 self.set(vec3(x, y, z), 0.0, 0.0);
                 self.slab(room(0.0, e, 0.0, e, wall - z, 0.10), Paint, BLACK, 0b11111);
                 self.picture(0.04, 0.04, 0.104, e - 0.08, e - 0.08, Small, tint);
@@ -744,7 +844,7 @@ impl Shop<'_, '_> {
         for _ in 0..n {
             let h = w * self.d.f(0.96, 1.04);
             if let Some(z) = self.on_wall([x, x + w], [y, y + h], 0.17) {
-                let tint = if self.d.one(0.3) { 0 } else { 9 + self.d.next() % 8 };
+                let tint = if self.d.one(0.3) { 0 } else { 25 + self.d.next() % 7 };
                 self.set(vec3(x, y, z), 0.0, 0.0);
                 self.slab(room(0.0, w, 0.0, h, 0.0, 0.15), Paint, BLACK, 0b11111);
                 self.picture(0.02, 0.02, 0.153, w - 0.04, h - 0.04, Small, tint);
@@ -765,7 +865,7 @@ impl Shop<'_, '_> {
             if y < 2.1 || !self.take(room(x - 0.05, x + 0.05, y, y + e, z, z + e)) {
                 continue;
             }
-            let tint = if self.d.one(0.4) { 0 } else { 9 + self.d.next() % 8 };
+            let tint = if self.d.one(0.4) { 0 } else { 25 + self.d.next() % 7 };
             for (turn, dz) in [(1.0f32, e), (-1.0, 0.0)] {
                 self.set(vec3(x, y, z + dz), turn * std::f32::consts::FRAC_PI_2, 0.0);
                 self.picture(0.02, 0.02, 0.043, e - 0.04, e - 0.04, Small, tint);
@@ -854,7 +954,7 @@ impl Shop<'_, '_> {
             let e = self.d.f(0.20, 0.52);
             let (x, y) = (self.d.f(0.10, self.w - e - 0.10), self.d.f(0.75, 2.0));
             if self.reliefs([x, x + e], [y, y + e])[1] < 0.03 && self.take(room(x, x + e, y, y + e, 0.03, 0.05)) {
-                let tint = self.d.of(&[3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+                let tint = self.d.of(&[3, 4, 25, 26, 27, 28, 29, 30, 31]);
                 self.set(vec3(x, y, 0.03), 0.0, 0.0);
                 self.picture(0.0, 0.0, 0.0, e, e, Small, tint);
             }
@@ -866,11 +966,11 @@ impl Shop<'_, '_> {
         let y = self.d.f(1.1, 1.5);
         if let Some(z) = self.on_wall([x, x + 0.8], [y, y + 0.9], 0.03) {
             for k in 0..4 {
-                let (e, t) = (self.d.f(0.28, 0.46), self.d.next() % 8);
+                let (e, t) = (self.d.f(0.28, 0.46), self.d.next() % 7);
                 let p = vec3(x + self.d.f(0.02, 0.75 - e), y + self.d.f(0.02, 0.85 - e), z + 0.006 + 0.004 * k as f32);
                 self.set(p, 0.0, 0.0);
                 self.here = self.here * Affine3A::from_rotation_z(self.d.f(-0.06, 0.06));
-                self.picture(0.0, 0.0, 0.0, e, e, Small, if k == 0 { 3 } else { 9 + t });
+                self.picture(0.0, 0.0, 0.0, e, e, Small, if k == 0 { 3 } else { 25 + t });
             }
         }
     }
@@ -1545,13 +1645,14 @@ impl Shop<'_, '_> {
 
     /// Sets a thing out, unless it costs more than what is left: then it never was.
     fn within(&mut self, end: usize, what: impl FnOnce(&mut Self)) {
-        let was = (self.smith.m.v.len(), self.smith.m.i.len(), self.taken.len());
+        let was = (self.smith.m.v.len(), self.smith.m.i.len(), self.taken.len(), self.clad.len());
         what(self);
         self.need = 0;
         if self.spent() > end {
             self.smith.m.v.truncate(was.0);
             self.smith.m.i.truncate(was.1);
             self.taken.truncate(was.2);
+            self.clad.truncate(was.3);
         }
     }
 
@@ -1564,6 +1665,7 @@ impl Shop<'_, '_> {
             self.within(end, |o| o.door_mat(door));
         }
         let door = door.unwrap_or([0.2, w - 0.9]);
+        self.within(end, Self::facade);
         self.within(end, |o| o.name(canopy));
         self.within(end, |o| o.flag(if left { 0.12 } else { w - 0.12 }));
         if !canopy || self.h > 4.7 {
@@ -1669,7 +1771,7 @@ fn dress(m: &mut CityMesh, s: &Shape, all: &[Stall], form: CityForm) {
             let sky = s.cells[s.cell(under.z) * s.side + s.cell(under.x)].iter().map(|k| &s.tris[*k as usize]).filter(|t| t.n.y > 0.9 && (t.p[0].y - o.y).abs() < 0.05).map(|t| t.sky).fold(0.0, f32::max);
             smith.sky = if sky > 0.0 { sky.clamp(0.25, 1.0) } else { 0.7 };
             let seed = (form as u32 + 1).wrapping_mul(0x9E37_79B1) ^ (o.x * 7.0 + o.z * 131.0 + o.y * 17.0).to_bits().wrapping_mul(0x85EB_CA6B) | 1;
-            let mut shop = Shop { smith, s, d: Dice(seed), front, here: front, w, h: floor + a.size.y, brow: if floor + a.size.y > 4.7 { 3.0 } else { floor + a.size.y }, key: (a.which & 7) + 8 * seg.min(7) as u32, need: 0, taken: &mut taken, vendors: &mut vendors, ware: is_ware(form as usize) };
+            let mut shop = Shop { smith, s, d: Dice(seed), front, here: front, w, h: floor + a.size.y, brow: if floor + a.size.y > 4.7 { 3.0 } else { floor + a.size.y }, key: (a.which & 7) + 8 * seg.min(7) as u32, need: 0, taken: &mut taken, vendors: &mut vendors, ware: is_ware(form as usize), clad: Vec::new() };
             shop.d.next();
             if pass == 0 {
                 let way = shop.door().map(|d| shop.bounds(room(d[0], d[1], 0.02, 2.05, 0.0, 2.4)));
@@ -1717,7 +1819,7 @@ mod tests {
                 assert!(m.i[i..].iter().all(|k| (v..m.v.len()).contains(&(*k as usize))));
                 for q in &m.v[v..] {
                     assert!((Vec3::from(q.normal).length() - 1.0).abs() < 1e-3 && q.uv.iter().chain(&q.pos).all(|x| x.is_finite()), "{style:?} {form:?}");
-                    assert!(q.part[0] >= 100.0 || q.part[0] < 44.0 || (q.part[0] < 60.0 && q.part[1] < 16_777_216.0 && q.part[1].fract() == 0.0));
+                    assert!(q.part[0] >= 100.0 || q.part[0] < 44.0 || (q.part[0] < 61.0 && q.part[1] < 16_777_216.0 && q.part[1].fract() == 0.0));
                 }
                 for a in &all {
                     if a.floor.is_none() && style != Style::Racks {

@@ -1,0 +1,14 @@
+# Une friteuse à deux bacs : cuves, paniers, frites, cadrans.
+corps = box(.56, .44, .92, z0=.04) | bevel(all, .014, segs=2) | mat("chrome", color=(.50, .50, .50), metallic=1)
+pieds = union([cyl(.02, .06, segs=14, z0=0, at=(x, y, .03)) for x in [-.24, .24] for y in [-.18, .18]]) | mat("mat", color=(.03, .03, .03))
+dos = box(.56, .05, .22, at=(0, .195, 1.05)) | bevel(all, .010, segs=2) | mat("chrome", color=(.55, .55, .55), metallic=1)
+portes = union([box(.255, .012, .42, at=(x, -.224, .30)) | bevel(all, .005, segs=2) for x in [-.137, .137]]) | mat("metal", color=(.45, .45, .45), metallic=1)
+poignees = union([cyl(.010, .16, segs=12, axis="x", at=(x, -.250, .47)) for x in [-.137, .137]]) | mat("laque", color=(.02, .02, .02))
+tableau = box(.53, .014, .12, at=(0, -.224, .66)) | mat("laque", color=(.03, .03, .035))
+boutons = union([cyl(.026, .03, segs=24, axis=y, at=(x, -.240, .66)) for x in [-.17, .10]]) | mat("laque", color=(.55, .03, .02))
+voyants = union([box(.055, .008, .028, at=(x, -.233, .66)) for x in [-.08, .20]]) | mat("lampe", color=(.10, 1, .30))
+bacs = union([box(.22, .28, .02, at=(x, -.03, .962)) for x in [-.137, .137]]) | mat("laque", color=(.55, .30, .04))
+_fil = [box(.006, .23, .006, at=(x + i * .030, -.04, z)) for x in [-.137, .137] for i in range(-3, 4) for z in [1.09]]
+paniers = union([box(.21, .006, .006, at=(x, -.150, .97 + j * .024)) for x in [-.137, .137] for j in range(6)] + [box(.006, .006, .13, at=(x + i * .030, -.150, 1.03)) for x in [-.137, .137] for i in range(-3, 4)]) | mat("chrome", color=(.66, .66, .66), metallic=1)
+manches = union([tube([(x, -.150, 1.085), (x, -.24, 1.11), (x, -.36, 1.13)], r=.012) for x in [-.137, .137]]) | mat("laque", color=(.03, .03, .03))
+frites = union([box(.011, .011, .10, at=(x - .088 + i * .0195, -.125 + .045 * (i % 3), 1.055 + .013 * ((i * 7) % 5)), rot=((i * 37) % 40 - 20, (i * 53) % 70 - 35, 0)) for x in [-.137, .137] for i in range(10)]) | mat("mat", color=(.80, .50, .10))

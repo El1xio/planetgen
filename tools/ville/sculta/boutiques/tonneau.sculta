@@ -1,0 +1,10 @@
+# Un tonneau couché sur son berceau, le fond vers la rue : douelles, cercles, robinet.
+_c = revolve([(0, -.40), (.268, -.40), (.268, -.425), (.300, -.425), (.325, -.25), (.345, 0), (.325, .25), (.300, .425), (0, .425)], segs=56) | rot(-90, 0, 0)
+fut = _c | move(0, 0, .43) | mat("bois", color=(.30, .135, .050))
+douelles = union([box(.0035, .006, .27 * 2 * sqrt(1 - (x / .27) * (x / .27)), at=(x, .4015 - .80, .43)) for x in [-.21, -.15, -.09, -.03, .03, .09, .15, .21]]) | mat("mat", color=(.05, .020, .008))
+fentes = union([box(.034, .010, .004, at=(.284 * cos(2 * pi * k / 26), -.424, .43 + .284 * sin(2 * pi * k / 26)), rot=(0, -360 * k / 26, 0)) for k in range(26)]) | mat("mat", color=(.06, .024, .010))
+traverse = box(.50, .020, .070, at=(0, -.405, .43)) | bevel(all, .005, segs=2) | mat("bois", color=(.24, .10, .038))
+cercles = union([torus(R, .010, segs=56, rings=8, at=(0, 0, 0)) | scale(1, 1, 2.0) | rot(90, 0, 0) | move(0, y, .43) for (R, y) in [(.302, -.405), (.318, -.30), (.336, -.13), (.336, .13), (.318, .30)]]) | mat("metal", color=(.20, .19, .19), metallic=1)
+robinet = union([cyl(.018, .09, segs=18, axis=y, at=(0, -.44, .235)), cyl(.022, .05, segs=18, at=(0, -.490, .225)), cyl(.009, .05, segs=12, at=(0, -.490, .27)), box(.075, .016, .016, at=(0, -.490, .300)) | bevel(all, .005, segs=2)]) | mat("chrome", color=(.78, .53, .20), metallic=1)
+bonde = cyl(.026, .012, segs=22, axis=y, at=(0, -.416, .43)) | mat("mat", color=(.52, .33, .16))
+berceau = union([extrude2d([(-.30, 0), (.30, 0), (.30, .16), (.24, .16), (.12, .085), (-.12, .085), (-.24, .16), (-.30, .16)], y - .03, y + .03, plane="xz") for y in [-.26, .26]]) | mat("bois", color=(.13, .050, .022))

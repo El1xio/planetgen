@@ -1,0 +1,6 @@
+# Un ananas : écailles en losanges, plumet.
+corps = ellipsoid(.056, .056, .085, segs=28, rings=16, at=(0, 0, .085)) | mat("laque", color=(.50, .26, .045))
+def _r(z) = .058 * sqrt(1 - ((z - .085) / .092) * ((z - .085) / .092))
+ecailles = union([ellipsoid(.0125, .0125, .0115, segs=8, rings=6, at=(_r(.012 + j * .0148) * cos(2 * pi * (k + .5 * (j % 2)) / 13), _r(.012 + j * .0148) * sin(2 * pi * (k + .5 * (j % 2)) / 13), .012 + j * .0148)) for j in range(11) for k in range(13)]) | mat("laque", color=(.68, .38, .06))
+def _f(a, L, o) = cone(.0125, .0008, L, segs=8, z0=0) | scale(.55, 1, 1) | rot(0, atan(o / L) * 57.3, a * 57.3) | move(.012 * cos(a), .012 * sin(a), .155)
+feuilles = union([_f(a, .15, .018) for a in [0, 1.6, 3.1, 4.7]] + [_f(a, .13, .055) for a in [.5, 1.5, 2.6, 3.6, 4.7, 5.7]] + [_f(a, .075, .080) for a in [0, .9, 1.8, 2.7, 3.6, 4.5, 5.4]]) | mat("laque", color=(.09, .24, .06))

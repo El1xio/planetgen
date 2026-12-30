@@ -27,6 +27,7 @@ const SIM_LAG_WGSL: &str = include_str!("shaders/sim_lag.wgsl");
 mod basins;
 mod beacons;
 mod city_looks;
+mod city_shops;
 mod clock;
 mod flora;
 mod finish;

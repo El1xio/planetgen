@@ -1,0 +1,6 @@
+# Une visière d'un seul tenant, un trait de lumière au front.
+_p = [(-.078 + .156 * i / 24, -.030 * cos((i / 24 - .5) * 3.0)) for i in range(25)]
+_q = [(-.072 + .144 * i / 24, .006 - .028 * cos((i / 24 - .5) * 3.0)) for i in range(25)]
+verres = extrude2d(_p + [_q[24 - i] for i in range(25)], -.020, .018, plane="xy") | mat("laque", color=(.02, .16, .22))
+monture = union([tube([(x, y - .001, .019) for (x, y) in _p], r=.0038)] + [tube([(s * .078, -.002, .016), (s * .080, .050, .012), (s * .076, .130, .0)], r=.0050) for s in [-1, 1]] + [ellipsoid(.008, .006, .010, at=(0, -.030, -.020))]) | mat("laque", color=(.62, .62, .62))
+trait = tube([(x, y - .004, .012) for (x, y) in _p], r=.0018) | mat("lampe", color=(.05, .80, 1))

@@ -1,0 +1,12 @@
+# Une locomotive à vapeur de train électrique, qui va vers -x.
+chassis = box(.250, .062, .016, at=(0, 0, .040)) | bevel(all, .003) | mat("laque", color=(.03, .03, .035))
+chaudiere = union([cyl(.034, .150, axis=x, at=(-.040, 0, .085), segs=36), cyl(.0365, .010, axis=x, at=(-.070, 0, .085), segs=36), cyl(.0365, .010, axis=x, at=(-.015, 0, .085), segs=36)]) | mat("laque", color=(.03, .20, .10))
+face = union([cyl(.036, .012, axis=x, at=(-.118, 0, .085), segs=36), cyl(.010, .020, axis=x, at=(-.122, 0, .085))]) | mat("laque", color=(.03, .03, .035))
+cabine = box(.075, .076, .098, z0=.048, at=(.075, 0, 0)) | cut(box(.036, .2, .034, at=(.075, 0, .118))) | bevel(vertical, .003) | mat("laque", color=(.03, .20, .10))
+toit = box(.094, .088, .009, at=(.075, 0, .150)) | bevel(all, .003) | mat("laque", color=(.55, .04, .03))
+laiton = union([revolve([(0, .110), (.013, .110), (.011, .142), (.017, .160), (.013, .166), (0, .166)], segs=24, at=(-.092, 0, 0)), revolve([(0, .110), (.014, .110), (.014, .128), (.006, .140), (0, .141)], segs=24, at=(-.042, 0, 0)), tube([(-.115, -.036, .098), (.036, -.036, .098)], r=.0028), cyl(.010, .012, axis=x, at=(-.124, 0, .127))]) | mat("chrome", color=(.78, .53, .20))
+phare = cyl(.008, .006, axis=x, at=(-.131, 0, .127)) | mat("lampe", color=(1, .85, .5))
+roues = union([cyl(r, .010, axis="y", at=(x, y, r), segs=28) for (x, r) in [(-.095, .017), (-.045, .026), (.012, .026), (.069, .026)] for y in [-.032, .032]]) | mat("laque", color=(.45, .03, .025))
+jantes = union([torus(r - .002, .0032, segs=28, rings=8, rot=(90, 0, 0), at=(x, -.0375, r)) for (x, r) in [(-.095, .017), (-.045, .026), (.012, .026), (.069, .026)]]) | mat("chrome", color=(.55, .56, .57))
+bielle = union([box(.130, .004, .006, at=(.012, -.041, .020)), cyl(.013, .034, axis=x, at=(-.092, -.034, .044))]) | mat("chrome", color=(.55, .56, .57))
+chasse = extrude2d([(-.155, .008), (-.122, .008), (-.122, .044), (-.132, .044)], -.028, .028, plane="xz") | mat("laque", color=(.55, .04, .03))

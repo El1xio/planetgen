@@ -6,6 +6,7 @@
 
 use planetgen_core::{pipelines, turns};
 
+use crate::city_shops;
 use crate::flora_city::Style;
 
 const DRAW: &str = include_str!("shaders/city_looks.wgsl");
@@ -35,9 +36,7 @@ fn cast_for(style: Style) -> Vec<(u32, [Vec<u8>; 3])> {
     let own = own(style).map_or_else(Vec::new, |f| cast(f, &[]));
     let had: Vec<u32> = own.iter().map(|c| c.0).collect();
     let signs = if style == Style::Racks { signs() } else { Vec::new() };
-    // (Only these have shop windows: `STALL` in tools/ville/recettes_neon.py.)
-    let shops = if matches!(style, Style::Racks | Style::Panes | Style::Steel) { shops(CLOSE + GRAINS + signs.len() as u32) } else { Vec::new() };
-    own.into_iter().chain(cast(CAST, &had)).chain(signs).chain(shops).collect()
+    own.into_iter().chain(cast(CAST, &had)).chain(signs).collect()
 }
 
 const CLOSE: u32 = 100;
@@ -49,16 +48,6 @@ fn signs() -> Vec<(u32, [Vec<u8>; 3])> {
     let read = |p: &[u8]| image::load_from_memory_with_format(p, image::ImageFormat::Png).expect("signs").into_rgba8().into_raw();
     let all = [read(include_bytes!("assets/enseignes-lettres.png")), read(include_bytes!("assets/enseignes-pubs.png"))].concat();
     all.chunks_exact((SIDE * SIDE * 4) as usize).zip(CLOSE + GRAINS..).map(|(t, k)| (k, [t.to_vec(), Vec::new(), Vec::new()])).collect()
-}
-
-/// The shops of ground_city_shops.wgsl (tools/ville/etals.py): twenty walls, twenty of what stands before them, cut out, six sheets of signs.
-fn shops(first: u32) -> Vec<(u32, [Vec<u8>; 3])> {
-    let read = |p: &[u8]| image::load_from_memory(p).expect("shops").into_rgba8().into_raw();
-    let mut before = read(include_bytes!("assets/etals-devants.jpg"));
-    let mask = image::load_from_memory(include_bytes!("assets/etals-masque.png")).expect("shops").into_luma8().into_raw();
-    before.chunks_exact_mut(4).zip(mask).for_each(|(t, a)| t[3] = a);
-    let all = [read(include_bytes!("assets/etals-fonds.jpg")), before, read(include_bytes!("assets/etals-enseignes.jpg"))].concat();
-    all.chunks_exact((SIDE * SIDE * 4) as usize).zip(first..).map(|(t, k)| (k, [t.to_vec(), Vec::new(), Vec::new()])).collect()
 }
 
 /// The tiles that were cast, their texels; not those of `but`.
@@ -108,6 +97,8 @@ pub struct CityLooks {
     pub close: wgpu::TextureView,
     /// How far each place stands out: 0 a metre behind the face of the wall, 1 0.9 m before it.
     pub relief: wgpu::TextureView,
+    /// What is behind the panes of the shops (city_shops.rs).
+    pub shops: wgpu::TextureView,
 }
 
 /// The face of the wall, in there.
@@ -129,11 +120,12 @@ fn shrunk(first: Vec<u8>) -> Vec<Vec<u8>> {
 }
 
 impl CityLooks {
+    /// (Only the racks, the panes and the steel have shop windows: `STALL` in tools/ville/recettes_neon.py.)
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, style: Style) -> CityLooks {
-        Self::from(device, queue, [DRAW, FINISH, SHRINK], cast_for(style))
+        Self::from(device, queue, [DRAW, FINISH, SHRINK], cast_for(style), matches!(style, Style::Racks | Style::Panes | Style::Steel))
     }
 
-    fn from(device: &wgpu::Device, queue: &wgpu::Queue, [draw, finish, shrink]: [&str; 3], cast: Vec<(u32, [Vec<u8>; 3])>) -> CityLooks {
+    fn from(device: &wgpu::Device, queue: &wgpu::Queue, [draw, finish, shrink]: [&str; 3], cast: Vec<(u32, [Vec<u8>; 3])>, shops: bool) -> CityLooks {
         let mips = SIDE.ilog2() + 1;
         let tex = |label, layers, mips, format, usage| {
             let size = wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: layers };
@@ -213,7 +205,7 @@ impl CityLooks {
             run(&mut enc, &halve, &[view(&lc[k]), view(&lc[k + 1])], [g, g, grains]);
         }
         turns::submit(queue, enc.finish());
-        CityLooks { a: a.create_view(&array), b: b.create_view(&array), close: close.create_view(&array), relief: relief_.create_view(&array) }
+        CityLooks { a: a.create_view(&array), b: b.create_view(&array), close: close.create_view(&array), relief: relief_.create_view(&array), shops: city_shops::view(device, queue, shops) }
     }
 }
 
@@ -320,10 +312,10 @@ mod tests {
         let gpu = planetgen_core::Gpu::headless().unwrap();
         let t0 = std::time::Instant::now();
         let wait = || gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let l = CityLooks::from(&gpu.device, &gpu.queue, [&texts[0], &texts[1], &texts[2]], tiles());
+        let l = CityLooks::from(&gpu.device, &gpu.queue, [&texts[0], &texts[1], &texts[2]], tiles(), false);
         wait();
         let t1 = std::time::Instant::now();
-        CityLooks::from(&gpu.device, &gpu.queue, [&texts[0], &texts[1], &texts[2]], tiles());
+        CityLooks::from(&gpu.device, &gpu.queue, [&texts[0], &texts[1], &texts[2]], tiles(), false);
         wait();
         println!("first {:?}, again {:?}", t1 - t0, t1.elapsed());
         let mip: u32 = env("CITY_MIP").map_or(0, |m| m.parse().unwrap());

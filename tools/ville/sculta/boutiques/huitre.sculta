@@ -1,0 +1,5 @@
+# Une huître ouverte, vue de face : coque feuilletée, nacre, chair.
+def _t(k, d) = [(k * .040 * (1 + .10 * cos(3 * 2 * pi * i / 36 + d) + .05 * cos(7 * 2 * pi * i / 36)) * cos(2 * pi * i / 36), k * .052 * (1 + .10 * cos(3 * 2 * pi * i / 36 + d) + .05 * cos(7 * 2 * pi * i / 36)) * sin(2 * pi * i / 36) + .054) for i in range(36)]
+coque = union([extrude2d(_t(1 - .07 * j, .3 * j), -.004 + j * .005, .003 + j * .005, plane="xz") for j in range(4)]) | mat("mat", color=(.30, .28, .24))
+nacre = extrude2d(_t(.86, 0), -.0065, -.002, plane="xz") | mat("laque", color=(.76, .74, .70))
+chair = union([ellipsoid(.024, .006, .032, at=(0, -.007, .052)), ellipsoid(.014, .007, .016, at=(.006, -.010, .066))]) | mat("laque", color=(.58, .54, .44))

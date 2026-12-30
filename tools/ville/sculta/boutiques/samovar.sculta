@@ -1,0 +1,9 @@
+# Une fontaine à thé en cuivre : panse, robinet, anses, cheminée, sa théière au chaud.
+panse = revolve([(0, .10), (.07, .10), (.09, .13), (.135, .20), (.155, .29), (.150, .37), (.120, .42), (.125, .435), (.10, .46), (.06, .47), (.05, .52), (0, .52)], segs=56) | mat("chrome", color=(.80, .36, .17), metallic=1)
+pied = union([revolve([(0, .03), (.10, .03), (.105, .045), (.06, .07), (.05, .10), (0, .10)], segs=40), box(.24, .24, .03, z0=0) | bevel(all, .008, segs=2)]) | mat("chrome", color=(.78, .53, .20), metallic=1)
+godrons = union([ellipsoid(.014, .010, .075, segs=10, rings=10, at=(.148 * cos(2 * pi * k / 24), .148 * sin(2 * pi * k / 24), .305)) for k in range(24)]) | mat("chrome", color=(.84, .42, .21), metallic=1)
+cercles = union([torus(.123, .006, segs=48, rings=8, at=(0, 0, .430)), torus(.080, .005, segs=40, rings=8, at=(0, 0, .118))]) | mat("chrome", color=(.80, .55, .22), metallic=1)
+anses = union([arc_tube(center=(s * .150, 0, .33), rx=s * .062, rz=.062, start=-80, end=80, r=.009) for s in [1, -1]]) | mat("laque", color=(.05, .025, .018))
+robinet = union([cyl(.012, .10, segs=16, axis=y, at=(0, -.155, .19)), cyl(.015, .035, segs=16, at=(0, -.200, .178)), cyl(.006, .05, segs=12, at=(0, -.180, .220)), box(.055, .012, .014, at=(0, -.180, .245)) | bevel(all, .004, segs=2)]) | mat("chrome", color=(.80, .55, .22), metallic=1)
+theiere = union([ellipsoid(.075, .075, .056, at=(0, 0, .585)), cyl(.05, .02, segs=30, z0=.518), tube([(.06, 0, .575), (.10, 0, .60), (.125, 0, .635)], r=.012), arc_tube(center=(-.075, 0, .59), rx=-.045, rz=.038, start=-80, end=80, r=.007)]) | mat("laque", color=(.74, .70, .64))
+bouton = union([ellipsoid(.038, .038, .012, at=(0, 0, .636)), sphere(.012, segs=14, at=(0, 0, .655))]) | mat("chrome", color=(.80, .55, .22), metallic=1)

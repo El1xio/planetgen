@@ -1,0 +1,9 @@
+# L'appareil d'examen de la vue : deux tourelles de verres, leurs molettes, la barre qui les porte.
+def _disque(s) = cyl(.098, .036, axis=y, at=(s * .096, 0, .120), segs=52) | bevel(all, .007, segs=2)
+corps = union([_disque(-1), _disque(1), box(.10, .030, .070, at=(0, .006, .165)) | bevel(all, .008, segs=2)]) | cut(cyl(.021, .2, axis=y, at=(-.044, 0, .105), segs=32)) | cut(cyl(.021, .2, axis=y, at=(.044, 0, .105), segs=32)) | mat("laque", color=(.04, .045, .055))
+anneaux = union([torus(.022, .0042, segs=32, rings=8, rot=(90, 0, 0), at=(s * .044, -.020, .105)) for s in [-1, 1]] + [torus(.090, .0035, segs=52, rings=8, rot=(90, 0, 0), at=(s * .096, -.018, .120)) for s in [-1, 1]]) | mat("chrome", color=(.60, .61, .62))
+verres = union([cyl(.0105, .006, axis=y, at=(s * .096 + .066 * cos(i * pi / 5 + .3), -.019, .120 + .066 * sin(i * pi / 5 + .3)), segs=20) for s in [-1, 1] for i in range(10) if (s * (s * .096 + .066 * cos(i * pi / 5 + .3)) > .075)]) | mat("lampe", color=(.35, .75, .85))
+molettes = union([cyl(r, .022, axis=y, at=(s * x, -.026, z), segs=26) for s in [-1, 1] for (x, z, r) in [(.120, .120, .021), (.180, .075, .015), (.060, .060, .013), (.150, .195, .013)]] + [cyl(.016, .030, axis=x, at=(s * .203, 0, .130), segs=24) for s in [-1, 1]]) | mat("chrome", color=(.60, .61, .62))
+croix = union([tube([(s * .044, -.028, .080), (s * .062, -.034, .040)], r=.004) for s in [-1, 1]] + [torus(.017, .004, segs=26, rings=8, rot=(90, 0, 0), at=(s * .066, -.036, .022)) for s in [-1, 1]]) | mat("chrome", color=(.78, .53, .20))
+barre = union([box(.300, .016, .014, at=(0, .004, .236)) | bevel(all, .003), box(.030, .030, .080, at=(0, .010, .240)) | bevel(all, .005), cyl(.012, .110, z0=.270, at=(0, .010, 0))]) | mat("laque", color=(.70, .70, .68))
+appui = tube([(-.028, -.018, .182), (0, -.026, .186), (.028, -.018, .182)], r=.009) | mat("mat", color=(.05, .30, .34))

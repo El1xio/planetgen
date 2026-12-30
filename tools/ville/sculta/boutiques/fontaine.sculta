@@ -1,0 +1,12 @@
+# Une fontaine à chocolat : pied d'acier, trois vasques, les nappes qui tombent.
+pied = revolve([(0, 0), (.19, 0), (.20, .015), (.20, .10), (.185, .125), (.05, .135), (0, .135)], segs=56) | mat("chrome", color=(.60, .60, .60), metallic=1)
+bouton = union([cyl(.016, .03, segs=20, axis=y, at=(x, -.20, .055)) for x in [-.06, .06]]) | mat("chrome", color=(.78, .53, .20), metallic=1)
+bassin = revolve([(0, .125), (.17, .125), (.215, .170), (.222, .185), (.212, .186), (.16, .145), (0, .145)], segs=56) | mat("chrome", color=(.62, .62, .62), metallic=1)
+bain = cyl(.198, .014, segs=48, z0=.158) | mat("laque", color=(.18, .062, .022))
+colonne = cyl(.024, .52, segs=24, z0=.13) | mat("chrome", color=(.62, .62, .62), metallic=1)
+def _r(i, k, f, d) = 1 + k * cos(2 * pi * i * f / 84 + d) + k * .5 * cos(2 * pi * i * (f + 4) / 84)
+def _tour(R, k, f, d) = [(R * _r(i, k, f, d) * cos(2 * pi * i / 84), R * _r(i, k, f, d) * sin(2 * pi * i / 84)) for i in range(84)]
+def _nappe(R, z1, z0, f) = loft([(z0, _tour(R * 1.05, .040, f, .3)), ((z0 + z1) / 2, _tour(R * 1.01, .034, f, .1)), (z1 - .022, _tour(R, .020, f, 0)), (z1 - .006, _tour(R * .93, .006, f, 0)), (z1 + .012, _tour(R * .45, 0, f, 0)), (z1 + .030, _tour(.030, 0, f, 0))])
+nappes = union([_nappe(.158, .310, .185, 11), _nappe(.114, .455, .365, 9), _nappe(.074, .590, .505, 7)]) | mat("laque", color=(.21, .075, .026))
+vasques = union([revolve([(0, z - .050), (.03, z - .048), (R * .86, z - .012), (R * .80, z - .004), (0, z - .004)], segs=48) for (R, z) in [(.158, .305), (.114, .450), (.074, .585)]]) | mat("chrome", color=(.66, .66, .66), metallic=1)
+dome = union([sphere(.036, segs=24, at=(0, 0, .625)), cone(.034, .006, .05, segs=24, z0=.63)]) | mat("laque", color=(.21, .075, .026))

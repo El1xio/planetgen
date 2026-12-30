@@ -1,0 +1,3 @@
+# Trois montures, vues de face : nez à l'origine, branches vers +y.
+monture = union([torus(.026, .0042, segs=36, rings=10, rot=(90, 0, 0), at=(s * .033, 0, 0)) for s in [-1, 1]] + [tube([(-.009, 0, .010), (0, -.002, .014), (.009, 0, .010)], r=.0036)] + [tube([(s * .058, 0, .008), (s * .068, .004, .010), (s * .070, .060, .010), (s * .069, .120, .0), (s * .067, .135, -.018)], r=.0033) for s in [-1, 1]]) | mat("laque", color=(.03, .03, .035))
+verres = union([cyl(.025, .002, axis=y, at=(s * .033, 0, 0), segs=36) for s in [-1, 1]]) | mat("laque", color=(.45, .62, .66))

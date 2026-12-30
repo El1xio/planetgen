@@ -1,0 +1,5 @@
+# Une demi-pastèque, la coupe vers la rue, et une tranche devant.
+ecorce = ellipsoid(.150, .130, .120, segs=48, rings=24, at=(0, 0, .120)) | cut(box(.5, .3, .5, at=(0, -.15, .12))) | mat("laque", color=(.05, .20, .045))
+blanc = cyl(1, .006, segs=56) | rot(90, 0, 0) | scale(.144, 1, .114) | move(0, -.001, .120) | mat("laque", color=(.66, .74, .44))
+chair = cyl(1, .008, segs=56) | rot(90, 0, 0) | scale(.128, 1, .099) | move(0, -.003, .120) | mat("laque", color=(.70, .055, .045))
+pepins = union([ellipsoid(.0050, .003, .0085, segs=8, rings=6, at=(q * .128 * cos(a), -.008, .12 + q * .099 * sin(a)), rot=(0, 90 - a * 57.3, 0)) for (q, n) in [(.45, 7), (.72, 12)] for a in [2 * pi * k / n for k in range(n)]]) | mat("laque", color=(.02, .012, .010))

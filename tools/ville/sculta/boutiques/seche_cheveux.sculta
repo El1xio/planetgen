@@ -1,0 +1,8 @@
+# Sèche-cheveux d'atelier, son bec vers la gauche.
+corps = revolve([(0, -.085), (.030, -.085), (.043, -.070), (.046, -.03), (.044, .03), (.034, .075), (.027, .10), (0, .10)], segs=40) | rot(0, -90, 0) | move(0, 0, .185) | mat("laque", color=(.70, .22, .10))
+bec = revolve([(0, 0), (.029, 0), (.024, .05), (.030, .062), (0, .062)], segs=36) | rot(0, -90, 0) | move(-.095, 0, .185) | mat("chrome", color=(.62, .63, .64))
+grille = [cyl(r, .006, segs=32, axis=x, at=(.082 + d, 0, .185)) for (r, d) in [(.036, 0), (.026, .005), (.014, .010)]] | mat("chrome", color=(.62, .63, .64))
+_m = fillet2d([(.005, .155, .01), (.055, .155, .01), (.075, .012, .014), (.032, .005, .014)], segs=6)
+manche = extrude2d(_m, -.018, .018, plane="xz") | bevel(outer_rim, .008, segs=3) | mat("laque", color=(.03, .03, .034))
+bouton = box(.012, .044, .026, at=(.022, 0, .110)) | bevel(all, .004, segs=2) | mat("laque", color=(.75, .72, .64))
+jonc = torus(.046, .004, segs=40, rot=(0, 90, 0), at=(.030, 0, .185)) | mat("chrome", color=(.78, .53, .20))

@@ -1,0 +1,10 @@
+# Casque de scaphandrier : cuivre, hublots à grille, collerette et ses boulons.
+casque = sphere(.150, segs=56, rings=32, at=(0, 0, .245)) | mat("chrome", color=(.72, .30, .13))
+collerette = revolve([(0, 0), (.165, 0), (.190, .012), (.186, .030), (.140, .075), (.125, .110), (0, .110)], segs=56) | mat("chrome", color=(.66, .27, .12))
+col = [torus(r, .009, segs=56, at=(0, 0, z)) for (r, z) in [(.127, .108), (.122, .128)]] | mat("chrome", color=(.78, .53, .20))
+boulons = [union([cyl(.011, .014, segs=6, at=(.166 * cos(pi * (k + .5) / 6), .166 * sin(pi * (k + .5) / 6), .040)), cyl(.006, .024, segs=12, at=(.166 * cos(pi * (k + .5) / 6), .166 * sin(pi * (k + .5) / 6), .046))]) for k in range(12)] | mat("chrome", color=(.78, .53, .20))
+_h = union([torus(.060, .012, segs=44, rot=(90, 0, 0), at=(0, -.140, 0)), cyl(.060, .05, segs=40, axis="y", at=(0, -.118, 0))])
+hublots = [_h | move(0, 0, .255), _h | rot(0, 0, 72) | scale(.92, .92, .92) | move(0, 0, .262), _h | rot(0, 0, -72) | scale(.92, .92, .92) | move(0, 0, .262)] | mat("chrome", color=(.78, .53, .20))
+vitre = cyl(.050, .008, segs=40, axis="y", at=(0, -.151, .255)) | mat("lampe", color=(.05, .16, .19))
+grille = [box(.004, .008, .096, at=(u, -.160, .255)) for u in [-.020, 0, .020]] + [box(.096, .008, .004, at=(0, -.160, .255 + u)) for u in [-.020, .020]] | mat("chrome", color=(.78, .53, .20))
+valve = union([cyl(.016, .040, segs=20, axis="y", at=(.082, -.112, .352), rot=(-30, 0, 30)), cyl(.022, .035, segs=20, at=(0, 0, .400)), torus(.026, .006, segs=28, at=(0, 0, .418))]) | mat("chrome", color=(.78, .53, .20))

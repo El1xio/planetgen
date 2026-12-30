@@ -1,0 +1,10 @@
+# Chariot de laverie : panier de fil chromé, montants, barre, roulettes.
+_h = .66
+_b = .36
+cadre = union([tube([(-.27, -.20, z), (.27, -.20, z), (.27, .20, z), (-.27, .20, z), (-.27, -.20, z)], r=.009) for z in [_b, _h]] + [tube([(x, y, .10), (x, y, _h)], r=.009) for x in [-.27, .27] for y in [-.20, .20]]) | mat("chrome", color=(.62, .63, .64))
+fils = [tube([(-.25 + .05 * i, -.20, _h), (-.25 + .05 * i, -.20, _b), (-.25 + .05 * i, .20, _b), (-.25 + .05 * i, .20, _h)], r=.0035) for i in range(11)] | mat("chrome", color=(.62, .63, .64))
+fils2 = [tube([(-.27, -.20, z), (.27, -.20, z)], r=.0035) for z in [.43, .50, .57]] | mat("chrome", color=(.62, .63, .64))
+socle = union([tube([(-.27, -.20, .12), (.27, -.20, .12)], r=.009), tube([(-.27, .20, .12), (.27, .20, .12)], r=.009), tube([(-.27, -.20, .12), (-.27, .20, .12)], r=.009), tube([(.27, -.20, .12), (.27, .20, .12)], r=.009)]) | mat("chrome", color=(.62, .63, .64))
+arceau = tube([(-.27, .20, .64), (-.27, .20, 1.46), (-.22, .20, 1.52), (.22, .20, 1.52), (.27, .20, 1.46), (.27, .20, .64)], r=.011) | mat("chrome", color=(.62, .63, .64))
+roues = [cyl(.042, .024, segs=24, axis="x", at=(x, y, .042)) for x in [-.27, .27] for y in [-.20, .20]] | mat("laque", color=(.03, .03, .035))
+moyeux = [cyl(.018, .030, segs=18, axis="x", at=(x, y, .042)) for x in [-.27, .27] for y in [-.20, .20]] | mat("laque", color=(.72, .12, .06))

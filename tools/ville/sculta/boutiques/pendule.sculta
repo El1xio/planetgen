@@ -1,0 +1,10 @@
+# Pendule de cheminée : marbre, colonnettes, cadran, urne.
+socle = union([box(.30, .13, .022, z0=0) | bevel(all, .006, segs=2), box(.27, .11, .022, z0=.020) | bevel(all, .006, segs=2)]) | mat("laque", color=(.045, .11, .09))
+_c = fillet2d([(-.085, 0, .004), (.085, 0, .004), (.085, .155, .07), (0, .215, .10), (-.085, .155, .07)], segs=8)
+corps = extrude2d(_c, -.045, .045, plane="xz") | move(0, 0, .040) | mat("laque", color=(.045, .11, .09))
+colonnes = [union([cyl(.012, .125, segs=20, at=(x, -.030, .108)), cyl(.017, .010, segs=20, at=(x, -.030, .046)), cyl(.018, .012, segs=20, at=(x, -.030, .172)), sphere(.015, segs=18, rings=12, at=(x, -.030, .190))]) for x in [-.112, .112]] | mat("chrome", color=(.78, .53, .20))
+lunette = torus(.066, .008, segs=48, rot=(90, 0, 0), at=(0, -.047, .155)) | mat("chrome", color=(.78, .53, .20))
+cadran = cyl(.064, .010, segs=48, axis=y, at=(0, -.044, .155)) | mat("lampe", color=(.80, .74, .60))
+heures = union([box(.0035, .004, .013, at=(.050 * sin(2 * pi * i / 12), -.050, .155 + .050 * cos(2 * pi * i / 12)), rot=(0, 30 * i, 0)) for i in range(12)] + [box(.004, .004, .036, at=(.010, -.051, .168), rot=(0, 38, 0)), box(.0032, .004, .046, at=(-.018, -.051, .167), rot=(0, -58, 0))]) | mat("mat", color=(.02, .015, .012))
+urne = revolve([(0, .250), (.022, .250), (.010, .262), (.008, .270), (.030, .295), (.028, .315), (.014, .325), (.016, .330), (.004, .345), (0, .346)], segs=28) | move(0, 0, -.026) | mat("chrome", color=(.78, .53, .20))
+balancier = union([box(.004, .004, .040, at=(0, -.050, .075)), cyl(.013, .006, segs=24, axis=y, at=(0, -.050, .062))]) | mat("chrome", color=(.85, .60, .24))

@@ -1,0 +1,7 @@
+# Un wagon du même train.
+caisse = box(.190, .072, .074, z0=.040) | bevel(all, .004, segs=2) | mat("laque", color=(.45, .05, .04))
+bande = box(.192, .074, .010, at=(0, 0, .058)) | mat("laque", color=(.75, .60, .25))
+fenetres = union([box(.022, .004, .026, at=(-.072 + i * .036, -.0365, .088)) for i in range(5)]) | mat("lampe", color=(1, .72, .35))
+toit = extrude2d([(-.042, .113), (.042, .113), (.036, .124), (.018, .131), (-.018, .131), (-.036, .124)], -.100, .100, plane="yz") | mat("laque", color=(.62, .60, .54))
+chassis = union([box(.200, .050, .012, at=(0, 0, .036)), box(.030, .012, .008, at=(-.110, 0, .034))]) | mat("laque", color=(.03, .03, .035))
+roues = union([cyl(.018, .010, axis=y, at=(x, -.030, .018), segs=24) for x in [-.075, -.040, .040, .075]]) | mat("chrome", color=(.45, .46, .47))

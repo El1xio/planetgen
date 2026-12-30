@@ -1,0 +1,6 @@
+# Un seau à champagne, sa bouteille, la glace.
+seau = revolve([(0, 0), (.060, 0), (.066, .008), (.060, .020), (.085, .16), (.092, .20), (.098, .206), (.092, .212), (.082, .205), (.074, .16), (0, .16)], segs=44) | mat("metal", color=(.74, .74, .75), metallic=1)
+anses = union([torus(.024, .005, segs=24, rings=8, at=(s * .100, 0, .165), rot=(90, 0, 0)) for s in [1, -1]]) | mat("chrome", color=(.78, .53, .20), metallic=1)
+glace = union([box(.034, .034, .030, at=(.050 * cos(k * 1.05), .050 * sin(k * 1.05), .200 + .010 * (k % 2)), rot=(k * 31, k * 47, k * 13)) for k in range(6)]) | mat("verre", color=(.70, .82, .86))
+bouteille = revolve([(0, .10), (.037, .10), (.037, .24), (.030, .29), (.0155, .335), (.0145, .37), (0, .37)], segs=30) | rot(0, 14, 0) | move(-.045, 0, 0) | mat("verre", color=(.03, .11, .045))
+coiffe = revolve([(0, .325), (.0185, .325), (.0165, .370), (.0195, .378), (.0195, .395), (.014, .408), (0, .410)], segs=26) | rot(0, 14, 0) | move(-.045, 0, 0) | mat("chrome", color=(.80, .55, .20), metallic=1)

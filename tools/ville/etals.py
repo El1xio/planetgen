@@ -1,8 +1,8 @@
-"""L'intérieur des boutiques : vingt métiers (huit ici, quatre dans chacun des modules de PLUS) modelés au hasard dans Blender (marchandises, meubles, vendeurs), photographiés bien de
+"""L'intérieur des boutiques : quarante métiers (huit ici, les autres dans les modules de PLUS) et seize boutiques tirées au sort (etals_hasard.py), modelés au hasard dans Blender (marchandises, meubles, vendeurs), photographiés bien de
 face par Cycles en trois plans, que `shop_inside` (ground_city_shops.wgsl) remet en profondeur derrière chaque vitrine. Écrit
 crates/planetgen-render/src/assets/etals-*.jpg et etals-masque.png. Aucune vraie marque.
 
-    python tools/ville/etals.py [--grains 160] [--seul 1,4] [--planche apercu.jpg]
+    python tools/ville/etals.py [--grains 160] [--seul 1,4] [--planche apercu.jpg] [--graine 1] [--enseignes, qui ne refait que celles-ci]
 
 Il faut Pillow et Blender 5.3 (BLENDER_EXE pour un autre)."""
 import glob
@@ -17,12 +17,16 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 SORTIE = os.path.join(ICI, "..", "..", "crates", "planetgen-render", "src", "assets")
 sys.path.insert(0, ICI)
 import etals_cafe
+import etals_gourmand
+import etals_hasard
+import etals_loisirs
+import etals_mode
 import etals_rue
 import etals_table
 
-# Each of them: METIERS (four names), NOMS (their names over the doors, twice four), LAMPES, petit(im, d, k) that draws the small sign of the
-# trade k (0 to 3) or something of its street (4 to 7), modeler(o), which gives its four functions, `o` being all that `modeler` has here.
-PLUS = [etals_table, etals_rue, etals_cafe]
+# Each of them: METIERS (n names), NOMS (their names over the doors, twice n), LAMPES, petit(im, d, k) that draws the small sign of the
+# trade k (0 to n - 1) or a poster of its street (n to 2n - 1), modeler(o), which gives its n functions, `o` being all that `modeler` has here.
+PLUS = [etals_table, etals_rue, etals_cafe, etals_gourmand, etals_loisirs, etals_mode, etals_hasard]
 METIERS = ["superette", "burger", "composants", "habits", "protheses", "boulangerie", "jeux", "pub"] + [m for p in PLUS for m in p.METIERS]
 # Metres of a picture, across and up (as in ground_city_shops.wgsl), then texels: the wall, what is before the window, the middle.
 LARGE, HAUT, BAS = 4.0, 3.2, 2.0
@@ -167,15 +171,22 @@ def sur_deux(noms, petit, ordre):
 
 
 def enseignes():
-    """All the sheets: names and small signs of the trades here, then the same of the others, two modules to a pair of sheets."""
-    out = [*sur_deux(NOMS, petit, METIERS[:8])]
-    for i in range(0, len(PLUS), 2):
-        deux = PLUS[i:i + 2]
-        rien = [("#101114", "#101114", "impact", "-")] * 4
-        # (The first: 0 to 3 and 8 to 11; the second: 4 to 7 and 12 to 15.)
-        noms = [n for d in (0, 4) for m in (deux + [None])[:2] for n in (m.NOMS[d:d + 4] if m else rien)]
-        autre = lambda im, d, k: deux[k // 4 % 2].petit(im, d, k % 4 + 4 * (k > 7)) if k // 4 % 2 < len(deux) else None
-        out += sur_deux(noms, autre, [x for m in deux for x in m.METIERS] + ["-"] * 4)
+    """All the sheets, three for eight trades: a first name and a second, a third and a fourth (etals_hasard.nom); own small signs, then as many posters."""
+    noms, propres, affiches = [NOMS[:8], NOMS[8:]], [(petit, k) for k in range(8)], [(petit, k) for k in range(8, 16)]
+    for m in PLUS:
+        n = len(m.METIERS)
+        noms = [noms[0] + m.NOMS[:n], noms[1] + m.NOMS[n:]]
+        propres, affiches = propres + [(m.petit, k) for k in range(n)], affiches + [(m.petit, k) for k in range(n, 2 * n)]
+    out = []
+    for i in range(0, len(METIERS), 8):
+        ici = lambda l: (l[i:i + 8] + [None] * 8)[:8]
+        huit = ici(propres) + ici(affiches)
+        rien = ("#101114", "#101114", "impact", "-")
+        eux = (METIERS[i:i + 8] + ["-"] * 8)[:8]
+        de = lambda m: etals_hasard.tirage(int(m[6:])) if m.startswith("hasard") else [m]
+        tires = [etals_hasard.nom(de(m), v) if m != "-" else rien for v in (2, 3) for m in eux]
+        a, b = sur_deux([n or rien for n in ici(noms[0]) + ici(noms[1])], lambda im, d, k: huit[k] and huit[k][0](im, d, huit[k][1]), eux)
+        out += [a, sur_deux(tires, lambda *a: None, ["-"] * 8)[0], b]
     return out
 
 
@@ -224,6 +235,11 @@ def etiquettes(chemin):
     tout.save(chemin)
 
 
+def photographier(tmp, qui, grains, bavard):
+    blender = os.environ.get("BLENDER_EXE") or sorted(glob.glob("C:/Program Files/Blender Foundation/*/blender.exe"))[-1]
+    subprocess.run([blender, "--background", "--factory-startup", "--python-exit-code", "1", "--python", os.path.abspath(__file__), "--", tmp, ",".join(map(str, qui)), grains], check=True, stdout=None if bavard else subprocess.DEVNULL)
+
+
 def main():
     from PIL import Image
     args = sys.argv[1:]
@@ -233,10 +249,10 @@ def main():
     os.makedirs(tmp, exist_ok=True)
     etiquettes(os.path.join(tmp, "etiquettes.png"))
     feuilles = enseignes()
-    for k in range(len(feuilles) // 2):
-        feuilles[2 * k + 1].save(os.path.join(tmp, f"petits{k}.png"))
-    blender = os.environ.get("BLENDER_EXE") or sorted(glob.glob("C:/Program Files/Blender Foundation/*/blender.exe"))[-1]
-    subprocess.run([blender, "--background", "--factory-startup", "--python-exit-code", "1", "--python", os.path.abspath(__file__), "--", tmp, ",".join(map(str, qui)), lire("--grains", "160")], check=True, stdout=None if "--bavard" in args else subprocess.DEVNULL)
+    for k in range(len(feuilles) // 3):
+        feuilles[3 * k + 2].save(os.path.join(tmp, f"petits{k}.png"))
+    if "--enseignes" not in args:
+        photographier(tmp, qui, lire("--grains", "160"), "--bavard" in args)
     image = lambda k, plan: Image.open(os.path.join(tmp, f"{METIERS[k]}-{plan}.png"))
     planche = lire("--planche", None)
     if planche:
@@ -249,31 +265,36 @@ def main():
                 y += h
         p.save(planche, quality=90)
     if planche:
-        t = Image.new("RGB", (2048, 512 * len(feuilles)))
+        t = Image.new("RGB", (3072, 1024 * (len(feuilles) // 3)))
         for k, im in enumerate(feuilles):
-            t.paste(im, (k % 2 * 1024, k // 2 * 1024))
+            t.paste(im, (k % 3 * 1024, k // 3 * 1024))
         t.save(planche.replace(".jpg", "-enseignes.jpg"), quality=90)
     if len(qui) < len(METIERS):
         return
-    e = Image.new("RGB", (1024, 1024 * len(feuilles)))
-    for k, im in enumerate(feuilles):
-        e.paste(im.transpose(Image.FLIP_TOP_BOTTOM), (0, k * 1024))
-    e.save(os.path.join(SORTIE, "etals-enseignes.jpg"), quality=90)
-    fond, devant, masque = Image.new("RGB", (1024, 1024 * len(METIERS))), Image.new("RGB", (1024, 1024 * len(METIERS))), Image.new("L", (1024, 1024 * len(METIERS)))
-    for k in range(len(METIERS)):
-        # (First row at the foot, as all the tiles.)
-        pose = lambda plan: image(k, plan).transpose(Image.FLIP_TOP_BOTTOM)
-        fond.paste(pose("fond").convert("RGB"), (0, k * 1024))
-        for plan, y in (("milieu", 0), ("devant", 448)):
-            im = pose(plan).convert("RGBA")
-            # (Laid on black: what the mask lets through is already less.)
-            noir = Image.new("RGBA", im.size, "black")
-            noir.alpha_composite(im)
-            devant.paste(noir.convert("RGB"), (0, k * 1024 + y))
-            masque.paste(im.getchannel("A"), (0, k * 1024 + y))
-    fond.save(os.path.join(SORTIE, "etals-fonds.jpg"), quality=88)
-    devant.save(os.path.join(SORTIE, "etals-devants.jpg"), quality=88)
-    masque.quantize(16).convert("L").save(os.path.join(SORTIE, "etals-masque.png"), optimize=True)
+    # Files of eight trades: city_shops.rs reads several at once, and one trade done again does not change them all.
+    for n in range(0, len(METIERS), 8):
+        e = Image.new("RGB", (1024, 3072))
+        for k in range(3):
+            e.paste(feuilles[n // 8 * 3 + k].transpose(Image.FLIP_TOP_BOTTOM), (0, k * 1024))
+        # (The letters need their colours whole.)
+        e.save(os.path.join(SORTIE, f"etals-enseignes-{n // 8}.jpg"), quality=90, subsampling=0)
+        if "--enseignes" in args:
+            continue
+        fond, devant, masque = Image.new("RGB", (1024, 8192)), Image.new("RGB", (1024, 8192)), Image.new("L", (1024, 8192))
+        for k in range(8):
+            # (First row at the foot, as all the tiles.)
+            pose = lambda plan: image(n + k, plan).transpose(Image.FLIP_TOP_BOTTOM)
+            fond.paste(pose("fond").convert("RGB"), (0, k * 1024))
+            for plan, y in (("milieu", 0), ("devant", 448)):
+                im = pose(plan).convert("RGBA")
+                # (Laid on black: what the mask lets through is already less.)
+                noir = Image.new("RGBA", im.size, "black")
+                noir.alpha_composite(im)
+                devant.paste(noir.convert("RGB"), (0, k * 1024 + y))
+                masque.paste(im.getchannel("A"), (0, k * 1024 + y))
+        fond.save(os.path.join(SORTIE, f"etals-fonds-{n // 8}.jpg"), quality=88)
+        devant.save(os.path.join(SORTIE, f"etals-devants-{n // 8}.jpg"), quality=88)
+        masque.quantize(16).convert("L").save(os.path.join(SORTIE, f"etals-masque-{n // 8}.png"), optimize=True)
 
 
 # ---------------------------------------------------------------- in Blender
@@ -344,7 +365,7 @@ def modeler():
         "film": lambda: matiere("film", .22, etiquette=True), "metal": lambda: matiere("metal", .32, 1.0), "chrome": lambda: matiere("chrome", .12, 1.0),
         "verre": lambda: matiere("verre", .06, verre=True), "tissu": lambda: matiere("tissu", .9, tissu=True), "bois": lambda: matiere("bois", .5, bois=True),
         "neon": lambda: matiere("neon", brille=7.0), "lampe": lambda: matiere("lampe", brille=.9), "ecran": lambda: matiere("ecran", brille=1.5, etiquette=True),
-        "papier": lambda: matiere("papier", brille=.9, etiquette=True), "peau": lambda: matiere("peau", .5), "petits0": lambda: petits_(0), "petits1": lambda: petits_(1), "petits2": lambda: petits_(2)}[n]()
+        "papier": lambda: matiere("papier", brille=.9, etiquette=True), "peau": lambda: matiere("peau", .5), **{f"petits{q}": lambda q=q: petits_(q) for q in range(9)}}[n]()
 
     def petits_(quelle):
         m = matiere(f"petits{quelle}", .4, brille=.8)
@@ -439,6 +460,31 @@ def modeler():
                 k = me.loops[l].vertex_index
                 me.uv_layers[0].data[l].uv = (min(max(k % (a + 1) / a, .02), .98) / 8, min(max(k // (a + 1) / b, .02), .98) / 8)
         return me
+
+    formes_ = {}
+
+    def sculpte(nom, x, y, z, e=1.0, turn=0.0, tilt=0.0, c=None):
+        """A shape of sculta/boutiques. `c`: other colours, by the name of a part or of a matter."""
+        if nom not in formes_:
+            points, parts, cle = [], {}, None
+            for l in open(os.path.join(ICI, "sculta", "boutiques", nom + ".obj"), encoding="ascii"):
+                q = l.split()
+                if q[0] == "v":
+                    points.append([float(a) for a in q[1:]])
+                elif q[0] == "o":
+                    piece = q[1]
+                elif q[0] == "usemtl":
+                    cle = (piece, *q[1].split(":"))
+                elif q[0] == "f":
+                    parts.setdefault(cle, []).append([int(a) - 1 for a in q[1:]])
+            formes_[nom] = []
+            for (piece, mat, coul), f in parts.items():
+                la = {a: i for i, a in enumerate(sorted({a for t in f for a in t}))}
+                me = maille([points[a] for a in la], [[la[a] for a in t] for t in f], [mat], lisse=True)
+                me.set_sharp_from_angle(angle=math.radians(35))
+                formes_[nom].append((piece, mat, tuple(map(float, coul.split(","))), me))
+        c = c or {}
+        return [objet(me, (x, y, z), c.get(piece, c.get(mat, coul)), None, turn, tilt, e) for piece, mat, coul, me in formes_[nom]]
 
     teinte = lambda r, *cs: (lambda c, k: tuple(min(x * k, 1) for x in c))(r.choice(cs), r.uniform(.75, 1.2))
     BLANC, NOIR, INOX, BOIS, SOMBRE = (.72, .71, .68), (.025, .026, .03), (.55, .56, .57), (.30, .15, .07), (.10, .055, .03)
@@ -1425,19 +1471,19 @@ def modeler():
             T.personne(r, 3.14, 1.14, (.12, .36, .20), (.04, .05, .08), tablier=(.70, .68, .62), peau=(.30, .16, .09), poil=(.016, .010, .008), chignon=True, mains=((-.30, -.30, 1.00), (.26, -.26, 1.03)), manches=.52)
         else:
             T.vitrine()
-            for x0 in (.06, 2.72):
-                g = x0 > 1
-                for j in range(2):
-                    for i in range(2):
-                        bloc(x0 + i * .61, x0 + .60 + i * .61, .14 + .05 * i, .45, .44 + .19 * j, .625 + .19 * j, BLANC, "carton", .006, r.choice(LABS))
-                rangee(r, x0 + .02, x0 + .56, .18, .82, .3, [canette, gobelet, sachet], 1), cageot(r, x0 + .92, .16, .84, .56, "tomate" if g else "orange", .55, .26)
-            for x, k in ((.40, 0), (2.94, 8)):
-                ardoise(x, .66, .03, 2.42, .66, k)
-            for x in (1.35, 2.65):
+            for j in range(2):
+                for i in range(2):
+                    bloc(.06 + i * .61, .66 + i * .61, .14 + .05 * i, .45, .44 + .19 * j, .625 + .19 * j, BLANC, "carton", .006, r.choice(LABS))
+            rangee(r, .08, .62, .18, .82, .3, [canette, gobelet, sachet], 1), cageot(r, .98, .16, .84, .56, "orange", .55, .26)
+            # On the other side: a tower of cans, a crate, jars in a row.
+            for j in range(5):
+                for i in range(5 - j):
+                    T.rond(3.62 + (i - (4 - j) / 2) * .085, .30, .44 + j * .150, [(.030, 0), (.040, .010), (.040, .138), (.034, .149), (.001, .149)], ((.50, .03, .02), (.02, .20, .36))[j % 2], n=26), T.rond(3.62 + (i - (4 - j) / 2) * .085, .30, .485 + j * .150, [(.0405, 0), (.0405, .045)], (.76, .74, .68), "laque", 26)
+            cageot(r, 3.02, .16, .44, .60, "tomate", .55, .26)
+            for i in range(5):
+                objet(*[(m, (2.80 + i * .11, .42, .70), c) for m, w, h, c, lab in [bocal(r, .24)]][0])
+            for x in (1.0, 2.65):
                 suspension(x, .30, 2.62, (.03, .16, .30), (.85, .95, 1))
-            T.tube([(0, .05, 3.13), (4, .05, 3.13)], .008, INOX, "chrome")
-            for x in (.48, .98, 3.02, 3.52):
-                T.tube([(x, .045, 3.10), (x, .05, 3.13)], .004, INOX, "chrome", 6)
 
     def burger_(r, plan):
         T = etals_table
@@ -1445,8 +1491,10 @@ def modeler():
         if plan == "fond":
             mur((.72, .70, .65), "laque")
             T.carreaux(0, 4, .92, 2.22, .10, .10, lambda i, j: ROUGE if (i + j) % 9 == 0 or j == 12 else tuple(k * r.uniform(.94, 1.03) for k in (.74, .73, .69)), 1.40)
-            for i in range(5):
-                ardoise(.04 + i * .795, .74, 1.05, 2.28, .72, (14, 10, 14, 1, 14)[i])
+            for i in (0, 2):
+                etals_gourmand.panneau(f"burger{i}.png", .06 + i * 1.31, 1.32 + i * 1.31, 2.28, 3.0, NOIR, 1.06, .85)
+            # (Between them the great burger hangs, in the picture of the window.)
+            bloc(1.37, 2.63, 1.06, 1.09, 2.28, 3.0, ROUGE, "laque", .012), T.lettres("MENU GÉANT", 2, 1.05, 2.91, .125, (.80, .52, .05), "laque", "impact", 0, .004), T.lettres("14.90", 2, 1.05, 2.345, .09, (.80, .76, .66), "laque", "impact", 0, .004)
             bloc(0, 4, 1.02, 1.1, 2.20, 2.26, ROUGE), bloc(0, 4, 1.02, 1.1, 3.02, 3.08, ROUGE)
             # The bench of steel, its doors and drawers.
             bloc(0, LARGE, .95, 1.4, .08, .88, INOX, "metal", .004), bloc(0, LARGE, .92, 1.41, .88, .92, INOX, "chrome", .010), bloc(0, LARGE, 1.02, 1.4, 0, .08, NOIR, "mat", 0)
@@ -1548,104 +1596,231 @@ def modeler():
             with T.groupe(2.10, .90, 1.475):
                 T.rond(0, 0, 0, [(.13, 0), (.15, .010), (.001, .012)], (.30, .12, .05), n=36), hamburger(r, 0, 0, .014, .066)
             for x in (2.95, 3.5):
-                bloc(x, x + .46, .4, .5, .25, 1.95, (.70, .69, .66), "laque", .03), ardoise(x + .04, .38, .385, .95, .92, 14), bloc(x + .10, x + .36, .39, .4, .62, .78, NOIR, "laque", .010), bloc(x + .15, x + .31, .382, .392, .70, .712, (.2, .9, .4), "neon", 0), bloc(x - .02, x + .48, .36, .56, 0, .25, ROUGE, "laque", .015)
+                bloc(x, x + .46, .4, .5, .25, 1.95, (.70, .69, .66), "laque", .03), etals_gourmand.tableau("burger3.png", x + .04, x + .42, .385, 1.36, 1.84, brille=.85), ardoise(x + .04, .38, .385, .92, .40, 1 if x < 3 else 10), bloc(x + .10, x + .36, .39, .4, .62, .78, NOIR, "laque", .010), bloc(x + .15, x + .31, .382, .392, .70, .712, (.2, .9, .4), "neon", 0), bloc(x - .02, x + .48, .36, .56, 0, .25, ROUGE, "laque", .015)
                 bloc(x + .16, x + .30, .37, .40, .44, .58, (.05, .05, .055), "laque", .008), bloc(x + .20, x + .26, .345, .375, .36, .50, (.80, .79, .75), "mat", .002)
         else:
             T.vitrine()
-            for x, k in ((.08, 10), (3.0, 14)):
-                ardoise(x, .92, .06, 1.75, 1.0, k)
-            for x0 in (.02, 2.68):
-                bloc(x0, x0 + 1.30, .08, .55, .44, .5, INOX, "metal", .006), bloc(x0, x0 + 1.30, .07, .085, .45, .49, ROUGE, "laque", .004)
-                for q in range(3):
-                    x = x0 + .24 + q * .41
-                    bloc(x - .19, x + .19, .14, .48, .50, .512, (.30, .12, .05), "laque", .006), hamburger(r, x - .075, .30, .515, .100), frites(r, x + .075, .26, .512)
-                    T.rond(x + .155, .36, .512, [(.036, 0), (.048, .13), (.052, .132), (.052, .142), (.001, .144)], (ROUGE, (.74, .72, .67), JAUNE)[q], n=30), T.tube([(x + .155, .36, .65), (x + .175, .36, .76)], .006, (.76, .74, .68) if q != 1 else ROUGE, "laque", 8)
+            G = etals_gourmand
+            bloc(.02, 1.32, .08, .55, .44, .5, INOX, "metal", .006), bloc(.02, 1.32, .07, .085, .45, .49, ROUGE, "laque", .004)
+            for q in range(3):
+                x = .26 + q * .41
+                bloc(x - .19, x + .19, .14, .48, .50, .512, (.30, .12, .05), "laque", .006), hamburger(r, x - .075, .30, .515, .100), frites(r, x + .075, .26, .512)
+                T.rond(x + .155, .36, .512, [(.036, 0), (.048, .13), (.052, .132), (.052, .142), (.001, .144)], (ROUGE, (.74, .72, .67), JAUNE)[q], n=30), T.tube([(x + .155, .36, .65), (x + .175, .36, .76)], .006, (.76, .74, .68) if q != 1 else ROUGE, "laque", 8)
+            # On the other side: one that is a tower, cones of fries, milk-shakes.
+            bloc(2.68, 3.98, .08, .55, .44, .5, INOX, "metal", .006), bloc(2.68, 3.98, .07, .085, .45, .49, ROUGE, "laque", .004)
+            T.rond(2.98, .30, .50, [(.10, 0), (.08, .02), (.03, .04), (.03, .09), (.20, .11), (.21, .125), (.001, .12)], INOX, "chrome", 44), hamburger(r, 2.98, .30, .62, .19)
+            for q in range(3):
+                G.cornet_frites(r, 3.30 + q * .13, .36, .50, 1.35, (ROUGE, (.74, .71, .62), JAUNE)[q])
+            for q in range(3):
+                T.shake(r, 3.68 + q * .12, .26, .50, 1.15)
             hamburger(r, 2.0, .35, 2.30, .34)
             for x in (1.8, 2.2):
                 barre((x, .35, 2.7), (x, .35, 3.2), .005, NOIR)
             T.assombrir(2.25, .72)
 
+    # (`p`: the colours of a shop made up at random; those of the trade itself if there are none.)
+    PIECES = dict(mur=(.075, .08, .09), bois=(.10, .105, .115), accent=(.60, .16, .03), metal=INOX, lueur=(.45, .80, 1))
+
+    def carte_pc(r, x, y, z, w, h, c=None):
+        """A board of circuits, upright: chips, their legs, capacitors, gold at its foot."""
+        c = c or r.choice([(.02, .16, .09), (.02, .07, .20), (.03, .03, .035), (.22, .03, .03)])
+        bloc(x, x + w, y, y + .006, z, z + h, c, "laque", .002)
+        for k in range(int(w / .012)):
+            bloc(x + .006 + k * .011, x + .013 + k * .011, y - .002, y, z + .002, z + .016, (.75, .52, .20), "chrome", 0)
+        for _ in range(int(w * h * 420)):
+            a, b, u, v = r.uniform(.05, .72) * w, r.uniform(.16, .74) * h, r.uniform(.10, .26) * w, r.uniform(.08, .20) * h
+            bloc(x + a, x + min(a + u, w - .008), y - .010, y, z + b, z + b + v, (.03, .032, .036), "laque", .002), bloc(x + a - .004, x + min(a + u, w - .008) + .004, y - .003, y, z + b + v * .25, z + b + v * .75, INOX, "chrome", 0)
+        for _ in range(int(w * h * 500)):
+            etals_table.rond(x + r.uniform(.08, .92) * w, y, z + r.uniform(.16, .90) * h, [(.006, 0), (.006, .014), (.004, .016)], r.choice([INOX, (.05, .12, .35), (.55, .30, .05)]), "metal", 12, math.pi / 2)
+        objet(boule(.004, "neon"), (x + w * .9, y - .003, z + h * .92), r.choice([(.1, 1, .3), (1, .2, .05), (.1, .6, 1)]))
+    def ventilo_pc(x, y, z, R, c=(.05, .75, .95)):
+        bloc(x - R * 1.12, x + R * 1.12, y, y + .03, z - R * 1.12, z + R * 1.12, (.035, .036, .04), "laque", .006), etals_table.rond(x, y + .001, z, [(R, 0), (R, .003), (.001, .003)], (.008, .008, .010), "mat", 36, math.pi / 2)
+        for k in range(9):
+            a = TAU * k / 9
+            objet(tole(1, 1, lambda s, t: (x + R * (.25 + .70 * t) * math.sin(a + .55 * t + (s - .5) * .50), y - .006 - .008 * s, z + R * (.25 + .70 * t) * math.cos(a + .55 * t + (s - .5) * .50)), "laque", (5, 8)), (0, 0, 0), (.16, .17, .19))
+        etals_table.tube(etals_table.cercle(x, y - .006, z, R * 1.0, 0, 360, 36), .004, c, "neon", 6), etals_table.rond(x, y - .004, z, [(R * .27, 0), (R * .24, .008), (.001, .010)], (.10, .105, .12), "laque", 24, math.pi / 2)
+
+    def tour_pc(x, y, z, e=1.0, c=(.05, .75, .95)):
+        """A machine whose flank is glass: its board, its fans, its pipes of light."""
+        T = etals_table
+        with T.groupe(x, y, z, e=e):
+            bloc(-.17, .17, .02, .20, 0, .40, (.030, .032, .037), "laque", .010), bloc(-.150, .150, .012, .022, .020, .380, (.010, .011, .014), "mat", 0)
+            carte_pc(random.Random(5), -.135, .006, .10, .17, .26, (.03, .035, .05)), bloc(-.120, .060, -.022, .004, .155, .200, (.16, .165, .18), "laque", .006), bloc(-.110, .050, -.024, -.021, .172, .182, c, "neon", 0), ventilo_pc(-.055, -.006, .285, .042, c)
+            for q in range(3):
+                ventilo_pc(.095, .000, .085 + q * .115, .043, (c, (.95, .10, .45), (1, .45, .05))[q])
+            for q in range(2):
+                T.tube(T.courbe([(-.02 + q * .02, -.012, .30), (.02 + q * .02, -.018, .355 - q * .012), (.045, -.014, .33), (.048, -.008, .10)]), .0055, c, "neon", 8)
+            for q in (-.165, .153):
+                bloc(q, q + .012, .000, .02, 0, .40, INOX, "chrome", .002)
+
+    def rayon_pieces(r, x0, p=None):
+        """Shelves of parts: boxes, boards, fans, screens, not in the same order twice."""
+        p = p or PIECES
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"], "mat", 0), bloc(x0, x0 + 1, 1.36, 1.38, .1, 2.5, tuple(k * .85 for k in p["bois"]), "laque")
+        for x in (x0, x0 + .97):
+            bloc(x, x + .03, .98, 1.36, .1, 2.5, p["bois"], "laque")
+        sortes = r.sample([0, 1, 2, 3, 4, 0, 1], 7)
+        for j in range(8):
+            z = .1 + j * .343
+            bloc(x0, x0 + 1, .98, 1.36, z - .03, z, p["bois"], "laque")
+            if j:
+                bloc(x0 + .05, x0 + .95, 1.01, 1.025, z - .045, z - .031, p["lueur"], "neon", 0)
+            if j == 7:
+                break
+            s = sortes[j]
+            if s == 0:
+                rangee(r, x0 + .04, x0 + .96, 1.0, z, .29, [carton_, tranches], 2)
+            elif s == 1:
+                for k in range(6):
+                    carte_pc(r, x0 + .05 + k * .153, 1.02 + .01 * (k % 2), z, .135, r.uniform(.17, .25))
+            elif s == 2:
+                for k in range(4):
+                    ventilo_pc(x0 + .16 + k * .226, 1.02, z + .108, .088, ((.05, .75, .95), (.95, .10, .45), (.10, .9, .3), (1, .45, .05))[(k + j) % 4])
+            elif s == 3:
+                for k in range(3):
+                    moniteur(x0 + .19 + k * .31, 1.02, z, .27, k + j, pied=False)
+            else:
+                # Small machines, one beside the other.
+                for k in range(4):
+                    c = r.choice([NOIR, (.12, .125, .135), p["accent"], (.45, .44, .40)])
+                    bloc(x0 + .06 + k * .228, x0 + .262 + k * .228, 1.02, 1.30, z, z + .20, c, "laque", .012), bloc(x0 + .08 + k * .228, x0 + .16 + k * .228, 1.012, 1.02, z + .10, z + .17, (.05, .55, .70) if k % 2 else (1, .45, .10), "lampe", .003)
+                    for q in range(5):
+                        bloc(x0 + .08 + k * .228 + q * .032, x0 + .10 + k * .228 + q * .032, 1.012, 1.02, z + .025, z + .075, tuple(b * .4 for b in c), "mat", .002)
+
+    def panneau_pieces(r, x0, p=None):
+        """A board of small parts on their hooks, over drawers."""
+        T, p = etals_table, p or PIECES
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"], "mat", 0)
+        x0 += .03
+        T.cadre(x0 - .01, x0 + .95, 1.14, 2.61, 1.40, (.16, .165, .17), .018, "laque"), bloc(x0, x0 + .94, 1.36, 1.40, 1.15, 2.6, tuple(k * 1.3 for k in p["bois"]), "mat")
+        sortes = r.sample(range(6), 6)
+        for i in range(5):
+            for j in range(4):
+                x, z = x0 + .095 + i * .188, 1.24 + j * .35
+                s = sortes[(i * 3 + j * 5) % 6]
+                T.tube([(x, 1.36, z + .235), (x, 1.31, z + .235)], .004, INOX, "chrome", 6)
+                if s == 0:
+                    for q in range(5):
+                        T.tube([(x + .060 * math.cos(TAU * k / 24), 1.32 + q * .006, z + .15 + .066 * math.sin(TAU * k / 24)) for k in range(25)], .0055, ((.45, .04, .03), (.04, .16, .42), (.55, .40, .04))[(i + j) % 3], "laque", 8)
+                    bloc(x - .016, x + .016, 1.305, 1.35, z + .065, z + .10, NOIR, "laque", .004)
+                elif s in (1, 4):
+                    carte_pc(r, x - .062, 1.33, z + .02, .124, .19), bloc(x - .07, x + .07, 1.337, 1.35, z, z + .23, (.62, .60, .54), "mat", .004)
+                elif s == 2:
+                    bloc(x - .07, x + .07, 1.335, 1.35, z, z + .23, (.04, .16, .30), "mat", .004)
+                    for k in range(12):
+                        q, h = x - .048 + k % 4 * .032, z + .04 + k // 4 * .055
+                        T.rond(q, 1.334, h, [(.011, 0), (.011, .012), (.006, .018), (.001, .019)], ((1, .1, .05), (.1, 1, .3), (.1, .5, 1), (1, .75, .1))[k % 4], "lampe", 14, math.pi / 2)
+                elif s == 3:
+                    for k in range(4):
+                        T.tube([(x - .045 + k * .030, 1.325, z + .23), (x - .045 + k * .030, 1.325, z + .10)], .008, ((.60, .05, .03), (.70, .45, .04), (.05, .30, .40), (.06, .06, .07))[k], "laque", 12), T.tube([(x - .045 + k * .030, 1.325, z + .10), (x - .045 + k * .030, 1.325, z + .02)], .0032, INOX, "chrome", 8)
+                else:
+                    T.rond(x, 1.34, z + .12, [(.055, 0), (.055, .008), (.045, .010), (.044, .004), (.001, .004)], (.09, .095, .11), "laque", 32, math.pi / 2), T.rond(x, 1.335, z + .12, [(.036, 0), (.030, .010), (.001, .013)], ((.05, .35, .75), (.55, .05, .30), (.70, .45, .05))[j % 3], "lampe", 28, math.pi / 2), T.tube(T.cercle(x, 1.330, z + .12, .049, 0, 360, 32), .003, INOX, "chrome", 6)
+                bloc(x - .025, x + .025, 1.30, 1.302, z + .245, z + .268, (.78, .72, .30), "mat", 0)
+        for i in range(6):
+            for j in range(7):
+                c = teinte(r, (.10, .28, .42), (.42, .30, .06), (.30, .31, .32), (.38, .06, .04))
+                x, z = x0 + .01 + i * .155, .12 + j * .142
+                bloc(x, x + .145, 1.10, 1.38, z, z + .13, c, "laque", .008), bloc(x + .012, x + .133, 1.088, 1.10, z + .012, z + .074, tuple(k * .45 for k in c), "laque", .005), bloc(x + .038, x + .107, 1.09, 1.10, z + .086, z + .114, (.7, .68, .6), "mat", .002)
+                for k in range(2):
+                    bloc(x + .044, x + .092 - .016 * k, 1.088, 1.09, z + .104 - k * .010, z + .108 - k * .010, NOIR, "mat", 0)
+                for k in range(5):
+                    objet(boule(.010, "metal"), (x + .030 + k * .021, 1.092, z + .074 + r.uniform(0, .006)), r.choice([INOX, (.70, .40, .15), (.1, .1, .11)]))
+
+    def baie_pieces(r, x0, p=None):
+        """A rack of machines that work: their lamps by the hundred, their cords."""
+        T, p = etals_table, p or PIECES
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"], "mat", 0), bloc(x0 + .04, x0 + .96, 1.10, 1.42, .04, 2.56, (.022, .024, .028), "laque", .008)
+        for x in (x0 + .05, x0 + .90):
+            bloc(x, x + .05, 1.04, 1.12, .05, 2.55, (.16, .165, .18), "metal", .004)
+        for j in range(17):
+            z, s = .08 + j * .144, r.choice((0, 0, 1, 2, 3))
+            bloc(x0 + .105, x0 + .895, 1.065, 1.10, z, z + .134, (.055, .058, .066) if s else (.085, .09, .10), "laque", .004)
+            for e in (x0 + .125, x0 + .875):
+                T.tube([(e, 1.045, z + .03), (e, 1.045, z + .105)], .005, INOX, "chrome", 8)
+            if s == 0:
+                for i in range(12):
+                    for q in range(2):
+                        if r.random() < .82:
+                            bloc(x0 + .16 + i * .042, x0 + .186 + i * .042, 1.060, 1.066, z + .030 + q * .045, z + .042 + q * .045, r.choice([(.1, 1, .35), (.1, 1, .35), p["lueur"], (1, .55, .08)]), "neon", 0)
+                bloc(x0 + .70, x0 + .84, 1.060, 1.066, z + .03, z + .10, p["lueur"], "lampe", .002)
+            elif s == 1:
+                for i in range(15):
+                    bloc(x0 + .16 + i * .045, x0 + .195 + i * .045, 1.055, 1.066, z + .015, z + .118, (.11, .115, .13), "laque", .003), objet(boule(.004, "neon"), (x0 + .178 + i * .045, 1.052, z + .10), (.1, 1, .35) if r.random() < .8 else (1, .2, .05))
+            elif s == 2:
+                for i in range(12):
+                    bloc(x0 + .165 + i * .056, x0 + .200 + i * .056, 1.058, 1.066, z + .045, z + .085, (.01, .01, .012), "mat", 0)
+                for _ in range(6):
+                    a, b = x0 + .182 + r.randrange(12) * .056, x0 + .182 + r.randrange(12) * .056
+                    T.tube(T.courbe([(a, 1.055, z + .06), (a, 1.02, z + .03), ((a + b) / 2, 1.0, z - r.uniform(.06, .16)), (b, 1.02, z + .03), (b, 1.055, z + .06)], 6), .006, r.choice([(.55, .05, .03), (.62, .42, .04), (.04, .22, .50), (.05, .30, .14), (.60, .22, .03)]), "laque", 6)
+            else:
+                for i in range(3):
+                    ventilo_pc(x0 + .24 + i * .26, 1.035, z + .066, .046, r.choice([(.05, .75, .95), (.95, .10, .45), (1, .45, .05)]))
+        bloc(x0 + .04, x0 + .96, 1.06, 1.42, 2.56, 2.60, p["bois"], "laque", .006)
+
+    def etabli_pieces(r, x0, p=None, k=None):
+        """A metre of the counter: drawers, or a screen behind glass."""
+        T, p, k = etals_table, p or PIECES, r.randrange(3) if k is None else k
+        bloc(x0, x0 + 1, .5, 1.0, .10, .95, p["bois"], "laque"), bloc(x0, x0 + 1, .44, 1.04, .95, 1.0, tuple(q * 2 for q in p["bois"]), "metal", .010), bloc(x0, x0 + 1, .56, 1.0, 0, .10, NOIR), T.tube([(x0, .435, .945), (x0 + 1, .435, .945)], .007, p["lueur"], "neon")
+        if k == 0:
+            bloc(x0 + .03, x0 + .97, .485, .50, .14, .90, (.055, .058, .064), "laque", .010)
+            for q in range(2):
+                bloc(x0 + .06 + q * .45, x0 + .48 + q * .45, .470, .487, .26, .80, NOIR, "laque", .010), ecran_(x0 + .08 + q * .45, x0 + .46 + q * .45, .466, .28, .78, ECRANS[q * 2].__name__, ECRANS[q * 2])
+        else:
+            for i in range(2):
+                for q in range(4):
+                    x = x0 + .03 + i * .48
+                    bloc(x, x + .46, .474, .50, .18 + q * .175, .335 + q * .175, (.12, .125, .135) if (i + q + k) % 4 else p["accent"], "laque", .006), T.tube([(x + .12, .465, .30 + q * .175), (x + .34, .465, .30 + q * .175)], .006, INOX, "chrome"), bloc(x + .04, x + .11, .471, .475, .215 + q * .175, .245 + q * .175, (.70, .66, .40), "mat", 0)
+        s = r.choice((0, 1))
+        moniteur(x0 + (.24 if s else .76), .72, 1.0, .36, r.randrange(5)), carte_pc(r, x0 + .43, .70, 1.0, .15, .19)
+        if k == 1:
+            tour_pc(x0 + (.78 if s else .22), .68, 1.0, .82, p["lueur"])
+        else:
+            for q in range(3):
+                carte_pc(r, x0 + (.62 if s else .06) + q * .09, .62 + q * .03, 1.0, .13, .16 + .02 * q)
+
+    def etal_pieces(r, x0, p=None, k=None):
+        """In the window: screens and boards, or an open machine beside its keyboard."""
+        T, p, k = etals_table, p or PIECES, r.randrange(2) if k is None else k
+        bloc(x0 + .02, x0 + .98, .10, .55, .44, .50, p["bois"], "laque", .006), T.tube([(x0 + .02, .09, .47), (x0 + .98, .09, .47)], .006, p["lueur"], "neon")
+        if k == 0:
+            moniteur(x0 + .28, .26, .50, .44, 0), moniteur(x0 + .72, .32, .50, .36, 3)
+            for q in range(3):
+                carte_pc(r, x0 + .80 + q * .02 - .04 * q, .16 + q * .05, .50, .15, .18 + .03 * q)
+        else:
+            tour_pc(x0 + .25, .26, .50, 1.35, p["lueur"]), tour_pc(x0 + .82, .34, .50, .88, (.95, .10, .45)), ventilo_pc(x0 + .60, .30, .60, .075)
+        with T.groupe(x0 + (.40 if k == 0 else .66), .13, .505, tilt=.55):
+            bloc(-.20, .20, 0, .12, -.012, 0, (.05, .052, .06), "laque", .005)
+            for j in range(4):
+                for i in range(14):
+                    bloc(-.190 + i * .0272, -.167 + i * .0272, .008 + j * .028, .031 + j * .028, 0, .009, (p["accent"] if (i, j) in ((0, 3), (13, 1)) else (.16, .165, .18)), "laque", .003)
+
+    def pendu_pieces(r, x0, p=None, k=None):
+        """A chip in light, or a fan; cords, small lamps."""
+        T, p, k = etals_table, p or PIECES, r.randrange(2) if k is None else k
+        x, z, c = x0 + .5, 2.80, p["lueur"] if k == 0 else (.95, .10, .45)
+        if k == 0:
+            for e in (.13, .055):
+                T.tube([(x + a * e, .14, z + b * e) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1))], .008, c, "neon")
+            for q in range(5):
+                for a, b in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    u = (q - 2) * .048
+                    T.tube([(x + (a * .13 if a else u), .14, z + (b * .13 if b else u)), (x + (a * .19 if a else u), .14, z + (b * .19 if b else u))], .006, (1, .45, .05), "neon")
+        else:
+            T.tube(T.cercle(x, .14, z, .18, 0, 360, 44), .008, c, "neon"), T.tube(T.cercle(x, .14, z, .04, 0, 360, 24), .007, (.05, .75, .95), "neon")
+            for q in range(5):
+                a = TAU * q / 5
+                T.tube(T.courbe([(x + .05 * math.cos(a), .14, z + .05 * math.sin(a)), (x + .11 * math.cos(a + .25), .14, z + .11 * math.sin(a + .25)), (x + .155 * math.cos(a + .85), .14, z + .155 * math.sin(a + .85))]), .006, (.05, .75, .95), "neon")
+        for u in (-.10, .10):
+            T.tube([(x + u, .14, z + .15), (x + u, .14, 3.2)], .0025, NOIR, "mat", 5)
+        cables(r, x0, x0 + 1, .1, 2.85, 3.2, 4)
+
     def composants(r, plan):
         T = etals_table
-        def carte(x, y, z, w, h, c=None):
-            """A board of circuits, upright: chips, their legs, capacitors, gold at its foot."""
-            c = c or r.choice([(.02, .16, .09), (.02, .07, .20), (.03, .03, .035), (.22, .03, .03)])
-            bloc(x, x + w, y, y + .006, z, z + h, c, "laque", .002)
-            for k in range(int(w / .012)):
-                bloc(x + .006 + k * .011, x + .013 + k * .011, y - .002, y, z + .002, z + .016, (.75, .52, .20), "chrome", 0)
-            for _ in range(int(w * h * 420)):
-                a, b, u, v = r.uniform(.05, .72) * w, r.uniform(.16, .74) * h, r.uniform(.10, .26) * w, r.uniform(.08, .20) * h
-                bloc(x + a, x + min(a + u, w - .008), y - .010, y, z + b, z + b + v, (.03, .032, .036), "laque", .002), bloc(x + a - .004, x + min(a + u, w - .008) + .004, y - .003, y, z + b + v * .25, z + b + v * .75, INOX, "chrome", 0)
-            for _ in range(int(w * h * 500)):
-                T.rond(x + r.uniform(.08, .92) * w, y, z + r.uniform(.16, .90) * h, [(.006, 0), (.006, .014), (.004, .016)], r.choice([INOX, (.05, .12, .35), (.55, .30, .05)]), "metal", 12, math.pi / 2)
-            objet(boule(.004, "neon"), (x + w * .9, y - .003, z + h * .92), r.choice([(.1, 1, .3), (1, .2, .05), (.1, .6, 1)]))
-        def ventilo(x, y, z, R, c=(.05, .75, .95)):
-            bloc(x - R * 1.12, x + R * 1.12, y, y + .03, z - R * 1.12, z + R * 1.12, (.035, .036, .04), "laque", .006), T.rond(x, y + .001, z, [(R, 0), (R, .003), (.001, .003)], (.008, .008, .010), "mat", 36, math.pi / 2)
-            for k in range(9):
-                a = TAU * k / 9
-                objet(tole(1, 1, lambda s, t: (x + R * (.25 + .70 * t) * math.sin(a + .55 * t + (s - .5) * .50), y - .006 - .008 * s, z + R * (.25 + .70 * t) * math.cos(a + .55 * t + (s - .5) * .50)), "laque", (5, 8)), (0, 0, 0), (.16, .17, .19))
-            T.tube(T.cercle(x, y - .006, z, R * 1.0, 0, 360, 36), .004, c, "neon", 6), T.rond(x, y - .004, z, [(R * .27, 0), (R * .24, .008), (.001, .010)], (.10, .105, .12), "laque", 24, math.pi / 2)
         if plan == "fond":
-            mur((.075, .08, .09))
-            for i in (0, 2):
-                bloc(i, i + 1, 1.36, 1.38, .1, 2.5, (.08, .085, .092), "laque")
-                for x in (i, i + .97):
-                    bloc(x, x + .03, .98, 1.36, .1, 2.5, (.10, .105, .115), "laque")
-                for j in range(8):
-                    z = .1 + j * .343
-                    bloc(i, i + 1, .98, 1.36, z - .03, z, (.10, .105, .115), "laque")
-                    if j:
-                        bloc(i + .05, i + .95, 1.01, 1.025, z - .045, z - .031, (.45, .80, 1), "neon", 0)
-                    if j == 7:
-                        break
-                    s = (j + i) % 4
-                    if s == 0:
-                        rangee(r, i + .04, i + .96, 1.0, z, .29, [carton_, tranches], 2)
-                    elif s == 1:
-                        for k in range(6):
-                            carte(i + .05 + k * .153, 1.02 + .01 * (k % 2), z, .135, r.uniform(.17, .25))
-                    elif s == 2:
-                        for k in range(4):
-                            ventilo(i + .16 + k * .226, 1.02, z + .108, .088, ((.05, .75, .95), (.95, .10, .45), (.10, .9, .3), (1, .45, .05))[(k + j) % 4])
-                    else:
-                        for k in range(3):
-                            moniteur(i + .19 + k * .31, 1.02, z, .27, k + j + i, pied=False)
-            for x0 in (1.03, 3.03):
-                T.cadre(x0 - .01, x0 + .95, 1.14, 2.61, 1.40, (.16, .165, .17), .018, "laque"), bloc(x0, x0 + .94, 1.36, 1.40, 1.15, 2.6, (.13, .135, .14), "mat")
-                for i in range(5):
-                    for j in range(4):
-                        x, z = x0 + .095 + i * .188, 1.24 + j * .35
-                        s = (i * 3 + j * 5) % 6
-                        T.tube([(x, 1.36, z + .235), (x, 1.31, z + .235)], .004, INOX, "chrome", 6)
-                        if s == 0:
-                            for q in range(5):
-                                T.tube([(x + .060 * math.cos(TAU * k / 24), 1.32 + q * .006, z + .15 + .066 * math.sin(TAU * k / 24)) for k in range(25)], .0055, ((.45, .04, .03), (.04, .16, .42), (.55, .40, .04))[(i + j) % 3], "laque", 8)
-                            bloc(x - .016, x + .016, 1.305, 1.35, z + .065, z + .10, NOIR, "laque", .004)
-                        elif s in (1, 4):
-                            carte(x - .062, 1.33, z + .02, .124, .19), bloc(x - .07, x + .07, 1.337, 1.35, z, z + .23, (.62, .60, .54), "mat", .004)
-                        elif s == 2:
-                            bloc(x - .07, x + .07, 1.335, 1.35, z, z + .23, (.04, .16, .30), "mat", .004)
-                            for k in range(12):
-                                q, h = x - .048 + k % 4 * .032, z + .04 + k // 4 * .055
-                                T.rond(q, 1.334, h, [(.011, 0), (.011, .012), (.006, .018), (.001, .019)], ((1, .1, .05), (.1, 1, .3), (.1, .5, 1), (1, .75, .1))[k % 4], "lampe", 14, math.pi / 2)
-                        elif s == 3:
-                            for k in range(4):
-                                T.tube([(x - .045 + k * .030, 1.325, z + .23), (x - .045 + k * .030, 1.325, z + .10)], .008, ((.60, .05, .03), (.70, .45, .04), (.05, .30, .40), (.06, .06, .07))[k], "laque", 12), T.tube([(x - .045 + k * .030, 1.325, z + .10), (x - .045 + k * .030, 1.325, z + .02)], .0032, INOX, "chrome", 8)
-                        else:
-                            T.rond(x, 1.34, z + .12, [(.055, 0), (.055, .008), (.045, .010), (.044, .004), (.001, .004)], (.09, .095, .11), "laque", 32, math.pi / 2), T.rond(x, 1.335, z + .12, [(.036, 0), (.030, .010), (.001, .013)], ((.05, .35, .75), (.55, .05, .30), (.70, .45, .05))[j % 3], "lampe", 28, math.pi / 2), T.tube(T.cercle(x, 1.330, z + .12, .049, 0, 360, 32), .003, INOX, "chrome", 6)
-                        bloc(x - .025, x + .025, 1.30, 1.302, z + .245, z + .268, (.78, .72, .30), "mat", 0)
-                for i in range(6):
-                    for j in range(7):
-                        c = teinte(r, (.10, .28, .42), (.42, .30, .06), (.30, .31, .32), (.38, .06, .04))
-                        x, z = x0 + .01 + i * .155, .12 + j * .142
-                        bloc(x, x + .145, 1.10, 1.38, z, z + .13, c, "laque", .008), bloc(x + .012, x + .133, 1.088, 1.10, z + .012, z + .074, tuple(k * .45 for k in c), "laque", .005), bloc(x + .038, x + .107, 1.09, 1.10, z + .086, z + .114, (.7, .68, .6), "mat", .002)
-                        for k in range(2):
-                            bloc(x + .044, x + .092 - .016 * k, 1.088, 1.09, z + .104 - k * .010, z + .108 - k * .010, NOIR, "mat", 0)
-                        for k in range(5):
-                            objet(boule(.010, "metal"), (x + .030 + k * .021, 1.092, z + .074 + r.uniform(0, .006)), r.choice([INOX, (.70, .40, .15), (.1, .1, .11)]))
-            for i in range(3):
-                bloc(.22 + 1.3 * i, 1.24 + 1.3 * i, 1.2, 1.24, 2.62, 3.12, (.03, .032, .036), "laque", .012), ecran_(.24 + 1.3 * i, 1.22 + 1.3 * i, 1.196, 2.64, 3.10, ("ec_mesures", "ec_console", "ec_plan")[i], (ec_mesures, ec_console, ec_plan)[i])
-            cables(r, .2, 3.8, 1.26, 2.45, 3.18, 14)
+            mur((.075, .08, .09)), rayon_pieces(r, 0), panneau_pieces(r, 1), rayon_pieces(r, 2), baie_pieces(r, 3)
+            for i, (n, d) in enumerate((("ec_mesures", ec_mesures), ("ec_plan", ec_plan))):
+                bloc(1.02 + .98 * i, 1.98 + .98 * i, 1.2, 1.24, 2.62, 3.12, (.03, .032, .036), "laque", .012), ecran_(1.04 + .98 * i, 1.96 + .98 * i, 1.196, 2.64, 3.10, n, d)
+            cables(r, .1, 1.1, 1.26, 2.55, 3.18, 6), cables(r, 2.9, 3.9, 1.26, 2.62, 3.18, 7)
         elif plan == "milieu":
             T.vitrine(5, 1.1)
             bloc(.2, 3.8, .5, 1.0, .10, .95, (.10, .105, .115), "laque"), bloc(.16, 3.84, .44, 1.04, .95, 1.0, (.20, .21, .22), "metal", .010), bloc(.25, 3.75, .56, 1.0, 0, .10, NOIR)
@@ -1663,10 +1838,10 @@ def modeler():
                 moniteur(x, .72, 1.0, w, k)
             with T.groupe(1.04, .62, 1.002, tilt=.45):
                 bloc(-.20, .20, 0, .24, -.006, 0, (.04, .20, .16), "mat", .004)
-            carte(.95, .66, 1.05, .19, .15, (.02, .16, .09)), T.rond(.80, .60, 1.0, [(.04, 0), (.035, .012), (.02, .02)], NOIR, n=24), T.tube([(.80 + .020 * math.cos(k * .9), .60 + .020 * math.sin(k * .9), 1.015 + k * .0022) for k in range(50)], .0025, INOX, "chrome", 6), T.tube([(.80, .60, 1.04), (.83, .56, 1.20)], .009, (.05, .30, .42), "laque")
+            carte_pc(r, .95, .66, 1.05, .19, .15, (.02, .16, .09)), T.rond(.80, .60, 1.0, [(.04, 0), (.035, .012), (.02, .02)], NOIR, n=24), T.tube([(.80 + .020 * math.cos(k * .9), .60 + .020 * math.sin(k * .9), 1.015 + k * .0022) for k in range(50)], .0025, INOX, "chrome", 6), T.tube([(.80, .60, 1.04), (.83, .56, 1.20)], .009, (.05, .30, .42), "laque")
             T.tube(T.courbe([(1.27, .80, 1.0), (1.29, .80, 1.22), (1.15, .74, 1.40), (1.05, .66, 1.34)]), .010, INOX, "chrome"), T.tube(T.cercle(1.04, .60, 1.27, .075, 0, 360, 36), .010, (.70, .70, .67), "laque"), T.habille(T.rond(1.04, .60, 1.27, [(.070, 0), (.050, .008), (.001, .011)], BLANC, n=36, tilt=math.pi / 2), T.cristal()), T.tube(T.cercle(1.04, .588, 1.27, .063, 0, 360, 36), .003, (.9, .95, 1), "neon")
             for k in range(3):
-                carte(1.92 + k * .15, .60 + k * .03, 1.0, .13, .17 + .02 * k)
+                carte_pc(r, 1.92 + k * .15, .60 + k * .03, 1.0, .13, .17 + .02 * k)
             # What flies: four rotors, an eye.
             with T.groupe(3.40, .66, 1.0):
                 for q in (-1, 1):
@@ -1675,24 +1850,7 @@ def modeler():
                 objet(boule(.05, "laque"), (0, 0, .125), (.60, .16, .03), scale=(1.6, 1.5, .85)), T.rond(0, -.068, .115, [(.028, 0), (.026, .014), (.018, .018), (.001, .012)], NOIR, "laque", 28, math.pi / 2), T.rond(0, -.080, .115, [(.012, 0), (.001, .003)], (.05, .75, .95), "neon", 16, math.pi / 2)
             T.personne(r, 2.72, 1.12, (.055, .06, .08), (.03, .03, .035), col="capuche", peau=(.50, .32, .22), poil=(.05, .32, .36), visiere=(.05, .80, .95), mains=((-.28, -.36, 1.12), (.24, -.34, 1.10)), manches=.9)
         else:
-            T.vitrine(9)
-            for x0 in (.06, 2.66):
-                g = x0 > 1
-                bloc(x0, x0 + 1.28, .10, .55, .44, .50, (.10, .105, .115), "laque", .006), T.tube([(x0, .09, .47), (x0 + 1.28, .09, .47)], .006, (.05, .75, .95), "neon")
-                moniteur(x0 + (.30 if not g else .96), .24, .50, .50, 2 if g else 0), moniteur(x0 + (.80 if not g else .42), .30, .50, .40, 4 if g else 3)
-                for k in range(3):
-                    carte(x0 + (1.06 if not g else .02) + k * .062 - .03, .18 + k * .04, .50, .15, .20)
-                ventilo(x0 + (1.10 if not g else .12), .30, .86, .075)
-                bloc(x0 + (1.0 if not g else .02), x0 + (1.24 if not g else .26), .28, .50, .74, .765, INOX, "chrome", .003), T.tube([(x0 + (1.12 if not g else .14), .42, .50), (x0 + (1.12 if not g else .14), .42, .75)], .010, INOX, "chrome")
-                # A keyboard at the foot of the screens.
-                with T.groupe(x0 + (.46 if not g else .84), .13, .505, tilt=.55):
-                    bloc(-.20, .20, 0, .12, -.012, 0, (.05, .052, .06), "laque", .005)
-                    for j in range(4):
-                        for i in range(14):
-                            bloc(-.190 + i * .0272, -.167 + i * .0272, .008 + j * .028, .031 + j * .028, 0, .009, ((.60, .16, .03) if (i, j) in ((0, 3), (13, 1)) else (.16, .165, .18)), "laque", .003)
-            cables(r, .1, 3.9, .1, 2.75, 3.2, 9)
-            for x, d in ((.2, ec_circuit), (1.5, ec_console), (2.8, ec_courbes)):
-                bloc(x - .02, x + 1.02, .05, .10, 2.52, 3.08, NOIR, "laque", .010), ecran_(x, x + 1.0, .046, 2.54, 3.06, d.__name__, d)
+            T.vitrine(9), etal_pieces(r, .04, None, 0), etal_pieces(r, 2.96, None, 1), pendu_pieces(r, .02, None, 0), pendu_pieces(r, 2.98, None, 1)
 
     def habits(r, plan):
         T = etals_table
@@ -1723,7 +1881,14 @@ def modeler():
                         else:
                             for k in range(3):
                                 chapeau_(r, i + .19 + k * .31, 1.18, z, (k + j) % 3)
-                    ardoise(i + .14, .72, 1.36, 2.28, .74, 3 if i == 1 else 11)
+                    # (No words on this wall: over one, hats on their pegs; over the other, boxes for them.)
+                    if i == 1:
+                        bloc(i + .08, i + .92, 1.34, 1.40, 2.36, 2.42, (.13, .07, .04), "bois", .006)
+                        for k in range(3):
+                            chapeau_(r, i + .22 + k * .28, 1.24, 2.33, 0, ((.32, .16, .07), (.06, .09, .16), (.25, .03, .035))[k], 1.05)
+                    else:
+                        for k, (u, z, R, h, c) in enumerate(((.24, 2.20, .17, .17, (.05, .12, .11)), (.24, 2.385, .14, .13, (.55, .47, .34)), (.66, 2.20, .20, .20, (.38, .05, .05)), (.66, 2.415, .16, .15, (.62, .56, .45)), (.66, 2.58, .12, .11, (.06, .09, .16)))):
+                            T.rond(i + u, 1.18, z, [(R, 0), (R, h)], c, "mat", 48), T.rond(i + u, 1.18, z + h, [(R + .008, -.045), (R + .008, .004), (R - .004, .010), (.001, .010)], tuple(q * .7 for q in c), "mat", 48), T.tube([(i + u, 1.18 - R - .003, z), (i + u, 1.18 - R - .010, z + h)], .008, (.75, .52, .20), "tissu", 8), T.tube(T.courbe([(i + u - .05, 1.16 - R, z + h + .02), (i + u, 1.18 - R, z + h - .01), (i + u + .05, 1.16 - R, z + h + .02)]), .007, (.75, .52, .20), "tissu", 8)
                 else:
                     # Coats facing the street, over them a lamp; below, the others from their edge.
                     T.tube([(i + .04, 1.16, 2.80), (i + .96, 1.16, 2.80)], .013, INOX, "chrome")
@@ -1771,79 +1936,129 @@ def modeler():
             for x in (.42, 1.14, 2.92, 3.62):
                 with T.groupe(x, .30, 2.98, tilt=.25):
                     T.rond(0, 0, -.10, [(.046, 0), (.050, .01), (.044, .13), (.02, .14)], NOIR, "laque", 28), objet(boule(.034, "neon"), (0, 0, -.095), (1, .82, .58))
-            T.tube(T.courbe([(2.02, .10, 2.93), (1.98, .10, 2.98), (2.03, .10, 3.03), (2.07, .10, 2.97), (2.0, .10, 2.89), (2.0, .10, 2.84)]), .010, (1, .55, .15), "neon"), T.tube(T.courbe([(2.0, .10, 2.84), (2.36, .10, 2.64), (2.34, .10, 2.58), (2.0, .10, 2.575), (1.66, .10, 2.58), (1.64, .10, 2.64), (2.0, .10, 2.84)]), .010, (1, .55, .15), "neon")
+            # (Over the hats, where the wall is calm.)
+            with T.groupe(-.5, 0, 0):
+                T.tube(T.courbe([(2.02, .10, 2.93), (1.98, .10, 2.98), (2.03, .10, 3.03), (2.07, .10, 2.97), (2.0, .10, 2.89), (2.0, .10, 2.84)]), .010, (1, .55, .15), "neon"), T.tube(T.courbe([(2.0, .10, 2.84), (2.36, .10, 2.64), (2.34, .10, 2.58), (2.0, .10, 2.575), (1.66, .10, 2.58), (1.64, .10, 2.64), (2.0, .10, 2.84)]), .010, (1, .55, .15), "neon")
+
+    MEMBRES = dict(mur=(.62, .68, .68), bois=(.70, .72, .72), accent=(.10, .50, .45), metal=INOX, lueur=(.55, .95, 1))
+    COQUES = [(.62, .60, .55), (.09, .095, .105), (.46, .12, .05), (.16, .30, .36), (.50, .33, .22)]
+
+    def rayon_protheses(r, x0, p=None, haut=None):
+        """Remedies below, hands and legs in their lit niches above, one or the other on top."""
+        T, p, d, haut = etals_table, p or MEMBRES, r.randrange(5), r.random() < .5 if haut is None else haut
+        h = 2.05 if haut else 2.37
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"], "laque", 0)
+        etagere(r, x0, x0 + 1, .1, 1.40, 4, [carton_, bouteille, bocal], c=(.72, .74, .74), lumiere=(.75, 1, .97))
+        # Hands in their niches; legs beside.
+        bloc(x0, x0 + 1, 1.36, 1.40, 1.42, 2.95, (.07, .08, .09), "laque")
+        for x in (x0, x0 + .97):
+            bloc(x, x + .03, .98, 1.38, 1.40, 2.95, (.10, .11, .12))
+        for z in (1.45, h, 2.95):
+            bloc(x0, x0 + 1, .98, 1.38, z - .03, z, (.10, .11, .12))
+        for j, z in enumerate((1.45, h)):
+            bloc(x0 + .04, x0 + .96, 1.34, 1.355, (h if j == 0 else 2.95) - .065, (h if j == 0 else 2.95) - .05, (.55, .95, 1), "neon", 0)
+            T.lueur(x0 + .5, .95, z + .45, (.70, .95, 1), 2.2)
+        for k in range(4):
+            main_(x0 + .15 + k * .235, 1.18, 1.45 if haut else 2.37, 1.0, COQUES[(k + d) % 5], r.uniform(-.25, .25), 0, (.10 + .10 * (k % 3), .30 + .15 * (k % 2), .40))
+        for k in range(4):
+            jambe_(x0 + .15 + k * .235, 1.18, 2.05 if haut else 1.45, .98, COQUES[(k + d + 2) % 5], (-.35, .35)[k % 2])
+
+    def plan_protheses(r, x0, p=None, k_=None):
+        """The plan of a hand, or of an eye, in lines of light; what it is about, below; drawers."""
+        T, p, k_ = etals_table, p or MEMBRES, r.randrange(2) if k_ is None else k_
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"], "laque", 0)
+        bloc(x0 + .03, x0 + .97, 1.33, 1.38, .9, 2.95, (.08, .09, .10))
+        # Plans of a hand, in lines of light.
+        def plan_main(p):
+            p.r(0, 0, p.w, p.h, (.02, .08, .11))
+            for k in range(0, p.w, 8):
+                p.r(k, 0, 1, p.h, (.04, .16, .20))
+            for k in range(0, p.h, 8):
+                p.r(0, k, p.w, 1, (.04, .16, .20))
+            c, d = (.45, .95, .95), (1, .65, .20)
+            p.l(38, 92, 40, 62, c, 2), p.l(62, 92, 60, 62, c, 2), p.l(40, 62, 32, 50, c, 2), p.l(60, 62, 66, 40, c, 2), p.l(32, 50, 36, 38, c, 2)
+            for k, (x, y, x1, y1) in enumerate(((36, 38, 28, 12), (45, 35, 43, 6), (54, 35, 57, 7), (63, 40, 72, 16), (32, 52, 14, 36))):
+                for q in range(3):
+                    a, b = x + (x1 - x) * q / 3, y + (y1 - y) * q / 3
+                    p.l(a - 3, b, a - 3 + (x1 - x) / 3, b + (y1 - y) / 3, c), p.l(a + 3, b, a + 3 + (x1 - x) / 3, b + (y1 - y) / 3, c), p.d(a, b, 2, d)
+                p.d(x1, y1, 3, c), p.d(x1, y1, 2, (.02, .08, .11))
+            p.d(50, 50, 6, d), p.d(50, 50, 4, (.02, .08, .11)), p.d(50, 50, 2, d)
+            for k, (y, t) in enumerate(((14, "24 AXES"), (28, "310 G"), (42, "48 H"), (56, "9 KG"))):
+                p.l(76, y + 2, 82, y + 2, d), p.t(84, y, t, (.8, 1, 1))
+            for k in range(1, 40):
+                p.l(83 + k, 80 - 7 * math.sin(k * .5) * (k % 13 > 7), 84 + k, 80 - 7 * math.sin(k * .5 + .5) * ((k + 1) % 13 > 7), (.35, 1, .5))
+        def plan_oeil(p):
+            p.r(0, 0, p.w, p.h, (.02, .08, .11))
+            for q, c in ((38, (.45, .95, .95)), (37, (.03, .12, .16)), (27, (1, .65, .20)), (26, (.05, .22, .28)), (14, (.45, .95, .95)), (13, (.01, .03, .05))):
+                p.d(48, 48, q, c)
+            for k in range(36):
+                a = k * TAU / 36
+                p.l(48 + 15 * math.cos(a), 48 + 15 * math.sin(a), 48 + 24 * math.cos(a), 48 + 24 * math.sin(a), (.20, .65, .75))
+            p.d(43, 43, 3, (1, 1, 1)), p.l(75, 25, 92, 16, (1, .65, .2)), p.t(94, 14, "F 1.2", (.8, 1, 1)), p.l(84, 60, 92, 70, (1, .65, .2)), p.t(94, 68, "X 40", (.8, 1, 1))
+        bloc(x0 + .05, x0 + .95, 1.30, 1.335, 2.18, 2.88, NOIR, "laque", .012), ecran_(x0 + .07, x0 + .93, 1.296, 2.20, 2.86, "main" if k_ == 0 else "oeil", plan_main if k_ == 0 else plan_oeil)
+        if k_ == 0:
+            for k in range(3):
+                bloc(x0 + .10 + k * .28, x0 + .34 + k * .28, 1.20, 1.33, 1.18, 1.21, INOX, "chrome", .004), main_(x0 + .22 + k * .28, 1.25, 1.21, 1.12, COQUES[(k * 2) % 5], 0, 0, (.08 + .12 * k, .25 + .2 * k, .35 + .2 * k))
+        else:
+            # Eyes on their velvet, ears, a mask of plates.
+            for j in range(4):
+                with T.groupe(x0 + .5, 1.27, 1.24 + j * .225):
+                    bloc(-.42, .42, 0, .05, 0, .175, (.03, .05, .12), "tissu", .010), T.cadre(-.43, .43, -.008, .183, .004, INOX, .010)
+                    for k in range(6):
+                        oeil_(-.345 + k * .138, -.012, .088, .043, ((.05, .35, .60), (.10, .45, .18), (.45, .22, .05), (.60, .06, .05), (.40, .42, .44), (.45, .10, .60))[(k * 2 + j * 3) % 6])
+        bloc(x0 + .03, x0 + .97, 1.0, 1.38, 0, .86, (.70, .72, .72)), bloc(x0 + .01, x0 + .99, .97, 1.39, .86, .90, INOX, "chrome", .008)
+        for k in range(3):
+            bloc(x0 + .08, x0 + .92, .985, 1.0, .08 + k * .26, .30 + k * .26, (.60, .62, .62)), T.tube([(x0 + .36, .965, .24 + k * .26), (x0 + .64, .965, .24 + k * .26)], .008, INOX, "chrome")
+            bloc(x0 + .13, x0 + .25, .980, .986, .20 + k * .26, .25 + k * .26, (.10, .50, .45), "laque", .003)
+        if k_ == 0:
+            for k in range(6):
+                T.rond(x0 + .16 + k * .13, 1.12, .90, [(.040, 0), (.043, .008), (.043, .12), (.036, .13), (.036, .155), (.001, .157)], ((.30, .12, .03), (.10, .32, .18), (.62, .60, .54))[k % 3], n=26), bloc(x0 + .13 + k * .13, x0 + .19 + k * .13, 1.073, 1.078, .94, 1.0, (.74, .73, .69), "mat", .002)
+        else:
+            T.rond(x0 + .30, 1.14, .90, [(.10, 0), (.10, .02), (.03, .04), (.03, .10)], (.70, .71, .70), n=32), T.tube(T.courbe([(x0 + .30, 1.18, .98), (x0 + .38, 1.20, 1.10), (x0 + .32, 1.12, 1.20)]), .022, (.70, .71, .70)), T.tube([(x0 + .32, 1.12, 1.21), (x0 + .26, 1.05, 1.06)], .022, NOIR), T.tube([(x0 + .345, 1.14, 1.24), (x0 + .32, 1.12, 1.19)], .017, INOX, "chrome")
+            main_(x0 + .68, 1.10, .90, .62, COQUES[1], .3, 0, (.2, .5, .5), False)
+
+    def comptoir_protheses(r, x0, p=None):
+        """White, the cross on its front; a hand that turns on its plate, or eyes on velvet, boxes."""
+        T, p, s = etals_table, p or MEMBRES, r.choice((0, 1))
+        bloc(x0, x0 + 1, .50, 1.0, 0, .95, p["bois"], "laque", .004), bloc(x0, x0 + 1, .44, 1.04, .95, 1.0, tuple(min(q * 1.1, .8) for q in p["bois"]), "laque", .012), T.tube([(x0, .435, .940), (x0 + 1, .435, .940)], .006, p["lueur"], "neon")
+        T.prisme([(x0 + .5 + a * .15, .50 + b * .15) for a, b in ((-1, -.34), (-.34, -.34), (-.34, -1), (.34, -1), (.34, -.34), (1, -.34), (1, .34), (.34, .34), (.34, 1), (-.34, 1), (-.34, .34), (-1, .34))], .478, .50, p["accent"], "laque", .006)
+        for q in (.06, .70):
+            for k in range(3):
+                bloc(x0 + q, x0 + q + .24, .486, .50, .12 + k * .27, .36 + k * .27, tuple(b * .9 for b in p["bois"]), "laque", .006), T.tube([(x0 + q + .06, .470, .30 + k * .27), (x0 + q + .18, .470, .30 + k * .27)], .006, INOX, "chrome")
+        x = x0 + (.24 if s else .76)
+        T.rond(x, .66, 1.0, [(.12, 0), (.12, .02), (.001, .022)], NOIR, n=36), main_(x, .66, 1.02, .92, r.choice(COQUES), r.uniform(-.3, .3), 0, (r.uniform(.05, .3), r.uniform(.2, .5), r.uniform(.3, .6)))
+        rangee(r, x0 + (.42 if s else .06), x0 + (.94 if s else .58), .60, 1.0, .26, [carton_, bouteille, bocal], 1)
+
+    def etal_protheses(r, x0, p=None, quoi=None):
+        """In the window: limbs on plinths of several heights; an eye as large as a head."""
+        T, p, quoi = etals_table, p or MEMBRES, quoi or r.choice(["main jambe main", "oeil main jambe", "jambe oeil main", "main main oeil"])
+        h = r.sample((.60, .74, .86), 3)
+        for k, q in enumerate(quoi.split()):
+            x, z = x0 + .18 + k * .32, .56 if q == "jambe" else h[k]
+            bloc(x - .15, x + .15, .12, .46, .44, z, (.09, .095, .10) if (k + int(x0)) % 2 else tuple(b * .95 for b in p["bois"]), "laque", .01), bloc(x - .12, x + .12, .112, .122, z - .035, z - .022, p["lueur"], "neon", 0)
+            if q == "jambe":
+                jambe_(x, .30, z, .98, r.choice(COQUES), r.choice((-.3, .3)))
+            elif q == "main":
+                main_(x, .28, z, 1.12 if z < .8 else .95, r.choice(COQUES), r.uniform(-.3, .3), 0, (r.uniform(0, .4), r.uniform(0, .6), r.uniform(0, .6)))
+            else:
+                T.rond(x, .30, z, [(.07, 0), (.06, .015), (.03, .03), (.055, .06)], INOX, "chrome", 36), oeil_(x, .30, z + .17, .125, r.choice([(.05, .35, .60), (.10, .45, .18), (.45, .22, .05), (.45, .10, .60)]))
+
+    def pendu_protheses(r, x0, p=None):
+        """The lamp of those who operate, on its arm."""
+        T, x, z = etals_table, x0 + .5, 2.72
+        T.tube(T.courbe([(x + .30, .30, 3.2), (x + .30, .30, 3.06), (x + .22, .28, 2.98), (x, .26, 2.98), (x, .26, 2.86)]), .016, (.70, .71, .70), "laque", 14)
+        with T.groupe(x, .26, z, tilt=-.62):
+            T.rond(0, 0, 0, [(.27, 0), (.275, .02), (.24, .07), (.10, .12), (.03, .13)], (.70, .71, .70), "laque", 52), T.rond(0, 0, -.004, [(.255, 0), (.255, .004)], (.10, .105, .115), "laque", 52)
+            for k in range(19):
+                R, a = (0, .10, .20)[(k > 0) + (k > 6)], TAU * k / 6 if k < 7 else TAU * (k - 7) / 12
+                T.rond(R * math.cos(a), R * math.sin(a), -.010, [(.030, 0), (.030, .006)], (.78, .86, .84), "lampe", 20)
+        T.tube([(x, .20, z - .02), (x, .16, z - .12)], .012, INOX, "chrome")
 
     def protheses(r, plan):
         T = etals_table
-        COQUES = [(.62, .60, .55), (.09, .095, .105), (.46, .12, .05), (.16, .30, .36), (.50, .33, .22)]
         if plan == "fond":
             mur((.62, .68, .68), "laque")
-            for i in range(4):
-                if i % 2 == 0:
-                    etagere(r, i, i + 1, .1, 1.40, 4, [carton_, bouteille, bocal], c=(.72, .74, .74), lumiere=(.75, 1, .97))
-                    # Hands in their niches; legs beside.
-                    bloc(i, i + 1, 1.36, 1.40, 1.42, 2.95, (.07, .08, .09), "laque")
-                    for x in (i, i + .97):
-                        bloc(x, x + .03, .98, 1.38, 1.40, 2.95, (.10, .11, .12))
-                    for z in (1.45, 2.05, 2.95):
-                        bloc(i, i + 1, .98, 1.38, z - .03, z, (.10, .11, .12))
-                    for j, z in enumerate((1.45, 2.05)):
-                        bloc(i + .04, i + .96, 1.34, 1.355, z + (.52 if j == 0 else .82), z + (.535 if j == 0 else .835), (.55, .95, 1), "neon", 0)
-                        T.lueur(i + .5, .95, z + .45, (.70, .95, 1), 2.2)
-                    for k in range(4):
-                        main_(i + .15 + k * .235, 1.18, 1.45, 1.0, COQUES[(k + i) % 5], r.uniform(-.25, .25), 0, (.10 + .10 * (k % 3), .30 + .15 * (k % 2), .40))
-                    for k in range(4):
-                        jambe_(i + .15 + k * .235, 1.18, 2.05, .98, COQUES[(k + i + 2) % 5], (-.35, .35)[k % 2])
-                else:
-                    bloc(i + .03, i + .97, 1.33, 1.38, .9, 2.95, (.08, .09, .10))
-                    # Plans of a hand, in lines of light.
-                    def plan_main(p):
-                        p.r(0, 0, p.w, p.h, (.02, .08, .11))
-                        for k in range(0, p.w, 8):
-                            p.r(k, 0, 1, p.h, (.04, .16, .20))
-                        for k in range(0, p.h, 8):
-                            p.r(0, k, p.w, 1, (.04, .16, .20))
-                        c, d = (.45, .95, .95), (1, .65, .20)
-                        p.l(38, 92, 40, 62, c, 2), p.l(62, 92, 60, 62, c, 2), p.l(40, 62, 32, 50, c, 2), p.l(60, 62, 66, 40, c, 2), p.l(32, 50, 36, 38, c, 2)
-                        for k, (x, y, x1, y1) in enumerate(((36, 38, 28, 12), (45, 35, 43, 6), (54, 35, 57, 7), (63, 40, 72, 16), (32, 52, 14, 36))):
-                            for q in range(3):
-                                a, b = x + (x1 - x) * q / 3, y + (y1 - y) * q / 3
-                                p.l(a - 3, b, a - 3 + (x1 - x) / 3, b + (y1 - y) / 3, c), p.l(a + 3, b, a + 3 + (x1 - x) / 3, b + (y1 - y) / 3, c), p.d(a, b, 2, d)
-                            p.d(x1, y1, 3, c), p.d(x1, y1, 2, (.02, .08, .11))
-                        p.d(50, 50, 6, d), p.d(50, 50, 4, (.02, .08, .11)), p.d(50, 50, 2, d)
-                        for k, (y, t) in enumerate(((14, "24 AXES"), (28, "310 G"), (42, "48 H"), (56, "9 KG"))):
-                            p.l(76, y + 2, 82, y + 2, d), p.t(84, y, t, (.8, 1, 1))
-                        for k in range(1, 40):
-                            p.l(83 + k, 80 - 7 * math.sin(k * .5) * (k % 13 > 7), 84 + k, 80 - 7 * math.sin(k * .5 + .5) * ((k + 1) % 13 > 7), (.35, 1, .5))
-                    def plan_oeil(p):
-                        p.r(0, 0, p.w, p.h, (.02, .08, .11))
-                        for q, c in ((38, (.45, .95, .95)), (37, (.03, .12, .16)), (27, (1, .65, .20)), (26, (.05, .22, .28)), (14, (.45, .95, .95)), (13, (.01, .03, .05))):
-                            p.d(48, 48, q, c)
-                        for k in range(36):
-                            a = k * TAU / 36
-                            p.l(48 + 15 * math.cos(a), 48 + 15 * math.sin(a), 48 + 24 * math.cos(a), 48 + 24 * math.sin(a), (.20, .65, .75))
-                        p.d(43, 43, 3, (1, 1, 1)), p.l(75, 25, 92, 16, (1, .65, .2)), p.t(94, 14, "F 1.2", (.8, 1, 1)), p.l(84, 60, 92, 70, (1, .65, .2)), p.t(94, 68, "X 40", (.8, 1, 1))
-                    bloc(i + .05, i + .95, 1.30, 1.335, 2.18, 2.88, NOIR, "laque", .012), ecran_(i + .07, i + .93, 1.296, 2.20, 2.86, "main" if i == 1 else "oeil", plan_main if i == 1 else plan_oeil)
-                    if i == 1:
-                        for k in range(3):
-                            bloc(i + .10 + k * .28, i + .34 + k * .28, 1.20, 1.33, 1.18, 1.21, INOX, "chrome", .004), main_(i + .22 + k * .28, 1.25, 1.21, 1.12, COQUES[(k * 2) % 5], 0, 0, (.08 + .12 * k, .25 + .2 * k, .35 + .2 * k))
-                    else:
-                        # Eyes on their velvet, ears, a mask of plates.
-                        for j in range(4):
-                            with T.groupe(i + .5, 1.27, 1.24 + j * .225):
-                                bloc(-.42, .42, 0, .05, 0, .175, (.03, .05, .12), "tissu", .010), T.cadre(-.43, .43, -.008, .183, .004, INOX, .010)
-                                for k in range(6):
-                                    oeil_(-.345 + k * .138, -.012, .088, .043, ((.05, .35, .60), (.10, .45, .18), (.45, .22, .05), (.60, .06, .05), (.40, .42, .44), (.45, .10, .60))[(k * 2 + j * 3) % 6])
-                    bloc(i + .03, i + .97, 1.0, 1.38, 0, .86, (.70, .72, .72)), bloc(i + .01, i + .99, .97, 1.39, .86, .90, INOX, "chrome", .008)
-                    for k in range(3):
-                        bloc(i + .08, i + .92, .985, 1.0, .08 + k * .26, .30 + k * .26, (.60, .62, .62)), T.tube([(i + .36, .965, .24 + k * .26), (i + .64, .965, .24 + k * .26)], .008, INOX, "chrome")
-                        bloc(i + .13, i + .25, .980, .986, .20 + k * .26, .25 + k * .26, (.10, .50, .45), "laque", .003)
-                    if i == 1:
-                        for k in range(6):
-                            T.rond(i + .16 + k * .13, 1.12, .90, [(.040, 0), (.043, .008), (.043, .12), (.036, .13), (.036, .155), (.001, .157)], ((.30, .12, .03), (.10, .32, .18), (.62, .60, .54))[k % 3], n=26), bloc(i + .13 + k * .13, i + .19 + k * .13, 1.073, 1.078, .94, 1.0, (.74, .73, .69), "mat", .002)
-                    else:
-                        T.rond(i + .30, 1.14, .90, [(.10, 0), (.10, .02), (.03, .04), (.03, .10)], (.70, .71, .70), n=32), T.tube(T.courbe([(i + .30, 1.18, .98), (i + .38, 1.20, 1.10), (i + .32, 1.12, 1.20)]), .022, (.70, .71, .70)), T.tube([(i + .32, 1.12, 1.21), (i + .26, 1.05, 1.06)], .022, NOIR), T.tube([(i + .345, 1.14, 1.24), (i + .32, 1.12, 1.19)], .017, INOX, "chrome")
-                        main_(i + .68, 1.10, .90, .62, COQUES[1], .3, 0, (.2, .5, .5), False)
+            rayon_protheses(r, 0, None, True), plan_protheses(r, 1, None, 0), rayon_protheses(r, 2, None, False), plan_protheses(r, 3, None, 1)
         elif plan == "milieu":
             T.vitrine(6, 1.1)
             # The chair: padded, on its column; an arm of the workshop bends over it.
@@ -1875,28 +2090,11 @@ def modeler():
                 T.prisme([(2.86 + k * .66 + a * .13, .52 + b * .13) for a, b in ((-1, -.34), (-.34, -.34), (-.34, -1), (.34, -1), (.34, -.34), (1, -.34), (1, .34), (.34, .34), (.34, 1), (-.34, 1), (-.34, .34), (-1, .34))], .470, .490, (.03, .60, .25), "laque", .006)
             moniteur(3.62, .64, 1.0, .36, 0), T.rond(2.80, .66, 1.0, [(.13, 0), (.13, .02), (.001, .022)], NOIR, n=36), main_(2.80, .66, 1.02, .95, COQUES[0], .15), rangee(r, 3.02, 3.40, .56, 1.0, .3, [carton_, bouteille], 1)
         else:
-            T.vitrine(14)
-            for k, x in enumerate((.28, .72, 1.16, 2.84, 3.28, 3.72)):
-                g = k in (1, 4)
-                bloc(x - .16, x + .16, .12, .46, .44, .60 if g else .74, (.09, .095, .10), "laque", .01), bloc(x - .13, x + .13, .112, .122, (.60 if g else .74) - .035, (.60 if g else .74) - .022, (.4, .95, 1), "neon", 0)
-                if g:
-                    jambe_(x, .30, .60, .98, COQUES[k % 5], -.3 if k == 1 else .3)
-                else:
-                    main_(x, .28, .74, 1.12, COQUES[k % 5], .25 if x < 2 else -.25, 0, ((.10, .25, .30), (0, 0, 0), (.30, .60, .60), (.05, .20, .25), (0, 0, 0), (.45, .70, .60))[k])
-                    bloc(x - .05, x + .05, .10, .115, .50, .56, (.74, .73, .69), "mat", .003)
+            T.vitrine(14), etal_protheses(r, .02, None, "main jambe main"), etal_protheses(r, 2.98, None, "oeil main jambe"), pendu_protheses(r, .25)
             # The cross of the chemist, its tubes one in the other.
             for q, c, y in ((.30, (.0, .85, .05), .08), (.235, (.0, .85, .05), .075), (.17, (.0, .85, .05), .07)):
                 a = q * .36
-                T.tube([(2 + u, y, 2.78 + v) for u, v in ((-a, -q), (a, -q), (a, -a), (q, -a), (q, a), (a, a), (a, q), (-a, q), (-a, a), (-q, a), (-q, -a), (-a, -a), (-a, -q))], .012, c, "neon", 10)
-            for x in (.72, 3.28):
-                bloc(x - .50, x + .50, .10, .13, 2.56, 3.0, NOIR, "laque", .012)
-                def pouls(p):
-                    p.r(0, 0, p.w, p.h, (.01, .07, .08))
-                    f = lambda i: 24 - (18 if i % 40 == 14 else -9 if i % 40 == 17 else 5 if i % 40 == 6 else 3 * math.sin(i * .3) * (22 < i % 40 < 32))
-                    for i in range(1, p.w):
-                        p.l(i - 1, f(i - 1), i, f(i), (.25, 1, .65), 2)
-                    p.t(4, 38, "72 BPM", (1, 1, 1)), p.t(92, 38, "37.1 C", (1, .7, .2))
-                ecran_(x - .48, x + .48, .096, 2.58, 2.98, "pouls", pouls, 120, 46)
+                T.tube([(2.14 + u, y, 2.78 + v) for u, v in ((-a, -q), (a, -q), (a, -a), (q, -a), (q, a), (a, a), (a, q), (-a, q), (-a, a), (-q, a), (-q, -a), (-a, -a), (-a, -q))], .012, c, "neon", 10)
 
     def boulangerie(r, plan):
         T = etals_table
@@ -1954,7 +2152,7 @@ def modeler():
                             miche_(r, i + .15 + q * .235, 1.13, z + .05, .112, .95)
                     T.prix(r, i + .82, .99, z + .005, 1.1)
             for i in range(3):
-                ardoise(.25 + i * 1.3, .9, 1.3, 2.46, .62, (8, 15, 5)[i])
+                etals_gourmand.panneau(f"fournil{i}.png", .20 + i * 1.32, 1.16 + i * 1.32, 2.46, 3.10, BOIS, 1.30)
             for x in (.5, 1.5, 2.5, 3.5):
                 T.lueur(x, .72, 1.7, (1, .74, .44), 3.2)
         elif plan == "milieu":
@@ -2001,7 +2199,7 @@ def modeler():
             T.tube(T.courbe([(3.84, .60, 1.30), (3.92, .54, 1.26), (3.92, .52, 1.10)]), .006, INOX, "chrome")
         else:
             T.vitrine()
-            for x0 in (.05, 2.62):
+            for x0 in (.05,):
                 g = x0 > 1
                 bloc(x0, x0 + 1.33, .08, .55, .44, .5, (.55, .53, .49), "laque", .008), T.tube([(x0, .075, .47), (x0 + 1.33, .075, .47)], .006, (.75, .52, .20), "chrome")
                 # A hill of croissants, a tart, a tower of small puffs under caramel.
@@ -2029,56 +2227,154 @@ def modeler():
                 barre((x0, .08, 1.52), (x0 + 1.3, .08, 1.52), .010, (.75, .55, .25), "chrome")
                 p = r.uniform(0, 9)
                 objet(tole(1, 1, lambda s, t: (x0 + 1.3 * s, .08 + .018 * math.sin(s * 70 + p), 1.52 - .30 * (1 - t) + .02 * (1 - t) * abs(math.sin(s * 35))), "tissu", (220, 6)), (0, 0, 0), (.36, .34, .30))
+            # On the other side: loaves as they come out, sticks in their basket, tarts.
+            bloc(2.62, 3.95, .08, .55, .44, .5, (.55, .53, .49), "laque", .008), T.tube([(2.62, .075, .47), (3.95, .075, .47)], .006, (.75, .52, .20), "chrome")
+            miche_(r, 2.90, .40, .71, .21, 1.05, "croix"), miche_(r, 2.78, .18, .57, .105, .95, "lames"), miche_(r, 3.02, .18, .57, .105, .95, "epi")
+            T.habille(T.rond(3.74, .32, .50, [(.14, 0), (.16, .12), (.175, .30), (.185, .31), (.17, .31)], (.52, .32, .12), "mat", 44, plat=.8), T.damier("osier", (.26, .13, .04), (44, 44, 38), .8))
+            for _ in range(13):
+                pain(r, 3.74 + r.uniform(-.11, .11), .32 + r.uniform(-.08, .08), .55, r.uniform(.50, .64), .034, 0, True)
+            T.presentoir(r, 3.34, .30, .50, "tarte", .17, .12, False)
+            for q in range(3):
+                brioche_(r, 3.20 + q * .14, .13, .50, .050)
             for x in (.5, 1.3, 2.7, 3.5):
                 suspension(x, .4, 2.45, (.05, .13, .09))
             ardoise(1.55, .9, .05, 2.45, .62, 5)
+
+    BORNES = dict(mur=(.09, .05, .13), bois=(.14, .05, .20), accent=(.42, .07, .20), metal=INOX, lueur=(1, .15, .5))
+
+    def borne_(r, x, i):
+        """A cabinet .72 wide, its left at x: the game i."""
+        T, d = etals_table, JEUX[i]
+        c = ((.06, .10, .34), (.40, .04, .05), (.42, .16, .03), (.20, .07, .30), (.05, .26, .16))[i]
+        f, l1 = tuple(k * .35 for k in c), ((1, .15, .5), (1, .6, .1), (.1, .75, 1), (.7, .2, 1), (.2, 1, .4))[i]
+        bloc(x + .04, x + .68, .98, 1.4, 0, .88, c, "laque", .010), bloc(x + .02, x + .70, .96, 1.4, 0, .07, NOIR, "laque", .006)
+        # The door of its coins.
+        bloc(x + .22, x + .50, .965, .985, .22, .60, (.05, .052, .06), "metal", .010)
+        for q in (.31, .41):
+            bloc(x + q - .028, x + q + .028, .955, .967, .42, .54, NOIR, "laque", .005), bloc(x + q - .004, x + q + .004, .950, .957, .465, .515, INOX, "chrome", 0), bloc(x + q - .018, x + q + .018, .952, .957, .435, .452, (1, .35, .05), "neon", .002)
+        T.rond(x + .36, .964, .32, [(.020, 0), (.018, .008), (.001, .009)], INOX, "chrome", 20, math.pi / 2)
+        # Bands on its flanks.
+        for q in range(3):
+            T.prisme([(x + .045 + q * .05, .10), (x + .075 + q * .05, .10), (x + .175 + q * .05, .86), (x + .145 + q * .05, .86)], .972, .981, (l1, (.75, .72, .62), tuple(k * 1.8 + .03 for k in c))[q], "laque", 0) if q * .05 < .1 else None
+            T.prisme([(x + .645 - q * .05, .10), (x + .675 - q * .05, .10), (x + .575 - q * .05, .86), (x + .545 - q * .05, .86)], .972, .981, (l1, (.75, .72, .62), tuple(k * 1.8 + .03 for k in c))[q], "laque", 0) if q * .05 < .1 else None
+        # The desk leans towards us: sticks and buttons for two.
+        with T.groupe(x + .36, .80, .90, tilt=.62):
+            bloc(-.35, .35, 0, .24, -.035, 0, NOIR, "laque", .010), bloc(-.33, .33, .012, .228, 0, .004, f, "laque", .002)
+            for e in (-1, 1):
+                q = e * .165 - .09
+                T.rond(q, .115, .003, [(.030, 0), (.028, .005), (.001, .006)], NOIR, n=24), T.tube([(q, .115, 0), (q + .006, .115, .075)], .0065, INOX, "chrome"), objet(boule(.024, "laque"), (q + .007, .115, .092), (.65, .04, .03) if e < 0 else (.05, .20, .60))
+                for k in range(6):
+                    T.rond(q + .075 + k % 3 * .042, .080 + k // 3 * .050 + .010 * (k % 3), .003, [(.0185, 0), (.0185, .006), (.013, .007), (.013, .012), (.001, .013)], VIVES[(k + i) % 5], "lampe", 18)
+        bloc(x + .01, x + .71, 1.06, 1.4, .90, 2.02, c, "laque", .012), bloc(x + .045, x + .675, 1.045, 1.065, 1.05, 1.66, NOIR, "laque", .014), bloc(x + .085, x + .635, 1.038, 1.05, 1.13, 1.60, (.02, .02, .024), "laque", .010)
+        ecran_(x + .105, x + .615, 1.034, 1.145, 1.585, d.__name__, d, 128, 104, 1.35)
+        bloc(x + .07, x + .65, 1.035, 1.048, 1.065, 1.105, f, "laque", .004)
+        for q in range(16):
+            bloc(x + .10 + q * .034, x + .115 + q * .034, 1.030, 1.036, 1.075, 1.095, NOIR, "mat", 0)
+        bloc(x - .005, x + .725, .94, 1.40, 1.70, 1.96, f, "laque", .012), ecran_(x + .02, x + .70, .936, 1.725, 1.935, f"fronton{i}", fronton_(i), 96, 30, 1.5), bloc(x + .02, x + .70, .97, .99, 1.685, 1.700, (1, .85, .7), "neon", 0)
+        for e in (x + .002, x + .708):
+            T.tube(T.courbe([(e + .005, .945, .05), (e + .005, .945, .80), (e + .005, .80, .92), (e + .005, .96, 1.10), (e + .005, .97, 1.55), (e + .005, .935, 1.72), (e + .005, .935, 1.97)]), .007, l1, "neon", 8)
+        T.lueur(x + .36, .55, .98, (.7, .7, 1), 1.6)
+
+    def mur_bornes(r, x0, p=None):
+        """A metre of the arcade: a cabinet between two columns of light, the best scores over it."""
+        T, p, i = etals_table, p or BORNES, r.randrange(5)
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"], "mat", 0), borne_(r, x0 + .14, i)
+        for e in (.03, .97):
+            T.tube([(x0 + e, 1.38, .05), (x0 + e, 1.38, 2.95)], .010, p["lueur"], "neon"), T.tube([(x0 + e + (.035 if e < .5 else -.035), 1.38, .05), (x0 + e + (.035 if e < .5 else -.035), 1.38, 2.95)], .006, p["accent"], "neon")
+        scores_(x0 + .14, x0 + .86, 2.16, 2.78, i)
+
+    def scores_(x0, x1, z0, z1, k=0):
+        def f(p):
+            r = random.Random(k)
+            p.r(0, 0, p.w, p.h, (.03, .02, .07)), p.r(0, 0, p.w, 2, (1, .2, .55)), p.r(0, p.h - 2, p.w, 2, (.1, .75, 1)), p.t(p.w // 2 - 48, 7, "HIGH SCORES"[:11], (1, .85, .2), 2)
+            n = 987000 - k * 31000
+            for i, m in enumerate(("ZOE", "MAX", "LILY", "TOM", "ADA", "IVAN")):
+                y, c = 26 + i * 11, ((1, .85, .2), (.8, .9, 1), (1, .55, .2), (.35, .95, .5), (.35, .8, 1), (1, .4, .7))[i]
+                p.t(p.w // 2 - 48, y, str(i + 1), c, 2), p.t(p.w // 2 - 34, y, r.choice(("ZOE", "MAX", "LILY", "TOM", "ADA", "IVAN", "NOE", "SAM")), c, 2), p.t(p.w // 2 + 4, y, str(n), c, 2)
+                n -= r.randrange(9000, 90000)
+        bloc(x0 - .02, x1 + .02, 1.36, 1.40, z0 - .02, z1 + .02, NOIR, "laque", .010), ecran_(x0, x1, 1.355, z0, z1, f"scores{k}", f, 112, 94, .9)
+
+    def capsules_(r, x, j, c):
+        """Balls with a surprise: a drum .22 wide, the lower or the upper."""
+        T, z = etals_table, .04 + j * .56
+        bloc(x, x + .22, .52, .86, z, z + .20, c, "laque", .015), bloc(x, x + .22, .52, .86, z + .48, z + .52, c, "laque", .012), bloc(x + .008, x + .212, .84, .86, z + .20, z + .48, (.70, .72, .74), "laque", 0)
+        for _ in range(34):
+            a, q = (x + r.uniform(.035, .185), r.uniform(.58, .80), z + .225 + r.uniform(0, .15)), r.choice(VIVES)
+            objet(boule(.024, "laque"), a, q), T.tube([(a[0] + .0245 * math.cos(TAU * k / 14), a[1] + .0245 * math.sin(TAU * k / 14), a[2]) for k in range(15)], .0018, (.80, .79, .75), "laque", 5) if a[1] < .66 else None
+        for e in (x + .004, x + .204):
+            bloc(e, e + .012, .52, .535, z + .20, z + .48, INOX, "chrome", .002)
+        T.rond(x + .11, .52, z + .125, [(.045, 0), (.045, .012), (.034, .020), (.001, .020)], INOX, "chrome", 28, math.pi / 2), bloc(x + .075, x + .145, .488, .502, z + .118, z + .132, INOX, "chrome", .004), bloc(x + .06, x + .16, .515, .525, z + .025, z + .070, NOIR, "laque", .006)
+
+    def comptoir_boules(r, x0, p=None):
+        for i in range(4):
+            for j in range(2):
+                capsules_(r, x0 + .04 + i * .235, j, r.choice([(.60, .06, .05), (.65, .63, .58), (.06, .28, .42), (.68, .45, .06), (.30, .08, .36)]))
+
+    def manette_(x, y, z, c, e=1.0, tilt=1.1):
+        """What one plays with: two handles, a cross, four buttons."""
+        T = etals_table
+        with T.groupe(x, y, z, tilt=tilt, e=e):
+            objet(boule(.05, "laque"), (0, .045, 0), c, scale=(1.35, .72, .34))
+            for s in (-1, 1):
+                T.tube(T.courbe([(s * .045, .055, 0), (s * .070, .030, .002), (s * .078, -.020, 0)]), lambda t: .026 - .006 * t, c, "laque", 14), T.rond(s * .024, .024, .012, [(.012, 0), (.010, .012), (.013, .016), (.001, .018)], NOIR, n=18)
+            bloc(-.062, -.034, .055, .062, .014, .021, NOIR, "laque", .001), bloc(-.052, -.044, .044, .073, .014, .021, NOIR, "laque", .001)
+            for q in range(4):
+                a = TAU * q / 4
+                T.rond(.048 + .012 * math.cos(a), .058 + .012 * math.sin(a), .013, [(.0055, 0), (.005, .008), (.001, .009)], ((1, .15, .10), (.1, .9, .3), (.1, .5, 1), (1, .7, .1))[q], "lampe", 12)
+
+    def etal_peluches(r, x0, p=None):
+        """In the window: two rows of beasts to be won."""
+        T, p = etals_table, p or BORNES
+        bloc(x0 + .02, x0 + .98, .08, .60, .44, .50, p["bois"], "laque", .008), T.tube([(x0 + .02, .075, .47), (x0 + .98, .075, .47)], .007, p["lueur"], "neon"), bloc(x0 + .02, x0 + .98, .36, .60, .50, .68, p["bois"], "laque", .008)
+        for q in range(5):
+            peluche(r, x0 + .13 + q * .185, .24, .50, .78)
+        for q in range(4):
+            peluche(r, x0 + .18 + q * .215, .46, .68, 1.0 if q % 2 else 1.2)
+
+    def etal_consoles(r, x0, p=None):
+        """In the window: things to play with, a small cabinet, tokens in a heap."""
+        T, p = etals_table, p or BORNES
+        bloc(x0 + .02, x0 + .98, .08, .60, .44, .50, p["bois"], "laque", .008), T.tube([(x0 + .02, .075, .47), (x0 + .98, .075, .47)], .007, (.1, .75, 1), "neon")
+        k, c = r.sample(range(5), 2), r.sample(VIVES, 5)
+        for q, (x, e) in enumerate(((.24, 1.0), (.74, .80))):
+            with T.groupe(x0 + x, .34, .50, e=e):
+                bloc(-.17, .17, 0, .20, 0, .52, c[q], "laque", .014), bloc(-.145, .145, -.008, .002, .215, .425, NOIR, "laque", .010), ecran_(-.130, .130, -.014, .225, .415, JEUX[k[q]].__name__, JEUX[k[q]], 128, 104, 1.35), ecran_(-.155, .155, -.012, .440, .505, f"fronton{k[q]}", fronton_(k[q]), 96, 30, 1.4)
+                with T.groupe(0, -.10, .13, tilt=.6):
+                    bloc(-.17, .17, 0, .13, -.02, 0, NOIR, "laque", .006), T.tube([(-.09, .06, 0), (-.09, .06, .05)], .005, INOX, "chrome"), objet(boule(.017, "laque"), (-.09, .06, .06), (.65, .04, .03))
+                    for a in range(4):
+                        T.rond(.0 + a % 2 * .05 + .03, .035 + a // 2 * .05, 0, [(.016, 0), (.014, .010), (.001, .011)], VIVES[a], "lampe", 16)
+        for q in range(3):
+            manette_(x0 + .20 + q * .29, .17, .53, c[2 + q], 1.15)
+        for _ in range(26):
+            a, b = r.gauss(0, .05), r.uniform(0, 1)
+            T.rond(x0 + .50 + a, .30 + r.uniform(-.04, .04), .50 + .05 * b * max(1 - abs(a) * 9, 0), [(.014, 0), (.014, .003), (.001, .003)], (.80, .52, .14), "chrome", 14, r.uniform(0, 1.2))
+
+    def pendu_pixels(r, x0, p=None, k=None):
+        """Figures of the old games, made of lit cubes, on their threads."""
+        T, k = etals_table, r.randrange(3) if k is None else k
+        COEUR, CHAT = ".rr.rr./rwrrrrr/rrrrrrr/.rrrrr./..rrr../...r...", "v.....v./vv...vv./vvvvvvv./vwkvwkv./vvvrvvv./.vvvvv.v/.vvvvv.v/.v.v.vv."
+        cs = {"r": (.85, .05, .10), "w": (.90, .88, .84), "v": ((.05, .55, .75), (.80, .30, .04), (.62, .08, .42))[k], "k": (.03, .03, .06), "d": (.10, .70, .22), "e": (.85, .70, .06), "f": (.85, .08, .05)}
+        for m, x, z, e in ((CHAT, .28, 2.86, .036), ((COEUR, ENNEMI, COEUR)[k], .75, 2.82, .036)):
+            q = m.split("/")
+            for j, l in enumerate(q):
+                for i, b in enumerate(l):
+                    if b in cs:
+                        u, v = x0 + x + (i - len(l) / 2) * e, z + (len(q) / 2 - j) * e
+                        bloc(u + .002, u + e - .002, .16, .16 + e, v + .002, v + e - .002, cs[b], "lampe", .003)
+            for u in (-.06, .06):
+                T.tube([(x0 + x + u, .18, z + .10), (x0 + x + u, .18, 3.2)], .0022, NOIR, "mat", 5)
 
     def jeux(r, plan):
         T = etals_table
         if plan == "fond":
             mur((.09, .05, .13))
             for i in range(5):
-                x, d = i * .8 + .04, JEUX[i]
-                c = ((.06, .10, .34), (.40, .04, .05), (.42, .16, .03), (.20, .07, .30), (.05, .26, .16))[i]
-                f, l1 = tuple(k * .35 for k in c), ((1, .15, .5), (1, .6, .1), (.1, .75, 1), (.7, .2, 1), (.2, 1, .4))[i]
-                bloc(x + .04, x + .68, .98, 1.4, 0, .88, c, "laque", .010), bloc(x + .02, x + .70, .96, 1.4, 0, .07, NOIR, "laque", .006)
-                # The door of its coins.
-                bloc(x + .22, x + .50, .965, .985, .22, .60, (.05, .052, .06), "metal", .010)
-                for q in (.31, .41):
-                    bloc(x + q - .028, x + q + .028, .955, .967, .42, .54, NOIR, "laque", .005), bloc(x + q - .004, x + q + .004, .950, .957, .465, .515, INOX, "chrome", 0), bloc(x + q - .018, x + q + .018, .952, .957, .435, .452, (1, .35, .05), "neon", .002)
-                T.rond(x + .36, .964, .32, [(.020, 0), (.018, .008), (.001, .009)], INOX, "chrome", 20, math.pi / 2)
-                # Bands on its flanks.
-                for q in range(3):
-                    T.prisme([(x + .045 + q * .05, .10), (x + .075 + q * .05, .10), (x + .175 + q * .05, .86), (x + .145 + q * .05, .86)], .972, .981, (l1, (.75, .72, .62), tuple(k * 1.8 + .03 for k in c))[q], "laque", 0) if q * .05 < .1 else None
-                    T.prisme([(x + .645 - q * .05, .10), (x + .675 - q * .05, .10), (x + .575 - q * .05, .86), (x + .545 - q * .05, .86)], .972, .981, (l1, (.75, .72, .62), tuple(k * 1.8 + .03 for k in c))[q], "laque", 0) if q * .05 < .1 else None
-                # The desk leans towards us: sticks and buttons for two.
-                with T.groupe(x + .36, .80, .90, tilt=.62):
-                    bloc(-.35, .35, 0, .24, -.035, 0, NOIR, "laque", .010), bloc(-.33, .33, .012, .228, 0, .004, f, "laque", .002)
-                    for e in (-1, 1):
-                        q = e * .165 - .09
-                        T.rond(q, .115, .003, [(.030, 0), (.028, .005), (.001, .006)], NOIR, n=24), T.tube([(q, .115, 0), (q + .006, .115, .075)], .0065, INOX, "chrome"), objet(boule(.024, "laque"), (q + .007, .115, .092), (.65, .04, .03) if e < 0 else (.05, .20, .60))
-                        for k in range(6):
-                            T.rond(q + .075 + k % 3 * .042, .080 + k // 3 * .050 + .010 * (k % 3), .003, [(.0185, 0), (.0185, .006), (.013, .007), (.013, .012), (.001, .013)], VIVES[(k + i) % 5], "lampe", 18)
-                bloc(x + .01, x + .71, 1.06, 1.4, .90, 2.02, c, "laque", .012), bloc(x + .045, x + .675, 1.045, 1.065, 1.05, 1.66, NOIR, "laque", .014), bloc(x + .085, x + .635, 1.038, 1.05, 1.13, 1.60, (.02, .02, .024), "laque", .010)
-                ecran_(x + .105, x + .615, 1.034, 1.145, 1.585, d.__name__, d, 128, 104, 1.35)
-                bloc(x + .07, x + .65, 1.035, 1.048, 1.065, 1.105, f, "laque", .004)
-                for q in range(16):
-                    bloc(x + .10 + q * .034, x + .115 + q * .034, 1.030, 1.036, 1.075, 1.095, NOIR, "mat", 0)
-                bloc(x - .005, x + .725, .94, 1.40, 1.70, 1.96, f, "laque", .012), ecran_(x + .02, x + .70, .936, 1.725, 1.935, f"fronton{i}", fronton_(i), 96, 30, 1.5), bloc(x + .02, x + .70, .97, .99, 1.685, 1.700, (1, .85, .7), "neon", 0)
-                for e in (x + .002, x + .708):
-                    T.tube(T.courbe([(e + .005, .945, .05), (e + .005, .945, .80), (e + .005, .80, .92), (e + .005, .96, 1.10), (e + .005, .97, 1.55), (e + .005, .935, 1.72), (e + .005, .935, 1.97)]), .007, l1, "neon", 8)
-                T.lueur(x + .36, .55, .98, (.7, .7, 1), 1.6)
-            for i in range(5):
-                bloc(.06 + i * .8, .74 + i * .8, 1.36, 1.40, 2.16, 2.72, NOIR, "laque", .010), ecran_(.08 + i * .8, .72 + i * .8, 1.355, 2.18, 2.70, JEUX[(i + 2) % 5].__name__, JEUX[(i + 2) % 5], 128, 104, .7)
-            # Shapes of light along the top.
-            for i in range(9):
-                x, c = .25 + i * .44, ((1, .10, .45), (.05, .75, 1), (1, .55, .05), (.55, .15, 1))[i % 4]
-                if i % 3 == 0:
-                    T.tube([(x + .11 * math.sin(k * TAU / 3), 1.36, 2.93 + .11 * math.cos(k * TAU / 3)) for k in range(4)], .009, c, "neon")
-                elif i % 3 == 1:
-                    T.tube(T.cercle(x, 1.36, 2.95, .10, 0, 360, 36), .009, c, "neon")
-                else:
-                    T.tube([(x - .09, 1.36, 2.86), (x + .09, 1.36, 2.86), (x + .09, 1.36, 3.04), (x - .09, 1.36, 3.04), (x - .09, 1.36, 2.86)], .009, c, "neon")
+                borne_(r, i * .8 + .04, i)
+            # The best scores in the middle, shapes of light about them.
+            scores_(1.42, 2.58, 2.14, 3.08)
+            for x in (.60, 3.40):
+                for q in range(4):
+                    T.tube([(x - .52 + q * .09, 1.36, 2.20 + q * .05), (x + .52 - q * .09, 1.36, 2.20 + q * .05), (x, 1.36, 2.78 - q * .10), (x - .52 + q * .09, 1.36, 2.20 + q * .05)], .008, ((1, .10, .45), (.05, .75, 1), (1, .55, .05), (.55, .15, 1))[q if x < 1 else 3 - q], "neon")
         elif plan == "milieu":
             T.vitrine(6, 1.1)
             # Two cranes: a heap of beasts behind glass, a claw on its cable.
@@ -2091,7 +2387,15 @@ def modeler():
                         T.tube([(x, y, .72), (x, y, 1.66)], .014, INOX, "chrome")
                     T.tube([(x, .440, .72), (x, .440, 1.66)], .007, l1, "neon")
                 bloc(x0 + .04, x1 - .04, .50, .52, 1.640, 1.655, (1, .9, .8), "neon", 0), T.lueur((x0 + x1) / 2, .60, 1.55, (1, .85, .75), 2.5)
-                for k in range(17):
+                if x0 > 1:
+                    # (The second is full of balls and of small robots.)
+                    for k in range(34):
+                        c_ = r.choice(VIVES)
+                        a, b, h = x0 + .10 + (k % 9) * .090 + .045 * (k // 9 % 2), .58 + .09 * (k // 9 % 3), .765 + .075 * (k // 9)
+                        objet(boule(.05, "laque"), (min(a, x1 - .09), b, h), c_), T.tube([(min(a, x1 - .09) + .0505 * math.cos(TAU * q / 18), b + .0505 * math.sin(TAU * q / 18), h) for q in range(19)], .004, BLANC, "laque", 6)
+                    for k in range(4):
+                        sculpte("robot", x0 + .16 + k * .20, .52, .80 + .02 * (k % 2), .95, r.uniform(-.5, .5), c={"corps": VIVES[k * 2 % 8], "pieds": VIVES[k * 2 % 8]})
+                for k in range(17 if x0 < 1 else 0):
                     peluche(r, x0 + .13 + (k % 6) * .132 + .06 * (k // 6 % 2) - .02 * (k // 12), .90 - .14 * (k // 6) + r.uniform(-.02, .02) if k // 6 < 2 else .60, .70 + .10 * (2 - k // 6) + r.uniform(0, .02), .62)
                 x = x0 + .52
                 T.tube([(x0 + .03, .74, 1.62), (x1 - .03, .74, 1.62)], .012, INOX, "chrome"), bloc(x - .05, x + .05, .70, .78, 1.57, 1.64, NOIR, "laque", .008), T.tube([(x, .74, 1.58), (x, .74, 1.42)], .005, NOIR), T.rond(x, .74, 1.36, [(.030, 0), (.038, .015), (.030, .055), (.010, .070)], INOX, "chrome", 28)
@@ -2102,17 +2406,9 @@ def modeler():
                 with T.groupe(x0 + .64, .36, .60, tilt=.5):
                     bloc(-.20, .20, 0, .14, -.03, 0, NOIR, "laque", .010), T.tube([(-.10, .07, 0), (-.10, .07, .07)], .007, INOX, "chrome"), objet(boule(.024, "laque"), (-.10, .07, .085), (.65, .04, .03)), T.rond(.06, .07, 0, [(.034, 0), (.034, .010), (.026, .018), (.001, .020)], (1, .35, .05), "lampe", 28)
                 bloc(x0 + .54, x0 + .74, .437, .452, .18, .44, (.05, .052, .06), "metal", .008), bloc(x0 + .60, x0 + .608, .430, .438, .33, .39, INOX, "chrome", 0), bloc(x0 + .65, x0 + .69, .430, .438, .33, .37, (1, .35, .05), "neon", .002)
-            # Balls with a surprise, two rows of drums.
             for i in range(4):
                 for j in range(2):
-                    x, z, c = 1.08 + i * .235, .04 + j * .56, ((.60, .06, .05), (.65, .63, .58), (.06, .28, .42), (.68, .45, .06))[(i + j) % 4]
-                    bloc(x, x + .22, .52, .86, z, z + .20, c, "laque", .015), bloc(x, x + .22, .52, .86, z + .48, z + .52, c, "laque", .012), bloc(x + .008, x + .212, .84, .86, z + .20, z + .48, (.70, .72, .74), "laque", 0)
-                    for _ in range(34):
-                        a, q = (x + r.uniform(.035, .185), r.uniform(.58, .80), z + .225 + r.uniform(0, .15)), r.choice(VIVES)
-                        objet(boule(.024, "laque"), a, q), T.tube([(a[0] + .0245 * math.cos(TAU * k / 14), a[1] + .0245 * math.sin(TAU * k / 14), a[2]) for k in range(15)], .0018, (.80, .79, .75), "laque", 5) if a[1] < .66 else None
-                    for e in (x + .004, x + .204):
-                        bloc(e, e + .012, .52, .535, z + .20, z + .48, INOX, "chrome", .002)
-                    T.rond(x + .11, .52, z + .125, [(.045, 0), (.045, .012), (.034, .020), (.001, .020)], INOX, "chrome", 28, math.pi / 2), bloc(x + .075, x + .145, .488, .502, z + .118, z + .132, INOX, "chrome", .004), bloc(x + .06, x + .16, .515, .525, z + .025, z + .070, NOIR, "laque", .006)
+                    capsules_(r, 1.08 + i * .235, j, ((.60, .06, .05), (.65, .63, .58), (.06, .28, .42), (.68, .45, .06))[(i + j) % 4])
             T.personne(r, 2.46, .98, (.05, .055, .07), (.09, .15, .28), col="capuche", veste=(.42, .07, .20), long=.86, peau=(.55, .35, .25), poil=(.02, .22, .40), longs=True, chignon=True, coiffe="visiere", couvre=(.05, .05, .06), mains=((-.28, -.22, 1.10), (.24, -.22, 1.20, .12)), manches=.86, chaussures=(.68, .66, .61))
             with T.groupe(2.64, .70, 1.18):
                 peluche(r, 0, 0, 0, .80, (.62, .50, .34), "ours")
@@ -2122,17 +2418,7 @@ def modeler():
                     a, q = r.uniform(0, TAU), r.uniform(0, .05)
                     objet(boule(.014, "mat"), (q * math.cos(a), q * math.sin(a), .115 + r.uniform(0, .035)), teinte(r, (.80, .70, .42), (.82, .78, .62)))
         else:
-            T.vitrine()
-            for x0 in (.04, 2.62):
-                bloc(x0, x0 + 1.34, .08, .60, .44, .50, (.14, .05, .20), "laque", .008), T.tube([(x0, .075, .47), (x0 + 1.34, .075, .47)], .007, (1, .15, .5), "neon"), bloc(x0, x0 + 1.34, .36, .60, .50, .68, (.14, .05, .20), "laque", .008)
-                for q in range(6):
-                    peluche(r, x0 + .13 + q * .216, .24, .50, .80)
-                for q in range(5):
-                    peluche(r, x0 + .20 + q * .236, .46, .68, 1.0 if q % 2 else 1.18)
-            for i in range(4):
-                d = JEUX[(i * 2 + 1) % 5]
-                bloc(.08 + i, .92 + i, .05, .09, 2.50, 3.14, NOIR, "laque", .012), ecran_(.10 + i, .90 + i, .046, 2.52, 3.12, d.__name__, d, 128, 104, 1.2)
-                T.tube([(.09 + i, .045, 2.51), (.91 + i, .045, 2.51), (.91 + i, .045, 3.13), (.09 + i, .045, 3.13), (.09 + i, .045, 2.51)], .006, ((1, .15, .5), (.1, .75, 1), (1, .6, .1), (.2, 1, .4))[i], "neon", 8)
+            T.vitrine(), etal_peluches(r, .04), etal_consoles(r, 2.96), pendu_pixels(r, .02, None, 0), pendu_pixels(r, 2.98, None, 1)
 
     def pub(r, plan):
         T = etals_table
@@ -2200,8 +2486,8 @@ def modeler():
                         a = TAU * k / 3
                         objet(maille([(0, -.10, .008), (.026 * math.sin(a), -.125, .008 + .026 * math.cos(a)), (.026 * math.sin(a), -.155, .008 + .026 * math.cos(a)), (0, -.145, .008)], [(0, 1, 2, 3)], ["laque"]), (0, 0, 0), c)
             # Copper on the wall: pans for the bed, brasses of the horses; pictures in their frames.
-            for x, z, w, h, k in ((3.06, 1.30, .40, .48, 7), (3.56, 1.28, .36, .36, 9), (3.60, 1.74, .34, .44, 15)):
-                T.cadre(x, x + w, z, z + h, 1.40, LAITON, .028), ardoise(x + .03, w - .06, 1.36, z + .03, h - .06, k)
+            for x, z, w, h, k in ((3.06, 1.30, .40, .48, 7), (3.56, 1.28, .36, .36, 0), (3.60, 1.74, .34, .44, 1)):
+                T.cadre(x, x + w, z, z + h, 1.40, LAITON, .028), ardoise(x + .03, w - .06, 1.36, z + .03, h - .06, k) if k == 7 else etals_gourmand.tableau(f"fournil{3 + k}.png", x + .03, x + w - .03, 1.36, z + .03, z + h - .03)
             for x, a in ((3.20, .20), (.13, 0)):
                 if x > 1:
                     with T.groupe(x + .02, 1.36, 2.04, roll=0):
@@ -2263,16 +2549,16 @@ def modeler():
             # Small panes in lead over the window, brass lamps, glasses at the sill.
             T.vitrine()
             for i in range(21):
-                bloc(i * .2 - .006, i * .2 + .006, .05, .06, 2.40, 3.2, NOIR, "laque", 0)
-            for j in range(5):
+                bloc(i * .2 - .006, i * .2 + .006, .05, .06, 2.60, 3.2, NOIR, "laque", 0)
+            for j in range(1, 5):
                 bloc(0, 4, .05, .06, 2.40 + j * .2 - .006, 2.40 + j * .2 + .006, NOIR, "laque", 0)
             for i in range(20):
-                for j in range(4):
+                for j in range(1, 4):
                     if (i + j) % 5 == 0 or (i * 3 + j) % 11 == 0:
                         bloc(i * .2 + .006, i * .2 + .194, .055, .057, 2.406 + j * .2, 2.594 + j * .2, r.choice([(.45, .04, .02), (.05, .22, .10), (.62, .36, .05)]), "lampe", 0)
-            for x in (.35, 1.1, 2.9, 3.65):
-                T.tube([(x, .4, 2.15), (x, .4, 3.2)], .006, LAITON, "chrome"), T.rond(x, .4, 1.95, [(.17, 0), (.175, .010), (.160, .035), (.075, .135), (.035, .16), (.030, .20), (.012, .22)], CUIVRE, "chrome", 44), objet(boule(.05, "neon"), (x, .4, 1.97), (1, .62, .30)), T.lueur(x, .28, 1.88, (1, .62, .32), 4)
-            for x0 in (.05, 2.70):
+            for x in (1.0, 3.0, 3.65):
+                T.tube([(x, .4, 2.50), (x, .4, 3.2)], .006, LAITON, "chrome"), T.rond(x, .4, 2.30, [(.17, 0), (.175, .010), (.160, .035), (.075, .135), (.035, .16), (.030, .20), (.012, .22)], CUIVRE, "chrome", 44), objet(boule(.05, "neon"), (x, .4, 2.32), (1, .62, .30)), T.lueur(x, .28, 2.22, (1, .62, .32), 4)
+            for x0 in (.05,):
                 g = x0 > 1
                 bloc(x0, x0 + 1.25, .08, .5, .44, .5, ACAJOU, "bois", .008), T.tube([(x0, .075, .485), (x0 + 1.25, .075, .485)], .007, LAITON, "chrome")
                 rangee(r, x0 + (.02 if not g else .62), x0 + (.62 if not g else 1.22), .26, .5, .34, [fl], 2)
@@ -2281,6 +2567,9 @@ def modeler():
                     x = x0 + (.98 if not g else .40) + q * .115
                     chope(x, .24, .5, True, (.62, .27, .03) if q != 1 else (.07, .025, .012)) if q != 2 else chopine(x, .20, .5, 1.1)
                 chopine(x0 + (.30 if not g else .86), .13, .5, 1.05), chope(x0 + (.12 if not g else 1.06), .14, .5, True)
+            G = etals_gourmand
+            G.pub_pintes(random.Random(2), 2.98, G.PALETTES["pub"]), G.tourte(r, 2.86, .32, .50, .12), chopine(2.80, .14, .5, 1.05), chopine(2.92, .14, .5, 1.05)
+            bloc(2.70, 3.02, .08, .5, .44, .5, ACAJOU, "bois", .008)
 
     faire = [superette, burger_, composants, habits, protheses, boulangerie, jeux, pub]
     for plus in PLUS:
@@ -2290,6 +2579,7 @@ def modeler():
         for p, (plan, (w, h, px, py)) in enumerate(PLANS.items()):
             vider()
             boules.clear()
+            formes_.clear()
             sorte_lab.clear()
             LABS[:] = range(48, 64) if k in (2, 6) else range(40, 48) if k == 4 else range(40)
             sc = bpy.context.scene

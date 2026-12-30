@@ -219,7 +219,7 @@ fn neon_sign(code: i32, c: vec2f, fw: vec2f, own: vec2f, fixed_: bool) -> vec3f 
     // The inside of a stall (ground_city_shops.wgsl); less of it on the racks, that have the brighter signs.
     // (By day their lamps are up, or one would see but black panes.)
     let eve = clamp(city_night() / max(u.city.w * u.sun.w, 1e-4), 0.0, 1.0);
-    return shop_inside(c, which, own) * select(1.0, 0.65, city_style() == 2) * mix(2.6, 1.0, eve);
+    return shop_inside(c, which, own) * select(1.0, 0.65, city_style() == 2) * mix(3.8, 1.0, eve);
 }
 
 // What the signs of a square throw on all that stands there (`plaza` in recettes_neon.py: SOURCES): `p` in

@@ -1,0 +1,12 @@
+# Casque chauffant de salon : pied à étoile, colonne, cloche, visière fumée, réglages.
+pied = union([box(.44, .034, .022, at=(0, 0, .062), rot=(0, 0, a)) for a in [0, 60, 120]]) | add(cyl(.045, .05, segs=28, at=(0, 0, .075))) | mat("chrome", color=(.62, .63, .64))
+roues = [cyl(.026, .020, segs=20, axis=x, at=(.205 * cos(pi * k / 3), .205 * sin(pi * k / 3), .027)) for k in range(6)] | mat("laque", color=(.02, .02, .022))
+colonne = tube([(0, .02, .08), (0, .02, 1.10), (0, .06, 1.42), (0, .04, 1.52)], r=.016) | mat("chrome", color=(.62, .63, .64))
+_dehors = revolve([(0, .295), (.060, .288), (.115, .262), (.155, .215), (.172, .150), (.176, .08), (.172, 0), (.158, -.006), (.156, .08), (.150, .150), (.130, .200), (.09, .235), (0, .25)], segs=56)
+cloche = _dehors | rot(-8, 0, 0) | move(0, -.02, 1.32) | mat("laque", color=(.62, .20, .28))
+jonc = torus(.170, .009, segs=56) | rot(-8, 0, 0) | move(0, -.02, 1.322) | mat("chrome", color=(.70, .71, .72))
+ceinture = torus(.175, .006, segs=56) | rot(-8, 0, 0) | move(0, -.005, 1.42) | mat("chrome", color=(.70, .71, .72))
+dedans = revolve([(0, .23), (.09, .215), (.13, .17), (.150, .08), (.150, .03), (0, .03)], segs=40) | rot(-8, 0, 0) | move(0, -.02, 1.32) | mat("lampe", color=(.95, .42, .16))
+boitier = box(.090, .060, .115, at=(.0, .15, 1.50)) | bevel(all, .015, segs=3) | mat("laque", color=(.70, .67, .60))
+grille = [box(.100, .008, .006, at=(0, -.165 + .012 * i, 1.525 + .016 * i)) for i in range(4)] | mat("chrome", color=(.70, .71, .72))
+bouton = cyl(.024, .024, segs=28, axis=y, at=(.0, -.196, 1.455)) | mat("chrome", color=(.78, .53, .20))

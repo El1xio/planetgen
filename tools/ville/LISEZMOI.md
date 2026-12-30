@@ -190,10 +190,14 @@ programme : `recettes_beton.py`.
 
 ## Les boutiques
 
-- `etals.py` (avec `etals_table.py`, `etals_rue.py`, `etals_cafe.py`) modèle au hasard dans Blender vingt intérieurs de boutiques et les photographie de face en trois plans ;
-  il dessine aussi leurs enseignes et leurs affiches : `python tools/ville/etals.py --planche apercu.jpg` (4 minutes, écrit `assets/etals-*`). Un essai : `--seul 16 --grains 32`.
-- `shaders/ground_city_shops.wgsl` remet ces plans en profondeur derrière toute vitre `STALL` (néon, verre, acier) ; le métier est tiré de la maison et du numéro de la vitrine.
-  Un métier de plus : un module dans `PLUS`, puis `TRADES` dans ce shader.
-- `town/shops.rs` pose au chargement ce qui est devant (enseignes, stores, câbles, terrasses, caisses, distributeurs…), matières 44 et suivantes, dessinées par `ware`.
+- `etals.py` modèle dans Blender quarante métiers (modules `etals_table`, `_rue`, `_cafe`, `_gourmand`, `_loisirs`, `_mode`) et seize boutiques tirées au sort, les photographie de face
+  en trois plans, dessine enseignes et affiches, et écrit `assets/etals-*` par huit métiers : `python tools/ville/etals.py` (13 minutes). Un essai, sans rien écrire dans les assets :
+  `--seul 16,40 --grains 32 --planche apercu.jpg`. Les enseignes seules : `--enseignes`.
+- **Au hasard** : `etals_hasard.py` marie deux ou trois métiers qui s'accordent (`ACCORDS`) avec leurs pièces d'un mètre (`MODULES` : mur, comptoir, vitrine, plafond, vendeur), une palette,
+  une lumière, un nom. `--graine 7` en donne seize autres. `python tools/ville/etals_hasard.py` liste les tirages.
+- Les objets sculptés sont dans `sculta/boutiques/` ; `python tools/ville/sculta/faire.py nom` les refait, `sculpte("nom", x, y, z)` les pose.
+- `shaders/ground_city_shops.wgsl` remet ces plans en profondeur derrière toute vitre `STALL` (néon, verre, acier). Chaque boutique y tire son métier, puis ses murs et son étalage
+  chez elle ou chez ses cousins (`SHOP_KIN`), sa profondeur, sa lumière, son sol, son plafond, son nom. Un métier de plus : `TRADES` dans ce shader et dans `city_shops.rs` (qui comprime les images en BC7).
+- `town/shops.rs` pose au chargement ce qui est devant (façade en boiserie, carreaux, bois ou plaques ; enseignes, stores, câbles, terrasses, caisses, distributeurs…), matières 44 et suivantes, dessinées par `ware`.
   Une recette n'a qu'à poser une feuille `STALL` avec un sol devant ; sans sol, elle devient un étage éclairé.
 - Budgets : `MOST`, `MOST_WARE` et `EACH` dans shops.rs. Voir une vitrine : `ECA-00000001@12.74319,18.15809,2,180 --lean 88 --sun 150`.

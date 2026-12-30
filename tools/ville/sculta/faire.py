@@ -1,5 +1,8 @@
 """Refait les formes que lit sculta_pieces.py, à partir des sources .sculta de ce dossier :
     python tools/ville/sculta/faire.py [tour19 ...] [--vue DOSSIER]
+Les objets des boutiques (etals.py) sont dans boutiques/, un seul niveau : `mat` y donne une matière de etals.py et sa couleur, et le fait passer tel quel,
+mat("bois", color=(.3, .15, .07)). Le devant regarde -y, le pied est à z = 0.
+
 Il faut sculta (https://github.com/wrong-nebula/sculta, essayé en 0.6.0), dans SCULTA_EXE, le PATH ou ~/Tools/sculta/bin.
 Le générateur, lui, n'en a pas besoin : les formes sont livrées avec lui.
 
@@ -28,7 +31,7 @@ def outil():
     return dit or sys.exit("sculta introuvable : donner son chemin dans SCULTA_EXE.")
 
 
-def lire_glb(chemin):
+def lire_glb(chemin, couleurs=False):
     """nom de la pièce -> [(matière, triangles en points (x, y, z), z vers le haut)]"""
     with open(chemin, "rb") as f:
         b = f.read()
@@ -50,7 +53,9 @@ def lire_glb(chemin):
         dx, dy, dz = q.get("translation", (0, 0, 0))
         for p in j["meshes"][q["mesh"]]["primitives"]:
             v, i = [(x + dx, -(z + dz), y + dy) for x, y, z in lus(p["attributes"]["POSITION"])], lus(p["indices"])
-            out.setdefault(q["name"], []).append((j["materials"][p["material"]]["name"], [tuple(v[e] for e in i[a:a + 3]) for a in range(0, len(i), 3)]))
+            m = j["materials"][p["material"]]
+            nom = m["name"] + (":" + ",".join(f"{x:.3f}" for x in m.get("pbrMetallicRoughness", {}).get("baseColorFactor", (1, 1, 1))[:3]) if couleurs else "")
+            out.setdefault(q["name"], []).append((nom, [tuple(v[e] for e in i[a:a + 3]) for a in range(0, len(i), 3)]))
     return out
 
 
@@ -78,13 +83,13 @@ def main():
     a.add_argument("noms", nargs="*")
     a.add_argument("--vue", help="dossier où mettre l'aperçu de sculta de chaque forme, niveau près")
     o = a.parse_args()
-    for source in sorted(glob.glob(os.path.join(ICI, "*.sculta"))):
-        nom = os.path.basename(source)[:-7]
+    for source in sorted(glob.glob(os.path.join(ICI, "*.sculta")) + glob.glob(os.path.join(ICI, "boutiques", "*.sculta"))):
+        nom, seul = os.path.basename(source)[:-7], "boutiques" in source
         if o.noms and nom not in o.noms:
             continue
         with open(source, encoding="utf-8") as f:
             texte = f.read()
-        for lod in range(3):
+        for lod in range(1 if seul else 3):
             with tempfile.TemporaryDirectory() as d:
                 t, glb = time.time(), os.path.join(d, "x.glb")
                 cmd = [outil(), "eval", "--scene", "--strict", "--no-fs", "--out", glb] + (["--render", os.path.join(o.vue, nom + ".png"), "--size", "900"] if o.vue and not lod else []) + ["-"]
@@ -92,8 +97,9 @@ def main():
                 if r.returncode:
                     sys.exit(f"{nom}, niveau {lod} :\n{r.stdout}{r.stderr}")
                 t = time.time() - t
-                n = ecrire(os.path.join(ICI, f"{nom}-{lod}.obj"), lire_glb(glb))
-            print(f"{nom} {lod} : {n} triangles, {os.path.getsize(os.path.join(ICI, f'{nom}-{lod}.obj')) / 1024:.0f} Ko, {t * 1000:.0f} ms")
+                vers = source[:-7] + ("" if seul else f"-{lod}") + ".obj"
+                n = ecrire(vers, lire_glb(glb, seul))
+            print(f"{nom} {lod} : {n} triangles, {os.path.getsize(vers) / 1024:.0f} Ko, {t * 1000:.0f} ms")
             if not lod:
                 print("  " + "\n  ".join(l for l in r.stdout.splitlines() if l.startswith("- ")))
 

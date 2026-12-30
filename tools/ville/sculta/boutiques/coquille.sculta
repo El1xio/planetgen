@@ -1,0 +1,5 @@
+# Une coquille Saint-Jacques dressée, ses côtes et ses oreilles.
+_n = 13
+cotes = union([ellipsoid(.0085, .008, .046, segs=10, rings=10, at=(.044 * sin(a), 0, .012 + .044 * cos(a)), rot=(0, a * 57.3, 0)) for a in [-1.02 + .17 * k for k in range(13)]]) | mat("laque", color=(.72, .36, .22))
+fond = ellipsoid(.066, .007, .052, at=(0, .003, .056)) | mat("laque", color=(.62, .26, .15))
+oreilles = extrude2d([(-.030, .004), (.030, .004), (.026, .024), (-.026, .024)], -.006, .006, plane="xz") | mat("laque", color=(.70, .40, .28))

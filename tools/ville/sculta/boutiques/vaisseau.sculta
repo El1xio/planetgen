@@ -1,0 +1,9 @@
+# Un vaisseau jouet, nez vers -y, sur son socle.
+coque = loft([(-.170, ellipse2d(.008, .006)), (-.120, ellipse2d(.024, .016)), (-.030, ellipse2d(.044, .030)), (.060, ellipse2d(.048, .032)), (.120, ellipse2d(.034, .026))]) | rot(-90, 0, 0) | move(0, 0, .13) | mat("laque", color=(.70, .68, .62))
+ailes = union([extrude2d([(s * .035, -.02), (s * .175, .085), (s * .180, .135), (s * .140, .120), (s * .035, .090)] if s > 0 else [(-.035, .090), (-.140, .120), (-.180, .135), (-.175, .085), (-.035, -.02)], -.006, .006, plane="xy") | bevel(all, .0025) for s in [-1, 1]]) | move(0, 0, .128) | mat("laque", color=(.06, .22, .48))
+bouts = union([tube([(s * .177, .020, .128), (s * .177, .150, .128)], r=.010) for s in [-1, 1]]) | mat("laque", color=(.75, .30, .03))
+derive = extrude2d([(.050, .145), (.125, .145), (.140, .215), (.115, .215)], -.004, .004, plane="yz") | mat("laque", color=(.75, .30, .03))
+verriere = ellipsoid(.024, .052, .022, at=(0, -.045, .158)) | mat("laque", color=(.02, .07, .10))
+moteurs = union([cyl(.018, .050, axis=y, at=(s * .040, .110, .128), segs=24) for s in [-1, 1]]) | mat("chrome", color=(.55, .56, .57))
+feux = union([cyl(.014, .008, axis=y, at=(s * .040, .137, .128), segs=24) for s in [-1, 1]]) | mat("lampe", color=(.10, .70, 1))
+socle = union([cyl(.050, .010, z0=0, segs=36), cyl(.005, .105, z0=.005)]) | mat("laque", color=(.03, .03, .035))

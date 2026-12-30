@@ -1,0 +1,4 @@
+# Un macaron debout sur sa tranche basse : deux coques, leurs collerettes, la crème.
+coques = union([revolve([(0, 0), (.021, 0), (.0255, .005), (.026, .009), (0, .009)], segs=28), revolve([(0, .019), (.026, .019), (.0255, .024), (.020, .0285), (.010, .031), (0, .0315)], segs=28)]) | mat("mat", color=(.70, .30, .36))
+collerettes = union([torus(.0245, .0024, segs=28, rings=8, at=(0, 0, z)) for z in [.0095, .0185]]) | mat("mat", color=(.62, .24, .30))
+creme = cyl(.0245, .009, segs=28, z0=.0095) | mat("laque", color=(.80, .72, .60))

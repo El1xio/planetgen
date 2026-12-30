@@ -1,0 +1,17 @@
+# Selle de cheval, vue de côté : siège creusé, troussequin, quartiers, étrivière, étrier, sur un tréteau.
+def _s(x, h, w, e) = [(x, w * cos(pi * i / 16), h - e * abs(cos(pi * i / 16)) ** 2.4) for i in range(17)]
+def _d(x, h, w, e) = [(x, w * cos(pi * i / 16), h - .040 - e * abs(cos(pi * i / 16)) ** 2.4) for i in range(17)]
+siege = sheet([_s(-.235, .985, .055, .03), _s(-.215, 1.010, .100, .06), _s(-.170, .990, .132, .09), _s(-.110, .935, .150, .10), _s(-.040, .902, .150, .10), _s(.030, .898, .142, .10), _s(.095, .920, .125, .11), _s(.140, .960, .100, .11), _s(.165, .985, .075, .08), _s(.180, .975, .055, .05)], t=.030) | mat("laque", color=(.44, .185, .07))
+_q = fillet2d([(-.130, .860, .03), (-.165, .640, .06), (-.090, .470, .08), (.110, .480, .08), (.185, .660, .07), (.150, .880, .03)], segs=8)
+quartier = extrude2d(_q, -.170, -.150, plane="xz") | bevel(outer_rim, .007, segs=3) | mat("laque", color=(.31, .115, .042))
+_p = fillet2d([(-.085, .880, .02), (-.100, .730, .04), (-.020, .660, .05), (.090, .700, .05), (.125, .890, .02)], segs=8)
+petit = extrude2d(_p, -.188, -.166, plane="xz") | bevel(outer_rim, .007, segs=3) | mat("laque", color=(.40, .16, .06))
+_c = _q | offset2d(-.010, join="round")
+_c2 = _q | offset2d(-.0145, join="round")
+couture = extrude2d(_c, -.1725, -.166, plane="xz", holes=[_c2]) | mat("mat", color=(.75, .58, .32))
+etriviere = box(.030, .010, .40, at=(.010, -.194, .640)) | mat("laque", color=(.20, .07, .025))
+boucle = union([box(.044, .010, .008, at=(.010, -.200, z)) for z in [.560, .600]] + [box(.007, .010, .048, at=(.010 + d, -.200, .580)) for d in [-.0185, .0185]]) | mat("chrome", color=(.66, .67, .68))
+etrier = union([arc_tube(center=(.010, -.196, .375), rx=.052, rz=.075, start=-10, end=190, r=.008), box(.125, .045, .012, at=(.010, -.196, .358))]) | mat("chrome", color=(.66, .67, .68))
+tapis = extrude2d(fillet2d([(-.215, .880, .03), (-.235, .600, .05), (-.180, .520, .05), (.170, .540, .05), (.225, .620, .05), (.205, .900, .03)], segs=6), -.148, -.138, plane="xz") | mat("tissu", color=(.10, .19, .20))
+clous = [sphere(.008, segs=14, rings=8, at=(u, -.190, z)) for (u, z) in [(-.070, .855), (.105, .865), (.010, .845)]] | mat("chrome", color=(.78, .53, .20))
+treteau = union([cyl(.055, .46, segs=24, axis="x", at=(0, 0, .800))] + [tube([(u, 0, .80), (u * 1.15, v, .02)], r=.018) for u in [-.19, .19] for v in [-.18, .18]] + [box(.44, .022, .035, at=(0, v, .24)) for v in [-.128, .128]]) | mat("bois", color=(.42, .23, .10))

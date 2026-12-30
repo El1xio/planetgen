@@ -1,0 +1,13 @@
+# Un homard vu de dessus, dressé vers la rue (tête en haut) : carapace, anneaux, éventail, pinces, pattes, antennes.
+_rouge = (.58, .045, .015)
+carapace = union([ellipsoid(.046, .032, .085, at=(0, 0, .245)), cone(.022, .002, .05, segs=20, z0=.315)]) | mat("laque", color=(.58, .045, .015))
+arete = tube([(0, -.030, .19), (0, -.034, .245), (0, -.022, .305)], r=.004) | mat("laque", color=(.72, .10, .03))
+anneaux = union([ellipsoid(.042 - .0036 * k, .027 - .002 * k, .019, at=(0, 0, .165 - .024 * k)) for k in range(6)]) | mat("laque", color=(.64, .065, .02))
+eventail = union([ellipsoid(.017, .007, .036, at=(.030 * k, 0, .012 + .006 * (2 - abs(k))), rot=(0, 180 + k * -24, 0)) for k in range(-2, 3)]) | mat("laque", color=(.52, .035, .012))
+def _bras(s) = tube([(s * .035, -.005, .290), (s * .085, -.010, .315), (s * .098, -.012, .365), (s * .085, -.014, .400)], r=.013)
+bras = union([_bras(1), _bras(-1)]) | mat("laque", color=(.56, .045, .015))
+def _pince(s, e) = [ellipsoid(.034 * e, .018 * e, .052 * e, at=(s * .092, -.016, .440)), ellipsoid(.013 * e, .011 * e, .040 * e, at=(s * .068, -.016, .492 + .010 * e), rot=(0, s * 16, 0)), ellipsoid(.018 * e, .013 * e, .046 * e, at=(s * .108, -.016, .492 + .014 * e), rot=(0, s * -14, 0))]
+pinces = union(_pince(1, 1.10) + _pince(-1, .92)) | mat("laque", color=(.66, .060, .018))
+pattes = union([tube([(s * .036, 0, .205 + k * .024), (s * .085, -.012, .215 + k * .026), (s * .125, -.004, .175 + k * .030)], r=.0052) for s in [1, -1] for k in range(4)]) | mat("laque", color=(.60, .07, .025))
+antennes = union([tube([(s * .012, -.010, .335), (s * .030, -.020, .42), (s * .015, -.02, .53), (s * .06, -.01, .62)], r=.0028) for s in [1, -1]]) | mat("laque", color=(.70, .12, .04))
+yeux = union([sphere(.008, segs=12, rings=8, at=(s * .021, -.018, .322)) for s in [1, -1]]) | mat("laque", color=(.01, .01, .01))

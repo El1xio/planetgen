@@ -1,0 +1,11 @@
+# Un microscope à deux yeux, de profil : l'oculaire vers -x.
+pied = box(.200, .150, .024, z0=0, at=(.015, 0, 0)) | bevel(all, .008, segs=3) | mat("laque", color=(.72, .72, .70))
+platine = cyl(.052, .008, z0=.023, at=(-.030, 0, 0), segs=40) | mat("laque", color=(.03, .03, .035))
+colonne = union([cyl(.014, .330, z0=.020, at=(.085, 0, 0)), cyl(.022, .050, axis=y, at=(.085, 0, .200), segs=28)]) | mat("chrome", color=(.55, .56, .57))
+bras = extrude2d(fillet2d([(.105, .180, .01), (.105, .235, .015), (.020, .285, .02), (-.060, .285, .02), (-.060, .235, .015), (.010, .225, .02)], segs=5), -.026, .026, plane="xz") | bevel(all, .005, segs=2) | mat("laque", color=(.72, .72, .70))
+tete = box(.090, .078, .070, at=(-.030, 0, .275)) | bevel(all, .014, segs=3) | mat("laque", color=(.72, .72, .70))
+objectif = revolve([(0, .130), (.020, .130), (.024, .145), (.024, .175), (.034, .185), (.034, .240), (0, .240)], segs=36, at=(-.030, 0, 0)) | mat("laque", color=(.03, .03, .035))
+bague = torus(.034, .007, segs=36, rings=10, at=(-.030, 0, .138)) | mat("lampe", color=(.80, .95, 1))
+tubes = union([tube([(-.050, y, .295), (-.110, y, .355)], r=.017) for y in [-.030, .030]]) | mat("laque", color=(.72, .72, .70))
+oculaires = union([tube([(-.105, y, .350), (-.135, y, .380)], r=.021) for y in [-.030, .030]]) | mat("mat", color=(.03, .03, .035))
+molettes = union([cyl(.022, .020, axis="y", at=(.085, y, .200), segs=30) for y in [-.034, .034]]) | mat("laque", color=(.03, .03, .035))

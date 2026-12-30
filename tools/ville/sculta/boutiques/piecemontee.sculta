@@ -1,0 +1,11 @@
+# Un croquembouche : choux en spirale, fils de caramel, nougatine, dragées, un ruban au sommet.
+_n = [15, 14, 13, 12, 11, 10, 8, 7, 5, 3]
+def _R(i) = .150 - .0135 * i
+_c = [(_R(i) * cos(2 * pi * (k + .5 * (i % 2)) / _n[i]), _R(i) * sin(2 * pi * (k + .5 * (i % 2)) / _n[i]), .092 + i * .050) for i in range(10) for k in range(_n[i])]
+choux = union([sphere(.032, segs=12, rings=7, at=p) for p in _c]) | mat("laque", color=(.62, .32, .09))
+glace = union([ellipsoid(.021, .021, .012, segs=10, rings=6, at=(p[0] * 1.14, p[1] * 1.14, p[2] + .020)) for p in _c if (p[2] * 1000) % 3 < 2]) | mat("laque", color=(.82, .66, .52))
+coeur = cone(.150, .02, .53, segs=24, z0=.07) | mat("laque", color=(.45, .20, .05))
+fils = union([tube([((_R(t * .1) + .034) * cos(t * .22 + a) , (_R(t * .1) + .034) * sin(t * .22 + a), .07 + t * .0053) for t in range(0, 94, 2)], r=.0018, segs=5) for a in [0, 1.57, 3.14, 4.71]]) | mat("laque", color=(.80, .46, .10))
+socle = union([cyl(.205, .022, segs=48, z0=0), cyl(.185, .036, segs=48, z0=.02)]) | bevel(sharp, .005, segs=2) | mat("laque", color=(.50, .25, .07))
+dragees = union([ellipsoid(.013, .010, .010, segs=10, rings=6, at=(.193 * cos(2 * pi * k / 30), .193 * sin(2 * pi * k / 30), .030)) for k in range(30)]) | mat("laque", color=(.80, .62, .60))
+rose = union([sphere(.024, segs=16, at=(0, 0, .60))] + [ellipsoid(.020, .007, .020, at=(.022 * cos(a), .022 * sin(a), .598), rot=(-20, 0, a * 57.3 + 90)) for a in [0, 1.05, 2.1, 3.15, 4.2, 5.25]]) | mat("laque", color=(.78, .32, .40))

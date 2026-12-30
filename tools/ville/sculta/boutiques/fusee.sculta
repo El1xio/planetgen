@@ -1,0 +1,9 @@
+# Une fusée d'enfant : fuselage, hublot, quatre ailerons.
+corps = revolve([(0, .050), (.034, .050), (.050, .085), (.060, .140), (.060, .195), (.050, .250), (.040, .285), (0, .285)], segs=40) | mat("laque", color=(.74, .70, .60))
+nez = revolve([(0, .284), (.0405, .284), (.030, .315), (.016, .345), (.005, .368), (0, .372)], segs=40) | mat("laque", color=(.58, .04, .03))
+bandes = union([revolve([(0, z), (r, z), (r, z + .009), (0, z + .009)], segs=40) for (z, r) in [(.098, .0565), (.240, .0535)]]) | mat("laque", color=(.58, .04, .03))
+hublot = cyl(.024, .012, axis=y, at=(0, -.058, .180)) | bevel(all, .003) | mat("chrome", color=(.55, .56, .57))
+verre = cyl(.017, .006, axis=y, at=(0, -.064, .180)) | mat("lampe", color=(.08, .45, .75))
+ailes = union([extrude2d([(.030, .130), (.050, .125), (.105, .055), (.112, .0), (.092, .0), (.075, .045), (.030, .070)], -.006, .006, plane="xz") | bevel(all, .0025) | rot(0, 0, a) for a in [20, 160, 270, 90]]) | mat("laque", color=(.58, .04, .03))
+tuyere = revolve([(0, .030), (.030, .022), (.026, .052), (0, .052)], segs=32) | mat("chrome", color=(.55, .56, .57))
+feu = revolve([(0, -.0), (.010, .006), (.020, .024), (0, .034)], segs=24) | mat("lampe", color=(1, .45, .05))

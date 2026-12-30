@@ -1,0 +1,6 @@
+# Un présentoir de porcelaine à trois étages, filets d'or, anneau.
+def _assiette(R, z) = revolve([(0, z), (R * .55, z), (R * .92, z + .012), (R, z + .020), (R * .99, z + .024), (R * .90, z + .017), (R * .55, z + .006), (0, z + .006)], segs=52)
+assiettes = union([_assiette(.155, .030), _assiette(.120, .200), _assiette(.085, .350)] + [revolve([(0, 0), (.06, 0), (.05, .012), (.02, .030), (0, .030)], segs=36)]) | mat("laque", color=(.76, .74, .70))
+filets = union([torus(R, .0028, segs=52, rings=6, at=(0, 0, z)) for (R, z) in [(.154, .0535), (.119, .2235), (.084, .3735)]]) | mat("chrome", color=(.80, .55, .22), metallic=1)
+_fut = revolve([(0, .03), (.010, .03), (.006, .05), (.006, .10), (.011, .115), (.006, .13), (.006, .19), (.012, .20), (.006, .22), (.006, .27), (.011, .285), (.006, .30), (.006, .345), (.012, .35), (.006, .37), (.006, .44), (0, .44)], segs=20)
+fut = union([_fut, torus(.024, .0045, segs=28, rings=8, at=(0, 0, .466), rot=(90, 0, 0))]) | mat("chrome", color=(.80, .55, .22), metallic=1)

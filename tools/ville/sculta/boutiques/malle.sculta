@@ -1,0 +1,11 @@
+# Malle de voyage : couvercle bombé, lattes de bois, ferrures, serrure.
+_bout = fillet2d([(-.17, 0, .006), (.17, 0, .006), (.17, .30, .06), (.09, .375, .10), (-.09, .375, .10), (-.17, .30, .06)], segs=8)
+corps = extrude2d(_bout, -.32, .32, plane="yz") | mat("laque", color=(.10, .17, .15))
+_tour = fillet2d([(-.178, -.002, .006), (.178, -.002, .006), (.178, .303, .06), (.094, .384, .10), (-.094, .384, .10), (-.178, .303, .06)], segs=8)
+lattes = [extrude2d(_tour, x - .018, x + .018, plane="yz") for x in [-.17, .17]] | mat("bois", color=(.36, .19, .08))
+ferrures = [extrude2d(_tour, x - .011, x + .011, plane="yz") for x in [-.312, .312]] | mat("chrome", color=(.70, .46, .17))
+joint = box(.655, .358, .014, at=(0, 0, .248)) | bevel(vertical, .005, segs=2) | mat("chrome", color=(.70, .46, .17))
+bas = box(.655, .358, .016, z0=.012) | mat("bois", color=(.36, .19, .08))
+serrure = union([box(.070, .018, .090, at=(0, -.180, .240)) | bevel(all, .006, segs=2), cyl(.014, .026, segs=20, axis=y, at=(0, -.182, .222))]) | mat("chrome", color=(.80, .55, .20))
+rivets = [sphere(.0075, segs=12, rings=8, at=(x, -.178, z)) for x in [-.312, -.17, .17, .312] for z in [.05, .12, .19, .29]] | mat("chrome", color=(.85, .60, .24))
+poignees = [tube([(s * .322, -.05, .17), (s * .350, -.045, .15), (s * .350, .045, .15), (s * .322, .05, .17)], r=.009) for s in [-1, 1]] | mat("laque", color=(.20, .08, .03))

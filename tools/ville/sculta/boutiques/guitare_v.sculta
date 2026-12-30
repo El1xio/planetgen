@@ -1,0 +1,9 @@
+# Une guitare électrique en flèche, debout.
+corps = extrude2d(fillet2d([(-.215, .015, .03), (-.135, .0, .03), (-.004, .165, .02), (.004, .165, .02), (.135, .0, .03), (.215, .015, .03), (.052, .400, .03), (-.052, .400, .03)], segs=6), -.042, 0, plane="xz") | bevel(all, .008, segs=2) | mat("laque", color=(.03, .03, .035))
+filet = union([tube([(s * .200, -.042, .028), (s * .046, -.042, .388)], r=.003) for s in [-1, 1]]) | mat("laque", color=(.76, .74, .68))
+manche = union([extrude2d([(-.026, .320), (.026, .320), (.0215, .800), (-.0215, .800)], -.056, -.022, plane="xz") | bevel(all, .003), extrude2d(fillet2d([(-.0215, .795, .004), (.0215, .795, .004), (.044, .855, .006), (.004, .985, .006), (-.004, .985, .006), (-.044, .855, .006)], segs=4), -.044, -.026, plane="xz")]) | mat("bois", color=(.32, .13, .05))
+touche = extrude2d([(-.0255, .300), (.0255, .300), (.021, .796), (-.021, .796)], -.0605, -.0555, plane="xz") | mat("bois", color=(.08, .035, .02))
+frettes = union([box(.050 - .0085 * i / 20, .003, .0024, at=(0, -.0610, .795 - .68 * (1 - 2 ** (-i / 12)))) for i in range(20)]) | mat("chrome", color=(.60, .60, .60))
+micros = union([box(.078, .012, .034, at=(0, -.047, z)) | bevel(all, .003) for z in [.215, .285]]) | mat("chrome", color=(.78, .53, .20))
+metal = union([box(.082, .016, .016, at=(0, -.049, .165)) | bevel(all, .003)] + [cyl(.0075, .014, axis=x, at=(s * .040, -.036, .855 + i * .028)) for s in [-1, 1] for i in range(3)] + [cyl(.012, .014, axis=y, at=(.090 + .018 * i, -.048, .150 - .042 * i)) for i in range(3)]) | mat("chrome", color=(.78, .53, .20))
+cordes = union([tube([(-.018 + .0072 * i, -.0635, .165), (-.0135 + .0054 * i, -.0635, .800)], r=.0009, segs=6) for i in range(6)]) | mat("chrome", color=(.70, .69, .66))

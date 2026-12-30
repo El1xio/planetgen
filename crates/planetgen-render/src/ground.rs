@@ -1771,11 +1771,12 @@ impl Arrays {
         entries.push(wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&pipes.looks.puffs) });
         entries.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&pipes.looks.sampler) });
         // (On the other worlds something of the same shape, that nothing reads.)
-        let [walls, slopes, grain, heights] = town.map_or([&pipes.looks.tiles; 4], |t| [&t.looks.a, &t.looks.b, &t.looks.close, &t.looks.relief]);
+        let [walls, slopes, grain, heights, shops] = town.map_or([&pipes.looks.tiles; 5], |t| [&t.looks.a, &t.looks.b, &t.looks.close, &t.looks.relief, &t.looks.shops]);
         entries.push(wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(walls) });
         entries.push(wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(slopes) });
         entries.push(wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(grain) });
         entries.push(wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(heights) });
+        entries.push(wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(shops) });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
         Arrays { size, city: town.map(|t| t.style), tex, bg }
     }
@@ -2204,7 +2205,7 @@ impl Pipes {
         let array = |filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ground"),
-            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(10, wgpu::ShaderStages::FRAGMENT, array(true)), entry(11, wgpu::ShaderStages::FRAGMENT, array(true)), entry(12, wgpu::ShaderStages::FRAGMENT, array(true)), entry(13, wgpu::ShaderStages::FRAGMENT, array(true))],
+            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(10, wgpu::ShaderStages::FRAGMENT, array(true)), entry(11, wgpu::ShaderStages::FRAGMENT, array(true)), entry(12, wgpu::ShaderStages::FRAGMENT, array(true)), entry(13, wgpu::ShaderStages::FRAGMENT, array(true)), entry(14, wgpu::ShaderStages::FRAGMENT, array(true))],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("plant shadows"),

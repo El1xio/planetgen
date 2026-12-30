@@ -1,0 +1,4 @@
+_o = fillet2d([(.008, -.004, .010), (.022, -.024, .014), (.052, -.022, .014), (.066, .006, .010), (.074, .025, .004), (.030, .021, .014), (.008, .014, .008)], segs=6)
+_i = offset2d(_o, -.0062)
+monture = union([extrude2d(_o, -.004, .004, plane="xz") | cut(extrude2d(_i, -.02, .02, plane="xz")), extrude2d(_o, -.004, .004, plane="xz") | cut(extrude2d(_i, -.02, .02, plane="xz")) | mirror(x), tube([(-.010, 0, .008), (0, -.002, .011), (.010, 0, .008)], r=.004)] + [tube([(s * .070, .002, .018), (s * .072, .060, .014), (s * .070, .130, -.006)], r=.0035) for s in [-1, 1]]) | mat("laque", color=(.50, .03, .06))
+verres = union([extrude2d(_i, -.001, .001, plane="xz"), extrude2d(_i, -.001, .001, plane="xz") | mirror(x)]) | mat("laque", color=(.16, .10, .14))

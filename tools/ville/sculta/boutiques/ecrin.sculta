@@ -1,0 +1,8 @@
+# Écrin ouvert, sa bague et sa pierre taillée.
+bas = box(.066, .058, .026, z0=0) | bevel(all, .006, segs=3) | mat("laque", color=(.30, .02, .05))
+couvercle = box(.066, .058, .018, at=(0, 0, .009)) | bevel(all, .006, segs=3) | rot(74, 0, 0) | move(0, .030, .054) | mat("laque", color=(.30, .02, .05))
+satin = box(.054, .004, .044, at=(0, .012, .052), rot=(-16, 0, 0)) | mat("mat", color=(.72, .66, .56))
+coussin = box(.056, .048, .012, at=(0, 0, .026)) | bevel(all, .005, segs=3) | mat("tissu", color=(.72, .66, .56))
+anneau = torus(.0150, .0026, segs=40, rot=(90, 0, 0), at=(0, -.006, .042)) | mat("chrome", color=(.85, .60, .24))
+griffes = cone(.004, .0085, .008, segs=8, at=(0, -.006, .060)) | mat("chrome", color=(.85, .60, .24))
+pierre = revolve([(0, .058), (.0125, .069), (.0125, .0715), (.0085, .076), (0, .076)], segs=8) | move(0, -.006, 0) | mat("lampe", color=(.50, .80, .95))

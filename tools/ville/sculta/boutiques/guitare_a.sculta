@@ -1,0 +1,15 @@
+# Une guitare de bois : table claire, rosace, chevalet.
+_h = [(.0, .0), (.090, .006), (.150, .040), (.184, .100), (.186, .160), (.158, .225), (.128, .275), (.126, .315), (.140, .360), (.140, .410), (.112, .455), (.060, .482), (.0, .486)]
+_f = _h + [(-_h[12 - i][0], _h[12 - i][1]) for i in range(1, 12)]
+_g = fillet2d([(x, z, .06) for (x, z) in _f], segs=5)
+eclisse = extrude2d(_g, -.092, 0, plane="xz") | bevel(all, .003) | mat("bois", color=(.26, .10, .04))
+table = extrude2d(offset2d(_g, -.005), -.095, -.090, plane="xz") | mat("bois", color=(.78, .46, .17))
+rosace = cyl(.056, .003, axis=y, at=(0, -.0955, .305), segs=44) | mat("laque", color=(.18, .07, .03))
+filet = torus(.056, .0028, segs=44, rings=8, rot=(90, 0, 0), at=(0, -.096, .305)) | mat("laque", color=(.76, .70, .52))
+trou = cyl(.046, .003, axis=y, at=(0, -.0965, .305), segs=40) | mat("mat", color=(.012, .008, .006))
+manche = union([extrude2d([(-.028, .345), (.028, .345), (.0235, .800), (-.0235, .800)], -.102, -.070, plane="xz") | bevel(all, .002), extrude2d(fillet2d([(-.0235, .795, .003), (.0235, .795, .003), (.036, .830, .008), (.034, .955, .008), (.0, .968, .02), (-.034, .955, .008), (-.036, .830, .008)], segs=4), -.092, -.074, plane="xz") | bevel(all, .002)]) | mat("bois", color=(.13, .05, .022))
+frettes = union([box(.054 - .009 * i / 18, .003, .0024, at=(0, -.1028, .795 - .72 * (1 - 2 ** (-i / 12)))) for i in range(17)]) | mat("chrome", color=(.60, .60, .60))
+chevalet = extrude2d(fillet2d([(-.078, .128, .008), (.078, .128, .008), (.078, .148, .008), (.030, .158, .01), (-.030, .158, .01), (-.078, .148, .008)], segs=4), -.105, -.094, plane="xz") | bevel(all, .002) | mat("bois", color=(.10, .04, .02))
+cles = union([cyl(.008, .016, axis=x, at=(s * .040, -.083, .850 + i * .036)) for s in [-1, 1] for i in range(3)]) | mat("chrome", color=(.78, .53, .20))
+cordes = union([tube([(-.019 + .0076 * i, -.108, .142), (-.0145 + .0058 * i, -.105, .800)], r=.0010, segs=6) for i in range(6)]) | mat("chrome", color=(.78, .74, .62))
+plaque = extrude2d(fillet2d([(.040, .285, .01), (.066, .225, .02), (.105, .235, .02), (.092, .300, .02), (.056, .335, .01)], segs=4), -.0968, -.094, plane="xz") | mat("laque", color=(.07, .025, .015))

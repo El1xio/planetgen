@@ -399,6 +399,13 @@ def clair(c, k):
     return tuple(min(q * k, 1) for q in c)
 
 
+def panneau(x0, x1, z0, z1, c, bord=LAITON_, y=.23):
+    """The board that hangs behind words of light: whatever the wall is, they are read."""
+    bloc(x0, x1, y, y + .03, z0, z1, c, "mat", .012), tube([(a, y - .004, b) for a, b in ((x0 + .012, z0 + .012), (x1 - .012, z0 + .012), (x1 - .012, z1 - .012), (x0 + .012, z1 - .012), (x0 + .012, z0 + .012))], .007, bord, "chrome", 8)
+    for x in (x0 + .12, x1 - .12):
+        tube([(x, y + .015, z1), (x, y + .015, 3.2)], .005, NOIR_, "mat", 6)
+
+
 def lames(x0, x1, z0, z1, w, c, r, y=1.40, mat="bois"):
     """Boards side by side, each a little of its own colour."""
     n = max(1, round((x1 - x0) / w))
@@ -746,6 +753,13 @@ def coffee(r, plan):
             x = 1.12 + i * .0332
             rond(x + .014, .50, .10, [(.013, 0), (.013, .76)], clair(CHENE, r.uniform(.88, 1.12)), "bois", 12)
         bloc(1.08, 2.50, .42, 1.04, .885, .935, (.040, .041, .043), "laque", .010), bloc(1.10, 2.48, .425, .435, .872, .884, LAITON_, "chrome", .002)
+        # In light on the bar: a cup, its steam, a few words.
+        X, Z = 1.47, .55
+        lettres("d'abord,", 2.02, .468, .62, .165, (1, .22, .03), "neon", "georgiaz", .0050), lettres("un café", 2.02, .468, .42, .165, (1, .22, .03), "neon", "georgiaz", .0050)
+        for q, R_, c in (([(-.085, .07), (.085, .07), (.060, -.12), (-.060, -.12), (-.085, .07)], .0065, (1, .15, .02)), ([(-.098, .09), (.098, .09)], .0075, (1, .15, .02)), ([(-.074, 0), (.074, 0)], .0055, (.03, .55, .22)), ([(-.066, -.06), (.066, -.06)], .0055, (.03, .55, .22))):
+            tube([(X + u, .468, Z + v) for u, v in q], R_, c, "neon")
+        for e in (-1, 0, 1):
+            tube(courbe([(X + e * .045, .468, Z + .12), (X + e * .045 + .016, .468, Z + .16), (X + e * .045 - .010, .468, Z + .20), (X + e * .045 + .010, .468, Z + .24)]), .005, (1, .62, .34), "neon")
         # The case: glass, oak, three boards of cakes.
         bloc(.02, 1.08, .44, .98, .09, .22, SAPIN, "laque", .010), bloc(.02, 1.08, .92, .98, .22, 1.22, clair(CHENE, .8), "bois", .004), bloc(0, 1.10, .42, 1.0, 1.215, 1.255, CHENE, "bois", .010), lettres("fait ce matin", .55, .436, .155, .075, LAITON_, "chrome", "georgiaz", 0, .003)
         for x in (.02, 1.055):
@@ -836,14 +850,9 @@ def coffee(r, plan):
             bloc(3.62 + .01 * (i % 2), 3.92 - .012 * (i % 3), .26, .46, .495 + i * .034, .527 + i * .034, ((.05, .15, .11), (.62, .50, .32), (.50, .15, .05), (.06, .09, .15))[i], "mat", .004)
         gobelet(3.77, .34, .631, 1.35)
         # In light: a cup, its steam, a few words; lamps whose thread is seen.
-        lettres("d'abord, un café", 2.10, .20, 2.90, .245, (1, .22, .03), "neon", "georgiaz", .0062)
-        q = [(-.12, .10), (.12, .10), (.085, -.12), (-.085, -.12)]
-        X, Z = 1.02, 2.84
-        tube([(X + u, .20, Z + v) for u, v in q + q[:1]], .0075, (1, .15, .02), "neon"), tube([(X - .135, .20, Z + .125), (X + .135, .20, Z + .125)], .0085, (1, .15, .02), "neon"), tube([(X - .107, .20, Z + .02), (X + .107, .20, Z + .02)], .006, (.03, .55, .22), "neon"), tube([(X - .095, .20, Z - .06), (X + .095, .20, Z - .06)], .006, (.03, .55, .22), "neon")
-        for e in (-1, 0, 1):
-            tube(courbe([(X + e * .055, .20, Z + .16), (X + e * .055 + .02, .20, Z + .20), (X + e * .055 - .01, .20, Z + .24), (X + e * .055 + .012, .20, Z + .28)]), .0055, (1, .62, .34), "neon")
-        for x, z in ((.18, 2.62), (.50, 2.44), (.80, 2.66), (3.20, 2.66), (3.50, 2.44), (3.82, 2.62)):
-            suspendue(x, .34, z)
+        # (Nothing before the slates of the wall, which are read.)
+        for x, z, c in ((2.92, 2.44, NOIR_), (3.22, 2.70, LAITON_), (3.54, 2.44, clair(SAPIN, 1.6)), (3.86, 2.62, NOIR_)):
+            suspendue(x, .34, z, c)
         T_vitrine(9, 1.2)
 
 
@@ -986,7 +995,9 @@ def cafelivres(r, plan):
                 tube(courbe([(x, 1.0, 2.58), (x, .92, 2.60), (x, .88, 2.54)]), .008, LAITON_, "chrome"), rond(x, .88, 2.42, [(.060, 0), (.061, .003), (.050, .06), (.020, .10), (.014, .12)], (.045, .13, .09), n=32), rond(x, .88, 2.418, [(.052, 0), (.052, .006)], (1, .72, .40), "neon", 28)
         for z, d, h in ((2.74, .05, .05), (2.79, .08, .10), (2.89, .12, .04)):
             bloc(0, 4, 1.02 - d, 1.42, z, z + h, clair(BOIS_, 1.25), "bois", .008)
-        lettres("ROMANS   ·   VOYAGES   ·   POÉSIE   ·   MYSTÈRES", 2, .925, 2.842, .078, (.80, .56, .22), "lampe", "georgiab", 0, .001)
+        for i in range(16):
+            x = .125 + i * .25
+            bloc(x - .10, x + .10, .930, .942, 2.812, 2.868, clair(BOIS_, .8), "bois", .006), rond(x, .932, 2.84, [(.020, 0), (.018, .006), (.001, .009)], LAITON_, "chrome", 20, math.pi / 2)
         for i in range(9):
             livres(r, .05 + i * .44, .43 + i * .44, 1.10, 2.93, .25) if i % 3 != 2 else [bloc(.10 + i * .44, .42 + i * .44, 1.0, 1.3, 2.93, 3.10, (.30, .17, .08), "bois", .008), bloc(.20 + i * .44, .32 + i * .44, .994, 1.0, 2.98, 3.03, (.62, .56, .42), "mat", 0)]
         # The ladder on its rail.
@@ -1048,8 +1059,9 @@ def cafelivres(r, plan):
         z = tas(3.76, .34, 8, .22)
         tasse(3.76, .42, z, 1.2, turn=.5), ouvert(3.62, .16, .515, .14, .14, .62, (.04, .09, .15))
         # Books that fly under the lintel, words of brass, shades of glass.
-        lettres("Café · Librairie", 2, .20, 2.78, .265, (1, .22, .03), "neon", "georgiaz", .0065), tube(courbe([(1.12, .20, 2.68), (1.6, .20, 2.645), (2.0, .20, 2.67), (2.4, .20, 2.645), (2.88, .20, 2.68)]), .006, (.10, .55, .62), "neon")
-        for i, (x, zz) in enumerate(((.18, 2.50), (.52, 2.72), (.86, 2.52), (3.14, 2.52), (3.48, 2.72), (3.82, 2.50))):
+        panneau(1.02, 2.98, 2.55, 3.02, (.018, .030, .050))
+        lettres("Café · Librairie", 2, .20, 2.80, .265, (1, .22, .03), "neon", "georgiaz", .0065), tube(courbe([(1.12, .20, 2.68), (1.6, .20, 2.645), (2.0, .20, 2.67), (2.4, .20, 2.645), (2.88, .20, 2.68)]), .006, (.10, .55, .62), "neon")
+        for i, (x, zz) in enumerate(((.16, 2.50), (.50, 2.72), (.84, 2.46), (3.16, 2.46), (3.50, 2.72), (3.84, 2.54))):
             if i % 3 == 1:
                 # (A book hung by the corners, open as a bird.)
                 for e in (-1, 1):
@@ -1222,7 +1234,7 @@ def torrefacteur(r, plan):
         habille(bloc(2.12, 3.98, .46, 1.04, .10, .92, (.42, .41, .39), "mat", .010), beton()), bloc(2.18, 3.92, .52, .98, 0, .10, NOIR_), bloc(2.14, 3.96, .47, .48, .085, .097, (1, .52, .20), "neon", 0)
         for x in (2.74, 3.36):
             bloc(x, x + .004, .458, .47, .10, .92, (.14, .135, .13), "mat", 0)
-        lettres("SLOW", 3.05, .456, .48, .30, CUIVRE, "chrome", "bahnschrift", 0, .008), bloc(2.70, 3.40, .452, .46, .36, .368, CUIVRE, "chrome", .001)
+        lettres("SLOW", 3.05, .456, .30, .24, CUIVRE, "chrome", "bahnschrift", 0, .008), bloc(2.76, 3.34, .452, .46, .185, .193, CUIVRE, "chrome", .001)
         bloc(2.24, 3.20, .60, .82, 1.135, 1.153, CUIVRE, "chrome", .005)
         for x in (2.28, 3.16):
             tube([(x, .71, .92), (x, .71, 1.14)], .012, CUIVRE, "chrome")
@@ -1239,14 +1251,20 @@ def torrefacteur(r, plan):
         for x0, h in ((.04, .50), (2.70, .50)):
             habille(bloc(x0, x0 + 1.26, .08, .58, .44, .50, (.42, .41, .39), "mat", .006), beton()), bloc(x0 + .02, x0 + 1.24, .085, .095, .428, .439, (1, .52, .20), "neon", 0)
         # Plinths, each with one thing on it, as in a museum.
-        for x, w, h in ((.20, .26, .30), (.52, .26, .16), (3.48, .26, .16), (3.80, .26, .30)):
+        for x, w, h in ((.20, .26, .30), (.52, .26, .16)):
             habille(bloc(x - w / 2, x + w / 2, .26, .52, .50, .50 + h, (.46, .45, .43), "mat", .006), beton())
-        bouilloire(.21, .38, .80, CUIVRE, 1.45, 1), filtre(.52, .38, .66, 1.55, CUIVRE), filtre(3.48, .38, .66, 1.55), bouilloire(3.79, .38, .80, NOIR_, 1.45)
+        bouilloire(.21, .38, .80, CUIVRE, 1.45, 1), filtre(.52, .38, .66, 1.55, CUIVRE)
         for q, k in enumerate((8, 9, 10)):
             sac(k, .76 + q * .195, .36, .50, .180, .32)
-        for q, k in enumerate((13, 14, 12)):
-            sac(k, 2.82 + q * .195, .36, .50, .180, .32)
-        for x0 in (.12, 2.80):
+        # On the right, what comes before: a small sack that spills, jars of three roasts, the scales.
+        jute(r, 2.98, .34, .50, .34, .30, True, False, .2)
+        for _ in range(70):
+            a, u = r.uniform(0, TAU), .15 * r.random() ** .6
+            objet(boule(.02, "laque"), (3.20 + u * 1.2 * math.cos(a), .18 + u * .6 * math.sin(a), .505 + r.uniform(0, .012)), clair((.13, .050, .020), r.uniform(.7, 1.5)), None, r.uniform(0, 3), r.uniform(-.5, .5), (.62, .45, .36))
+        for q, (h, k) in enumerate(((.40, 42), (.30, 41), (.22, 40))):
+            bocal_grains(3.36 + q * .155, .40, .50, .070, h, k, CUIVRE)
+        bloc(3.56, 3.90, .16, .34, .50, .535, NOIR_, "laque", .008), bloc(3.66, 3.80, .154, .162, .507, .528, (.55, .85, 1), "lampe", 0), rond(3.73, .25, .535, [(.055, 0), (.085, .006), (.082, .012), (.001, .010)], CUIVRE, "chrome", 40), filtre(3.73, .25, .545, 1.30, CUIVRE), bouilloire(3.24, .17, .50, NOIR_, 1.0)
+        for x0 in (.12,):
             for q in range(5):
                 x = x0 + q * .235
                 rond(x, .17, .50, [(.030, 0), (.062, .016), (.060, .018), (.001, .010)], CUIVRE, "chrome", 36)
@@ -1254,9 +1272,10 @@ def torrefacteur(r, plan):
                     a, u = r.uniform(0, TAU), r.uniform(0, .042)
                     objet(boule(.02, "laque"), (x + u * math.cos(a), .17 + u * math.sin(a), .520 + r.uniform(0, .014)), clair(((.30, .32, .17), (.32, .15, .06), (.20, .08, .03), (.11, .042, .017), (.055, .02, .010))[q], r.uniform(.8, 1.3)), None, r.uniform(0, 3), r.uniform(-.5, .5), (.62, .45, .36))
         # Domes of copper, and one thin line of light that draws a cone, a drop, a cup.
-        for x, z in ((.30, 2.52), (.86, 2.74), (3.14, 2.74), (3.70, 2.52)):
+        for x, z in ((.24, 2.52), (.74, 2.74), (3.26, 2.60), (3.74, 2.78)):
             tube([(x, .34, z + .16), (x, .34, 3.2)], .004, NOIR_, "mat", 6), rond(x, .34, z, [(.190, 0), (.191, .004)] + [(.190 * math.cos(math.pi / 2 * k / 14) + .002, .004 + .150 * math.sin(math.pi / 2 * k / 14)) for k in range(1, 14)] + [(.012, .155), (.012, .185)], CUIVRE, "chrome", 60), rond(x, .34, z - .004, [(.150, 0), (.150, .006)], (1, .74, .46), "lampe", 44)
         N_ = (1, .26, .06)
+        panneau(1.06, 2.94, 2.42, 3.08, (.030, .029, .028), CUIVRE)
         tube([(1.12, .20, 2.66), (1.72, .20, 2.66), (1.80, .20, 2.98), (2.20, .20, 2.98), (2.08, .20, 2.80), (1.92, .20, 2.80), (1.80, .20, 2.98)], .0065, N_, "neon"), tube([(2.20, .20, 2.98), (2.28, .20, 2.66), (2.88, .20, 2.66)], .0065, N_, "neon")
         tube(courbe([(2.0, .20, 2.77), (2.022, .20, 2.725), (2.0, .20, 2.70), (1.978, .20, 2.725), (2.0, .20, 2.77)]), .0055, N_, "neon"), tube(courbe([(1.90, .20, 2.655), (1.91, .20, 2.57), (1.96, .20, 2.53), (2.04, .20, 2.53), (2.09, .20, 2.57), (2.10, .20, 2.655)]), .0065, N_, "neon"), tube([(1.90, .20, 2.655), (2.10, .20, 2.655)], .0065, N_, "neon"), tube(courbe([(2.10, .20, 2.63), (2.15, .20, 2.62), (2.14, .20, 2.57), (2.09, .20, 2.57)]), .0055, N_, "neon")
         lettres("grains", 1.42, .20, 2.77, .15, N_, "neon", "bahnschrift", 0, .003), lettres("cuivre", 2.60, .20, 2.77, .15, N_, "neon", "bahnschrift", 0, .003)
@@ -1371,7 +1390,12 @@ def glacier(r, plan):
         for i in (1, 3):
             m = i + .5
             # The list of flavours, lit; a great cone in tubes above.
-            bloc(m - .40, m + .40, 1.33, 1.37, 1.12, 1.94, LAITON_, "chrome", .010), image(36 if i == 1 else 37, m - .37, 1.318, 1.15, .74, .76, .15)
+            h = .56 if i == 1 else .40
+            bloc(m - .40, m + .40, 1.33, 1.37, 1.12 + h, 1.94 + h, LAITON_, "chrome", .010), image(36 if i == 1 else 37, m - .37, 1.318, 1.15 + h, .74, .76, .15)
+            if i == 1:
+                continue
+            ici = bpy.context.scene.collection.objects
+            debut = len(ici)
             C, z = (1, .26, .04), 2.32
             rond(m, 1.375, 2.48, [(.42, 0), (.42, .010), (.41, .014), (.001, .014)], (.50, .36, .34) if i == 1 else (.28, .42, .38), "laque", 72, math.pi / 2), tube(cercle(m, 1.35, 2.48, .435, 0, 360, 72), .010, (1, .16, .30) if i == 1 else (.10, .75, .62), "neon", 10)
             tube([(m - .13, 1.33, z + .06), (m + .13, 1.33, z + .06), (m, 1.33, z - .24), (m - .13, 1.33, z + .06)], .010, C, "neon")
@@ -1382,6 +1406,9 @@ def glacier(r, plan):
             for (u, v), c in zip(((-.075, .16), (.075, .16), (0, .29)), ((1, .10, .26), (.12, .85, .62), (1, .62, .30))):
                 tube(cercle(m + u, 1.33, z + v, .088, -40 if v < .2 else -20, 220 if v < .2 else 200, 30), .010, c, "neon")
             boul(m, 1.325, z + .405, .020, (.60, .02, .03))
+            k = Matrix.Translation((m, 0, 2.70)) @ Matrix.Diagonal((.66, 1, .66, 1)) @ Matrix.Translation((-m, 0, -2.48))
+            for q in list(ici)[debut:]:
+                q.matrix_basis = k @ q.matrix_basis
     elif plan == "milieu":
         lueur(.9, -.5, 1.5, (1, .92, .86), 10, .3), lueur(2.4, -.5, 1.5, (1, .92, .86), 10, .3)
         # The case: ribs of pink below, a pane that curves, two tiers of tubs.
@@ -1418,12 +1445,12 @@ def glacier(r, plan):
             for t in range(4):
                 rond(.24 + q * .115, .92, 1.300 + .024 * t, [(.004, 0), (.042, .150), (.044, .155), (.040, .155)], clair((.58, .30, .09), r.uniform(.85, 1.1)), "mat", 28)
         for q in range(4):
-            coupe_(r, 1.95 + q * .15, .92, 1.29, .88)
-        habille(rond(2.62, .92, 1.29, [(.055, 0), (.060, .01), (.060, .19), (.05, .20)], BLANC, n=36), cristal())
+            coupe_(r, 1.10 + q * .15, .92, 1.29, .88)
+        habille(rond(1.78, .92, 1.29, [(.055, 0), (.060, .01), (.060, .19), (.05, .20)], BLANC, n=36), cristal())
         for q in range(16):
-            tube([(2.62 + r.uniform(-.035, .035), .92 + r.uniform(-.03, .03), 1.30), (2.62 + r.uniform(-.045, .045), .92 + r.uniform(-.03, .03), 1.55)], .008, clair((.62, .36, .13), r.uniform(.8, 1.1)), "mat", 10)
-        personne(r, 1.28, 1.22, (.76, .50, .52), tablier=(.76, .74, .70), coiffe="calot", chignon=True, poil=(.20, .07, .025), peau=(.60, .40, .30), mains=((-.23, -.26, 1.34), (.24, -.26, 1.30)), manches=.4)
-        cornet(r, 1.05, .90, 1.31, 1.25, [PARFUMS[0], PARFUMS[2], PARFUMS[7]]), tube([(1.52, .94, 1.31), (1.60, .90, 1.44)], .009, INOX, "chrome"), glace(r, 1.61, .89, 1.46, .036, PARFUMS[4])
+            tube([(1.78 + r.uniform(-.035, .035), .92 + r.uniform(-.03, .03), 1.30), (1.78 + r.uniform(-.045, .045), .92 + r.uniform(-.03, .03), 1.55)], .008, clair((.62, .36, .13), r.uniform(.8, 1.1)), "mat", 10)
+        personne(r, 2.42, 1.22, (.76, .50, .52), tablier=(.76, .74, .70), coiffe="calot", chignon=True, poil=(.20, .07, .025), peau=(.60, .40, .30), mains=((-.23, -.26, 1.34), (.24, -.26, 1.30)), manches=.4)
+        cornet(r, 2.19, .90, 1.31, 1.25, [PARFUMS[0], PARFUMS[2], PARFUMS[7]]), tube([(2.66, .94, 1.31), (2.74, .90, 1.44)], .009, INOX, "chrome"), glace(r, 2.75, .89, 1.46, .036, PARFUMS[4])
         # A small bar on the right: stools of three colours, two bowls.
         rond(3.44, .60, .0, [(.20, 0), (.19, .015), (.05, .035), (.035, .06), (.035, .93), (.12, .955)], LAITON_, "chrome", 44)
         t = rond(3.44, .60, .955, [(.36, 0), (.365, .008), (.365, .030), (.36, .036), (.001, .036)], (.78, .70, .66), "mat", 60)
@@ -1436,13 +1463,24 @@ def glacier(r, plan):
         for x0 in (.04, 2.70):
             bloc(x0, x0 + 1.26, .10, .58, .44, .50, BLANC_, "laque", .008), bloc(x0, x0 + 1.26, .088, .10, .455, .487, LAITON_, "chrome", .003)
         # On each side: a cone as tall as a child, bowls at three heights, small cones in a rack.
-        for x, b in ((.24, [PARFUMS[0], PARFUMS[7], PARFUMS[2]]), (3.76, [PARFUMS[6], PARFUMS[1], PARFUMS[0]])):
+        for x, b in ((.24, [PARFUMS[0], PARFUMS[7], PARFUMS[2]]),):
             rond(x, .36, .50, [(.10, 0), (.095, .012), (.030, .025), (.028, .05), (.062, .10)], LAITON_, "chrome", 40), cornet(r, x, .36, .53, 3.05, b)
-        for x0, s in ((.52, 1), (3.48, -1)):
+        # (On the right one great bowl, jars of what is strewn, a tray of iced sticks.)
+        coupe_(r, 3.66, .36, .50, 2.75, [PARFUMS[6], PARFUMS[4], PARFUMS[0]])
+        for q in range(3):
+            x = 2.84 + q * .17
+            habille(rond(x, .42, .50, [(.062, 0), (.066, .008), (.066, .24 - .04 * q), (.054, .26 - .04 * q)], BLANC, n=36), cristal()), rond(x, .42, .755 - .04 * q, [(.056, 0), (.058, .02), (.014, .03), (.012, .045), (.001, .05)], LAITON_, "chrome", 28), rond(x, .42, .506, [(.061, 0), (.061, .15 - .02 * q), (.001, .16 - .02 * q)], PARFUMS[(0, 6, 10)[q]], "mat", 28)
+            for _ in range(40):
+                a, h = r.uniform(math.pi, TAU), r.uniform(.01, .15 - .02 * q)
+                objet(boule(.02, "laque"), (x + .061 * math.cos(a), .42 + .061 * math.sin(a), .506 + h), r.choice([(.75, .10, .15), (.10, .45, .60), (.80, .60, .08), (.78, .76, .70)]), None, r.uniform(0, 3), r.uniform(-1, 1), (.42, .14, .14))
+        for q in range(5):
+            x, c = 2.80 + q * .125, PARFUMS[(8, 1, 2, 5, 4)[q]]
+            bloc(x - .034, x + .034, .16, .185, .56, .70, c, "laque", .012), prisme([(x - .034, .655), (x + .034, .655), (x + .034, .700), (x + .020, .722), (x - .020, .722), (x - .034, .700)], .155, .190, PARFUMS[3] if q % 2 else BLANC_, "laque", .008), bloc(x - .008, x + .008, .168, .176, .50, .56, (.62, .42, .20), "bois", .002)
+        for x0, s in ((.52, 1),):
             for q, (dx, h) in enumerate(((0, .10), (.22, .22), (.44, .06))):
                 x = x0 + s * dx
                 rond(x, .32, .50, [(.095, 0), (.095, h - .006), (.090, h), (.001, h)], (ROSE, MENTHE, PECHE)[q], "laque", 44), coupe_(r, x, .32, .50 + h, 1.55)
-        for x0 in (.62, 2.80):
+        for x0 in (.62,):
             bloc(x0, x0 + .56, .13, .19, .575, .59, LAITON_, "chrome", .003)
             for e in (.02, .54):
                 tube([(x0 + e, .16, .50), (x0 + e, .16, .58)], .006, LAITON_, "chrome")
@@ -1452,7 +1490,8 @@ def glacier(r, plan):
         for i in range(32):
             c = (ROSE, BLANC_, MENTHE, BLANC_)[i % 4]
             objet(tole(1, 1, lambda s, t: (i * .125 + .125 * s, .30 - .05 * (1 - t), 3.2 - .20 * (1 - t) - (.055 * (max(1 - (2 * s - 1) ** 2, 0)) ** .5 * (1 - t))), "tissu", (14, 6)), (0, 0, 0), c)
-        lettres("glaces & sorbets", 2, .20, 2.70, .235, (1, .14, .26), "neon", "georgiaz", .0062), tube(courbe([(1.16, .20, 2.60), (1.5, .20, 2.565), (2.0, .20, 2.59), (2.5, .20, 2.565), (2.84, .20, 2.60)]), .006, (.10, .75, .60), "neon")
+        panneau(1.02, 2.98, 2.47, 2.90, (.115, .014, .045))
+        lettres("glaces & sorbets", 2, .20, 2.72, .235, (1, .14, .26), "neon", "georgiaz", .0062), tube(courbe([(1.16, .20, 2.60), (1.5, .20, 2.565), (2.0, .20, 2.59), (2.5, .20, 2.565), (2.84, .20, 2.60)]), .006, (.10, .75, .60), "neon")
         for x, z, c in ((.16, 2.52, (.80, .34, .38)), (.44, 2.72, (.80, .62, .34)), (.74, 2.50, (.30, .64, .54)), (3.26, 2.50, (.80, .44, .24)), (3.56, 2.72, (.44, .34, .66)), (3.84, 2.52, (.80, .34, .38))):
             globe(x, .34, z, .095, c)
         T_vitrine(9, 1.2)

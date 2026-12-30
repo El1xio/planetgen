@@ -13,6 +13,8 @@ TAU = math.tau
 METIERS = ["barbier", "tatoueur", "disquaire", "quincaillerie"]
 NOMS = [("#7a1218", "#f6e2b0", "georgiaz", "La Lame Dorée"), ("#0d0d10", "#ff3b3b", "georgiab", "ENCRE & ÉPINES"), ("#e8a21c", "#1d1424", "ariblk", "SILLON 33"), ("#1d4a63", "#ffc83a", "impact", "VIS, CLOUS & BOULONS"),
         ("#0f2f4a", "#f3efe6", "georgiab", "BARBIER DU COIN"), ("#2b0a12", "#f2d9a6", "impact", "L'AIGUILLE ROUGE"), ("#17324a", "#ff7a4d", "impact", "DISQUES FACE B"), ("#d9481c", "#fff4dc", "ariblk", "TOUT SE RÉPARE")]
+# (What `modeler` makes, for etals_mode.)
+OUTILS = {}
 LAMPES = [((1, .87, .70), 1.0), ((1, .76, .68), .88), ((1, .82, .62), .95), ((1, .92, .80), 1.0)]
 
 
@@ -464,6 +466,7 @@ def petit(im, d, k):
 def modeler(o):
     import bpy
     from mathutils import Matrix, Vector
+    import etals_table as T
     tmp, objet, boite, tourne, tole, barre, bloc, boule, boules, matiere, M_, mur, comptoir, ardoise, suspension, cables, corps, teinte = (o[n] for n in "tmp objet boite tourne tole barre bloc boule boules matiere M mur comptoir ardoise suspension cables corps teinte".split())
     BLANC, NOIR, INOX, BOIS, SOMBRE, VIVES = (o[n] for n in "BLANC NOIR INOX BOIS SOMBRE VIVES".split())
     LAITON, CUIVRE, ACAJOU = (.75, .52, .20), (.72, .30, .14), (.17, .055, .025)
@@ -635,51 +638,169 @@ def modeler(o):
             objet(tole(1, 1, tronc, "tissu", (48, 42)), (0, 0, 0), haut)
             fil([(.062 * math.cos(TAU * i / 20), -.01 + .064 * math.sin(TAU * i / 20), 1.495 + .014 * math.sin(TAU * i / 20)) for i in range(20)], .012, tuple(k * .7 for k in haut), "tissu", True, True)
             for e, q, m in zip((-1, 1), coudes, mains):
-                p, q, m = Vector((e * .185, 0, 1.385)), Vector(q), Vector(m)
-                c2 = haut if manches else peau
-                boul(*p, .062, haut, "tissu"), barre(p, p.lerp(q, 1 if manches else .55), .053, haut, "tissu", 18), barre(p, q, .044, c2, "tissu" if manches else "peau", 18), boul(*q, .045, c2, "tissu" if manches else "peau")
-                barre(q, m, .036, c2, "tissu" if manches else "peau", 18)
+                p, q, m = Vector((e * .172, .004, 1.392)), Vector(q), Vector(m)
+                # (Skin all the way, the sleeve over it, its folds where it bends.)
+                ligne = T.courbe([p, p.lerp(q, .55) + Vector((e * .008, .010, 0)), q, q.lerp(m, .55), m], 8)
+                n = len(ligne) - 1 if manches else int(len(ligne) * .30)
+                T.tube(ligne, lambda t: .043 - .010 * t - .009 * max(t - .75, 0) / .25, peau, "peau", 18)
+                T.tube(ligne[:n], (lambda t: .056 - .013 * t + .0028 * math.sin(t * 52 + e) * math.sin(math.pi * t)) if manches else (lambda t: .056 + .004 * t), haut, "tissu", 20), boul(*p, (.060, .058, .054), haut, "tissu"), T.tube(ligne[n - 3:n], .046 if manches else .061, tuple(min(k * 1.25 + .01, 1) for k in haut), "tissu", 20)
                 if encre:
-                    for i in range(7):
-                        t = i / 7 + .08
-                        k = q.lerp(m, t)
-                        boul(k.x + .012 * (-1) ** i, k.y - .026, k.z, (.017, .016, .015 + .006 * (i % 3)), ((.02, .04, .06), (.30, .03, .03), (.03, .14, .10))[i % 3], "mat")
-                boul(*m, (.036, .040, .042), peau, "peau")
-                v = (m - q).normalized()
-                for i in range(4):
-                    a = m + Vector(((i - 1.5) * .016, -.012, 0)) + v * .025
-                    barre(a, a + v * .045 + Vector((0, .008, -.012)), .0085, peau, "peau", 8)
+                    # (Ink: a stem that winds down the arm, leaves, a few flowers.)
+                    bras_ = ligne[int(len(ligne) * .42):-3]
+                    T.tube([k + Vector((.016 * math.sin(i * .9), -.034 + .010 * i / len(bras_), 0)) for i, k in enumerate(bras_)], .0034, (.02, .035, .05), "mat", 6)
+                    for i, k in enumerate(bras_[1::2]):
+                        boul(k.x + .020 * (-1) ** i, k.y - .029 + .008 * i / len(bras_), k.z, (.011, .006, .006), ((.02, .05, .06), (.32, .03, .03), (.03, .12, .09))[i % 3], "mat")
+                main_h(q, m, e, peau)
             if tablier:
                 objet(tole(1, 1, lambda s, t: ((s - .5) * (.34 - .10 * t), -.135 - .02 * math.cos((s - .5) * 3) - .012 * math.sin(s * 14) * (1 - t), .55 + .78 * t), "tissu", (24, 12)), (0, 0, 0), tablier)
                 bloc(-.10, .10, -.178, -.165, .98, 1.10, tuple(k * .75 for k in tablier), "tissu"), barre((-.11, -.14, 1.32), (-.06, -.02, 1.49), .009, tablier, "tissu"), barre((.11, -.14, 1.32), (.06, -.02, 1.49), .009, tablier, "tissu")
-            visage(0, -.01, 1.63, peau, cheveu, barbe, coupe, lunettes)
-            cyl(0, 0, 1.46, .052, .10, peau, "peau")
+            # A collar, its points, the buttons under it.
+            for e in (-1, 1):
+                T.tube(T.courbe([(e * .054, .045, 1.505), (e * .070, -.025, 1.492), (e * .048, -.082, 1.462), (e * .012, -.112, 1.425)], 6), lambda t: .012 + .004 * t, tuple(min(k * 1.2 + .008, 1) for k in haut), "tissu", 10)
+            for i in range(0 if tablier else 5):
+                boul(0, -.122 - .004 * (i % 2), 1.36 - i * .085, (.007, .004, .007), (.62, .58, .50))
+            visage(0, -.01, 1.635, peau, cheveu, barbe, coupe, lunettes)
+            T.tube([(0, .010, 1.44), (0, .004, 1.50), (0, .004, 1.58)], lambda t: .058 - .010 * t, peau, "peau", 24)
         groupe(fait, x, y, z, turn)
 
+    def tete_(phi, h, plus=0.0, fin=0.0):
+        """A point of a head round the origin: `phi` from its nose, `h` its height (-.121 to .129), `plus` outwards. `fin`: a finer jaw."""
+        q = (h - .004) / .125
+        c = max(1 - q * q, 0) ** .5
+        bas = max(-q - .05, 0)
+        w, d = (.078 * (1 - (.20 + .10 * fin) * bas ** 1.4) * c ** .92 + plus), (.097 * c ** .92 * (1 - .10 * bas) + plus)
+        u, y = w * math.sin(phi), -d * math.cos(phi)
+        if math.cos(phi) > 0 and plus < .02:
+            G = lambda a, a0, sa, z0, sz: math.exp(-((a - a0) / sa) ** 2 - ((h - z0) / sz) ** 2)
+            v = abs(u)
+            y -= .021 * G(u, 0, .0095, -.022, .015) + .012 * G(u, 0, .0085, .004, .020) + .006 * G(v, .012, .006, -.030, .007) + .004 * G(v, .030, .020, .037, .009) + .005 * G(v, .042, .018, -.020, .018) + .007 * G(u, 0, .026, -.058, .015) + .010 * G(u, 0, .020, -.100, .014) - .009 * G(v, .032, .014, .013, .011) - .003 * G(u, 0, .020, -.078, .006)
+        return Vector((u, y, h))
+
+    def meches(cheveu, n, long, gonfle=lambda phi, t: .010, onde=0.0, R=.0085, raie=.02, saut=lambda phi: False):
+        """Hair, lock by lock from the parting: `long(phi)`, how low each comes."""
+        for k in range(n):
+            phi = math.pi * (2 * (k + .5) / n - 1)
+            if saut(phi):
+                continue
+            z1, pts, g = long(phi), [], k * 2.4
+            m = 14
+            for i in range(m + 1):
+                t = i / m
+                z = .128 + (z1 - .128) * (t ** 1.7 if z1 > -.04 else t ** 1.35)
+                e = gonfle(phi, t) + .0022 * (k % 3)
+                p = tete_(phi, max(z, .0), max(e, .003) if z > .02 else max(e, .021))
+                if z < 0:
+                    p.z = z
+                    p.x += onde * math.sin(-z * 42 + g * .3) + .10 * z * -math.sin(phi) * .6
+                    p.y += onde * .6 * math.cos(-z * 38 + g * .3)
+                p.x += raie * (1 - t) ** 2
+                pts.append(tuple(p))
+            s = .80 + .38 * ((k * 7) % 5) / 4
+            T.tube(T.courbe(pts, 3), lambda t: R * min(.55 + t * 3, 1) * (1 - .82 * max(t - .72, 0) / .28), tuple(min(q * s, 1) for q in cheveu), "mat", 8)
+
+    def coiffure(coupe, cheveu):
+        """0: short; 1: swept up; 2: a bun; 5: long, in waves; 6: cut square, a fringe; 7: a cloud of curls; 8: a crest; 9: two buns; 10: ringlets on one side."""
+        pres = lambda f, plus: objet(tole(1, 1, lambda s, t: tete_(TAU * (s - .5), f(TAU * (s - .5)) + (.1289 - f(TAU * (s - .5))) * t, plus), "mat", (60, 14)), (0, 0, 0), tuple(k * .72 for k in cheveu))
+        # (Where the hair begins: over the brow, before the ear, on the nape.)
+        lisiere = lambda phi: .082 - .072 * min(max(abs(phi) - .55, 0) / .55, 1) ** 1.5 - .062 * min(max(abs(phi) - 1.55, 0) / .8, 1)
+        if coupe == 0:
+            pres(lisiere, .006), meches(cheveu, 54, lambda phi: lisiere(phi) - .002, lambda phi, t: .009 + .007 * (1 - t))
+        elif coupe == 1:
+            pres(lisiere, .005), meches(cheveu, 60, lambda phi: lisiere(phi) + (.012 if abs(phi) < .8 else 0), lambda phi, t: .009 + .030 * max(math.cos(phi), 0) ** 1.5 * math.sin(math.pi * min(t + .15, 1)) ** .8, R=.0095)
+        elif coupe in (2, 9):
+            pres(lisiere, .006), meches(cheveu, 60, lambda phi: lisiere(phi) - .004, lambda phi, t: .009)
+            for u, h, R in (((0, .146, .046),) if coupe == 2 else ((-.062, .135, .036), (.062, .135, .036))):
+                boul(u, .02, h, (R, R, R * .85), tuple(k * .8 for k in cheveu), "mat")
+                for k in range(5):
+                    T.tube([(u + R * .98 * math.cos(TAU * i / 20) * math.cos(k * .55 - 1.1), .02 + R * .98 * math.sin(TAU * i / 20), h + R * .85 * math.sin(k * .55 - 1.1) + .010 * math.cos(TAU * i / 20)) for i in range(21)], .0065, tuple(min(q * (.9 + .12 * (k % 3)), 1) for q in cheveu), "mat", 7)
+        elif coupe == 5:
+            pres(lisiere, .006), meches(cheveu, 76, lambda phi: lisiere(phi) + .004 if abs(phi) < .60 else -.215 - .02 * math.sin(phi * 9), lambda phi, t: .012 + .010 * t, .009, .0098, .028)
+        elif coupe == 6:
+            pres(lisiere, .006), meches(cheveu, 84, lambda phi: .040 if abs(phi) < .74 else -.082, lambda phi, t: .012 + .008 * t, 0, .0090, 0)
+        elif coupe == 7:
+            pres(lisiere, .010)
+            for k in range(230):
+                q, phi = 1 - 1.55 * (k + .5) / 230, k * 2.39996
+                x, y, z = .135 * (1 - q * q) ** .5 * math.sin(phi), -.135 * (1 - q * q) ** .5 * math.cos(phi) + .022, .055 + .132 * q
+                if not (z < .088 and y < -.035 and abs(x) < .080):
+                    boul(x, y, z, .021 + .004 * (k % 3), tuple(min(j * (.75 + .16 * (k % 4)), 1) for j in cheveu), "mat")
+        elif coupe == 8:
+            pres(lisiere, .003)
+            for k in range(15):
+                b = math.radians(28 + k * 9)
+                for e in (-1, 0, 1):
+                    a, v = Vector((e * .010, -.098 * math.cos(b), .004 + .124 * math.sin(b))), Vector((e * .12, -math.cos(b), math.sin(b)))
+                    T.tube(T.courbe([a, a + v * .045, a + v * .085 + Vector((e * .006, .014, .004))], 4), lambda t: .012 * (1 - t) ** .7 + .0012, tuple(min(q * (.8 + .2 * ((k + e) % 3)), 1) for q in cheveu), "mat", 8)
+        elif coupe == 10:
+            pres(lisiere, .006), meches(cheveu, 70, lambda phi: lisiere(phi) + .004 if abs(phi) < .5 or phi < 0 else -.19, lambda phi, t: .012, .012, .0100, -.035)
+
     def visage(x, y, z, peau, cheveu, barbe=None, coupe=0, lunettes=False):
-        f = lambda a, b, c: (x + a, y + b, z + c)
-        boul(*f(0, 0, .02), (.082, .100, .100), peau, "peau"), boul(*f(0, -.012, -.045), (.066, .082, .080), peau, "peau"), boul(*f(0, -.105, -.018), (.013, .020, .022), peau, "peau")
-        sombre = tuple(k * .45 for k in peau)
-        for e in (-1, 1):
-            boul(*f(e * .083, .012, -.005), (.012, .020, .028), peau, "peau"), boul(*f(e * .033, -.089, .012), (.013, .008, .007), (.75, .73, .70)), boul(*f(e * .033, -.096, .012), (.006, .004, .006), (.02, .015, .01))
-            barre(f(e * .016, -.099, .038), f(e * .050, -.086, .036), .005, cheveu, "mat", 8)
-        fil([f(-.026, -.086, -.056), f(0, -.094, -.066), f(.026, -.086, -.056)], .005, (peau[0] * .8, peau[1] * .45, peau[2] * .45), "mat"), boul(*f(0, -.03, -.13), (.04, .04, .01), sombre, "peau")
-        if coupe < 3:
-            boul(*f(0, .022, .042), (.088, .098, .096), cheveu, "mat")
-            if coupe == 1:
-                for i in range(9):
-                    boul(*f(-.06 + .015 * i, -.045 + .012 * (i % 3), .118 + .010 * math.sin(i)), (.026, .055, .030), cheveu, "mat")
-            elif coupe == 2:
-                boul(*f(0, .06, .145), .045, cheveu, "mat"), boul(*f(0, .05, -.03), (.09, .07, .09), cheveu, "mat")
-        else:
-            boul(*f(0, .006, .050), (.094, .108, .080), barbe or NOIR, "tissu"), fil([f(.093 * math.cos(TAU * i / 24), .006 + .106 * math.sin(TAU * i / 24), .040) for i in range(24)], .013, tuple(k * .8 for k in (barbe or NOIR)), "tissu", True, True)
-        if barbe and coupe < 3 or coupe == 4:
-            boul(*f(0, -.030, -.088), (.068, .072, .060), cheveu, "mat")
+        """A head: sockets, a nose, lids over the eyes, lips; its hair (`coiffure`), or a cap of wool where `coupe` is 3 (4: and a beard)."""
+        fin = 1.0 if coupe in (2, 5, 6, 9, 10) else 0.0
+        teint = lambda *k: tuple(min(a * b, 1) for a, b in zip(peau, k))
+        front = lambda u, h, d=0.0: (lambda p: (p.x, p.y - d, p.z))(tete_(math.asin(max(min(u / max(tete_(math.pi / 2, h, 0, fin).x, .001), 1), -1)), h, 0, fin))
+        def fait():
+            # (Closer points before, where the nose is.)
+            objet(garde(("tete", fin), lambda: tole(1, 1, lambda s, t: tete_(math.pi * (lambda q: .5 * q + .5 * q ** 3)(2 * s - 1), .004 - .1249 * math.cos(math.pi * t), 0, fin), "peau", (120, 84))), (0, 0, 0), peau)
+            iris = ((.10, .045, .02), (.05, .12, .16), (.07, .10, .04), (.13, .06, .02))[int(sum(cheveu) * 977) % 4]
             for e in (-1, 1):
-                boul(*f(e * .019, -.096, -.046), (.024, .012, .009), cheveu, "mat"), boul(*f(e * .066, -.02, -.045), (.016, .045, .050), cheveu, "mat")
-        if lunettes:
-            for e in (-1, 1):
-                anneau(x + e * .036, y - .108, z + .010, .027, .004, LAITON), barre(f(e * .062, -.105, .012), f(e * .086, .01, .012), .003, LAITON, "chrome", 6)
+                # Ears: a rim, a hollow, a lobe.
+                boul(e * .079, .012, -.004, (.008, .017, .027), peau, "peau"), boul(e * .085, .007, -.002, (.004, .009, .015), teint(.55, .45, .42), "peau")
+                T.tube(T.courbe([(e * .080, -.004, .008), (e * .088, .004, .023), (e * .091, .020, .018), (e * .088, .024, -.004), (e * .081, .008, -.027)], 5), .0042, teint(1.05, 1, 1), "peau", 8)
+                # An eye, its iris, a gleam; the lids are shells a little larger, a line of lashes at the edge of the upper one.
+                u, v = e * .0315, .012
+                c = Vector(front(u, v)) + Vector((0, .0075, 0))
+                boul(*c, .0135, (.70, .67, .63)), boul(c.x - e * .0006, c.y - .0086, c.z - .0004, (.0074, .0056, .0074), iris), boul(c.x - e * .0006, c.y - .0128, c.z - .0004, (.0038, .0020, .0038), (.006, .005, .005)), boul(c.x - .0026, c.y - .0136, c.z + .0028, .0013, (1, 1, 1), "lampe")
+                bord = lambda s, R, b0: (c.x + R * math.cos(b0) * math.sin(s), c.y - R * math.cos(b0) * math.cos(s), c.z + R * math.sin(b0))
+                haut_ = lambda s: .47 - .42 * abs(s / 1.25) ** 2.2
+                for b0, b1, k in ((haut_, 1.45, .90), (lambda s: -.46 + .30 * abs(s / 1.25) ** 2.2, -1.45, .95)):
+                    objet(tole(1, 1, lambda s, t: bord((s - .5) * 2.5, .0149, b0((s - .5) * 2.5) + (b1 - b0((s - .5) * 2.5)) * t), "peau", (18, 8)), (0, 0, 0), teint(k, k * .93, k * .90))
+                T.tube([bord((i / 12 - .5) * 2.5, .0155, haut_((i / 12 - .5) * 2.5)) for i in range(13)], (lambda t: .0019 + .0010 * (t if e > 0 else 1 - t) * fin), (.018, .012, .010), "mat", 6)
+                T.tube(T.courbe([front(e * .013, .0325, .001), front(e * .027, .0395, .002), front(e * .040, .0385, .002), front(e * .053, .0300, .001)], 5), (lambda t: (.0046 - .0012 * fin) * (1 - .75 * t) + .0006), tuple(k * .85 for k in cheveu) if sum(cheveu) > .12 else cheveu, "mat", 8)
+                boul(*Vector(front(e * .0065, -.0350, -.0015)), (.0034, .0040, .0022), teint(.32, .24, .22), "mat")
+            # Lips, a dark line between them, a smile that begins.
+            levre = teint(.88, .40, .40) if fin else teint(.80, .56, .52)
+            L = .0245 if fin else .0260
+            T.tube(T.courbe([front(-L, -.0530, 0), front(-.010, -.0532, .0018), front(0, -.0548, .0018), front(.010, -.0532, .0018), front(L, -.0530, 0)], 5), lambda t: .0010 + .0040 * math.sin(math.pi * t) ** .8, levre, "peau", 10), T.tube(T.courbe([front(-L * .85, -.0590, 0), front(0, -.0650, .0010), front(L * .85, -.0590, 0)], 7), lambda t: .0010 + .0050 * math.sin(math.pi * t), teint(.95, .48, .46) if fin else teint(.90, .64, .58), "peau", 10)
+            T.tube(T.courbe([front(-L * 1.12, -.0548, .0010), front(-.012, -.0585, .0050), front(0, -.0585, .0055), front(.012, -.0585, .0050), front(L * 1.12, -.0548, .0010)], 5), .0013, teint(.22, .12, .11), "mat", 6)
+            if coupe in (3, 4):
+                c = barbe or NOIR
+                meches(cheveu, 40, lambda phi: .0 - .035 * min(max(abs(phi) - 1.4, 0), 1), lambda phi, t: .006, R=.0070, saut=lambda phi: abs(phi) < 1.15)
+                objet(tole(1, 1, lambda s, t: (lambda b, k: (.098 * k * math.cos(b) * math.sin(TAU * s), -.114 * k * math.cos(b) * math.cos(TAU * s) + .006, .046 + .105 * math.sin(b)))(math.pi / 2 * t, 1 + .013 * math.cos(TAU * s * 34)), "tissu", (204, 18)), (0, 0, 0), c)
+                fil([(.099 * math.cos(TAU * i / 24), .006 + .114 * math.sin(TAU * i / 24), .048) for i in range(24)], .015, tuple(min(k * 1.25, 1) for k in c), "tissu", True, True)
+            else:
+                coiffure(coupe, cheveu)
+            if barbe and coupe not in (3, 4) or coupe == 4:
+                haut_b = lambda phi: -.080 + .082 * min(max(abs(phi) - .42, 0) / .75, 1) ** .8
+                def poils(s, t):
+                    phi = (s - .5) * 3.5
+                    h = -.118 + (haut_b(phi) + .118) * t
+                    p = tete_(phi, h, (.013 + .008 * (1 - t)) * min((1 - t) * 6 + .15, 1) * (1 + .16 * math.sin(phi * 46 + 5 * math.sin(t * 9))))
+                    return (p.x, p.y, h - .026 * (1 - t) ** 2 * max(math.cos(phi), 0))
+                objet(tole(1, 1, poils, "mat", (150, 18)), (0, 0, 0), cheveu)
+                for e in (-1, 1):
+                    for k in range(3):
+                        T.tube(T.courbe([front(e * .001, -.0405 - k * .0022, .003), front(e * .016, -.0430 - k * .002, .0055), front(e * .031, -.0530 - k * .003, .003), front(e * .040, -.0660 - k * .004, .002)], 5), lambda t: .0052 * math.sin(math.pi * (.22 + .74 * t)) + .0006, tuple(min(j * (.85 + .16 * k), 1) for j in cheveu), "mat", 7)
+            if lunettes:
+                for e in (-1, 1):
+                    y0 = front(0, .010)[1] - .004
+                    fil([(e * .0325 + .0225 * math.cos(TAU * i / 24), y0 + .010 * abs(e * .0325 + .0225 * math.cos(TAU * i / 24)) / .05, .009 + .0200 * math.sin(TAU * i / 24)) for i in range(24)], .0026, LAITON, "chrome", False, True), barre((e * .054, y0 + .010, .012), (e * .083, .008, .012), .0022, LAITON, "chrome", 6)
+                barre((-.011, y0 + .001, .013), (.011, y0 + .001, .013), .0022, LAITON, "chrome", 6)
+        groupe(fait, x, y, z)
+
+    def main_h(q, m, e, peau):
+        """A hand at the end of the arm that comes from `q`: its palm, four fingers that bend, a thumb. `e`: -1 for the one on our left."""
+        m, v = Vector(m), (Vector(m) - Vector(q)).normalized()
+        boul(*(m + v * .012), (.030, .024, .034), peau, "peau")
+        w = v.cross(Vector((0, -1, .35))).normalized()
+        w = w if w.length > .1 else Vector((1, 0, 0))
+        pli = Vector((0, -.35, -1)).normalized()
+        for i in range(4):
+            a = m + v * .034 + w * (i - 1.5) * .0145
+            L = (.028, .033, .032, .025)[i]
+            T.tube(T.courbe([a - v * .012, a + v * L * .55 + pli * .004, a + v * L + pli * .016, a + v * L * .95 + pli * .036], 4), lambda t: .0082 - .0018 * t, peau, "peau", 8)
+        s = 1 if (w.x > 0) == (e < 0) else -1
+        T.tube(T.courbe([m + w * s * .020, m + w * s * .036 + v * .018, m + w * s * .032 + v * .040 + pli * .012], 4), lambda t: .0100 - .0025 * t, peau, "peau", 8)
 
     def flacon(r, x, y, z, k=None, c=None):
         """What stands before a barber's mirror."""
@@ -731,6 +852,113 @@ def modeler(o):
             fil([(-.20, -.565, .14), (-.20, -.575, .20), (.20, -.575, .20), (.20, -.565, .14)], .009, INOX, "chrome", False), barre((.24, .05, .40), (.42, -.05, .46), .010, INOX, "chrome"), boul(.42, -.05, .46, .020, NOIR)
         groupe(fait, x, y, z, turn)
 
+    def tableau(x0, x1, z0, z1, c, bord=LAITON, y=.25):
+        """The board that hangs behind words of light: whatever the wall is, they are read."""
+        bloc(x0, x1, y, y + .03, z0, z1, c, "mat", .012), T.tube([(a, y - .004, b) for a, b in ((x0 + .012, z0 + .012), (x1 - .012, z0 + .012), (x1 - .012, z1 - .012), (x0 + .012, z1 - .012), (x0 + .012, z0 + .012))], .007, bord, "chrome", 8)
+        for x in (x0 + .12, x1 - .12):
+            barre((x, y + .015, z1), (x, y + .015, 3.2), .005, NOIR)
+
+    def etal_barbier(r, x0, sorte):
+        """What stands in a barber's window, a metre and a quarter. 0: a head that wears the cut, his bottles; 1: a mirror on its foot, combs in blue water, towels."""
+        bloc(x0, x0 + 1.26, .08, .52, .44, .50, ACAJOU, "bois", .01), bloc(x0, x0 + 1.26, .068, .08, .455, .485, LAITON, "chrome", .003)
+        x0 += .02
+        if sorte == 0:
+            bloc(x0 + .30, x0 + .86, .30, .46, .50, .62, (.72, .70, .64), "laque", .008)
+            for i in range(6):
+                flacon(r, x0 + .35 + i * .092, .37, .62), flacon(r, x0 + .35 + i * .092, .20 + r.uniform(-.02, .02), .50)
+            xb, q = x0 + .54, x0 + 1.06
+            cyl(xb, .40, .62, .06, .015, NOIR), cyl(xb, .40, .635, .02, .24, LAITON, "chrome"), visage(xb, .40, 1.02, (.62, .60, .55), (.10, .045, .02), (1, 1, 1), 1), boul(xb, .41, .885, (.10, .055, .035), (.62, .60, .55), "peau")
+            bloc(q - .13, q + .17, .36, .48, .50, .72, ACAJOU, "bois", .010), groupe(lambda: (decoupe([[(-.02, -.018), (.17, -.024), (.185, .004), (.17, .020), (-.02, .012), (-.075, .004), (-.075, -.006)]], 0, 0, 0, .004, INOX, "chrome", 28), decoupe([lisse([(-.02, -.012), (.10, -.020), (.20, -.012), (.21, .004), (.10, .012), (-.02, .010)], n=5)], 0, .006, 0, .012, (.05, .012, .010), "laque", 158, biseau=.003), disque(0, -.006, 0, .009, .008, LAITON, "chrome", 16)), q + .03, .38, .765)
+            objet(tourne([(.04, 0), (.055, .01)] + [(.012 + .050 * math.sin(math.pi * (.30 + .66 * i / 12)), .01 + .012 * i) for i in range(13)] + [(.014, .175)], ["verre"], 32), (q, .19, .50), (.45, .10, .03)), cyl(q, .19, .675, .019, .022, LAITON, "chrome"), barre((q, .19, .69), (q - .045, .19, .70), .006, LAITON, "chrome"), fil([(q, .19, .69), (q + .05, .19, .72), (q + .075, .18, .66)], .006, (.30, .022, .022), "tissu"), boul(q + .080, .18, .625, (.026, .026, .034), (.30, .022, .022), "tissu")
+        else:
+            # The mirror of brass, what it sends back; brushes in bowls; towels in a pyramid.
+            m = x0 + .24
+            objet(tourne([(.095, 0), (.10, .012), (.03, .03), (.014, .06), (.014, .22), (.022, .24)], ["chrome"], 36), (m, .34, .50), LAITON), en(disque(m, .335, .93, .185, .012, (.62, .68, .72), "chrome", 60), "miroir"), anneau(m, .32, .93, .188, .014, LAITON), fil([(m + .205 * math.cos(TAU * i / 40), .335, .93 + .205 * math.sin(TAU * i / 40)) for i in range(21, 40)], .008, LAITON, "chrome")
+            for i, c in enumerate(((.05, .30, .42), (.05, .34, .30))):
+                x = x0 + .54 + i * .14
+                T.habille(objet(tourne([(.048, 0), (.052, .008), (.052, .19), (.047, .195)], ["laque"], 36), (x, .36, .50), (.8, .9, .9)), T.cristal()), cyl(x, .36, .505, .048, .13, c, "verre")
+                for k in range(3):
+                    bloc(x - .036 + k * .026, x - .020 + k * .026, .345 + k * .006, .350 + k * .006, .52, .78 - .02 * k, ((.05, .025, .012), (.55, .48, .34), (.40, .03, .03))[k], "laque", .002)
+            for t in range(6):
+                k = 0 if t < 3 else 1 if t < 5 else 2
+                serviette(x0 + .92 + (t - (0, 3, 5)[k]) * .092 + k * .046, .17, .50 + k * .068, ((.72, .70, .66), (.10, .28, .30), (.45, .06, .05))[t % 3], .22, .044)
+            for i in range(4):
+                flacon(r, x0 + .50 + i * .085, .17, .50, (5, 2, 5, 1)[i])
+            bloc(x0 + .80, x0 + 1.22, .40, .50, .50, .74, ACAJOU, "bois", .010)
+            for i in range(4):
+                flacon(r, x0 + .86 + i * .10, .45, .74)
+
+    def etal_tatoueur(r, x0, sorte):
+        """0: a skull among roses, a machine under its bell; 1: a heart of brass, its rays, great bottles of ink."""
+        ROUGE = (1, .05, .05)
+        bloc(x0, x0 + 1.26, .08, .52, .44, .50, (.025, .022, .024), "laque", .01), bloc(x0, x0 + 1.26, .07, .08, .46, .475, ROUGE, "neon", 0)
+        def bougies(l):
+            for x, h, c in l:
+                x += x0
+                objet(tourne([(.030, 0), (.030, h * .5), (.027, h * .52), (.027, h), (.018, h - .006), (.001, h - .008)], ["peau"], 24), (x, .26, .50), c), boul(x, .26, .50 + h + .018, (.009, .009, .024), (1, .22, .02), "neon")
+                for q in range(4):
+                    a = TAU * q / 4 + x
+                    barre((x + .027 * math.cos(a), .26 + .027 * math.sin(a), .50 + h), (x + .030 * math.cos(a), .26 + .030 * math.sin(a), .50 + h * (.45 + .1 * q)), .005, c, "peau", 8)
+        CIRE, SANG = (.62, .54, .42), (.35, .02, .02)
+        if sorte == 0:
+            m, x = x0 + .32, x0 + .76
+            bloc(m - .15, m + .15, .24, .48, .50, .64, (.10, .045, .025), "bois", .01), crane(m, .34, .64, 1.75, turn=.22)
+            for e, h in ((-.16, .60), (.15, .57), (-.05, .55), (.07, .60)):
+                rose(r, m + e, .19, h, .058, (.42, .012, .018), .50)
+            cyl(x, .30, .50, .12, .035, (.10, .045, .025), "bois"), en(objet(tourne([(.108, 0), (.108, .20)] + [(.108 * math.cos(math.pi / 2 * i / 12) + .004, .20 + .13 * math.sin(math.pi / 2 * i / 12)) for i in range(1, 13)], ["verre"], 40), (x, .30, .535), (.90, .93, .95)), "vitre"), boul(x, .30, .875, .018, LAITON, "chrome"), machine(x + .01, .28, .76, 1.45, turn=.35)
+            bougies(((1.00, .16, CIRE), (1.09, .25, CIRE), (1.18, .12, SANG)))
+        else:
+            m = x0 + .84
+            bloc(m - .20, m + .20, .30, .48, .50, .60, (.10, .045, .025), "bois", .01)
+            h = lisse([(0, .14), (.08, .23), (.18, .17), (.17, .02), (.07, -.13), (0, -.22), (-.07, -.13), (-.17, .02), (-.18, .17), (-.08, .23)], n=6)
+            for i in range(22):
+                a, L = TAU * i / 22, .30 if i % 2 else .25
+                fil([(m + .10 * math.cos(a), .40, .90 + .10 * math.sin(a)), (m + L * math.cos(a), .40, .90 + L * math.sin(a))], .009, LAITON, "chrome", False)
+            decoupe([[(u * .95, v * .95) for u, v in h]], m, .375, .90, .035, LAITON, "chrome", biseau=.012), decoupe([[(u * .72, v * .72) for u, v in h]], m, .350, .905, .03, (.45, .015, .02), "laque", biseau=.012)
+            for k, (u, c) in enumerate(((.10, (.02, .02, .025)), (.235, (.36, .02, .02)), (.37, (.03, .16, .20)))):
+                H = (.24, .17, .20)[k]
+                objet(tourne([(.052, 0), (.056, .008), (.056, H * .62), (.022, H * .80), (.020, H)], ["laque"], 32), (x0 + u, .34, .50), c), cyl(x0 + u, .34, .50 + H, .024, .03, LAITON, "chrome"), cyl(x0 + u, .34, .50 + H * .16, .0575, H * .34, (.72, .66, .50), "mat"), decoupe([[(-.012, 0), (0, -.022), (.012, 0), (0, .022)]], x0 + u, .281, .50 + H * .33, .002, (.05, .02, .02), "mat")
+            encres(r, x0 + .05, x0 + .56, .17, .50, 1.25), bougies(((.50, .13, SANG), (1.14, .20, CIRE), (1.21, .10, CIRE)))
+            for e in (.66, .76):
+                rose(r, x0 + e, .17, .56, .050, (.42, .012, .018), .50)
+
+    def travee_barbier(r, i, bis):
+        """A mirror, its cabinet, a metre wide. `bis`: with towels rather than a basin."""
+        VERT = (.030, .115, .095)
+        m = i + .5
+        # The cabinet, its drawers, a slab of marble, the basin.
+        bloc(i + .02, i + .98, 1.0, 1.42, .46, .86, VERT, "laque", .008)
+        for q in range(2):
+            for s in range(2):
+                x = i + .06 + s * .45
+                bloc(x, x + .43, .985, 1.0, .49 + q * .18, .65 + q * .18, tuple(k * 1.5 for k in VERT), "laque", .008), barre((x + .14, .965, .575 + q * .18), (x + .29, .965, .575 + q * .18), .007, LAITON, "chrome")
+        bloc(i, i + 1, .96, 1.42, .86, .90, (.76, .74, .70), "laque", .008)
+        for _ in range(5):
+            x = i + r.uniform(.05, .9)
+            barre((x, .958, .864 + r.uniform(0, .01)), (x + r.uniform(.04, .09), .958, .87 + r.uniform(0, .024)), .0022, (.30, .30, .31), "mat", 5)
+        # The mirror: a frame of brass, an arch, its bulbs.
+        q = [(-.33, 0), (.33, 0)] + [(.33 * math.cos(math.pi * j / 24), 1.02 + .33 * math.sin(math.pi * j / 24)) for j in range(25)]
+        g = [(u * 1.24, -.05 + (v + .05) * 1.055) for u, v in q]
+        decoupe([g], m, 1.39, 1.06, .03, ACAJOU, "bois", biseau=.006), setattr(decoupe([q], m, 1.36, 1.06, .004, (.86, .86, .84), "miroir", biseau=0), "rotation_euler", (math.pi / 2 + .09, 0, 0)), fil([(m + u, 1.355 - .10 * v, 1.06 + v) for u, v in q[1:] + q[:1]], .010, LAITON, "chrome", False, True)
+        for j in range(17):
+            if j < 4 or j > 12:
+                u, v = .37 * (1 if j < 4 else -1), .12 + (j if j < 4 else 16 - j) * .27
+            else:
+                a = math.pi * (j - 3.5) / 9
+                u, v = .37 * math.cos(a), 1.02 + .37 * math.sin(a)
+            disque(m + u, 1.375, 1.06 + v, .026, .014, LAITON, "chrome", 20), boul(m + u, 1.34, 1.06 + v, .021, (1, .80, .52), "neon")
+        # Glass shelf, bottles upon it and on the marble.
+        bloc(m - .30, m + .30, 1.20, 1.36, 1.245, 1.255, (.45, .62, .58), "verre", 0)
+        for z, y, n, w in ((1.255, 1.27, 7, .54), (.90, 1.22, 10, .92)):
+            for j in range(n):
+                if z > 1 or abs(j - 4.5) > 1.6:
+                    flacon(r, m - w / 2 + w * (j + .5) / n + r.uniform(-.008, .008), y + r.uniform(-.04, .05), z)
+        if bis:
+            for t in range(6):
+                serviette(m - .10 + (t % 3) * .075 + (t // 3) * .037, 1.0, .90 + (t // 3) * .056, (.72, .70, .66) if t % 2 else (.10, .28, .30))
+        else:
+            objet(tourne([(.10, 0), (.17, .02), (.19, .07), (.18, .07), (.15, .03), (.001, .02)], ["laque"], 40), (m, 1.14, .90), BLANC), fil([(m, 1.32, .90), (m, 1.32, 1.10), (m, 1.24, 1.15), (m, 1.17, 1.07)], .012, LAITON, "chrome")
+
     # ---- First trade.
     def barbier(r, plan):
         VERT, CREME, SANG = (.030, .115, .095), (.70, .64, .50), (.30, .022, .022)
@@ -754,45 +982,14 @@ def modeler(o):
                     bloc(i * .2 + .003, i * .2 + .197, 1.395, 1.42, .02 + j * .10, .117 + j * .10, (.72, .70, .64) if (i + j) % 2 else (.03, .032, .036), "laque", .005)
             bloc(0, 4, 1.33, 1.42, 2.56, 2.62, ACAJOU, "bois", .01), bloc(0, 4, 1.34, 1.42, .42, .46, ACAJOU, "bois", .008)
             for i in range(4):
-                m = i + .5
-                # The cabinet, its drawers, a slab of marble, the basin.
-                bloc(i + .02, i + .98, 1.0, 1.42, .46, .86, VERT, "laque", .008)
-                for q in range(2):
-                    for s in range(2):
-                        x = i + .06 + s * .45
-                        bloc(x, x + .43, .985, 1.0, .49 + q * .18, .65 + q * .18, tuple(k * 1.5 for k in VERT), "laque", .008), barre((x + .14, .965, .575 + q * .18), (x + .29, .965, .575 + q * .18), .007, LAITON, "chrome")
-                bloc(i, i + 1, .96, 1.42, .86, .90, (.76, .74, .70), "laque", .008)
-                for _ in range(5):
-                    x = i + r.uniform(.05, .9)
-                    barre((x, .958, .864 + r.uniform(0, .01)), (x + r.uniform(.04, .09), .958, .87 + r.uniform(0, .024)), .0022, (.30, .30, .31), "mat", 5)
-                # The mirror: a frame of brass, an arch, its bulbs.
-                q = [(-.33, 0), (.33, 0)] + [(.33 * math.cos(math.pi * j / 24), 1.02 + .33 * math.sin(math.pi * j / 24)) for j in range(25)]
-                g = [(u * 1.24, -.05 + (v + .05) * 1.055) for u, v in q]
-                decoupe([g], m, 1.39, 1.06, .03, ACAJOU, "bois", biseau=.006), setattr(decoupe([q], m, 1.36, 1.06, .004, (.86, .86, .84), "miroir", biseau=0), "rotation_euler", (math.pi / 2 + .09, 0, 0)), fil([(m + u, 1.355 - .10 * v, 1.06 + v) for u, v in q[1:] + q[:1]], .010, LAITON, "chrome", False, True)
-                for j in range(17):
-                    if j < 4 or j > 12:
-                        u, v = .37 * (1 if j < 4 else -1), .12 + (j if j < 4 else 16 - j) * .27
-                    else:
-                        a = math.pi * (j - 3.5) / 9
-                        u, v = .37 * math.cos(a), 1.02 + .37 * math.sin(a)
-                    disque(m + u, 1.375, 1.06 + v, .026, .014, LAITON, "chrome", 20), boul(m + u, 1.34, 1.06 + v, .021, (1, .80, .52), "neon")
-                # Glass shelf, bottles upon it and on the marble.
-                bloc(m - .30, m + .30, 1.20, 1.36, 1.245, 1.255, (.45, .62, .58), "verre", 0)
-                for z, y, n, w in ((1.255, 1.27, 7, .54), (.90, 1.22, 10, .92)):
-                    for j in range(n):
-                        if z > 1 or abs(j - 4.5) > 1.6:
-                            flacon(r, m - w / 2 + w * (j + .5) / n + r.uniform(-.008, .008), y + r.uniform(-.04, .05), z)
-                if i % 2:
-                    for t in range(6):
-                        serviette(m - .10 + (t % 3) * .075 + (t // 3) * .037, 1.0, .90 + (t // 3) * .056, (.72, .70, .66) if t % 2 else (.10, .28, .30))
-                else:
-                    objet(tourne([(.10, 0), (.17, .02), (.19, .07), (.18, .07), (.15, .03), (.001, .02)], ["laque"], 40), (m, 1.14, .90), BLANC), fil([(m, 1.32, .90), (m, 1.32, 1.10), (m, 1.24, 1.15), (m, 1.17, 1.07)], .012, LAITON, "chrome")
+                travee_barbier(r, i, i % 2)
             for x in (0, 1, 2, 3, 4):
                 bloc(x - .035, x + .035, 1.36, 1.42, .9, 2.56, ACAJOU, "bois", .008)
                 if 0 < x < 4:
                     fil([(x, 1.36, 1.80), (x, 1.24, 1.78), (x, 1.22, 1.90)], .009, LAITON, "chrome"), objet(tourne([(.028, 0), (.055, .05), (.060, .11), (.045, .15)], ["lampe"], 28), (x, 1.22, 1.90), (1, .78, .50))
-            for x, k in ((.10, 56), (1.10, 57), (2.10, 56), (3.10, 57)):
-                bloc(x - .02, x + .82, 1.35, 1.39, 2.64, 3.16, LAITON, "chrome", .006), feuille(k, x + .16, 1.335, 2.66, .48, .48), bloc(x, x + .80, 1.34, 1.35, 2.66, 3.14, (.10, .03, .025), "mat", 0)
+            # (No words here: they hang before the window.)
+            for x in (.10, 1.10, 2.10, 3.10):
+                bloc(x - .02, x + .82, 1.36, 1.39, 2.68, 3.14, LAITON, "chrome", .006), bloc(x, x + .80, 1.35, 1.37, 2.70, 3.12, tuple(k * .8 for k in VERT), "laque", .008)
         elif plan == "milieu":
             fauteuil(.62, .75, SANG, .45), fauteuil(2.55, .75, SANG, -.30)
             # The one who is shaved, under his sheet; the one who shaves.
@@ -842,22 +1039,7 @@ def modeler(o):
                 bloc(-.150, .150, -.072, -.066, .985, 1.020, (.22, .12, .05), "tissu", 0), bloc(-.020, .020, -.078, -.070, .980, 1.025, LAITON, "chrome", .003)
             groupe(manteau, 3.70, .60, .06), objet(tourne([(.15, 0), (.15, .008), (.085, .014), (.082, .10), (.06, .12), (.001, .115)], ["tissu"], 36), (3.89, .62, 1.70), (.16, .10, .06), tilt=.25)
         else:
-            for x0 in (.04, 2.66):
-                bloc(x0, x0 + 1.3, .08, .52, .44, .50, ACAJOU, "bois", .01), bloc(x0, x0 + 1.3, .068, .08, .455, .485, LAITON, "chrome", .003)
-            colonne(.17, .22, .50, .78), colonne(3.83, .22, .50, .78)
-            for x0 in (.36, 2.74):
-                # Steps with bottles, towels, soap; the heads that wear the cuts.
-                bloc(x0, x0 + .56, .30, .46, .50, .62, (.72, .70, .64), "laque", .008)
-                for i in range(6):
-                    flacon(r, x0 + .05 + i * .092, .37, .62), flacon(r, x0 + .05 + i * .092, .20 + r.uniform(-.02, .02), .50)
-                for t in range(3):
-                    k = 0 if t < 2 else 1
-                    serviette(x0 + .84 + (t - (0, 2)[k]) * .068 + k * .034, .14, .50 + k * .052, ((.72, .70, .66), (.10, .28, .30), (.45, .06, .05))[t % 3])
-                xb, xr = x0 + .24, x0 + .78
-                bloc(xr - .15, xr + .15, .36, .48, .50, .72, ACAJOU, "bois", .010), groupe(lambda: (decoupe([[(-.02, -.018), (.17, -.024), (.185, .004), (.17, .020), (-.02, .012), (-.075, .004), (-.075, -.006)]], 0, 0, 0, .004, INOX, "chrome", 28), decoupe([lisse([(-.02, -.012), (.10, -.020), (.20, -.012), (.21, .004), (.10, .012), (-.02, .010)], n=5)], 0, .006, 0, .012, (.05, .012, .010), "laque", 158, biseau=.003), disque(0, -.006, 0, .009, .008, LAITON, "chrome", 16)), xr + .01, .38, .765, e=1.0)
-                q = xr - .02
-                objet(tourne([(.04, 0), (.055, .01)] + [(.012 + .050 * math.sin(math.pi * (.30 + .66 * i / 12)), .01 + .012 * i) for i in range(13)] + [(.014, .175)], ["verre"], 32), (q, .19, .50), ((.45, .10, .03), (.05, .22, .26))[x0 > 1]), cyl(q, .19, .675, .019, .022, LAITON, "chrome"), barre((q, .19, .69), (q - .045, .19, .70), .006, LAITON, "chrome"), fil([(q, .19, .69), (q + .05, .19, .72), (q + .075, .18, .66)], .006, SANG, "tissu"), boul(q + .080, .18, .625, (.026, .026, .034), SANG, "tissu")
-                cyl(xb, .40, .62, .06, .015, NOIR), cyl(xb, .40, .635, .02, .24, LAITON, "chrome"), visage(xb, .40, 1.02, (.62, .60, .55), (.10, .045, .02) if x0 < 1 else (.02, .018, .018), (1, 1, 1), 1), boul(xb, .41, .885, (.10, .055, .035), (.62, .60, .55), "peau")
+            etal_barbier(r, .04, 0), etal_barbier(r, 2.70, 1), colonne(.17, .22, .50, .78)
             # Above: a moustache and scissors of light, bills of the house.
             q = [(.20, .20), (.46, .04), (.76, .08), (.98, .36), (.94, .02), (.66, -.20), (.28, -.22)]
             t = lisse([(0, .08), *q, (0, -.06), *((-u, v) for u, v in reversed(q))])
@@ -865,9 +1047,8 @@ def modeler(o):
             for e in (-1, 1):
                 for k in range(3):
                     fil([(2 + e * .62 * u, .22, 2.56 + .60 * (v - k * .075)) for u, v in ((.10, .06), (.28, .08), (.50, -.03), (.74, -.02 + .02 * k))], .004, (1, .10, .02), "tube")
+            tableau(1.26, 2.74, 2.34, 3.13, (.030, .115, .095))
             mots("BARBIER", 2, .22, 2.84, .30, (1, .22, .03))
-            for x in (1.45, 2.55):
-                barre((x, .24, 2.6), (x, .24, 3.2), .004, NOIR)
             for x, k in ((.10, 56), (3.34, 57)):
                 signe(k, x, .10, 2.60, .54)
                 for u in (x + .06, x + .48):
@@ -934,46 +1115,49 @@ def modeler(o):
         x, y, z = q[-1]
         objet(tourne([(R, -.09), (R * .96, -.075), (R * .45, -.01), (R * .30, .02), (.012, .03)], ["laque"], 36), (x, y, z), c), cyl(x, y, z - .088, R * .86, .010, (1, .90, .72), "neon", 32)
 
+    def travee_tatoueur(r, i, creux=()):
+        """Drawers, inks, sheets up to the ceiling, a metre wide; those in `creux` leave room for what is of light."""
+        bloc(i, i + 1, 1.385, 1.42, 0, .96, (.030, .030, .034), "bois")
+        # Under the sheets: chests of drawers, a red one for the tools, a cold case.
+        rouge = int(i) % 2 == 0
+        bloc(i + .04, i + .96, 1.02, 1.40, .06, .84, (.33, .018, .016) if rouge else (.045, .046, .052), "laque", .012)
+        for q in range(5 if rouge else 3):
+            h = .74 / (5 if rouge else 3)
+            bloc(i + .07, i + .93, 1.0, 1.02, .085 + q * h, .07 + (q + 1) * h, (.42, .025, .02) if rouge else (.075, .076, .085), "laque", .006), bloc(i + .22, i + .78, .975, .99, .045 + (q + 1) * h, .058 + (q + 1) * h, INOX, "chrome", .003)
+            for _ in range(3 if rouge else 0):
+                feuille(r.randrange(24), i + r.choice((.09, .16, .74, .82)) + r.uniform(0, .03), .996 - r.uniform(0, .004), .090 + q * h, .085, .085, penche=r.uniform(-.3, .3), ep=.001)
+            if not rouge:
+                feuille(int(i * 5 + q * 7) % 24, i + .40, .998, .10 + q * h, .17, .17)
+        bloc(i, i + 1, .98, 1.42, .86, .90, (.10, .045, .025), "bois", .006)
+        encres(r, i + .05, i + .95, 1.05, .90, 1.25), bloc(i + .03, i + .97, 1.14, 1.24, .90, 1.0, NOIR), encres(r, i + .05, i + .95, 1.19, 1.0, 1.25)
+        bloc(i + .02, i + .98, 1.20, 1.38, 1.155, 1.17, (.10, .045, .025), "bois", .004), bloc(i + .04, i + .96, 1.21, 1.22, 1.143, 1.154, (1, .35, .22), "neon", 0)
+        # The sheets, edge to edge, some askew, some over others.
+        k = int(i) * 20
+        neon = i in creux
+        for q in range(5):
+            for t in range(4):
+                x, z = i + .035 + t * .238, 1.185 + q * .40
+                if neon and q in (1, 2) and t in (1, 2):
+                    k += 1
+                    continue
+                w, a = .222, r.gauss(0, .018)
+                bloc(x - .006, x + w + .006, 1.385, 1.392, z - .006, z + .376, NOIR if (t + q) % 3 else ACAJOU, "laque", .002) if (t + q) % 2 else None
+                feuille(int(k * 7 + i) % 24, x, 1.37, z, w, .37, penche=0 if (t + q) % 2 else a)
+                if (t + q) % 2 == 0:
+                    boul(x + w / 2, 1.366, z + .355, .008, r.choice(VIVES))
+                k += 1
+
     # ---- Second trade.
     def tatoueur(r, plan):
         MURS, ROUGE = (.050, .018, .024), (1, .05, .05)
         if plan == "fond":
             mur(MURS)
             for i in range(4):
-                bloc(i, i + 1, 1.385, 1.42, 0, .96, (.030, .030, .034), "bois")
-                # Under the sheets: chests of drawers, a red one for the tools, a cold case.
-                rouge = i % 2 == 0
-                bloc(i + .04, i + .96, 1.02, 1.40, .06, .84, (.33, .018, .016) if rouge else (.045, .046, .052), "laque", .012)
-                for q in range(5 if rouge else 3):
-                    h = .74 / (5 if rouge else 3)
-                    bloc(i + .07, i + .93, 1.0, 1.02, .085 + q * h, .07 + (q + 1) * h, (.42, .025, .02) if rouge else (.075, .076, .085), "laque", .006), bloc(i + .22, i + .78, .975, .99, .045 + (q + 1) * h, .058 + (q + 1) * h, INOX, "chrome", .003)
-                    for _ in range(3 if rouge else 0):
-                        feuille(r.randrange(24), i + r.choice((.09, .16, .74, .82)) + r.uniform(0, .03), .996 - r.uniform(0, .004), .090 + q * h, .085, .085, penche=r.uniform(-.3, .3), ep=.001)
-                    if not rouge:
-                        feuille((i * 5 + q * 7) % 24, i + .40, .998, .10 + q * h, .17, .17)
-                bloc(i, i + 1, .98, 1.42, .86, .90, (.10, .045, .025), "bois", .006)
-                encres(r, i + .05, i + .95, 1.05, .90, 1.25), bloc(i + .03, i + .97, 1.14, 1.24, .90, 1.0, NOIR), encres(r, i + .05, i + .95, 1.19, 1.0, 1.25)
-                bloc(i + .02, i + .98, 1.20, 1.38, 1.155, 1.17, (.10, .045, .025), "bois", .004), bloc(i + .04, i + .96, 1.21, 1.22, 1.143, 1.154, (1, .35, .22), "neon", 0)
-            # The sheets, edge to edge, some askew, some over others.
-            k = 0
-            for i in range(4):
-                neon = i in (1, 2)
-                for q in range(5):
-                    for t in range(4):
-                        x, z = i + .035 + t * .238, 1.185 + q * .40
-                        if neon and q in (2, 3) and t in (1, 2):
-                            k += 1
-                            continue
-                        w, a = .222, r.gauss(0, .018)
-                        bloc(x - .006, x + w + .006, 1.385, 1.392, z - .006, z + .376, NOIR if (t + q) % 3 else ACAJOU, "laque", .002) if (t + q) % 2 else None
-                        feuille((k * 7 + i) % 24, x, 1.37, z, w, .37, penche=0 if (t + q) % 2 else a)
-                        if (t + q) % 2 == 0:
-                            boul(x + w / 2, 1.366, z + .355, .008, r.choice(VIVES))
-                        k += 1
+                travee_tatoueur(r, i, (1, 2))
             # In the middle of the two others, a heart and a rose of light on black.
             for m, q in ((1.5, 0), (2.5, 1)):
-                bloc(m - .235, m + .235, 1.34, 1.38, 1.99, 2.76, (.012, .012, .015), "laque", .012)
-                z = 2.38
+                bloc(m - .235, m + .235, 1.34, 1.38, 1.59, 2.36, (.012, .012, .015), "laque", .012)
+                z = 1.98
                 if q == 0:
                     h = lisse([(0, .14), (.08, .23), (.18, .17), (.17, .02), (.07, -.13), (0, -.22), (-.07, -.13), (-.17, .02), (-.18, .17), (-.08, .23)], n=4)
                     fil([(m + u, 1.32, z + v) for u, v in h], .010, ROUGE, "tube", True, True), fil([(m - .20, 1.30, z + .22), (m + .19, 1.30, z - .20)], .008, (.05, .40, 1), "tube"), fil([(m - .17, 1.30, z + .12), (m - .09, 1.30, z + .20)], .008, (1, .40, .05), "tube"), fil([(m + .13, 1.30, z - .20), (m + .20, 1.30, z - .20), (m + .20, 1.30, z - .13)], .008, (.05, .40, 1), "tube", False)
@@ -1020,27 +1204,10 @@ def modeler(o):
                 bloc(.17 + r.uniform(0, .02), .42 + r.uniform(0, .02), .5, .72, .53 + i * .035, .562 + i * .035, r.choice(VIVES), "mat", .004)
             crane(.30, .58, .67, 1.25, turn=.25)
         else:
-            for x0 in (.04, 2.70):
-                bloc(x0, x0 + 1.26, .08, .52, .44, .50, (.025, .022, .024), "laque", .01), bloc(x0, x0 + 1.26, .07, .08, .46, .475, ROUGE, "neon", 0)
-            # Skulls and roses, machines under their bells, candles, sheets.
-            for m in (.36, 3.60):
-                bloc(m - .15, m + .15, .24, .48, .50, .64, (.10, .045, .025), "bois", .01), crane(m, .34, .64, 1.75, turn=.22 if m < 2 else -.22)
-                for e, h in ((-.16, .60), (.15, .57), (-.05, .55), (.07, .60)):
-                    rose(r, m + e, .19, h, .058, (.42, .012, .018), .50)
-            for x in (.80, 3.16):
-                cyl(x, .30, .50, .12, .035, (.10, .045, .025), "bois"), en(objet(tourne([(.108, 0), (.108, .20)] + [(.108 * math.cos(math.pi / 2 * i / 12) + .004, .20 + .13 * math.sin(math.pi / 2 * i / 12)) for i in range(1, 13)], ["verre"], 40), (x, .30, .535), (.90, .93, .95)), "vitre"), boul(x, .30, .875, .018, LAITON, "chrome"), machine(x + .01, .28, .76, 1.45, turn=.35)
-            for x, h in ((1.02, .16), (1.10, .24), (1.19, .12), (2.94, .22), (2.84, .13), (2.78, .19)):
-                objet(tourne([(.030, 0), (.030, h * .5), (.027, h * .52), (.027, h), (.018, h - .006), (.001, h - .008)], ["peau"], 24), (x, .26, .50), (.62, .54, .42) if x < 1.15 or x > 2.9 else (.35, .02, .02)), boul(x, .26, .50 + h + .018, (.009, .009, .024), (1, .22, .02), "neon")
-                for q in range(4):
-                    a = TAU * q / 4 + x
-                    barre((x + .027 * math.cos(a), .26 + .027 * math.sin(a), .50 + h), (x + .030 * math.cos(a), .26 + .030 * math.sin(a), .50 + h * (.45 + .1 * q)), .005, (.62, .54, .42), "peau", 8)
-            for x, k in ((.98, 0), (2.74, 21)):
-                bloc(x + .02, x + .28, .40, .50, .50, .80, (.10, .045, .025), "bois", .008), chevalet(k, x, .44, .30, .80, .40)
+            etal_tatoueur(r, .04, 0), etal_tatoueur(r, 2.70, 1)
             # Its name in tubes, and sheets that hang.
-            mots("TATTOO", 2, .22, 2.66, .42, ROUGE, nom="impact", trait=.009), fil([(1.35, .22, 2.57), (2.0, .22, 2.50), (2.65, .22, 2.57)], .009, (.05, .40, 1), "tube")
-            for x in (1.42, 2.58):
-                barre((x, .24, 2.62), (x, .24, 3.2), .004, NOIR)
-            for i, x in enumerate((.06, .47, .88, 2.86, 3.26, 3.66)):
+            tableau(1.28, 2.72, 2.42, 3.10, (.016, .015, .018), (.40, .02, .03)), mots("TATTOO", 2, .22, 2.66, .42, ROUGE, nom="impact", trait=.009), fil([(1.35, .22, 2.57), (2.0, .22, 2.50), (2.65, .22, 2.57)], .009, (.05, .40, 1), "tube")
+            for i, x in enumerate((.04, .45, .86, 2.86, 3.26, 3.66)):
                 h = (.42, .36, .44)[i % 3]
                 feuille((3, 13, 4, 9, 21, 10)[i], x, .12, 3.12 - h, .30, h, penche=r.uniform(-.03, .03))
                 for u in (x + .05, x + .25):
@@ -1128,73 +1295,135 @@ def modeler(o):
                 bloc(x + .06, x + .06 + r.uniform(.08, .17), y1 - .054, y1 - .053, z + .51 - q * .012 + .006, z + .514 - q * .012 + .006, BLANC, "mat", 0)
 
     # ---- Third trade.
+    # (`p`: the colours of a shop made up at random; those of the trade itself if there are none.)
+    POCH, NOYER, SARCELLE = list(range(24, 56)), (.22, .095, .04), (.020, .095, .105)
+
+    def bas_disques(r, x0, p):
+        NOYER = p["bois"] if p else (.22, .095, .04)
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"] if p else SARCELLE, "mat", 0)
+        # Below, everywhere: backs of sleeves, pressed together.
+        for z in (.06, .44):
+            bloc(x0, x0 + 1, 1.0, 1.42, z - .03, z, NOYER, "bois", .004)
+            for x1 in (x0 + .03, x0 + .52):
+                x = x1
+                while x < x1 + .44:
+                    e = r.choice((.004, .006, .006, .008, .012))
+                    if r.random() > .02:
+                        a = bloc(x, x + e * .92, 1.05 + r.uniform(0, .015), 1.36, z, z + .305 + r.uniform(-.004, .003), teinte(r, *VIVES, (.70, .67, .58), (.03, .03, .035), (.60, .57, .50)), "mat", 0)
+                    x += e
+                if r.random() < .8:
+                    bloc(x1 + .12, x1 + .15, 1.03, 1.05, z + .04, z + .33, (.72, .69, .60), "mat", 0)
+        for x in (x0, x0 + .485, x0 + .97):
+            bloc(x, x + .03, .99, 1.42, 0, .84, NOYER, "bois", .004)
+        bloc(x0, x0 + 1, .97, 1.42, .82, .86, NOYER, "bois", .006)
+
+    def mur_pochettes(r, x0, p=None):
+        """Sleeves on their ledges, a lamp over them, their backs below."""
+        bas_disques(r, x0, p)
+        POCH, NOYER, k = r.sample(range(24, 56), 32), p["bois"] if p else (.22, .095, .04), 0
+        # Sleeves on their ledges, each with its little lamp of brass above.
+        for q in range(5):
+            z = .90 + q * .372
+            bloc(x0 + .01, x0 + .99, 1.33, 1.42, z - .022, z - .006, NOYER, "bois", .003), bloc(x0 + .01, x0 + .99, 1.325, 1.335, z - .022, z + .010, NOYER, "bois", .002)
+            for t in range(3):
+                x = x0 + .035 + t * .318
+                if (k * 5 + q) % 11 == 3:
+                    vinyle(x + .19, 1.385, z + .155, .148, VIVES[k % 8])
+                feuille(POCH[k % 32], x, 1.36, z + .011, .30, .31, .12, r.gauss(0, .006), ep=.006), k and None
+                if r.random() < .5:
+                    bloc(x + .22, x + .285, 1.35, 1.355, z + .015, z + .045, (.80, .60, .08), "mat", 0)
+                k += 1
+        bloc(x0 + .05, x0 + .95, 1.18, 1.22, 2.80, 2.83, LAITON, "chrome", .004), bloc(x0 + .07, x0 + .93, 1.185, 1.215, 2.792, 2.80, (1, .72, .40), "neon", 0)
+        signe(POCH[(k + 7) % 32], x0 + .06, 1.36, 2.86, .28), signe(POCH[(k + 12) % 32], x0 + .36, 1.36, 2.86, .28), signe(POCH[(k + 19) % 32], x0 + .66, 1.36, 2.86, .28)
+
+    def mur_son(r, x0, p=None, quoi=None, calme=False):
+        """Speakers, amplifiers, a tape that turns or helmets and turntables."""
+        bas_disques(r, x0, p)
+        NOYER, quoi = p["bois"] if p else (.22, .095, .04), r.randrange(2) if quoi is None else quoi
+        # The wall of sound: speakers, amplifiers, a tape recorder.
+        bloc(x0 + .02, x0 + .98, 1.40, 1.42, .86, 3.2, (.10, .045, .022), "bois", 0)
+        for z in (1.42, 1.94, 2.42):
+            bloc(x0, x0 + 1, 1.05, 1.42, z - .03, z, NOYER, "bois", .005), bloc(x0 + .05, x0 + .95, 1.07, 1.08, z - .043, z - .031, (1, .60, .28), "neon", 0)
+        enceinte(x0 + .17, 1.10, .86, .26, .50, NOYER), enceinte(x0 + .83, 1.10, .86, .26, .50, NOYER), ampli(r, x0 + .5, 1.08, .87, .34), feuille(POCH[r.randrange(32)], x0 + .39, 1.38, 1.09, .22, .22)
+        if quoi == 0:
+            # Tape that turns.
+            bloc(x0 + .27, x0 + .73, 1.12, 1.36, 1.42, 1.86, (.42, .42, .43), "metal", .012), bloc(x0 + .29, x0 + .71, 1.112, 1.12, 1.44, 1.56, NOIR, "laque", .004)
+            for e in (-1, 1):
+                u = x0 + .5 + e * .108
+                disque(u, 1.115, 1.72, .098, .006, INOX, "chrome", 48), disque(u, 1.107, 1.72, .070 if e < 0 else .050, .010, (.10, .045, .025), "laque", 40), disque(u, 1.095, 1.72, .022, .012, INOX, "chrome")
+                for j in range(3):
+                    a = TAU * j / 3 + e
+                    disque(u + .060 * math.cos(a), 1.106, 1.72 + .060 * math.sin(a), .022, .006, (.03, .03, .032), "mat", 20)
+                bloc(u - .05, u + .05, 1.105, 1.112, 1.465, 1.525, (1, .70, .32), "lampe", 0)
+            for j in range(5):
+                bloc(x0 + .455 + j * .02, x0 + .470 + j * .02, 1.10, 1.112, 1.575, 1.595, (.5, .04, .03) if j == 4 else INOX)
+            enceinte(x0 + .14, 1.12, 1.42, .20, .40, (.05, .05, .055), (.62, .60, .55)), enceinte(x0 + .86, 1.12, 1.42, .20, .40, (.05, .05, .055), (.62, .60, .55))
+        else:
+            for q in range(3):
+                casque(x0 + .17 + q * .33, 1.22, 1.44, ((.45, .05, .03), (.62, .60, .55), (.05, .16, .30))[q], 1.55)
+        for q in range(3 if quoi == 0 else 2):
+            w = .32 if quoi == 0 else .48
+            if quoi == 0:
+                ampli(r, x0 + .18 + q * w, 1.10, 1.94, .28, (.62, .45, .20) if q == 1 else (.55, .55, .56))
+            else:
+                platine(x0 + .26 + q * w, 1.28, 2.02, 1.05, c=VIVES[q * 5])
+        if calme:
+            # (Bare slats, where a word hangs before it.)
+            for q in range(20):
+                bloc(x0 + .012 + q * .049, x0 + .040 + q * .049, 1.34, 1.40, 2.42, 3.18, tuple(k * .62 for k in NOYER), "bois", .004)
+        else:
+            enceinte(x0 + .20, 1.10, 2.42, .34, .74, NOYER, n=1), enceinte(x0 + .80, 1.10, 2.42, .34, .74, NOYER, n=1)
+            vinyle(x0 + .5, 1.36, 2.98, .125, (.62, .44, .05)), vinyle(x0 + .5, 1.36, 2.66, .125, (.05, .22, .36))
+
+    def comptoir_disques(r, x0, p=None):
+        """A bin of sleeves, those on its front, a card for each kind."""
+        c = p["bois"] if p else NOYER
+        bloc(x0 + .01, x0 + .99, .32, 1.0, .06, .60, tuple(q * .5 for q in c), "bois", .008), bloc(x0 + .03, x0 + .97, .36, .96, 0, .06, NOIR)
+        for q in range(3):
+            feuille(r.choice(POCH), x0 + .035 + q * .318, .30, .20, .285, .285), bloc(x0 + .025 + q * .318, x0 + .335 + q * .318, .30, .32, .15, .19, c, "bois", .004)
+        bac(r, x0 + .03, x0 + .97, .34, .86, .62, 3, POCH, c)
+
+    def etal_platine(r, x0, p=None):
+        """In the window: a turntable, a loudspeaker, valves, the record of the day."""
+        c, k = p["bois"] if p else NOYER, r.sample(POCH, 3)
+        bloc(x0 + .02, x0 + .98, .08, .52, .44, .50, c, "bois", .01)
+        platine(x0 + .27, .30, .61, .85, c, 0, r.choice(VIVES)), enceinte(x0 + .64, .26, .50, .24, .50, c, r.choice([(.60, .40, .10), (.62, .60, .55)])), casque(x0 + .64, .34, 1.0, r.choice(VIVES), 1.2)
+        bloc(x0 + .05, x0 + .50, .44, .52, .50, .92, c, "bois", .008), chevalet(k[0], x0 + .06, .455, .22, .92), chevalet(k[1], x0 + .28, .455, .22, .92), ampli(r, x0 + .87, .22, .50, .20)
+
+    def etal_radio(r, x0, p=None):
+        """In the window: the great portable set, its two loudspeakers; a bin of singles, cassettes in piles."""
+        c, t = p["bois"] if p else NOYER, r.choice([(.55, .55, .56), (.60, .05, .03), (.04, .16, .20)])
+        bloc(x0 + .02, x0 + .98, .08, .52, .44, .50, c, "bois", .01), bloc(x0 + .06, x0 + .60, .34, .50, .50, .60, c, "bois", .006)
+        x, z = x0 + .33, .60
+        bloc(x - .27, x + .27, .36, .48, z, z + .29, t, "laque", .016), fil([(x - .22, .42, z + .28), (x - .21, .42, z + .36), (x + .21, .42, z + .36), (x + .22, .42, z + .28)], .010, INOX, "chrome", False)
+        for e in (-1, 1):
+            disque(x + e * .170, .358, z + .125, .088, .012, INOX, "chrome", 40), disque(x + e * .170, .350, z + .125, .078, .010, (.03, .03, .034), "mat", 40), disque(x + e * .170, .342, z + .125, .030, .012, (.40, .40, .42), "metal", 28), disque(x + e * .170, .356, z + .245, .024, .008, NOIR, "mat", 24)
+        bloc(x - .070, x + .070, .350, .362, z + .035, z + .125, NOIR, "laque", .005), bloc(x - .054, x + .054, .344, .351, z + .052, z + .108, (.74, .70, .58), "mat", .002), bloc(x - .115, x + .115, .350, .362, z + .200, z + .262, (.05, .05, .055), "laque", .003), bloc(x - .105, x + .105, .347, .351, z + .210, z + .235, (1, .62, .25), "lampe", 0)
+        for q in range(9):
+            bloc(x - .070 + q * .0165, x - .058 + q * .0165, .346, .356, z + .145, z + .172, (.6, .05, .03) if q == 8 else INOX, "chrome", .002)
+        for e in (-1, 1):
+            disque(x + e * .022, .343, z + .080, .010, .003, NOIR, "mat", 16)
+        # Singles in their box; cassettes.
+        for q in range(9):
+            feuille(r.choice(POCH), x0 + .66 + r.uniform(-.004, .004), .22 + q * .026, .52 + q * .010, .24, .24, recul=-.14, ep=.004)
+        bloc(x0 + .645, x0 + .915, .19, .205, .50, .64, c, "bois", .005), bloc(x0 + .645, x0 + .66, .19, .50, .50, .64, c, "bois", .004), bloc(x0 + .90, x0 + .915, .19, .50, .50, .64, c, "bois", .004)
+        for q in range(4):
+            u = x0 + .07 + q * .135
+            for t_ in range(r.randint(2, 4)):
+                a = r.uniform(-.004, .004)
+                bloc(u + a, u + .105 + a, .18, .25, .50 + t_ * .019, .517 + t_ * .019, r.choice(VIVES + [BLANC, NOIR]), "laque", .002), bloc(u + .02 + a, u + .085 + a, .178, .18, .504 + t_ * .019, .513 + t_ * .019, BLANC, "mat", 0)
+
+    def pendu_disques(r, x0, p=None):
+        """Records on their threads, small lamps of every colour."""
+        for i in range(3):
+            x, R = x0 + .18 + i * .32, r.choice((.16, .115, .14))
+            z = 2.90 - r.uniform(.04, .24)
+            vinyle(x, .28 + .04 * (i % 2), z, R, r.choice(VIVES), teint=r.choice([(.014, .013, .016), (.014, .013, .016), (.45, .03, .02), (.62, .40, .04), (.03, .16, .24)])), barre((x, .28 + .04 * (i % 2), z + R), (x, .28 + .04 * (i % 2), 3.2), .0025, INOX, "chrome", 6)
+        guirlande(x0, x0 + 1, .12, 3.16, .12, 7, [(1, .12, .015), (1, .02, .02), (.02, .14, 1), (.02, .55, .06)])
+
     def disquaire(r, plan):
-        POCH, NOYER, SARCELLE = list(range(24, 56)), (.22, .095, .04), (.020, .095, .105)
         if plan == "fond":
-            mur(SARCELLE)
-            r.shuffle(POCH)
-            k = 0
-            for i in range(4):
-                # Below, everywhere: backs of sleeves, pressed together.
-                for z in (.06, .44):
-                    bloc(i, i + 1, 1.0, 1.42, z - .03, z, NOYER, "bois", .004)
-                    for x0 in (i + .03, i + .52):
-                        x = x0
-                        while x < x0 + .44:
-                            e = r.choice((.004, .006, .006, .008, .012))
-                            if r.random() > .02:
-                                a = bloc(x, x + e * .92, 1.05 + r.uniform(0, .015), 1.36, z, z + .305 + r.uniform(-.004, .003), teinte(r, *VIVES, (.70, .67, .58), (.03, .03, .035), (.60, .57, .50)), "mat", 0)
-                            x += e
-                        if r.random() < .8:
-                            bloc(x0 + .12, x0 + .15, 1.03, 1.05, z + .04, z + .33, (.72, .69, .60), "mat", 0)
-                for x in (i, i + .485, i + .97):
-                    bloc(x, x + .03, .99, 1.42, 0, .84, NOYER, "bois", .004)
-                bloc(i, i + 1, .97, 1.42, .82, .86, NOYER, "bois", .006)
-                if i % 2 == 0:
-                    # Sleeves on their ledges, each with its little lamp of brass above.
-                    for q in range(5):
-                        z = .90 + q * .372
-                        bloc(i + .01, i + .99, 1.33, 1.42, z - .022, z - .006, NOYER, "bois", .003), bloc(i + .01, i + .99, 1.325, 1.335, z - .022, z + .010, NOYER, "bois", .002)
-                        for t in range(3):
-                            x = i + .035 + t * .318
-                            if (k * 5 + q) % 11 == 3:
-                                vinyle(x + .19, 1.385, z + .155, .148, VIVES[k % 8])
-                            feuille(POCH[k % 32], x, 1.36, z + .011, .30, .31, .12, r.gauss(0, .006), ep=.006), k and None
-                            if r.random() < .5:
-                                bloc(x + .22, x + .285, 1.35, 1.355, z + .015, z + .045, (.80, .60, .08), "mat", 0)
-                            k += 1
-                    bloc(i + .05, i + .95, 1.18, 1.22, 2.80, 2.83, LAITON, "chrome", .004), bloc(i + .07, i + .93, 1.185, 1.215, 2.792, 2.80, (1, .72, .40), "neon", 0)
-                    signe(POCH[(i * 3 + 7) % 32], i + .06, 1.36, 2.86, .28), signe(POCH[(i * 3 + 12) % 32], i + .36, 1.36, 2.86, .28), signe(POCH[(i * 3 + 19) % 32], i + .66, 1.36, 2.86, .28)
-                else:
-                    # The wall of sound: speakers, amplifiers, a tape recorder.
-                    bloc(i + .02, i + .98, 1.40, 1.42, .86, 3.2, (.10, .045, .022), "bois", 0)
-                    for z in (1.42, 1.94, 2.42):
-                        bloc(i, i + 1, 1.05, 1.42, z - .03, z, NOYER, "bois", .005), bloc(i + .05, i + .95, 1.07, 1.08, z - .043, z - .031, (1, .60, .28), "neon", 0)
-                    enceinte(i + .17, 1.10, .86, .26, .50, NOYER), enceinte(i + .83, 1.10, .86, .26, .50, NOYER), ampli(r, i + .5, 1.08, .87, .34), feuille(POCH[(i * 9) % 32], i + .39, 1.38, 1.09, .22, .22)
-                    if i == 1:
-                        # Tape that turns.
-                        bloc(i + .27, i + .73, 1.12, 1.36, 1.42, 1.86, (.42, .42, .43), "metal", .012), bloc(i + .29, i + .71, 1.112, 1.12, 1.44, 1.56, NOIR, "laque", .004)
-                        for e in (-1, 1):
-                            u = i + .5 + e * .108
-                            disque(u, 1.115, 1.72, .098, .006, INOX, "chrome", 48), disque(u, 1.107, 1.72, .070 if e < 0 else .050, .010, (.10, .045, .025), "laque", 40), disque(u, 1.095, 1.72, .022, .012, INOX, "chrome")
-                            for j in range(3):
-                                a = TAU * j / 3 + e
-                                disque(u + .060 * math.cos(a), 1.106, 1.72 + .060 * math.sin(a), .022, .006, (.03, .03, .032), "mat", 20)
-                            bloc(u - .05, u + .05, 1.105, 1.112, 1.465, 1.525, (1, .70, .32), "lampe", 0)
-                        for j in range(5):
-                            bloc(i + .455 + j * .02, i + .470 + j * .02, 1.10, 1.112, 1.575, 1.595, (.5, .04, .03) if j == 4 else INOX)
-                        enceinte(i + .14, 1.12, 1.42, .20, .40, (.05, .05, .055), (.62, .60, .55)), enceinte(i + .86, 1.12, 1.42, .20, .40, (.05, .05, .055), (.62, .60, .55))
-                    else:
-                        for q in range(3):
-                            casque(i + .17 + q * .33, 1.22, 1.44, ((.45, .05, .03), (.62, .60, .55), (.05, .16, .30))[q], 1.55)
-                    for q in range(3 if i == 1 else 2):
-                        w = .32 if i == 1 else .48
-                        if i == 1:
-                            ampli(r, i + .18 + q * w, 1.10, 1.94, .28, (.62, .45, .20) if q == 1 else (.55, .55, .56))
-                        else:
-                            platine(i + .26 + q * w, 1.28, 2.02, 1.05, c=VIVES[q * 5])
-                    enceinte(i + .20, 1.10, 2.42, .34, .74, NOYER, n=1), enceinte(i + .80, 1.10, 2.42, .34, .74, NOYER, n=1)
-                    vinyle(i + .5, 1.36, 2.98, .125, (.62, .44, .05)), vinyle(i + .5, 1.36, 2.66, .125, (.05, .22, .36))
+            mur(SARCELLE), mur_pochettes(r, 0), mur_son(r, 1, None, 0, True), mur_son(r, 2, None, 1, True), mur_pochettes(r, 3)
         elif plan == "milieu":
             for x0 in (.10, 2.62):
                 bloc(x0 - .03, x0 + 1.31, .32, 1.0, .06, .60, (.10, .045, .022), "bois", .008), bloc(x0, x0 + 1.28, .36, .96, 0, .06, NOIR)
@@ -1211,23 +1440,12 @@ def modeler(o):
                 bloc(1.995 + i * .020, 2.005 + i * .020, .752, .76, .975, 1.02, ((.2, 1, .3), (.2, 1, .3), (1, .7, .1), (1, .1, .05))[i], "neon", 0)
             personne(2.03, 1.25, (.52, .24, .035), (.05, .06, .10), (.20, .10, .06), (.012, .010, .010), ((-.30, -.10, 1.15), (.32, -.06, 1.18)), ((-.22, -.30, 1.08), (.16, -.06, 1.60)), (1, 1, 1), None, 0, True, True, coupe=1), casque(2.03, 1.245, 1.565, (.50, .05, .035), 1.15)
         else:
-            for x0 in (.04, 2.66):
-                bloc(x0, x0 + 1.30, .08, .52, .44, .50, NOYER, "bois", .01)
-            platine(.36, .30, .61, .85), enceinte(.79, .24, .50, .27, .56), ampli(r, 1.12, .22, .50, .32), bloc(.96, 1.30, .43, .52, .50, .72, NOYER, "bois", .008), chevalet(36, .98, .455, .30, .72), bloc(.10, .58, .44, .52, .50, .92, NOYER, "bois", .008), chevalet(29, .10, .455, .24, .92), chevalet(40, .35, .455, .24, .92)
-            platine(3.62, .30, .61, .85, (.05, .05, .055), c=(.05, .22, .36)), enceinte(3.20, .24, .50, .27, .56, (.05, .05, .055), (.62, .60, .55)), ampli(r, 2.86, .22, .50, .32, (.62, .45, .20)), bloc(2.70, 3.04, .43, .52, .50, .72, NOYER, "bois", .008), chevalet(46, 2.72, .455, .30, .72), bloc(3.42, 3.90, .44, .52, .50, .92, NOYER, "bois", .008), chevalet(31, 3.42, .455, .24, .92), chevalet(52, 3.67, .455, .24, .92)
-            casque(.79, .32, 1.06, (.62, .60, .55), 1.25), casque(3.20, .32, 1.06, (.45, .05, .03), 1.25)
-            # Records on their threads, all along the lintel, lamps between them.
-            for i in range(11):
-                x, R = .20 + i * .36, (.16, .115, .14)[i % 3]
-                z = 2.92 - (.20, .06, .30, .10)[i % 4]
-                a = i in (4, 5, 6)
-                if a:
-                    continue
-                vinyle(x, .28 + .05 * (i % 2), z, R, VIVES[i % 8], teint=((.014, .013, .016), (.014, .013, .016), (.45, .03, .02), (.014, .013, .016), (.62, .40, .04))[i % 5]), barre((x, .28 + .05 * (i % 2), z + R), (x, .28 + .05 * (i % 2), 3.2), .0025, INOX, "chrome", 6)
+            etal_platine(r, .02), etal_radio(r, 2.98), pendu_disques(r, .02), pendu_disques(r, 3.0)
+            # (The word has the middle for itself, before bare slats.)
             mots("VINYLES", 2, .20, 2.72, .29, (1, .14, .02), nom="ariblk", trait=.008)
             for q in range(3):
                 anneau(2, .22, 2.60, .50 - q * .06, .006, ((1, .03, .18), (1, .32, .04), (.03, .40, 1))[q], "tube", .055 - q * .015)
-            guirlande(0, 1.33, .12, 3.16, .16, 9, [(1, .12, .015), (1, .02, .02), (.02, .14, 1), (.02, .55, .06)]), guirlande(1.33, 2.67, .12, 3.16, .06, 9, [(1, .12, .015), (1, .02, .02), (.02, .14, 1), (.02, .55, .06)]), guirlande(2.67, 4, .12, 3.16, .16, 9, [(1, .12, .015), (1, .02, .02), (.02, .14, 1), (.02, .55, .06)])
+            guirlande(1.0, 3.0, .12, 3.16, .08, 13, [(1, .12, .015), (1, .02, .02), (.02, .14, 1), (.02, .55, .06)])
 
     # ---- What hangs on the boards of the last trade. Each hangs from (x, z), its top.
     def cle_mixte(x, y, z, L, c=INOX):
@@ -1371,95 +1589,222 @@ def modeler(o):
         bloc(x - .07, x + .07, y - .003, y, z + h * .20, z + h * .45, (.72, .70, .62), "mat", 0)
 
     # ---- Fourth trade.
-    def quincaillerie(r, plan):
-        TOLE, JAUNE = (.045, .13, .17), (.62, .40, .02)
-        if plan == "fond":
-            mur((.50, .46, .38))
-            for i in range(4):
-                if i % 2 == 0:
-                    # A board of tools, over cans of paint.
-                    y = 1.34
-                    perfore(i + .01, i + .99, 1.0, 3.02, 1.36, (.58, .55, .47) if i else (.62, .44, .16))
-                    if i == 0:
-                        for q in range(9):
-                            cle_mixte(i + .09 + q * .095, y, 2.94, .15 + .024 * q)
-                        for q in range(5):
-                            marteau(r, i + .15 + q * .18, y, 2.42, (.32, .30, .36, .30, .33)[q], (0, 1, 2, 0, 1)[q])
-                        for q in range(7):
-                            pince(r, i + .10 + q * .133, y, 1.96, .20, ((.50, .03, .02), (.03, .12, .36), (.60, .40, .02))[q % 3], q % 2 == 1)
-                        for q in range(12):
-                            tournevis(i + .07 + q * .078, y, 1.66, .17 + .012 * (q % 5), ((.55, .04, .02), (.62, .42, .03), (.03, .16, .40), (.04, .26, .10))[q // 3])
-                        niveau(i + .06, y, 1.40, .50), scie_metaux(i + .67, y + .005, 1.37), cle_molette(i + .12, y, 1.32, .26), cle_molette(i + .25, y, 1.32, .22), equerre(i + .36, y, 1.30), ciseaux(i + .62, y, 1.27, .21), ciseaux(i + .75, y, 1.25, .19, (.03, .14, .36)), pince(r, i + .89, y, 1.25, .20, (.04, .26, .10))
-                    else:
-                        for q, a in enumerate((0, 0, 0)):
-                            scie(r, i + .20 + .02 * q, y, 2.90 - q * .185, .62 - q * .06, a)
-                        scie_metaux(i + .16, y, 2.36), scie_metaux(i + .62, y, 2.36)
-                        for q in range(4):
-                            cle_molette(i + .10 + q * .105, y, 2.18, .21 + .035 * q)
-                        for q in range(3):
-                            # Rollers for paint, and trowels.
-                            x = i + .57 + q * .155
-                            a = cyl(x - .055, y, 2.13, .024, .11, teinte(r, *VIVES), "tissu", 24)
-                            a.rotation_euler = (0, math.pi / 2, 0)
-                            fil([(x + .06, y, 2.13), (x + .068, y, 2.06), (x, y, 2.04), (x, y, 1.98)], .004, INOX, "chrome", False), cyl(x, y, 1.86, .012, .12, (.50, .04, .02))
-                        for q in range(5):
-                            x = i + .11 + q * .195
-                            decoupe([lisse([(-.05, 0), (.05, 0), (.044, -.06), (0, -.15), (-.044, -.06)], n=4)], x, y, 1.80 - .10, .002, INOX, "metal", 180, biseau=.0006), barre((x, y, 1.70), (x, y - .01, 1.66), .005, INOX, "chrome"), cyl(x, y - .01, 1.55, .013, .11, (.42, .20, .08), "bois")
-                        for q in range(8):
-                            pince(r, i + .08 + q * .118, y, 1.49, .18, VIVES[q % 4], q % 2 == 0)
-                        niveau(i + .05, y, 1.27, .56, (.45, .03, .02)), equerre(i + .68, y, 1.29, .24), marteau(r, i + .91, y, 1.27, .24, 2)
-                        for q in range(6):
-                            anneau(i + .09 + q * .09, y - .01, 1.13, .035, .009, VIVES[(q * 3) % 8], "mat")
-                    for z in (.05, .37, .69):
-                        bloc(i + .01, i + .99, 1.0, 1.40, z - .025, z, (.30, .31, .32), "metal", .003)
-                    bloc(i + .01, i + .99, 1.0, 1.40, .955, .985, (.30, .15, .07), "bois", .005)
-                    for z in (.05, .37):
-                        for q in range(6):
-                            c = teinte(r, *VIVES)
-                            pot(r, i + .09 + q * .164, 1.12, z, .073, .155, c)
-                            if q % 2 == 0 or z < .1:
-                                pot(r, i + .09 + q * .164, 1.13, z + .158, .050, .10, c, False)
-                    for q in range(5):
-                        feuille(59 if q % 2 else 60, i + .03 + q * .192, 1.02, .69, .18, .16, ep=.2)
-                        bloc(i + .04 + q * .192, i + .19 + q * .192, 1.04, 1.2, .855, .925, (.42, .28, .15), "mat", .004)
+    TOLE, JAUNE = (.045, .13, .17), (.62, .40, .02)
+
+    def panneau_outils(r, x0, p=None, k_=None):
+        """A board of tools, over cans of paint."""
+        k_ = r.randrange(2) if k_ is None else k_
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"] if p else (.50, .46, .38), "mat", 0)
+        # A board of tools, over cans of paint.
+        y = 1.34
+        perfore(x0 + .01, x0 + .99, 1.0, 3.02, 1.36, (.58, .55, .47) if k_ else (.62, .44, .16))
+        if k_ == 0:
+            for q in range(9):
+                cle_mixte(x0 + .09 + q * .095, y, 2.94, .15 + .024 * q)
+            for q in range(5):
+                marteau(r, x0 + .15 + q * .18, y, 2.42, (.32, .30, .36, .30, .33)[q], (0, 1, 2, 0, 1)[q])
+            for q in range(7):
+                pince(r, x0 + .10 + q * .133, y, 1.96, .20, ((.50, .03, .02), (.03, .12, .36), (.60, .40, .02))[q % 3], q % 2 == 1)
+            for q in range(12):
+                tournevis(x0 + .07 + q * .078, y, 1.66, .17 + .012 * (q % 5), ((.55, .04, .02), (.62, .42, .03), (.03, .16, .40), (.04, .26, .10))[q // 3])
+            niveau(x0 + .06, y, 1.40, .50), scie_metaux(x0 + .67, y + .005, 1.37), cle_molette(x0 + .12, y, 1.32, .26), cle_molette(x0 + .25, y, 1.32, .22), equerre(x0 + .36, y, 1.30), ciseaux(x0 + .62, y, 1.27, .21), ciseaux(x0 + .75, y, 1.25, .19, (.03, .14, .36)), pince(r, x0 + .89, y, 1.25, .20, (.04, .26, .10))
+        else:
+            for q, a in enumerate((0, 0, 0)):
+                scie(r, x0 + .20 + .02 * q, y, 2.90 - q * .185, .62 - q * .06, a)
+            scie_metaux(x0 + .16, y, 2.36), scie_metaux(x0 + .62, y, 2.36)
+            for q in range(4):
+                cle_molette(x0 + .10 + q * .105, y, 2.18, .21 + .035 * q)
+            for q in range(3):
+                # Rollers for paint, and trowels.
+                x = x0 + .57 + q * .155
+                a = cyl(x - .055, y, 2.13, .024, .11, teinte(r, *VIVES), "tissu", 24)
+                a.rotation_euler = (0, math.pi / 2, 0)
+                fil([(x + .06, y, 2.13), (x + .068, y, 2.06), (x, y, 2.04), (x, y, 1.98)], .004, INOX, "chrome", False), cyl(x, y, 1.86, .012, .12, (.50, .04, .02))
+            for q in range(5):
+                x = x0 + .11 + q * .195
+                decoupe([lisse([(-.05, 0), (.05, 0), (.044, -.06), (0, -.15), (-.044, -.06)], n=4)], x, y, 1.80 - .10, .002, INOX, "metal", 180, biseau=.0006), barre((x, y, 1.70), (x, y - .01, 1.66), .005, INOX, "chrome"), cyl(x, y - .01, 1.55, .013, .11, (.42, .20, .08), "bois")
+            for q in range(8):
+                pince(r, x0 + .08 + q * .118, y, 1.49, .18, VIVES[q % 4], q % 2 == 0)
+            niveau(x0 + .05, y, 1.27, .56, (.45, .03, .02)), equerre(x0 + .68, y, 1.29, .24), marteau(r, x0 + .91, y, 1.27, .24, 2)
+            for q in range(6):
+                anneau(x0 + .09 + q * .09, y - .01, 1.13, .035, .009, VIVES[(q * 3) % 8], "mat")
+        for z in (.05, .37, .69):
+            bloc(x0 + .01, x0 + .99, 1.0, 1.40, z - .025, z, (.30, .31, .32), "metal", .003)
+        bloc(x0 + .01, x0 + .99, 1.0, 1.40, .955, .985, (.30, .15, .07), "bois", .005)
+        for z in (.05, .37):
+            for q in range(6):
+                c = teinte(r, *VIVES)
+                pot(r, x0 + .09 + q * .164, 1.12, z, .073, .155, c)
+                if q % 2 == 0 or z < .1:
+                    pot(r, x0 + .09 + q * .164, 1.13, z + .158, .050, .10, c, False)
+        for q in range(5):
+            feuille(59 if q % 2 else 60, x0 + .03 + q * .192, 1.02, .69, .18, .16, ep=.2)
+            bloc(x0 + .04 + q * .192, x0 + .19 + q * .192, 1.04, 1.2, .855, .925, (.42, .28, .15), "mat", .004)
+
+    def tiroirs_vis(r, x0, p=None, k_=None):
+        """Drawers by the hundred, reels of cable, bulbs."""
+        k_ = r.randrange(2) if k_ is None else k_
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"] if p else (.50, .46, .38), "mat", 0)
+        # Drawers for all that is small, over reels of cable, under bulbs.
+        bloc(x0 + .02, x0 + .98, 1.12, 1.40, .98, 2.24, (.10, .13, .12) if k_ else (.20, .055, .03), "laque", .006)
+        for q in range(8):
+            for t in range(12):
+                x, z = x0 + .035 + q * .1165, .995 + t * .1025
+                c = teinte(r, TOLE, TOLE, (.06, .18, .15)) if k_ else teinte(r, (.46, .25, .11), (.40, .20, .08))
+                sort = r.random() < .06
+                y = 1.03 if sort else 1.10
+                bloc(x, x + .111, y, y + .1, z, z + .097, c, "laque" if k_ else "bois", .005), bloc(x + .020, x + .091, y - .004, y, z + .052, z + .086, (.76, .72, .60), "mat", 0)
+                # (On its card, what is inside: a screw, a nut, a washer.)
+                k = (q + t * 3) % 4
+                if k == 0:
+                    bloc(x + .032, x + .078, y - .006, y - .004, z + .066, z + .072, NOIR, "mat", 0), bloc(x + .030, x + .036, y - .006, y - .004, z + .060, z + .078, NOIR, "mat", 0)
+                elif k == 1:
+                    anneau(x + .055, y - .005, z + .069, .010, .0035, NOIR, "mat")
                 else:
-                    # Drawers for all that is small, over reels of cable, under bulbs.
-                    bloc(i + .02, i + .98, 1.12, 1.40, .98, 2.24, (.10, .13, .12) if i == 1 else (.20, .055, .03), "laque", .006)
-                    for q in range(8):
-                        for t in range(12):
-                            x, z = i + .035 + q * .1165, .995 + t * .1025
-                            c = teinte(r, TOLE, TOLE, (.06, .18, .15)) if i == 1 else teinte(r, (.46, .25, .11), (.40, .20, .08))
-                            sort = r.random() < .06
-                            y = 1.03 if sort else 1.10
-                            bloc(x, x + .111, y, y + .1, z, z + .097, c, "laque" if i == 1 else "bois", .005), bloc(x + .020, x + .091, y - .004, y, z + .052, z + .086, (.76, .72, .60), "mat", 0)
-                            # (On its card, what is inside: a screw, a nut, a washer.)
-                            k = (q + t * 3) % 4
-                            if k == 0:
-                                bloc(x + .032, x + .078, y - .006, y - .004, z + .066, z + .072, NOIR, "mat", 0), bloc(x + .030, x + .036, y - .006, y - .004, z + .060, z + .078, NOIR, "mat", 0)
-                            elif k == 1:
-                                anneau(x + .055, y - .005, z + .069, .010, .0035, NOIR, "mat")
-                            else:
-                                bloc(x + .030, x + .030 + .012 * (1 + k), y - .006, y - .004, z + .066, z + .073, (.45, .04, .03), "mat", 0)
-                            disque(x + .0555, y - .002, z + .025, .010, .018, LAITON if i == 3 else INOX, "chrome", 16)
-                    bloc(i, i + 1, 1.0, 1.42, .94, .975, BOIS, "bois", .006)
-                    bloc(i + .04, i + .96, 1.02, 1.03, .915, .930, (1, .80, .55), "neon", 0)
-                    for z, R, n in ((.18, .135, 4), (.62, .20, 3)):
-                        barre((i + .02, 1.18, z + .06), (i + .98, 1.18, z + .06), .012, INOX, "chrome")
-                        for q in range(n):
-                            w = .94 / n
-                            bobine(i + .035 + q * w, i + .02 + (q + 1) * w, 1.18, z + .06, R, r.choice([(.55, .03, .02), (.60, .42, .02), (.03, .13, .40), (.04, .26, .08), (.02, .02, .025), (.60, .22, .02), (.62, .60, .55)]), r.uniform(.62, .90))
-                    for x in (i, i + .98):
-                        bloc(x, x + .02, 1.0, 1.42, 0, 2.30, (.30, .31, .32), "metal", .003)
-                    # The bulbs to be tried, each lit, on their plank.
-                    bloc(i, i + 1, 1.05, 1.42, 2.26, 2.30, BOIS, "bois", .006), bloc(i + .02, i + .98, 1.36, 1.41, 2.32, 3.02, (.14, .07, .035), "bois", .008)
-                    for q in range(6):
-                        for t in range(2):
-                            x, z, k = i + .10 + q * .16, 2.42 + t * .34, (q + t * 2 + i) % 4
-                            cyl(x, 1.27, z - .05, .021, .045, LAITON if t else INOX, "chrome"), cyl(x, 1.27, z - .115 + .0, .030, .065, NOIR, "laque")
-                            c = ((.80, .42, .12), (.78, .56, .30), (.45, .62, .80), (.80, .32, .07))[k]
-                            objet(garde(("amp", k), lambda: tourne([[(.018, 0), (.022, .02), (.045, .065), (.050, .095), (.040, .125), (.018, .142), (.001, .146)], [(.018, 0), (.028, .02), (.062, .07), (.066, .10), (.050, .14), (.022, .158), (.001, .162)], [(.018, 0), (.022, .01), (.022, .15), (.012, .165), (.001, .168)], [(.018, 0), (.022, .015), (.036, .045), (.034, .075), (.014, .125), (.001, .14)]][k], ["lampe"], 28)), (x, 1.27, z - .005), c)
-                    for q in range(4):
-                        bloc(i + .02 + q * .245, i + .25 + q * .245, 1.30, 1.36, 3.03, 3.19, teinte(r, (.42, .28, .15), (.36, .22, .11)), "mat", .004), feuille((59, 61, 60, 59)[q], i + .06 + q * .245, 1.29, 3.05, .13, .12)
+                    bloc(x + .030, x + .030 + .012 * (1 + k), y - .006, y - .004, z + .066, z + .073, (.45, .04, .03), "mat", 0)
+                disque(x + .0555, y - .002, z + .025, .010, .018, LAITON if not k_ else INOX, "chrome", 16)
+        bloc(x0, x0 + 1, 1.0, 1.42, .94, .975, BOIS, "bois", .006)
+        bloc(x0 + .04, x0 + .96, 1.02, 1.03, .915, .930, (1, .80, .55), "neon", 0)
+        for z, R, n in ((.18, .135, 4), (.62, .20, 3)):
+            barre((x0 + .02, 1.18, z + .06), (x0 + .98, 1.18, z + .06), .012, INOX, "chrome")
+            for q in range(n):
+                w = .94 / n
+                bobine(x0 + .035 + q * w, x0 + .02 + (q + 1) * w, 1.18, z + .06, R, r.choice([(.55, .03, .02), (.60, .42, .02), (.03, .13, .40), (.04, .26, .08), (.02, .02, .025), (.60, .22, .02), (.62, .60, .55)]), r.uniform(.62, .90))
+        for x in (x0, x0 + .98):
+            bloc(x, x + .02, 1.0, 1.42, 0, 2.30, (.30, .31, .32), "metal", .003)
+        # The bulbs to be tried, each lit, on their plank.
+        bloc(x0, x0 + 1, 1.05, 1.42, 2.26, 2.30, BOIS, "bois", .006), bloc(x0 + .02, x0 + .98, 1.36, 1.41, 2.32, 3.02, (.14, .07, .035), "bois", .008)
+        for q in range(6):
+            for t in range(2):
+                x, z, k = x0 + .10 + q * .16, 2.42 + t * .34, (q + t * 2 + k_) % 4
+                cyl(x, 1.27, z - .05, .021, .045, LAITON if t else INOX, "chrome"), cyl(x, 1.27, z - .115 + .0, .030, .065, NOIR, "laque")
+                c = ((.80, .42, .12), (.78, .56, .30), (.45, .62, .80), (.80, .32, .07))[k]
+                objet(garde(("amp", k), lambda: tourne([[(.018, 0), (.022, .02), (.045, .065), (.050, .095), (.040, .125), (.018, .142), (.001, .146)], [(.018, 0), (.028, .02), (.062, .07), (.066, .10), (.050, .14), (.022, .158), (.001, .162)], [(.018, 0), (.022, .01), (.022, .15), (.012, .165), (.001, .168)], [(.018, 0), (.022, .015), (.036, .045), (.034, .075), (.014, .125), (.001, .14)]][k], ["lampe"], 28)), (x, 1.27, z - .005), c)
+        for q in range(4):
+            bloc(x0 + .02 + q * .245, x0 + .25 + q * .245, 1.30, 1.36, 3.03, 3.19, teinte(r, (.42, .28, .15), (.36, .22, .11)), "mat", .004), feuille((59, 61, 60, 59)[q], x0 + .06 + q * .245, 1.29, 3.05, .13, .12)
+
+    def serrurerie(r, x0, p=None):
+        """Keys by the hundred on their hooks, padlocks, handles, bolts; pipes and taps of brass below."""
+        bois = p["bois"] if p else BOIS
+        bloc(x0, x0 + 1, 1.42, 1.46, 0, 3.2, p["mur"] if p else (.50, .46, .38), "mat", 0)
+        bloc(x0 + .02, x0 + .98, 1.37, 1.41, 2.10, 3.04, (.42, .035, .025), "laque", .008)
+        for j in range(7):
+            barre((x0 + .05, 1.36, 2.99 - j * .125), (x0 + .95, 1.36, 2.99 - j * .125), .0035, INOX, "chrome", 6)
+            for i in range(15):
+                if r.random() < .08:
+                    continue
+                x, z, c = x0 + .08 + i * .06, 2.985 - j * .125, r.choice([LAITON, LAITON, INOX, CUIVRE])
+                anneau(x, 1.352, z - .016, .013, .0045, c), bloc(x - .0035, x + .0035, 1.350, 1.356, z - .088, z - .028, c, "chrome", .001)
+                for q in range(r.randint(2, 3)):
+                    bloc(x + .003, x + .003 + r.uniform(.006, .013), 1.350, 1.356, z - .086 + q * .013, z - .079 + q * .013, c, "chrome", 0)
+        # Padlocks in rows, from the great to the small; handles of doors.
+        bloc(x0 + .02, x0 + .98, 1.38, 1.41, 1.42, 2.06, (.05, .13, .15), "laque", .006)
+        for i in range(6):
+            x, e, c = x0 + .11 + i * .155, 1.25 - .11 * i, (LAITON, INOX, CUIVRE)[i % 3]
+            z = 1.80
+            bloc(x - .045 * e, x + .045 * e, 1.33, 1.37, z, z + .075 * e, c, "metal", .008), fil([(x + .028 * e * math.cos(q), 1.35, z + .075 * e + .040 * e * math.sin(q)) for q in [math.pi * u / 12 for u in range(13)]], .007 * e, INOX, "chrome"), disque(x, 1.33, z + .040 * e, .008 * e, .003, NOIR, "mat", 14), bloc(x - .003, x + .003, 1.326, 1.33, z + .015 * e, z + .038 * e, NOIR, "mat", 0)
+        for i in range(5):
+            x, c = x0 + .10 + i * .195, (LAITON, INOX, NOIR, CUIVRE, LAITON)[i]
+            bloc(x - .022, x + .022, 1.365, 1.38, 1.47, 1.70, c, "chrome", .008), barre((x, 1.37, 1.63), (x, 1.32, 1.63), .010, c, "chrome"), fil([(x, 1.32, 1.63), (x + .05, 1.315, 1.632), (x + .105, 1.32, 1.622)], .011, c, "chrome"), disque(x, 1.365, 1.55, .009, .003, NOIR, "mat", 14), bloc(x - .003, x + .003, 1.360, 1.365, 1.515, 1.548, NOIR, "mat", 0)
+        # Taps on their plank; pipes of copper that go from one to the other.
+        bloc(x0, x0 + 1, 1.04, 1.42, 1.34, 1.375, bois, "bois", .006)
+        for i in range(4):
+            x, c = x0 + .14 + i * .24, (LAITON, INOX, CUIVRE, INOX)[i]
+            cyl(x, 1.20, 1.375, .030, .012, c, "chrome"), fil([(x, 1.20, 1.38), (x, 1.20, 1.50), (x, 1.17, 1.545), (x, 1.10, 1.545), (x, 1.08, 1.50)], .012, c, "chrome")
+            for e in (-1, 1):
+                barre((x, 1.20, 1.43), (x + e * .055, 1.20, 1.43), .008, c, "chrome"), boul(x + e * .060, 1.20, 1.435, .017, (.60, .05, .03) if e < 0 else (.04, .16, .42), "laque")
+        for i in range(9):
+            z = .96 + .038 * i
+            barre((x0 + .03, 1.30 - .02 * (i % 2), z), (x0 + .97, 1.30 - .02 * (i % 2), z), .015, (CUIVRE, INOX, (.62, .60, .55))[i // 3], "metal" if i < 6 else "laque", 16)
+        for x in (x0 + .16, x0 + .80):
+            bloc(x, x + .04, 1.24, 1.42, .92, 1.31, NOIR, "metal", .003)
+        for j in range(3):
+            z = .06 + j * .29
+            bloc(x0 + .01, x0 + .99, 1.0, 1.42, z - .025, z, (.30, .31, .32), "metal", .003)
+            for i in range(4):
+                c = r.choice([(.55, .04, .025), (.04, .16, .36), JAUNE, (.05, .24, .12)])
+                bloc(x0 + .035 + i * .238, x0 + .255 + i * .238, 1.04, 1.36, z, z + .14, c, "laque", .010), bloc(x0 + .095 + i * .238, x0 + .195 + i * .238, 1.034, 1.04, z + .05, z + .10, BLANC, "mat", .002)
+                for _ in range(8):
+                    boul(x0 + .06 + i * .238 + r.uniform(0, .17), 1.10 + r.uniform(0, .1), z + .145 + r.uniform(0, .02), r.uniform(.014, .024), r.choice((INOX, LAITON, CUIVRE)), "chrome")
+
+    def etabli_vis(r, x0, p=None):
+        """A metre of the bench: planks, drawers, a vice or a drill, trays of screws."""
+        c = p["bois"] if p else (.36, .19, .085)
+        bloc(x0, x0 + 1, .42, 1.02, .86, .93, c, "bois", .010), bloc(x0, x0 + 1, .46, 1.0, .20, .24, tuple(k * .8 for k in c), "bois", .006)
+        for x in (x0 + .02, x0 + .90):
+            bloc(x, x + .08, .46, .56, 0, .86, tuple(k * .8 for k in c), "bois", .008)
+        for i in range(2):
+            bloc(x0 + .13 + i * .38, x0 + .48 + i * .38, .44, .9, .70, .85, p["accent"] if p else TOLE, "laque", .006), bloc(x0 + .23 + i * .38, x0 + .38 + i * .38, .425, .44, .775, .79, INOX, "chrome", .003)
+        coffre(r, x0 + .34, .50, .24, .42, .22, r.choice(VIVES))
+        for i in range(2):
+            pot(r, x0 + .66 + i * .18, .62, .24, .075, .16), pot(r, x0 + .66 + i * .18, .64, .403, .055, .11, None, False)
+        r.choice([lambda: etau(x0 + .22, .62, .93, 1.15, r.choice([(.03, .13, .26), (.42, .05, .03)])), lambda: perceuse(x0 + .24, .58, .93, r.choice([(.55, .20, .02), (.02, .20, .24)]))])()
+        for i in range(4):
+            x, q = x0 + .50 + i * .118, r.choice(VIVES)
+            bloc(x, x + .110, .52, .68, .93, .980, q, "laque", .006)
+            for _ in range(9):
+                boul(x + r.uniform(.018, .092), r.uniform(.54, .66), .982, .010, r.choice((INOX, LAITON, CUIVRE)), "chrome")
+        marteau(r, x0 + .56, .84, 1.24, .30, r.randrange(3)), cyl(x0 + .56, .84, .93, .05, .12, (.30, .31, .32), "metal"), tournevis(x0 + .52, .83, 1.16, .17, r.choice(VIVES)), tournevis(x0 + .60, .82, 1.15, .17, r.choice(VIVES))
+
+    def etal_peinture(r, x0, p=None):
+        """In the window: cans in a pyramid, drills on their case."""
+        bloc(x0 + .02, x0 + .98, .08, .52, .44, .50, p["bois"] if p else BOIS, "bois", .01)
+        for q, (n, z) in enumerate(((3, .50), (2, .665), (1, .83))):
+            for t in range(n):
+                pot(r, x0 + .13 + q * .083 + t * .166, .34, z, .080, .162, r.choice(VIVES))
+        bloc(x0 + .56, x0 + .96, .30, .50, .50, .58, (.30, .31, .32), "metal", .006), perceuse(x0 + .68, .36, .58, r.choice([(.55, .20, .02), (.62, .42, .02), (.02, .20, .24)]))
+        for i in range(9):
+            boul(x0 + .58 + i * .045, .19, .518, .016, (INOX, LAITON, CUIVRE)[i % 3], "chrome")
+        # (Brushes in a pot.)
+        cyl(x0 + .88, .38, .58, .045, .11, INOX, "metal")
+        for i in range(5):
+            a = (i - 2) * .16
+            barre((x0 + .88, .38, .62), (x0 + .88 + .16 * math.sin(a), .38, .62 + .17 * math.cos(a)), .007, (.46, .24, .09), "bois"), bloc(x0 + .88 + .17 * math.sin(a) - .017, x0 + .88 + .17 * math.sin(a) + .017, .372, .388, .62 + .17 * math.cos(a), .68 + .17 * math.cos(a), r.choice(VIVES), "mat", .004)
+
+    def etal_machine(r, x0, p=None):
+        """In the window: a machine that flies on its box, reels, an oil lamp."""
+        bloc(x0 + .02, x0 + .98, .08, .52, .44, .50, p["bois"] if p else BOIS, "bois", .01)
+        coffre(r, x0 + .30, .24, .50, .46, .24, r.choice([(.42, .022, .018), (.03, .13, .30), (.05, .22, .12)])), drone(x0 + .30, .34, .86, .85, .50, False, r.choice([(.60, .20, .02), (.55, .54, .50), (.03, .22, .30)]))
+        for u, z, R in ((.60, .635, .135), (.79, .635, .135), (.69, .885, .115)):
+            bobine(x0 + u, x0 + u + .17, .32, z, R, r.choice([(.60, .42, .02), (.55, .03, .02), (.03, .13, .40), (.04, .26, .08)]), .85)
+
+    def lampe_tempete(x, y, z, c, corde=None):
+        """An oil lamp: its tank, its glass, its flame, its handle."""
+        cyl(x, y, z, .055, .040, c, "laque", 30), cyl(x, y, z + .040, .034, .025, c, "laque", 24), en(objet(garde(("verre_l", 0), lambda: tourne([(.032, 0), (.050, .035), (.050, .065), (.034, .105)], ["verre"], 28)), (x, y, z + .065), (1, .62, .25)), "globe"), boul(x, y, z + .105, (.012, .012, .024), (1, .55, .15), "lampe"), cyl(x, y, z + .170, .040, .022, c, "laque", 24), cyl(x, y, z + .192, .026, .024, c, "laque", 20)
+        for e in (-1, 1):
+            fil([(x + e * .050, y, z + .03), (x + e * .066, y, z + .10), (x + e * .045, y, z + .18)], .0055, c)
+        fil([(x - .055, y, z + .16), (x - .050, y, z + .25), (x, y, z + .285), (x + .050, y, z + .25), (x + .055, y, z + .16)], .0035, INOX, "chrome")
+        if corde:
+            barre((x, y, z + .285), (x, y, corde), .0035, INOX, "chrome", 6)
+
+    def seau(r, x, y, z, c, corde=None):
+        """A bucket, its rim, its handle up."""
+        objet(garde(("seau", 0), lambda: tourne([(.075, 0), (.078, .006), (.108, .19), (.115, .196), (.108, .202), (.100, .19), (.072, .012), (.001, .012)], ["laque"], 40)), (x, y, z), c), fil([(x - .110, y, z + .185), (x - .09, y, z + .27), (x, y, z + .31), (x + .09, y, z + .27), (x + .110, y, z + .185)], .004, INOX, "chrome"), cyl(x, y, z + .302, .010, .016, (.40, .20, .08), "bois", 14)
+        if corde:
+            barre((x, y, z + .31), (x, y, corde), .0035, INOX, "chrome", 6)
+
+    def pendu_outils(r, x0, p=None, k=None):
+        """What hangs from the rail: buckets, oil lamps, cable in rings, a saw and hammers."""
+        k = r.randrange(3) if k is None else k
+        barre((x0, .30, 3.10), (x0 + 1, .30, 3.10), .016, INOX, "chrome", 16)
+        if k == 0:
+            for u, c in ((.17, JAUNE), (.46, (.03, .13, .40))):
+                for q in range(7):
+                    anneau(x0 + u + r.uniform(-.008, .008), .30 + .012 * (q % 3 - 1), 2.84 + r.uniform(-.008, .008), .105 + .006 * (q % 4), .007, c, "laque", .16 + .005 * (q % 3))
+                bloc(x0 + u - .02, x0 + u + .02, .27, .33, 2.98, 3.03, NOIR), barre((x0 + u, .3, 3.0), (x0 + u, .3, 3.1), .006, INOX, "chrome", 8)
+            seau(r, x0 + .80, .30, 2.62, (.55, .06, .03), 3.1)
+        elif k == 1:
+            lampe_tempete(x0 + .18, .30, 2.62, (.50, .05, .03), 3.1), seau(r, x0 + .50, .30, 2.70, (.42, .46, .46), 3.1), lampe_tempete(x0 + .82, .30, 2.58, (.05, .20, .24), 3.1)
+        else:
+            for i, u in enumerate((.12, .30, .48)):
+                barre((x0 + u, .3, 3.10), (x0 + u, .3, 3.0), .004, INOX, "chrome", 6), marteau(r, x0 + u, .3, 2.98, .40, i)
+            for u in (.62, .92):
+                barre((x0 + u, .3, 3.1), (x0 + u, .31, 2.86), .003, INOX, "chrome", 6)
+            scie_metaux(x0 + .61, .30, 2.86)
+
+    def quincaillerie(r, plan):
+        if plan == "fond":
+            mur((.50, .46, .38)), panneau_outils(r, 0, None, 0), tiroirs_vis(r, 1, None, 1), panneau_outils(r, 2, None, 1), serrurerie(r, 3)
         elif plan == "milieu":
             # The bench: thick planks, a vice, the machine in pieces.
             bloc(.15, 2.95, .42, 1.02, .86, .93, (.36, .19, .085), "bois", .010)
@@ -1509,36 +1854,10 @@ def modeler(o):
                 elif i % 3 == 1:
                     decoupe([lisse([(-.020, -.02), (.020, -.02), (.078, .01), (.080, .13), (.050, .20), (0, .245), (-.050, .20), (-.080, .13), (-.078, .01)], n=5)], q[0], q[1], h, .004, (.30, .31, .33), "metal", biseau=.003), barre((q[0], q[1] - .004, h - .04), (q[0], q[1] - .004, h + .09), .013, (.22, .23, .25), "metal")
         else:
-            for x0 in (.04, 2.70):
-                bloc(x0, x0 + 1.26, .08, .52, .44, .50, BOIS, "bois", .01)
-            # Left, paint in a pyramid and a drill; right, a machine mended, a box, reels.
-            for q, (n, z) in enumerate(((4, .50), (3, .665), (2, .83), (1, .995))):
-                for t in range(n):
-                    pot(r, .13 + q * .083 + t * .166, .34, z, .080, .162, VIVES[(q * 3 + t * 2) % 8])
-            bloc(.74, 1.28, .30, .50, .50, .58, (.30, .31, .32), "metal", .006), perceuse(.83, .36, .58, (.55, .20, .02)), perceuse(1.12, .36, .58, (.02, .20, .24)), chevalet(61, .88, .46, .30, .82)
-            bloc(.76, 1.26, .44, .51, .50, .82, BOIS, "bois", .008)
-            for i in range(9):
-                boul(.77 + i * .058, .19, .518, .018, (INOX, LAITON, CUIVRE)[i % 3], "chrome")
-            coffre(r, 3.02, .24, .50, .50, .25), drone(3.02, .34, .86, .95, .50, False, (.60, .20, .02))
-            for x, c in ((3.36, (.60, .42, .02)), (3.56, (.55, .03, .02)), (3.76, (.03, .13, .40))):
-                bobine(x, x + .17, .32, .64, .135, c, .85)
-            bobine(3.42, 3.62, .32, .90, .12, (.04, .26, .08), .8), bobine(3.66, 3.86, .32, .90, .12, (.62, .60, .55), .8)
-            # Above: a rail, and all that hangs from it.
-            barre((0, .30, 3.10), (4, .30, 3.10), .016, INOX, "chrome", 16)
-            for i, x in enumerate((1.28, 1.52, 1.76, 2.0, 2.24, 2.48, 2.72)):
-                h = (2.62, 2.80, 2.55, 2.74, 2.58, 2.82, 2.64)[i]
-                ampoule(x, .30, h, (.060, .045, .070, .050, .065, .045, .055)[i], (1.0, 1.7, 1.0, 1.5, 1.1, 1.6, 1.2)[i], 3.1)
-            for i, x in enumerate((.12, .30, .48)):
-                barre((x, .3, 3.10), (x, .3, 3.0), .004, INOX, "chrome", 6), marteau(r, x, .3, 2.98, .40, i)
-            scie(r, .72, .30, 2.92, .42, -12), barre((.70, .3, 3.1), (.70, .3, 2.95), .004, INOX, "chrome", 6), barre((1.10, .3, 3.1), (1.10, .3, 2.84), .004, INOX, "chrome", 6)
-            scie_metaux(.76, .30, 2.62), barre((.80, .3, 3.1), (.80, .31, 2.63), .003, INOX, "chrome", 6), barre((1.04, .3, 3.1), (1.04, .31, 2.63), .003, INOX, "chrome", 6)
-            for i, x in enumerate((2.92, 3.04, 3.17, 3.31)):
-                cle_mixte(x, .30, 3.02, .30 + .06 * i), barre((x, .31, 3.10), (x, .31, 3.0), .004, INOX, "chrome", 6)
-            for i, (x, c) in enumerate(((3.52, (.60, .22, .02)), (3.80, (.03, .13, .40)))):
-                # Cable in rings.
-                for q in range(7):
-                    anneau(x + r.uniform(-.008, .008), .30 + .012 * (q % 3 - 1), 2.84 + r.uniform(-.008, .008), .105 + .006 * (q % 4), .007, c, "laque", .16 + .005 * (q % 3))
-                bloc(x - .02, x + .02, .27, .33, 2.98, 3.03, NOIR), barre((x, .3, 3.0), (x, .3, 3.1), .006, INOX, "chrome", 8)
+            etal_peinture(r, .02), etal_machine(r, 2.98)
+            barre((3, .30, 3.10), (4, .30, 3.10), .016, INOX, "chrome", 16)
+            for i in range(3):
+                pendu_outils(r, i, None, (0, 2, 1)[i])
 
     def pendu(f):
         """The same, but what hangs before the window is drawn out from under the lamps of the ceiling, which would burn it."""
@@ -1551,6 +1870,9 @@ def modeler(o):
                         a.location.y -= .6
         return g
 
+    OUTILS.update(locals())
+    # (For etals_loisirs, which uses the tools of the record dealer and of the ironmonger.)
+    globals()["OUTILS"] = dict(locals())
     return [pendu(f) for f in (barbier, tatoueur, disquaire, quincaillerie)]
 
 

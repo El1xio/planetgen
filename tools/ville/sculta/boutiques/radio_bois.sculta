@@ -1,0 +1,11 @@
+# Poste de radio de table, en ogive : grille ajourée, cadran allumé, trois boutons.
+_ogive = fillet2d([(-.150, 0, .010), (.150, 0, .010), (.150, .200, .05), (.085, .335, .07), (0, .390, .04), (-.085, .335, .07), (-.150, .200, .05)], segs=8)
+corps = extrude2d(_ogive, -.085, .095, plane="xz") | move(0, 0, .02) | bevel(outer_rim, .012, segs=3) | mat("bois", color=(.30, .115, .045))
+socle = box(.330, .215, .028, z0=0) | bevel(all, .009, segs=3) | mat("bois", color=(.17, .06, .025))
+_haut = fillet2d([(-.105, .165, .012), (.105, .165, .012), (.105, .215, .04), (.060, .305, .05), (0, .340, .03), (-.060, .305, .05), (-.105, .215, .04)], segs=8)
+toile = extrude2d(_haut, -.090, -.080, plane="xz") | move(0, 0, .02) | mat("tissu", color=(.55, .38, .16))
+montants = union([box(.012, .016, .170, at=(0, -.092, .275)), box(.010, .016, .150, at=(-.045, -.092, .262)), box(.010, .016, .150, at=(.045, -.092, .262)), box(.200, .016, .012, at=(0, -.092, .235)), tube([(-.095, -.092, .185), (0, -.092, .340), (.095, -.092, .185)], r=.007)]) | mat("bois", color=(.20, .07, .028))
+cadran = box(.150, .010, .046, at=(0, -.089, .140)) | bevel(vertical, .004, segs=2) | mat("lampe", color=(.95, .62, .26))
+cadre = box(.170, .008, .064, at=(0, -.087, .140)) | mat("chrome", color=(.78, .53, .20))
+repere = union([box(.0025, .004, .040, at=(.022, -.0955, .140))] + [box(.0022, .004, .012, at=(-.060 + .015 * i, -.0955, .152)) for i in range(9)]) | mat("mat", color=(.12, .03, .02))
+boutons = [union([cyl(r, .022, segs=28, axis=y, at=(x, -.096, .072)), cyl(r * .6, .030, segs=24, axis=y, at=(x, -.098, .072))]) for (x, r) in [(-.085, .017), (0, .023), (.085, .017)]] | mat("laque", color=(.06, .025, .012))

@@ -1,0 +1,10 @@
+# Fauteuil de coiffeur moderne : embase, vérin, assise et dossier rebondis, repose-pieds.
+embase = revolve([(0, 0), (.27, 0), (.28, .008), (.27, .020), (.10, .040), (.055, .060), (.050, .10), (0, .10)], segs=56) | mat("chrome", color=(.62, .63, .64))
+verin = union([cyl(.040, .20, segs=28, at=(0, 0, .18)), cyl(.028, .14, segs=24, at=(0, 0, .32)), box(.30, .30, .025, at=(0, 0, .385))]) | mat("chrome", color=(.62, .63, .64))
+assise = box(.52, .50, .13, at=(0, -.01, .465)) | bevel(all, .045, segs=5) | mat("laque", color=(.05, .30, .32))
+dossier = box(.50, .11, .44, at=(0, 0, 0)) | bevel(all, .045, segs=5) | rot(-10, 0, 0) | move(0, .245, .78) | mat("laque", color=(.05, .30, .32))
+capitons = [cyl(.010, .012, segs=16, axis=y, at=(-.15 + .10 * i, .190 + .036 * j, .72 + .13 * j)) for i in range(4) for j in range(2)] | mat("laque", color=(.02, .15, .16))
+passepoil = union([tube([(-.235, -.262, .465), (.235, -.262, .465)], r=.005)]) | mat("laque", color=(.75, .70, .58))
+bras = [union([box(.060, .40, .045, at=(s * .305, -.01, .655)) | bevel(all, .018, segs=3)]) for s in [-1, 1]] | mat("laque", color=(.05, .30, .32))
+montants = union([tube([(s * .29, -.15, .40), (s * .315, -.17, .52), (s * .305, -.14, .64)], r=.011) for s in [-1, 1]] + [tube([(s * .29, .17, .40), (s * .315, .19, .52), (s * .305, .14, .64)], r=.011) for s in [-1, 1]]) | mat("chrome", color=(.62, .63, .64))
+repose = union([tube([(-.14, -.20, .39), (-.14, -.36, .20), (.14, -.36, .20), (.14, -.20, .39)], r=.012), box(.32, .11, .016, at=(0, -.38, .195))]) | mat("chrome", color=(.62, .63, .64))

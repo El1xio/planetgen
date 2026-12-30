@@ -3,6 +3,8 @@
 The camera looks straight ahead: what lies flat is not seen, so dishes, pizzas and meats lean towards the street."""
 import contextlib
 import math
+import random
+import sys
 
 METIERS = ["diner", "pizzeria", "brasserie", "cremerie"]
 NOMS = [("#b5121b", "#fff1d6", "impact", "ROSIE'S DINER"), ("#0f5a34", "#fff3d9", "georgiaz", "Pizzeria Da Nonna"), ("#4a0f18", "#e9c46f", "georgiab", "BRASSERIE DU ZINC"), ("#f4efe2", "#a3161b", "georgiab", "FROMAGES & BOUCHERIE"),
@@ -173,6 +175,25 @@ def cristal():
     c.inputs["To Min"].default_value, c.inputs["To Max"].default_value = .07, .85
     t.links.new(f.outputs["Facing"], c.inputs["Value"]), t.links.new(c.outputs[0], x.inputs[0]), t.links.new(a.outputs[0], x.inputs[1]), t.links.new(b.outputs[0], x.inputs[2])
     t.links.new(x.outputs[0], [q for q in t.nodes if q.type == "OUTPUT_MATERIAL"][0].inputs[0])
+    return m
+
+
+def clair_(c, k):
+    return tuple(min(q * k, 1) for q in c)
+
+
+def peau_vive():
+    """Skin: the colour of the object by that of its points, some light in its flesh."""
+    m = bpy.data.materials.get("peau_vive")
+    if not m:
+        m = matiere("peau_vive", .46)
+        t = m.node_tree
+        b, info = t.nodes["Principled BSDF"], [q for q in t.nodes if q.type == "OBJECT_INFO"][0]
+        a, x = t.nodes.new("ShaderNodeVertexColor"), t.nodes.new("ShaderNodeMix")
+        a.layer_name, x.data_type, x.blend_type = "teint", "RGBA", "MULTIPLY"
+        x.inputs["Factor"].default_value = 1
+        t.links.new(info.outputs["Color"], x.inputs[6]), t.links.new(a.outputs[0], x.inputs[7]), t.links.new(x.outputs[2], b.inputs["Base Color"])
+        b.inputs["Subsurface Weight"].default_value, b.inputs["Subsurface Radius"].default_value, b.inputs["Subsurface Scale"].default_value = .10, (.8, .3, .2), .02
     return m
 
 
@@ -367,31 +388,126 @@ def personne(r, x, y, haut, bas=(.03, .032, .04), tablier=None, gilet=None, coif
         ici = bpy.context.scene.collection.objects
         debut = len(ici)
         rond(0, .008, 1.44, [(.056, 0), (.050, .05), (.050, .13)], peau, "peau", 20)
-        def tete(s, t):
-            a, b = TAU * s, math.pi * (t - .5)
+        # (Its own chance: that of the shop must not move.)
+        rg, homme = random.Random(g), not (chignon or longs)
+        jeune, joue, nez_, machoire = rg.random(), rg.uniform(.8, 1.25), rg.uniform(.85, 1.2), (1.03 if homme else .95) * rg.uniform(.97, 1.03)
+        def bosse(x, z, u, v, a, b):
+            return math.exp(-((x - u) / a) ** 2 / 2 - ((z - v) / b) ** 2 / 2)
+        def relief(x, z):
+            """How far the face stands out from the egg: brow, sockets, nose, cheeks, lips, chin (from the middle of the head)."""
+            x = abs(x)
+            q = min(max((.016 - z) / .034, 0), 1)
+            nez = (.005 + .019 * q ** 1.3) * nez_ * math.exp(-(x / (.0060 + .0045 * q)) ** 2 / 2) * (1 if z > -.018 else math.exp(-((z + .018) / .0052) ** 2 / 2)) * (1 if z < .016 else math.exp(-((z - .016) / .012) ** 2 / 2))
+            d = nez + .0085 * nez_ * bosse(x, z, .0115, -.0185, .0050, .0055) - .0100 * bosse(x, z, .030, .010, .0145, .0095) + (.0055 if homme else .0025) * bosse(x, z, .027, .030, .020, .0065) + .0060 * joue * bosse(x, z, .042, -.018, .017, .015)
+            return d + .0058 * bosse(x, z, 0, -.0450, .015, .0042) + .0068 * bosse(x, z, 0, -.0545, .013, .0045) - .0050 * bosse(x, z, 0, -.0660, .017, .0050) + .0085 * bosse(x, z, 0, -.0880, .015, .011)
+        def oeuf(a, b):
             c, h = math.cos(b), math.sin(b)
             m = 1 - .26 * max(-h, 0) ** 1.5
-            return (.078 * c * m * math.cos(a), .097 * c * (m if math.sin(a) > 0 else 1 - .10 * max(-h, 0)) * math.sin(a) - .012 * max(-h, 0), 1.635 + .122 * h)
-        objet(tole(1, 1, tete, "peau", (32, 24)), (0, 0, 0), peau)
+            large = 1 + (machoire - 1) * max(-h, 0) ** .5 * 1.4 - .05 * bosse(0, h, 0, .25, 1, .22) * abs(math.cos(a)) ** 4
+            return (.078 * c * m * large * math.cos(a), .097 * c * (m if math.sin(a) > 0 else 1 - .10 * max(-h, 0)) * math.sin(a) - .012 * max(-h, 0), .122 * h)
+        def tete(s, t):
+            # (More of its points before than behind.)
+            a, b = TAU * s - .60 * math.cos(TAU * s), math.pi * (t - .5)
+            x, y, z = oeuf(a, b)
+            return (x, y - (0 if mannequin else relief(x, z) * min(max(-math.sin(a) * 1.6, 0), 1)), 1.635 + z)
+        def face(x, z, d=0.0):
+            """That point of the skin, seen from before, `d` out of it."""
+            b = math.asin(max(min(z / .122, 1), -1))
+            bord = abs(oeuf(0, b)[0]) or 1e-6
+            a = -math.acos(max(min(x / bord, 1), -1))
+            return (x, oeuf(a, b)[1] - relief(x, z) - d, 1.635 + z)
+        crane_ = objet(tole(1, 1, tete, "peau", (32, 24) if mannequin else (112, 120)), (0, 0, 0), peau)
         if not mannequin:
-            ombre = tuple(k * .62 for k in peau)
+            # The skin: redder on the cheeks, the nose, the ears, darker round the eyes and where a beard was shaved.
+            habille(crane_, peau_vive())
+            teint = crane_.data.color_attributes.new("teint", "FLOAT_COLOR", "POINT")
+            for p, v in zip(teint.data, crane_.data.vertices):
+                x, z = abs(v.co.x), v.co.z - 1.635
+                rouge = (.9 * bosse(x, z, .043, -.022, .015, .014) + .7 * bosse(x, z, 0, -.018, .011, .010)) if v.co.y < 0 else 0
+                sombre = (.34 * bosse(x, z, .029, .012, .014, .011) + .30 * bosse(x, z, .007, -.0275, .006, .0022) + (.24 if homme and jeune < .7 else 0) * bosse(x, z, 0, -.075, .050, .026)) if v.co.y < 0 else 0
+                p.color = (1 - sombre * .85, 1 - .30 * rouge - sombre, 1 - .34 * rouge - sombre * .95, 1)
+            iris = rg.choice([(.10, .045, .018), (.07, .035, .015), (.09, .17, .24), (.10, .16, .07)] if sum(peau) > 1.05 else [(.06, .028, .012), (.035, .016, .008)])
+            fard = tuple(min(k * q, 1) for k, q in zip(peau, (.92, .50, .48) if homme else (1.0, .30, .30)))
             for e in (-1, 1):
-                objet(boule(.02), (e * .079, .006, 1.632), peau, scale=(.45, .8, 1.5))
-                objet(boule(.02), (e * .030, -.0865, 1.648), (.50, .46, .42), scale=(.50, .25, .22)), objet(boule(.02, "mat"), (e * .030, -.0915, 1.648), (.03, .02, .015), scale=(.24, .12, .23))
-                tube([(e * .014, -.099, 1.667), (e * .030, -.098, 1.673), (e * .046, -.088, 1.668)], .0042, poil, "mat", 6)
-            objet(boule(.02), (0, -.100, 1.625), peau, scale=(.50, .75, .95)), objet(boule(.02), (0, -.094, 1.648), peau, scale=(.32, .5, 1.3))
-            tube([(-.022, -.090, 1.584), (0, -.097, 1.581), (.022, -.090, 1.584)], .0050, (.42, .12, .10) if chignon else ombre, "peau", 6)
-            if moustache:
-                tube(courbe([(-.045, -.083, 1.600), (-.022, -.097, 1.599), (0, -.103, 1.605), (.022, -.097, 1.599), (.045, -.083, 1.600)]), lambda t: .003 + .008 * math.sin(math.pi * t), poil, "mat", 8)
+                # An ear: its rim, its hollow, its lobe.
+                objet(boule(.02), (e * .078, .008, 1.628), clair_(peau, .82), scale=(.32, .70, 1.25))
+                tube(courbe([(e * .077, -.008, 1.612), (e * .084, -.003, 1.606), (e * .087, .012, 1.622), (e * .090, .020, 1.646), (e * .087, .010, 1.662), (e * .080, -.006, 1.655)], 6), .0048, clair_(peau, 1.02), "peau", 8)
+                # An eye: its white, the iris, a glint, lids that close on it, lashes.
+                X, Z = e * .0295, .0105
+                y0 = face(X, Z)[1]
+                objet(boule(.02), (X, y0 + .0070, 1.635 + Z), (.70, .67, .63), scale=(.76, .62, .70))
+                for R, c, d in ((.0076, clair_(iris, .40), .0), (.0065, clair_(iris, 1.25), .0006), (.0034, (.006, .005, .005), .0012)):
+                    rond(X - e * .0006, y0 - .0052 - d, 1.635 + Z + .0002, [(R, 0), (R * .96, .0008), (.0005, .0012)], c, "laque", 20, math.pi / 2)
+                objet(boule(.01, "lampe"), (X - .0022, y0 - .0078, 1.635 + Z + .0028), (1, 1, 1), scale=.12)
+                def paupiere(haut_):
+                    def fx(s, t):
+                        u = (2 * s - 1)
+                        q = (1 - u * u) ** .5 if abs(u) < 1 else 0
+                        x = X + u * .0166
+                        bord = (.0078 * q if haut_ else -.0058 * q) - .0012 * u * e * -1
+                        z = Z + bord + (.0085 if haut_ else -.0065) * t
+                        b = face(x, z, .0004)[1]
+                        return (x, b + (y0 - .0062 * q ** 1.2 - b) * (1 - t) ** 1.4 * (q > 0) - .0006, 1.635 + z)
+                    return fx
+                for h_ in (True, False):
+                    objet(tole(1, 1, paupiere(h_), "peau", (18, 6)), (0, 0, 0), clair_(peau, .80 if h_ else .88))
+                f = paupiere(True)
+                tube([(lambda p: (p[0], p[1] - .0010, p[2]))(f(k / 14, 0)) for k in range(15)], lambda t: .0009 + (.0013 if homme else .0021) * math.sin(math.pi * min(t * .75 + .15, 1) if e > 0 else math.pi * min((1 - t) * .75 + .15, 1)), (.012, .008, .006), "mat", 6)
+                # Brows: hairs side by side.
+                for k in range(11):
+                    t = k / 10
+                    x = e * (.0125 + .034 * t)
+                    z = .0275 + .0075 * math.sin(math.pi * (.12 + .66 * t)) - .002 * t
+                    p, q = face(x, z - .0022, .0008), face(x + e * .0065, z + .0024 - .0035 * t, .0014)
+                    tube([p, q], lambda v: (.0021 if homme else .0014) * (1 - .55 * v) * (1 - .4 * t), poil, "mat", 5)
+            # Lips: a bow above, fuller below; the line between them.
+            L = .0215 if homme else .0205
+            arc = lambda u: (1 - u * u) ** .7
+            for z0_, z1_ in ((lambda u: -.0497 + .0012 * u * u, lambda u: -.0497 + .0012 * u * u + (.0064 if homme else .0080) * arc(u) * (1 - .22 * math.exp(-(u / .16) ** 2))), (lambda u: -.0503 + .0012 * u * u - (.0070 if homme else .0088) * arc(u), lambda u: -.0503 + .0012 * u * u)):
+                objet(tole(1, 1, lambda s, t: face(L * (2 * s - 1), z0_(2 * s - 1) + (z1_(2 * s - 1) - z0_(2 * s - 1)) * t, .0010 * math.sin(math.pi * t) ** .5 + .0003), "laque", (24, 6)), (0, 0, 0), fard)
+            tube([face(L * 1.06 * (k / 8 - 1), -.0500 + .0026 * (k / 8 - 1) ** 2, .0008) for k in range(17)], .0009, clair_(fard, .28), "mat", 5)
+            if moustache or barbe:
+                for e in (-1, 1):
+                    for k in range(13):
+                        t = k / 12
+                        p = face(e * (.002 + .024 * t), -.0345 - .004 * t, .0020)
+                        q = face(e * (.008 + .034 * t), -.0425 - (.004 if barbe else -.002) * t, .0055 - .002 * t)
+                        tube(courbe([p, face(e * (.005 + .030 * t), -.0385 - .003 * t, .0065), q], 4), lambda v: .0030 * (1 - .7 * v), clair_(poil, rg.uniform(.8, 1.35)), "mat", 6)
+        # Hair: a cap that follows the skull, then locks laid on it from the brow to the nape.
+        court = homme and jeune < .30
+        def lisiere(a):
+            """How low it comes, all round."""
+            avant = max(-math.sin(a), 0)
+            tempe = math.exp(-((abs(math.cos(a)) - .93) / .10) ** 2) * (1 if math.sin(a) < 0 else 0)
+            return (-.62 if chignon else -.20) - .40 * max(math.sin(a), 0) + (1.30 if chignon else 1.02) * min(avant * 1.5, 1) ** 2 - (.10 if homme else .1) * tempe + (.16 * (1 - min(abs(math.sin(a)) * 2, 1)) if homme else 0) + .05 * math.sin(a * 7 + g)
         def cheveux(s, t):
             a = TAU * s
-            avant = max(-math.sin(a), 0)
-            fin = (-.62 if chignon else -.12) - .45 * max(math.sin(a), 0) + (1.34 if chignon else .86) * min(avant * 1.5, 1) ** 2 + .10 * math.sin(a * 2 + 1)
-            b = math.pi / 2 + (fin - math.pi / 2) * (1 - t)
-            e = 1.09 + .022 * math.sin(a * 15 + t * 4) + (.04 if chignon else 0)
+            b = math.pi / 2 + (lisiere(a) - math.pi / 2) * (1 - t)
+            e = 1.035 + .055 * min(t * 5, 1) * (.5 if court else 1) + .012 * math.sin(a * 22 + t * 5)
             return (.078 * e * math.cos(b) * math.cos(a), .097 * e * math.cos(b) * math.sin(a), 1.637 + .122 * e * math.sin(b))
         if not mannequin:
-            objet(tole(1, 1, cheveux, "mat", (60, 16)), (0, 0, 0), poil)
+            objet(tole(1, 1, cheveux, "mat", (90, 16)), (0, 0, 0), poil)
+            if coiffe in (None, "calot"):
+                raie = rg.choice((-1, 1)) * rg.uniform(.012, .030) if not chignon else 0
+                haut_ = .010 if chignon else (.004 if court else rg.uniform(.012, .022))
+                boucle_ = homme and jeune > .72
+                for k in range(0 if boucle_ else 74):
+                    # (Each: a start along the brow, an end behind, a rise between.)
+                    u = (k + .5) / 74 * 2 - 1
+                    a = -math.pi / 2 + u * 1.75
+                    b = lisiere(a) + .10
+                    p = Vector((.080 * math.cos(b) * math.cos(a), .100 * math.cos(b) * math.sin(a), .125 * math.sin(b)))
+                    cote = 1 if p.x > raie else -1
+                    fin = Vector((0, .085, .062)) if chignon else Vector((cote * rg.uniform(.050, .082), rg.uniform(.02, .07), rg.uniform(.02, .07)))
+                    m = (p + fin) / 2
+                    m = m / math.sqrt((m.x / .083) ** 2 + (m.y / .102) ** 2 + (m.z / .127) ** 2) * (1 + haut_ / .1 * (.75 + .5 * rg.random()) * max(m.normalized().z, .15))
+                    f = lambda v, h: v / math.sqrt((v.x / .080) ** 2 + (v.y / .099) ** 2 + (v.z / .1245) ** 2) * (1 + h)
+                    tube([w + Vector((0, 0, 1.637)) for w in courbe([p, f(p.lerp(m, .45), .04 + haut_ * 4 * (.5 if chignon else 1)), m, f(m.lerp(fin, .55), .05), f(fin, .01)], 5)], lambda t: (.0062 if court else .0072) * math.sin(math.pi * min(.16 + t * .74, 1)) ** .7, clair_(poil, rg.uniform(.75, 1.45)), "mat", 7)
+                if boucle_:
+                    for k in range(150):
+                        a, b = rg.uniform(0, TAU), 0
+                        b = lisiere(a) + .06 + (math.pi / 2 - lisiere(a)) * rg.random() ** 1.3
+                        objet(boule(.02, "mat"), (.086 * math.cos(b) * math.cos(a), .105 * math.cos(b) * math.sin(a), 1.640 + .132 * math.sin(b)), clair_(poil, rg.uniform(.7, 1.5)), scale=(rg.uniform(.55, .85),) * 3)
         if longs:
             objet(tole(1, 1, lambda s, t: ((.088 + .014 * (1 - t) ** 2 + .004 * math.sin(s * 40)) * math.cos(-.30 + s * (math.pi + .60)), (.100 + .012 * (1 - t) + .004 * math.sin(s * 40)) * math.sin(-.30 + s * (math.pi + .60)), 1.405 + .27 * t + .012 * math.sin(s * 23) * (1 - t)), "mat", (90, 12)), (0, 0, 0), poil)
             for e in (-1, 1):
@@ -403,8 +519,12 @@ def personne(r, x, y, haut, bas=(.03, .032, .04), tablier=None, gilet=None, coif
                 a, b = -math.pi / 2 + (s - .5) * 2.9, -1.35 + (1.02 + .32 * abs(2 * s - 1) ** 3) * t
                 c, h = math.cos(b), math.sin(b)
                 m = (1 - .26 * max(-h, 0) ** 1.5) * (1.09 + .018 * math.sin(s * 60) * math.sin(t * 9))
-                return (.078 * c * m * math.cos(a), .099 * c * (1.07 - .06 * max(-h, 0)) * math.sin(a) - .012 * max(-h, 0), 1.630 + .130 * h)
-            objet(tole(1, 1, poils, "mat", (60, 14)), (0, 0, 0), poil), tube([(-.020, -.1045, 1.583), (0, -.108, 1.580), (.020, -.1045, 1.583)], .0045, (.36, .11, .09), "peau", 6)
+                return (.078 * c * m * math.cos(a), .099 * c * (1.09 - .04 * max(-h, 0)) * math.sin(a) - .012 * max(-h, 0), 1.628 + .132 * h)
+            objet(tole(1, 1, poils, "mat", (60, 14)), (0, 0, 0), poil)
+            for k in range(70):
+                u, v = rg.uniform(.06, .94), rg.uniform(.25, .92)
+                p, q = Vector(poils(u, v)), Vector(poils(u + (u - .5) * -.05, v - .22))
+                tube([p, (p + q) / 2 + Vector((0, -.003, 0)), q + Vector((0, -.002, -.004))], lambda t: .0042 * math.sin(math.pi * (.15 + .75 * t)), clair_(poil, rg.uniform(.75, 1.5)), "mat", 5)
         if lunettes:
             for e in (-1, 1):
                 tube([(e * .032 + .021 * math.cos(TAU * k / 20), -.106 + .006 * abs(math.cos(TAU * k / 20)), 1.647 + .018 * math.sin(TAU * k / 20)) for k in range(21)], .0028, NOIR, "laque", 6), tube([(e * .053, -.099, 1.650), (e * .080, 0, 1.650)], .0026, NOIR, "laque", 6)
@@ -452,11 +572,18 @@ def personne(r, x, y, haut, bas=(.03, .032, .04), tablier=None, gilet=None, coif
             tube(ligne[:k], lambda t: .053 - .006 * t + .0025 * math.sin(t * 40), manche, "tissu", 18), objet(boule(.055, "tissu"), ep, manche, scale=(1, 1, .92))
             tube(ligne[k - 2:k + 1], .051, tuple(min(j * 1.12, 1) for j in manche), "tissu", 18)
             s = (ma - ligne[-3]).normalized()
-            objet(boule(.036), ma + s * .02, peau, scale=(.95, 1.1, .75))
+            # A hand: palm, four fingers bent at each joint, a thumb.
+            lat = s.cross(Vector((0, -.35, 1))).normalized() * (1 if s.cross(Vector((0, -.35, 1))).x > 0 else -1)
+            dos = lat.cross(s).normalized()
+            dos = dos if dos.z > 0 else -dos
+            paume = objet(tole(1, 1, lambda u, v: tuple(ma + s * (-.012 + .072 * v) + (lat * (.021 + .010 * math.sin(math.pi * min(v * .8, 1))) * math.cos(TAU * u) + dos * .0135 * math.sin(TAU * u)) * (1 - abs(2 * v - 1) ** 5) ** .5), "peau", (20, 12)), (0, 0, 0), peau)
             for j in range(4):
-                a = ma + s * .035 + Vector(((j - 1.5) * .016, -.008, .004))
-                tube(courbe([a, a + s * .03 + Vector((0, -.008, -.004)), a + s * .042 + Vector((0, -.012, -.022))], 4), .0085, peau, "peau", 8)
-            tube([ma + Vector((-e * .025, 0, .005)), ma + s * .04 + Vector((-e * .042, -.01, .004))], .009, peau, "peau", 8)
+                d, L_ = (j - 1.5) * .0145, (.052, .060, .057, .045)[j if e < 0 else 3 - j]
+                a = ma + s * (.050 - .003 * abs(j - 1.5)) + lat * d
+                p = [a, a + s * L_ * .42 + dos * .004 + lat * d * .12, a + s * L_ * .74 - dos * L_ * .20 + lat * d * .16, a + s * L_ * .84 - dos * L_ * .50 + lat * d * .16]
+                tube(courbe(p, 5), lambda t: .0084 - .0022 * t + .0007 * math.sin(t * 13), clair_(peau, 1.0 - .05 * (j % 2)), "peau", 10), objet(boule(.0062), p[-1], peau)
+            b = ma + s * .008 - lat * e * .024
+            tube(courbe([b, b + s * .024 - lat * e * .016, b + s * .050 - lat * e * .012 - dos * .010], 5), lambda t: .0108 - .0030 * t, peau, "peau", 10), objet(boule(.0078), b + s * .050 - lat * e * .012 - dos * .010, peau)
 
 
 # ---- What is eaten and drunk.
@@ -955,8 +1082,10 @@ def diner(r, plan):
     else:
         for x0 in (.04, 2.66):
             bloc(x0, x0 + 1.3, .10, .55, .44, .52, (.76, .74, .69), "laque", .008), carreaux(x0, x0 + 1.3, .44, .52, .05, .04, carre, .08), tube([(x0, .075, .525), (x0 + 1.3, .075, .525)], .009, INOX, "chrome")
-        presentoir(r, .24, .32, .52, "gateau", .17, .16), presentoir(r, 3.78, .32, .52, "tarte", .17, .16), presentoir(r, .66, .36, .52, "tarte", .15, .24), presentoir(r, 3.36, .36, .52, "gateau", .15, .26)
-        for x, e, c in ((.46, 1.25, (.80, .30, .36)), (.90, 1.15, (.30, .62, .42)), (1.03, 1.25, (.20, .085, .04)), (2.93, 1.2, (.78, .62, .30)), (3.07, 1.3, (.72, .14, .16)), (3.57, 1.2, (.80, .30, .36))):
+        presentoir(r, .24, .32, .52, "gateau", .17, .16), presentoir(r, .66, .36, .52, "tarte", .15, .24)
+        G = sys.modules["etals_gourmand"]
+        G.crepes(r, 3.76, .30, .52, 10, .135), G.crepes(r, 3.42, .32, .52, 6, .115), rond(3.12, .36, .52, [(.075, 0), (.085, .02), (.085, .20), (.070, .23), (.045, .25)], (.16, .06, .02), "verre", 36), tube(courbe([(3.20, .36, .74), (3.27, .36, .72), (3.27, .36, .60), (3.20, .36, .57)]), .011, NOIR), tasse(3.24, .17, .52, 1.35, turn=.3)
+        for x, e, c in ((.46, 1.25, (.80, .30, .36)), (.90, 1.15, (.30, .62, .42)), (1.03, 1.25, (.20, .085, .04)), (2.95, 1.3, (.72, .14, .16)), (3.57, 1.2, (.78, .62, .30))):
             shake(r, x, .20, .52, e, c)
         distributeur(1.18, .18, .52), hamburger(r, 2.78, .24, .54, .075), rond(2.78, .24, .52, [(.10, 0), (.13, .014), (.001, .012)], (.78, .76, .70), n=36)
         # Above: an awning in stripes, the name in tubes, lamps of chrome.
@@ -965,8 +1094,6 @@ def diner(r, plan):
             c = ROUGE if i % 2 else (.76, .74, .69)
             objet(tole(1, 1, lambda s, t: (a + (b - a) * s, .30 - .22 * (1 - t) ** 1.4, 3.0 + .20 * t), "tissu", (4, 8)), (0, 0, 0), c)
             prisme([(a, 3.0)] + [(q[0], q[2]) for q in cercle((a + b) / 2, 0, 2.94, .0625, 180, 360, 10)] + [(b, 3.0)], .075, .08, c, "tissu", 0)
-        lettres("Burgers  ·  Shakes  ·  Pies", 2, .12, 2.70, .25, (1, .04, .10), "neon", "georgiaz", .0065)
-        tube(courbe([(.42, .12, 2.55), (1.2, .12, 2.51), (2, .12, 2.53), (2.8, .12, 2.51), (3.58, .12, 2.55)]), .009, (.04, .75, .9), "neon")
         for x in (.22, 3.78):
             tube([(x, .40, 2.62), (x, .40, 3.2)], .006, INOX, "chrome"), rond(x, .40, 2.40, [(.16, 0), (.165, .015), (.14, .07), (.06, .13), (.05, .20), (.02, .22)], INOX, "chrome", 40), objet(boule(.05, "neon"), (x, .40, 2.41), (1, .75, .45))
             lueur(x, .30, 2.33, (1, .75, .5), 4)
@@ -1099,13 +1226,11 @@ def pizzeria(r, plan):
             cartons(r, 3.24 + k * .37, 1.0, .94, n)
         balance(.24, 1.0, .94, ROUGE, .82), bouquet(r, .52, 1.12, .94), fiasque(r, .70, 1.08, .94, 1.15), fiasque(r, .87, 1.10, .94, 1.0)
         pelle(r, 3.28, 1.40, 1.78, .21), pelle(r, 3.74, 1.40, 1.72, .19), pelle(r, 3.51, 1.36, 2.22, .19, .35)
-        ardoise(1.03, .50, 1.36, 2.36, .50, 25), ardoise(2.47, .50, 1.36, 2.36, .50, 17)
+        ardoise(1.06, .46, 1.36, 2.02, .46, 25), ardoise(2.48, .46, 1.36, 2.02, .46, 17)
         # What hangs: a beam, hooks.
         bloc(0, 4, 1.05, 1.22, 3.04, 3.20, OLIVIER, "bois", .015)
         for x in (.12, .56, 3.05, 3.92):
             ail(r, x, 1.08, 3.06, 7 if x < 1 else 8)
-        for x, L in ((.34, .46), (.78, .50)):
-            jambon(r, x, 1.05, 3.06, L, .05)
         for x in (3.19, 3.32, 3.45, 3.58, 3.71):
             saucisson(r, x, 1.05, 3.06, r.uniform(.20, .26), .030, corde=.06)
         for x in (1.62, 2.38):
@@ -1150,18 +1275,30 @@ def pizzeria(r, plan):
         for x, s in ((2.92, 1), (3.82, -1)):
             chaise(r, x, .66, s * 1.05, (.30, .13, .05), None)
     else:
-        for x0 in (.04, 2.64):
+        for x0 in (.04,):
             bloc(x0, x0 + 1.32, .12, .56, .44, .52, OLIVIER, "bois", .008), bloc(x0, x0 + 1.32, .30, .56, .52, .64, OLIVIER, "bois", .008)
             for k in range(3):
                 x = x0 + .22 + k * .44
                 with groupe(x, .40, .80, tilt=1.15):
                     rond(0, 0, -.014, [(.195, 0), (.20, .010), (.001, .010)], (.50, .29, .13), "bois", 48), gite(r, 0, 0, 0, .19)
                 prix(r, x + .16, .22, .56, 1.25)
-        for x in (.12, .20, .285, .16, 3.72, 3.80, 3.88, 3.76):
+        for x in (.12, .20, .285, .16):
             tomate(r, x, .18, .52, .040)
-        fiasque(r, .46, .18, .52, 1.05), bouquet(r, .84, .18, .52, 24, .06), fiasque(r, 1.24, .20, .52, 1.25, True), fiasque(r, 2.74, .20, .52, 1.25, True), bouquet(r, 3.13, .18, .52, 24, .06), fiasque(r, 3.52, .18, .52, 1.0)
+        fiasque(r, .46, .18, .52, 1.05), bouquet(r, .84, .18, .52, 24, .06), fiasque(r, 1.24, .20, .52, 1.25, True)
+        # On the other side: hard cheese, spaghetti in jars, a dish of what will go on, one pizza.
+        bloc(2.64, 3.96, .12, .56, .44, .52, OLIVIER, "bois", .008), meule(r, 2.88, .42, .52, .20, .20, (.62, .40, .12)), coupe(r, 2.88, .36, .72, .17, .12, PATES[0]), prix(r, 2.88, .17, .56, 1.25)
+        for k in range(3):
+            rond(3.18 + k * .115, .40, .52, [(.042, 0), (.046, .008), (.046, .26), (.040, .275)], (.62, .68, .66), "verre", 26), rond(3.18 + k * .115, .40, .795, [(.044, 0), (.044, .024), (.001, .026)], OLIVIER, "bois", 24)
+            for u in range(26):
+                a, q = u * 2.4, .034 * ((u + .5) / 26) ** .5
+                tube([(3.18 + k * .115 + q * math.cos(a), .395 + q * math.sin(a) - .012, .53), (3.18 + k * .115 + q * 1.05 * math.cos(a), .395 + q * math.sin(a) - .012, .76 + .015 * (u % 3))], .0032, ((.82, .62, .24), (.70, .20, .05), (.30, .42, .12))[k], "mat", 5)
+        for k in range(9):
+            tomate(r, 3.16 + (k % 5) * .078 + .035 * (k // 5), .20, .52 + .055 * (k // 5), .040)
+        with groupe(3.74, .40, .75, tilt=1.15):
+            rond(0, 0, -.014, [(.215, 0), (.22, .010), (.001, .010)], (.50, .29, .13), "bois", 48), gite(r, 0, 0, 0, .21)
+        fiasque(r, 3.60, .17, .52, 1.0), bouquet(r, 3.84, .18, .52, 24, .06)
         for k in range(5):
-            pain(r, 1.0 + k * .03 if k < 3 else 2.94 + (k - 3) * .035, .17, .52 + (k % 3) * .02, .20, .022, 1.4)
+            pain(r, 1.0 + k * .03, .17, .52 + (k % 3) * .02, .20, .022, 1.4)
         # A rail with all that dries, over it a frill in three colours.
         tube([(0, .30, 3.02), (4, .30, 3.02)], .014, NOIR)
         x = .10
@@ -1288,7 +1425,7 @@ def brasserie(r, plan):
             for k in range(n):
                 for q in range(2 + (k % 3 == 1)):
                     tasse(x0 + k * .096, 1.06, .965 + q * .058, .66, turn=.6)
-        horloge(2.0, 1.40, 2.28, .20, LAITON, None, (8, 4)), lettres("Vins & Liqueurs", 2.0, 1.36, 2.60, .078, (.80, .56, .20), "laque", "georgiaz")
+        horloge(2.0, 1.40, 2.28, .20, LAITON, None, (8, 4)), lettres("Maison fondée en 2048", 2.0, 1.36, 2.60, .062, (.80, .56, .20), "laque", "georgiaz")
         for k in range(5):
             ballon(1.80 + k * .10, 1.24, 1.93 - .0, None, .75)
         bloc(1.74, 2.26, 1.16, 1.38, 1.915, 1.93, (.40, .50, .48), "laque", .003)
@@ -1357,8 +1494,15 @@ def brasserie(r, plan):
             with groupe(0, 0, .22):
                 for e in (-1, 1):
                     chaise(r, x + e * .33, .66, -e * .30, toile=((.42, .03, .025), (.74, .68, .52)))
-            tasse(x - .13, .30, .84, 1.05, turn=.3), carafe(x + .02, .40, .84, (.24, .008, .015), 1.15), ballon(x + .14, .32, .84, e=1.1), croissant(r, x - .02, .25, .85, .055)
-            ardoise(x0 + 1.01 if x0 < 1 else x0 - .02, .26, .07, .50, .30, 26 if x0 < 1 else 18)
+            if x0 < 1:
+                tasse(x - .13, .30, .84, 1.05, turn=.3), carafe(x + .02, .40, .84, (.24, .008, .015), 1.15), ballon(x + .14, .32, .84, e=1.1), croissant(r, x - .02, .25, .85, .055)
+            else:
+                # (Oysters on their ice, white wine.)
+                G = sys.modules["etals_gourmand"]
+                rond(x - .06, .34, .84, [(.10, 0), (.17, .012), (.172, .020), (.001, .016)], INOX, "chrome", 44), rond(x - .06, .34, .857, [(.155, 0), (.13, .018), (.001, .022)], (.66, .76, .82), "laque", 40)
+                for k in range(5):
+                    G.bestiole(r, "citron" if k == 2 else "huitre", x - .18 + k * .060, .24 - .03 * (k in (1, 3)), .862, .85)
+                ballon(x + .15, .30, .84, (.72, .55, .20), 1.15), carafe(x + .22, .42, .84, (.62, .50, .16), 1.05)
         # Gilt letters on the pane, globes in a row.
         lettres("CAFÉ  ·  VINS  ·  LIQUEURS", 2, .04, 2.92, .20, (.50, .27, .05), "lampe", "georgiab", 0, .004)
         for z in (2.77, 3.06):
@@ -1520,10 +1664,13 @@ def cremerie(r, plan):
         for k in range(23):
             x = .10 + k * .165
             tube(courbe([(x, 1.13, 3.08), (x - .012, 1.12, 3.125), (x + .012, 1.11, 3.11), (x, 1.11, 3.06), (x + .010, 1.11, 3.03)], 5), .004, INOX, "chrome", 6)
-            if 1 < x < 3 and k % 3 == 1:
-                jambon(r, x, 1.08, 3.07, r.uniform(.52, .60), .04)
-            elif 1 < x < 3:
-                saucisson(r, x, 1.09, 3.07, r.uniform(.34, .52), r.uniform(.030, .042), corde=.04)
+            if 1 < x < 3:
+                # (The hams hang in the window: here, pans of copper, ladles.)
+                if k % 3 == 1:
+                    R = .105 + .02 * (k % 2)
+                    rond(x, 1.10, 2.74, [(R, 0), (R * 1.02, .06), (R * .97, .062), (R * .94, .010), (.001, .008)], (.72, .30, .13), "chrome", 44, math.pi / 2), tube([(x, 1.09, 2.74 + R), (x, 1.09, 3.03)], .010, LAITON, "chrome")
+                else:
+                    tube([(x, 1.09, 2.72), (x, 1.09, 3.03)], .006, INOX, "chrome", 8), rond(x, 1.08, 2.68, [(.036, 0), (.030, .020), (.001, .026)], INOX, "chrome", 28, math.pi / 2)
             else:
                 saucisson(r, x, 1.09, 3.07, r.uniform(.24, .34), r.uniform(.024, .036), corde=.04)
     elif plan == "milieu":
@@ -1582,7 +1729,7 @@ def cremerie(r, plan):
         jambon(r, 3.45, .75, 1.98, .60, .06), saucisson(r, 3.18, .75, 1.98, .42, .036), saucisson(r, 3.72, .75, 1.98, .46, .034), saucisson(r, 3.30, .78, 1.98, .30, .030), tube(courbe([(3.03, .93, .78), (3.03, .93, 1.80), (3.06, .82, 1.96), (3.12, .75, 1.975)]) + [(3.78, .75, 1.975)] + courbe([(3.80, .76, 1.975), (3.85, .82, 1.96), (3.88, .93, 1.80), (3.88, .93, .78)]), .012, INOX, "chrome")
         bloc(3.12, 3.78, .50, .88, .16, .19, TILLEUL, "bois", .004), rond(3.62, .66, .19, [(.10, 0), (.13, .16), (.135, .17)], INOX, "metal", 36), rond(3.32, .66, .19, [(.09, 0), (.10, .10), (.09, .11), (.001, .11)], (.72, .72, .68))
     else:
-        for x0 in (.04, 2.66):
+        for x0 in (.04,):
             bloc(x0, x0 + 1.30, .10, .56, .44, .52, TILLEUL, "bois", .008), bloc(x0, x0 + 1.30, .34, .56, .52, .72, TILLEUL, "bois", .008), paillon(r, x0 + .02, x0 + 1.26, .16, .52, 90), paillon(r, x0 + .02, x0 + 1.26, .38, .72, 70)
             g = x0 > 1
             for k in range(3):
@@ -1594,6 +1741,17 @@ def cremerie(r, plan):
             for k in range(2):
                 for q in range(3):
                     meule(r, x0 + .445 + k * .42, .14, .53 + q * .042, .036, .040, ((.80, .77, .69), (.10, .10, .11), (.72, .40, .14))[(q + k) % 3])
+        # On the other side: a ham on its stand, sausage in slices, terrines, wine to go with it.
+        bloc(2.66, 3.96, .10, .56, .44, .52, TILLEUL, "bois", .008), jambon(r, 2.88, .40, 1.14, .58, .0), bloc(2.70, 3.08, .30, .50, .52, .55, ACAJOU, "bois", .010), tube([(2.88, .46, .54), (2.88, .46, 1.12)], .012, INOX, "chrome")
+        bloc(3.14, 3.92, .32, .56, .52, .70, TILLEUL, "bois", .008), bloc(3.14, 3.52, .13, .30, .52, .545, (.36, .18, .08), "bois", .006)
+        for k in range(8):
+            rond(3.18 + k * .040, .20, .590, [(.042, 0), (.042, .010), (.001, .010)], (.46, .08, .05), "laque", 26, math.pi / 2 - .25)
+        for k in range(3):
+            rond(3.62 + k * .125, .20, .52, [(.046, 0), (.052, .008), (.052, .10), (.046, .11), (.050, .135), (.001, .137)], ((.24, .30, .05), (.62, .42, .08), (.40, .12, .05))[k], n=28)
+        for k in range(3):
+            c = ((.30, .11, .05), (.46, .20, .10), (.10, .12, .20))[k]
+            bloc(3.17 + k * .25, 3.40 + k * .25, .36, .52, .70, .79, c, "laque", .012), bloc(3.18 + k * .25, 3.39 + k * .25, .37, .51, .79, .815, ((.52, .24, .14), (.60, .34, .20), (.46, .20, .12))[k], "mat", .010), prix(r, 3.29 + k * .25, .33, .735, .9)
+        coupe(r, 3.42, .44, .82, .12, .09, PATES[3]), meule(r, 3.74, .46, .82, .11, .09, (.55, .03, .015))
         tube([(0, .30, 3.08), (4, .30, 3.08)], .016, INOX, "chrome")
         x, k = .10, 0
         while x < 3.94:

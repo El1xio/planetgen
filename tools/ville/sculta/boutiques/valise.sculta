@@ -1,0 +1,9 @@
+# Valise de cuir : coins renforcés, sangles, boucles, poignée. Debout, son plat vers la rue.
+corps = box(.46, .15, .31, z0=.006) | bevel(all, .022, segs=4) | mat("laque", color=(.40, .17, .07))
+joint = box(.466, .010, .316, at=(0, .012, .161)) | bevel(all, .004, segs=2) | mat("laque", color=(.20, .08, .03))
+coins = [box(.070, .158, .070, at=(s * .200, 0, z)) | bevel(all, .024, segs=4) for s in [-1, 1] for z in [.036, .286]] | mat("laque", color=(.19, .07, .028))
+clous = [sphere(.0045, segs=10, rings=6, at=(s * (.200 + a), -.079, z + b)) for s in [-1, 1] for z in [.036, .286] for (a, b) in [(-.018, 0), (.012, .018), (.012, -.018)]] | mat("chrome", color=(.80, .55, .20))
+sangles = [box(.034, .160, .320, at=(s * .105, 0, .161)) | bevel(all, .005, segs=2) for s in [-1, 1]] | mat("laque", color=(.19, .07, .028))
+boucles = [union([box(.050, .010, .008, at=(s * .105, -.082, z)) for z in [.205, .250]] + [box(.007, .010, .050, at=(s * .105 + d, -.082, .228)) for d in [-.0215, .0215]] + [box(.005, .012, .040, at=(s * .105, -.084, .228))]) for s in [-1, 1]] | mat("chrome", color=(.80, .55, .20))
+poignee = tube([(-.060, 0, .318), (-.056, 0, .345), (-.030, 0, .362), (.030, 0, .362), (.056, 0, .345), (.060, 0, .318)], r=.010) | mat("laque", color=(.19, .07, .028))
+serrures = [box(.034, .012, .024, at=(s * .035, -.074, .300)) | bevel(all, .004, segs=2) for s in [-1, 1]] | mat("chrome", color=(.80, .55, .20))
