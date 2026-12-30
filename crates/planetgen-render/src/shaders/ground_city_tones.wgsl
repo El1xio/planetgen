@@ -578,8 +578,8 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let cell_ = cell_of(roof);
     let tall_most = tallest(roof);
     // (Appliances: on upright walls, more on some houses than on others; the towns of glass and those to come hide theirs.)
-    var hangs = select(select(0.24, 0.12, city_style() > 6 && !of_steel()), 0.0, ship || small || of_port || abs(N.y) > 0.25 || (id > 3 && id != 9)) * (0.35 + 1.3 * fract(own.x * 43.7)) * smoothstep(0.75, 0.40, fp);
-    if (roof && !ship && !small && !of_port && !grown) { hangs = select(0.34, 0.16, city_style() == 8) * smoothstep(1.3, 0.8, fp); }
+    var hangs = select(select(0.12, 0.07, city_style() > 6 && !of_steel()), 0.0, ship || small || of_port || abs(N.y) > 0.25 || (id > 3 && id != 9)) * (0.35 + 1.3 * fract(own.x * 43.7)) * smoothstep(0.75, 0.40, fp);
+    if (roof && !ship && !small && !of_port && !grown) { hangs = select(0.20, 0.10, city_style() == 8) * smoothstep(1.3, 0.8, fp); }
     if (!wide_enough(i.part.x)) { hangs = 0.0; }
     var trim = Trim(vec2f(0.0), vec2f(0.0), vec2f(0.0));
     if (!ship && !small && !of_port && abs(N.y) < 0.25 && !to_come()) {
@@ -597,7 +597,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     if (hung.which >= 0 || hung_b.which >= 0 || trimmed) {
         let lod = max(log2(sharp * select(64.0, 32.0, roof)) + 0.2, 0.0);
         let from_ = max(max(trim.out_.x, trim.out_.y) + 0.02, select(0.0, tall_most, hung.which >= 0 || hung_b.which >= 0));
-        let n = i32(clamp(length(way) * from_ / (1.7 * sharp), 2.0, 18.0));
+        let n = i32(clamp(length(way) * from_ / (0.8 * sharp), 4.0, 24.0));
         var before_ = from_;
         for (var k = 1; k <= n; k++) {
             let z = from_ * (1.0 - f32(k) / f32(n));
@@ -761,7 +761,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         var coat = mix(vec3f(0.37, 0.365, 0.35), vec3f(0.125, 0.13, 0.135), step(0.60, h.x));
         coat = mix(coat, vec3f(0.33, 0.20, 0.055), step(0.97, h.x));
         coat = mix(coat, vec3f(0.085, 0.13, 0.115), step(0.92, h.x) * step(h.x, 0.97));
-        alb = mix(coat, alb, 0.12 + 0.35 * h.y);
+        alb = mix(coat, alb, 0.45 + 0.35 * h.y);
     }
     // Glass between the ribs of some vaults (their panels, not the frames that stand out or lie in shade).
     let panes = made.glazed * smoothstep(0.66, 0.86, a.g) * (1.0 - glass);

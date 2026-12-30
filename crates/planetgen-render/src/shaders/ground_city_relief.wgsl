@@ -36,7 +36,8 @@ fn cell_of(roof: bool) -> f32 { return select(4.0, 8.0, roof); }
 fn tallest(roof: bool) -> f32 { return select(0.88, 1.80, roof); }
 
 // (Faces too small for them are marked: `narrow` in flora_city.rs.)
-fn wide_enough(part: f32) -> bool { return fract(part) < 0.12; }
+// (Told to its nearest whole: carried across a face, 30 comes back as 29.99999 at one pixel in a few.)
+fn wide_enough(part: f32) -> bool { return abs(part - round(part)) < 0.12; }
 
 // (Nothing before a window: `share` of glass round there.)
 fn bare_there(id: i32, cell: vec2f, own: vec2f) -> bool {
