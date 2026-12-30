@@ -7,7 +7,7 @@ import math
 import random
 from kit import (curve, BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, STONE, TAU, TRIM, UNDER, WATER, facet, grown, lerp, oval, rect, ring, soft, square)
 from mathutils import Matrix, Vector
-from grammaire import SINK, basin, lots, parapet
+from grammaire import (SINK, basin, basin_rim, bolts, by_hand, cabinet, coursed, door, eased, filleted, grate, litter, lots, nosed, parapet, run, spun, upright_, without)
 from recettes_neon import laid
 
 ACROSS = Matrix(((0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))  # an outline (y, z), drawn out along x
@@ -133,7 +133,8 @@ def cannon(k, x, y, r, z, h, turn, n=None):
     """A cannon of light: a round tube cut aslant, its mouth to the sky."""
     if k.far:
         return
-    n = n or k.by(12, 6, 3)
+    n = k.sides(4 * r, n or k.by(12, 6, 3))
+    stone = DECK if k.round else STONE  # (Within reach, that without a relief: "Where people walk" in grammaire.py.)
     rings = ((r, 0), (r, 1), (r * 0.8, 1), (r * 0.8, 0)) if k.near else ((r, 0), (r, 1))
     w, m = TAU * r / n, len(rings)
     with laid(k):
@@ -146,7 +147,7 @@ def cannon(k, x, y, r, z, h, turn, n=None):
             for i in range(m - 1):
                 for j in range(n):
                     q = (j + 1) % n
-                    f.append(((i * n + j, i * n + q, (i + 1) * n + q, (i + 1) * n + j), STONE, 1 if i != 1 else 0, [(j * w, 0), (j * w + w, 0), (j * w + w, h), (j * w, h)] if i != 1 else None))
+                    f.append(((i * n + j, i * n + q, (i + 1) * n + q, (i + 1) * n + j), stone, 1 if i != 1 else 0, [(j * w, 0), (j * w + w, 0), (j * w + w, h), (j * w, h)] if i != 1 and not k.round else [(u * w, v[n * a + b][2]) for u, a, b in ((j, i, j), (j + 1, i, q), (j + 1, i + 1, q), (j, i + 1, j))] if i != 1 else None))
             f.append((tuple(range((m - 1) * n, m * n)), LAMP if k.near else BANDS, 0, None))
             f.append((tuple(reversed(range(n))), STONE, 0, None))
             k.put(v, f)
@@ -1508,106 +1509,315 @@ def plaza(k, p, s):
     mushrooms of concrete, beds in rows, cannons of light; two broad walks across it are free. The deck is at
     the top."""
     h, e = 90.0, 52.0
+    was, k.round = k.round, False  # (Of its sides nothing is seen from close by: the room is for what stands on it.)
     base(k, 90, h - 4.0, s + 3)
+    k.round = was
     o, i = square(0, 0, 2 * e), square(0, 0, 2 * e - 3)
     with k.heap("body"):
         if k.far:
             k.prism(o, h - 5, h, STONE, DECK)
         else:
             k.loft([(i, h - 5), (i, h - 2.2), (o, h - 1.5), (o, h)], STONE, DECK, STONE)
+    if k.near:
+        return plaza_near(k, h, e)
     walks = [(rect(-51, 51, -9.6, -8.9), STONE), (rect(-51, 51, 1.5, 2.2), STONE), (rect(-15.4, -14.7, -51, 51), STONE), (rect(-4.5, -3.8, -51, 51), STONE)]
-    grid = [(rect(-51, 51, y, y + 0.3), STONE) for y in (-44, -36, -28, -20, 12, 22, 32, 42)] + [(rect(x, x + 0.3, -51, 51), STONE) for x in (-46, -36, -26, 6, 16, 26, 36, 46)]
-    k.inlay(h, DECK, k.by(grid + walks, walks, []))
+    k.inlay(h, DECK, k.by((), walks, []))
     if k.far:
         k.box(8, 46, 34, 48, h - SINK, h + 9, STONE, ROOF)
         return basin(k, rect(6, 44, 6, 30), h)
-    # The water; the slabs one crosses it by; blocks that stand in it.
+    # (From here on, the middle mesh: the near one is plaza_near.)
     basin(k, rect(4, 47, 5.6, 32), h, 0.45, 1.0)
-    for j in range(k.by(9, 4, 0)):
-        q = 9 / k.by(9, 4, 1)
-        k.box(6.4 + 4.4 * j * q, 9.6 + 4.4 * j * q, 12.4 + 1.6 * (j % 2), 15.8 + 1.6 * (j % 2), h - SINK, h + 0.40, STONE)
-    for x, y, w, up in ((12, 24.5, 2.6, 6.4), (16.6, 26.6, 2.2, 9.6), (20.2, 23.8, 3.0, 3.4), (37, 9.6, 3.6, 2.2)):
+    for j in range(4):
+        k.box(6.4 + 9.9 * j, 9.6 + 9.9 * j, 12.4 + 1.6 * (j % 2), 15.8 + 1.6 * (j % 2), h - SINK, h + 0.40, STONE)
+    for x, y, w, up in BLOCKS:
         k.box(x - w / 2, x + w / 2, y - w / 2, y + w / 2, h - SINK, h + up, STONE, bevel=0.06)
-    # The roof: a slab of deep coffers on four blades, over the end of the water.
     x0, x1, y0, y1 = 5, 48, 28, 49.4
-    for x in (11, 24, 37, 45.6)[:: k.by(1, 1, 1)]:
+    for x in (11, 24, 37, 45.6):
         k.box(x - 0.6, x + 0.6, 40, 47.6, h - SINK, h + 6.4, STONE)
-        if k.near:
-            k.box(x - 1.0, x + 1.0, 39.6, 48.0, h - SINK, h + 0.5, STONE)
     k.loft([(rect(x0 + 2, x1 - 2, y0 + 9, y1 - 1), h + 6.0), (rect(x0, x1, y0, y1), h + 8.4), (rect(x0, x1, y0, y1), h + 10.2)], [PLATES, STONE], ROOF, PLATES)
     k.box(12, 44, 47.2, 48.4, h - SINK, h + 6.4, BANDS)
-    if k.near:
-        for x in (15, 21, 29, 35, 41):
-            bench(k, x, x + 3.6, 43.6, 44.5, h)
-        for x in (17.4, 30.4, 41.2):
-            k.box(x - 2.4, x + 2.4, 44.8, 45.2, h + 5.7, h + 6.2, LAMP)
-        cannons(k, [(10 + 6.4 * j, 45, 1.3) for j in range(6)], h + 10.2, 3.4, -PI / 2)
-    # Mushrooms: pillars that open into square cups.
-    for x, y, up, r in ((-38, 13, 6.2, 4.8), (-28.4, 19, 7.4, 5.2), (-39, 25.6, 5.2, 4.2), (-27, 31, 6.0, 4.4), (-38, 38, 7.0, 5.0)):
-        a = square(x, y, 1.3)
-        k.loft([(a, h - SINK), (square(x, y, 1.0), h + up * 0.55), (square(x, y, 2 * r), h + up), (square(x, y, 2 * r), h + up + 0.5)], [STONE, PLATES, STONE], ROOF, STONE)
-        if k.near:
-            k.box(x - 1.7, x + 1.7, y - 1.7, y + 1.7, h - SINK, h + 0.46, STONE)
-            k.box(x - 0.8, x + 0.8, y - 0.8, y + 0.8, h + up * 0.40, h + up * 0.44, LAMP)
-    # A raised corner: three steps, a hall for the stairs that go down, cannons.
-    for j in range(k.by(3, 1, 0)):
-        k.box(-49.8, -20 - 0.9 * j, -49.8, -20 - 0.9 * j, h - SINK, h + 0.15 * (j + 1) * k.by(1, 3, 1), STONE, DECK)
+    for x, y, up, r in MUSHROOMS:
+        k.loft([(square(x, y, 1.3), h - SINK), (square(x, y, 1.0), h + up * 0.55), (square(x, y, 2 * r), h + up), (square(x, y, 2 * r), h + up + 0.5)], [STONE, PLATES, STONE], ROOF, STONE)
+    k.box(-49.8, -20, -49.8, -20, h - SINK, h + 0.45, STONE, DECK)
     z = h + 0.45
     k.box(-47.6, -36, -47.6, -34, z - SINK, z + 4.4, BANDS, ROOF)
     k.box(-48.6, -34.4, -48.6, -32.4, z + 4.0, z + 5.6, STONE, ROOF)
-    if k.near:
-        for x in (-48.2, -35.4):
-            k.box(x, x + 0.8, -48, -33, z - SINK, z + 4.4, STONE)
-        cannons(k, [(-29 + 5.0 * a, -45 + 5.0 * b, 1.7) for a in range(2) for b in range(3)], z, 4.6, PI / 4)
-        bed(k, (-47, -38, -29, -24), z, 0.6)
-        bench(k, -34, -25, -28.6, -27.7, z)
-    # The fourth quarter: beds in rows, seats along them, a low wall that turns round a sunk-looking court.
-    for a in range(k.by(4, 2, 0)):
-        for b in range(k.by(3, 2, 0)):
-            x, y = 4 + 11.6 * a * 4 / k.by(4, 2, 1), -46.4 + 11.4 * b * 3 / k.by(3, 2, 1)
-            if (a, b) == (2, 1):
-                continue
+    for a in range(2):
+        for b in range(2):
+            x, y = 4 + 23.2 * a, -46.4 + 17.1 * b
             bed(k, (x, x + 6.4, y, y + 5.4), h, 0.62)
-            if k.near:
-                bench(k, x + 0.6, x + 5.4, y + 6.4, y + 7.2, h)
     k.box(27.4, 33.2, -34.6, -33.8, h - SINK, h + 2.4, STONE)
     k.box(33.0, 33.8, -34.6, -29, h - SINK, h + 2.4, STONE)
-    for x, y in ((-17.6, -14), (-1.6, -14), (1.6, 34), (-20, 38), (14, -12.2), (38, -12.2), (-34, 5.0), (49, 3.6))[:: k.by(1, 3, 1)]:
-        # Lights: a pillar split by its lamp.
+    for x, y in LIGHTS[::3]:
         k.box(x - 0.5, x + 0.5, y - 0.4, y + 0.4, h - SINK, h + 0.4, STONE)
         for g in (-1, 1):
             k.box(*sorted((x + g * 0.08, x + g * 0.34)), y - 0.24, y + 0.24, h + 0.2, h + 7.4 - 0.5 * (g > 0), STONE)
-        if k.near:
-            k.box(x - 0.10, x + 0.10, y - 0.12, y + 0.12, h + 3.2, h + 6.4, LAMP)
-    # The edge: a parapet with an opening on each side, never in the middle, and a stage before it.
     for q, at in enumerate((-9.6, -4.0, 9.6, 12.0)):
         with k.at(turn=q * PI / 2):
-            with k.heap("body"):
-                out = [(at - 6, -e + 0.5), (at - 4.4, -e - 2.86), (at + 4.4, -e - 2.86), (at + 6, -e + 0.5)]
-                k.loft([([(lerp(at, x, 0.75), -e + 0.5 + (y + e - 0.5) * 0.3) for x, y in out], h - 2.2), (out, h - 0.6), (out, h)], STONE, DECK, STONE)
+            stage(k, h, e, at)
             y, up = -e + 0.7, h + 0.03 * q  # (never quite level where they meet at the corners)
             c = 0.5 if q % 2 else 1.3  # (they do not cross at the corners)
             for a, b in ((-e + c, at - 7), (at + 7, e - c)):
                 k.box(a, b, y - 0.46, y + 0.46, h - SINK, up + 0.32, STONE)
                 k.box(a, b, y - 0.40, y + 0.40, up + 0.92, up + 1.2, STONE)
-                if not k.near:
-                    k.box(a, b, y - 0.2, y + 0.2, h, h + 1.0, STONE)
-                    continue
+                k.box(a, b, y - 0.2, y + 0.2, h, h + 1.0, STONE)
+            for x in (at - 7, at + 7):
+                k.box(x - 0.8, x + 0.8, y - 0.72, y + 0.72, h - SINK, h + 2.3, STONE)
+
+
+# What the near and the middle mesh of the square have in common.
+BLOCKS = ((12, 24.5, 2.6, 6.4), (16.6, 26.6, 2.2, 9.6), (20.2, 23.8, 3.0, 3.4), (37, 9.6, 3.6, 2.2))
+MUSHROOMS = ((-38, 13, 6.2, 4.8), (-28.4, 19, 7.4, 5.2), (-39, 25.6, 5.2, 4.2), (-27, 31, 6.0, 4.4), (-38, 38, 7.0, 5.0))
+LIGHTS = ((-17.6, -14), (-1.6, -14), (1.6, 34), (-20, 38), (14, -12.2), (38, -12.2), (-34, 5.0), (49, 3.6))
+
+
+def stage(k, h, e, at):
+    """What oversails the street before an opening of the parapet."""
+    out = [(at - 6, -e + 0.5), (at - 4.4, -e - 2.86), (at + 4.4, -e - 2.86), (at + 6, -e + 0.5)]
+    with k.heap("body"):
+        k.loft([([(lerp(at, x, 0.75), -e + 0.5 + (y + e - 0.5) * 0.3) for x, y in out], h - 2.2), (out, h - 0.6), (out, h)], STONE, DECK, STONE)
+    return out
+
+
+def cast(k, x, y, w, d, z0, z1, lift=2.4, r=0.05):
+    """An upright of concrete as it was poured, lift upon lift: its corners worn, a groove at each stop."""
+    n = max(1, round((z1 - z0) / lift))
+    for i in range(n):
+        a, b = lerp(z0, z1, i / n), lerp(z0, z1, (i + 1) / n)
+        if i:
+            upright_(k, square(x, y, w - 0.07, d - 0.07), a - 0.04, a + 0.04, DECK, 0.03)
+        if i < n - 1:
+            eased(k, square(x, y, w, d), a + (0.018 if i else 0), b - 0.018, DECK, 0.015, corner=r, under=i > 0)
+        else:
+            eased(k, square(x, y, w, d), a + (0.018 if i else 0), b, DECK, 0.03, corner=r, under=i > 0)
+
+
+def slab_seat(k, x0, x1, y0, y1, z):
+    """A seat of concrete: slabs cast in one length with a drip under their edge, on blocks set back, steel between them."""
+    w, d = x1 - x0, y1 - y0
+    l, s = max(w, d), min(w, d)
+    with k.at((x0 + x1) / 2, (y0 + y1) / 2, z, 0.0 if w >= d else PI / 2):
+        n = max(1, round(l / 3.0))
+        for i in range(n):
+            a, b = -l / 2 + l * i / n + 0.008, -l / 2 + l * (i + 1) / n - 0.008
+            eased(k, rect(a, b, -s / 2, s / 2), 0.31, 0.47, DECK, 0.03, 2, corner=0.05)
+            for x in (a + 0.62, b - 0.62):
+                upright_(k, square(x, 0, 0.44, s - 0.16), -0.02, 0.27, DECK, 0.03)
+                k.box(x - 0.19, x + 0.19, -s / 2 + 0.11, s / 2 - 0.11, 0.26, 0.33, TRIM)
+                without(k, 0, 1)
+            for y in (-0.09, 0.09):
+                # (Two rails of steel let into it, which keep the wet off.)
+                k.box(a + 0.12, b - 0.12, y - 0.018, y + 0.018, 0.44, 0.478, TRIM)
+                without(k, 0)
+
+
+def plaza_near(k, h, e):
+    """The same square for who stands on it: everything within reach is built, with stops of the pour, joints, feet, hinges."""
+    lines = [(rect(-51, 51, y, y + 0.05), TRIM) for y in (-44, -28, 12, 32, -9.6, -8.95, 1.5, 2.15)] + [(rect(x, x + 0.05, -51, 51), TRIM) for x in (-46, -26, 6, 26, 46, -15.4, -14.75, -4.5, -3.85)]
+    k.inlay(h, DECK, lines)
+    outs = []
+    for q, at in enumerate((-9.6, -4.0, 9.6, 12.0)):
+        with k.at(turn=q * PI / 2):
+            outs.append(stage(k, h, e, at))
+    border = nosed(-0.27, 0.27, h - 0.02, h + 0.026, 0.01, 1)
+    with by_hand(k, h):
+        for w in (-9.25, 1.85):
+            coursed(k, [(-50.4, w), (50.4, w)], border, DECK, 4.6, 0.014)
+        for w in (-15.05, -4.15):
+            for a, b in ((-50.4, -9.62), (-8.88, 1.48), (2.22, 50.4)):
+                coursed(k, [(w, a), (w, b)], border, DECK, 4.6, 0.014)
+        parapets(k, h, e, outs)
+
+        # The water; the slabs one crosses it by, on their piers; blocks that stand in it.
+        o = rect(4, 47, 5.6, 32)
+        k.prism(grown(o, -0.5), h - 0.1, h + 0.18, WATER, WATER)
+        basin_rim(k, o, h, 0.45, 1.0, 3.0)
+        for j in range(9):
+            x, y = 6.4 + 4.4 * j, 12.4 + 1.6 * (j % 2)
+            upright_(k, rect(x + 0.6, x + 2.6, y + 0.6, y + 2.8), h, h + 0.27, DECK, 0.03)
+            eased(k, rect(x, x + 3.2, y, y + 3.4), h + 0.23, h + 0.40, DECK, 0.03, 2, corner=0.05)
+        for x, y, w, up in BLOCKS:
+            cast(k, x, y, w, w, h, h + up, 1.6, 0.06)
+        great_roof(k, h)
+        for x, y, up, r in MUSHROOMS:
+            mushroom(k, x, y, h, up, r)
+
+        # A raised corner: three steps with worn treads, a hall for the stairs that go down, cannons.
+        z = h + 0.45
+        for j in range(3):
+            q, up = -20 - 0.9 * j, h + 0.15 * (j + 1)
+            k.box(0.02 * j - 49.8, q - 0.03, 0.02 * j - 49.8, q - 0.03, h - 0.05, up - 0.012, DECK)
+            edge = [(q, -49.8), (q, q), (-49.8, q)]
+            coursed(k, edge, nosed(-0.45, 0.0, up - 0.07, up + 0.004, 0.022, 1), DECK, 3.0, 0.012, blind=(0, 5))
+            for d in (-0.10, -0.18):
+                run(k, edge, (rect(d - 0.014, d + 0.014, up - 0.01, up + 0.012), [0] * 4), TRIM, blind=(0,))
+        stair_hall(k, z)
+        for a in range(2):
+            for b in range(3):
+                # (Each in a collar, over a shadow.)
+                spun(k, -29 + 5.0 * a, -45 + 5.0 * b, [(2.05, -0.02), (2.05, 0.16), (2.02, 0.19), (1.6, 0.20)], 32, DECK, z)
+        platform(k, (-47, -38, -29, -24), z, 0.6)
+        slab_seat(k, -34, -25, -28.6, -27.8, z)
+
+        # The fourth quarter: beds in rows, seats along them, a low wall that turns round a court.
+        for a in range(4):
+            for b in range(3):
+                x, y = 4 + 11.6 * a, -46.4 + 11.4 * b
+                if (a, b) != (2, 1):
+                    platform(k, (x, x + 6.4, y, y + 5.4), h, 0.62)
+                    slab_seat(k, x + 0.6, x + 5.4, y + 6.4, y + 7.1, h)
+        wall = [(27.4, -34.6), (33.8, -34.6), (33.8, -29.0)]
+        run(k, wall, (rect(-0.76, -0.04, h - 0.02, h + 2.26), [0] * 4), DECK, blind=(0, 2))
+        run(k, wall, nosed(-0.84, 0.04, h - 0.02, h + 0.16, 0.03, 1), DECK, blind=(0,))
+        coursed(k, wall, nosed(-0.84, 0.04, h + 2.24, h + 2.42, 0.035, 2), DECK, 2.2, blind=())
+        for x, y in LIGHTS:
+            pillar_light(k, x, y, h)
+        for x in (-44.9, -32.1, -25.7, 6.4, 12.8, 25.7, 32.1, 44.9):
+            eased(k, square(x, 1.85, 0.34), h, h + 0.80, DECK, 0.03, 2, corner=0.05)
+            upright_(k, square(x, 1.85, 0.355), h + 0.60, h + 0.66, TRIM, 0.05, ())
+        for x, y in ((9.7, -41.0), (32.6, -18.6), (3.1, 34.6), (-22.6, -28.2)):
+            litter(k, x, y, h + 0.45 * (x < -20))
+    cannons(k, [(-29 + 5.0 * a, -45 + 5.0 * b, 1.7) for a in range(2) for b in range(3)], h + 0.45, 4.6, PI / 4)
+
+
+def platform(k, p, z, h):
+    """A low table of concrete to sit and lie on, over a sunk foot; joints cross it."""
+    x0, x1, y0, y1 = p
+    k.box(x0 + 0.14, x1 - 0.14, y0 + 0.14, y1 - 0.14, z - 0.02, z + 0.14, TRIM)
+    without(k, 0, 1)
+    n = max(2, round((x1 - x0) / 3.1))
+    for i in range(n):
+        eased(k, rect(lerp(x0, x1, i / n) + (0.008 if i else 0), lerp(x0, x1, (i + 1) / n) - (0.008 if i < n - 1 else 0), y0, y1), z + 0.12, z + h, DECK, 0.04, 2, corner=0.05)
+
+
+def pillar_light(k, x, y, h):
+    """A light: a pillar split by its lamp, on a plinth, with the hatch of its cables."""
+    eased(k, rect(x - 0.5, x + 0.5, y - 0.4, y + 0.4), h - 0.02, h + 0.36, DECK, 0.03, 2)
+    k.box(x - 0.40, x + 0.40, y - 0.30, y + 0.30, h + 0.35, h + 0.39, TRIM)
+    bolts(k, x, y, 0.72, 0.52, h + 0.39)
+    for g in (-1, 1):
+        cast(k, x + g * 0.21, y, 0.26, 0.48, h + 0.37, h + 7.4 - 0.5 * (g > 0), 3.4, 0.03)
+    k.box(x - 0.10, x + 0.10, y - 0.12, y + 0.12, h + 3.2, h + 6.4, LAMP)
+    for t in (1.6, 3.1, 6.45):
+        k.box(x - 0.10, x + 0.10, y - 0.18, y + 0.18, h + t, h + t + 0.08, TRIM)
+    with k.wall((x - 0.34, y - 0.24), (x - 0.08, y - 0.24)):
+        k.box(0.04, 0.22, h + 0.7, h + 1.15, -0.02, 0.02, TRIM)
+
+
+def mushroom(k, x, y, h, up, r):
+    """A pillar that opens into a square cup, a seat round its foot, the pipe that brings its rain down."""
+    a = square(x, y, 1.3)
+    q, f = filleted(square(x, y, 1.3), 0.07, 2)
+    c = filleted(square(x, y, 1.0), 0.07, 2)[0]
+    cup = [filleted(square(x, y, 2 * (r - d)), 0.12, 2)[0] for d in (0.03, 0.0, 0.0, 0.035, 0.45, 0.47)]
+    k.loft([(q, h), (c, h + up * 0.55), (cup[0], h + up), (cup[1], h + up + 0.03), (cup[2], h + up + 0.46), (cup[3], h + up + 0.5), (cup[4], h + up + 0.5), (cup[5], h + up + 0.32)],
+           [DECK, PLATES, DECK, DECK, DECK, DECK, DECK], ROOF, DECK, (0, 0, 2, 0, 2, 0, 0), f)
+    without(k, -2)
+    upright_(k, square(x, y, 3.14), h - 0.02, h + 0.14, TRIM, 0.05)
+    for sx, sy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+        # (Four slabs, mitred round the pillar.)
+        o = [(0.72, -0.72), (1.7, -1.7), (1.7, 1.7), (0.72, 0.72)]
+        o = [(x + (u - 0.006) * sx - v * sy, y + (u - 0.006) * sy + v * sx) for u, v in [(u + 0.012, v * (1 - 0.012 / abs(v))) for u, v in o]]
+        eased(k, o, h + 0.13, h + 0.46, DECK, 0.03)
+    z = h + up * 0.40
+    k.box(x - 0.8, x + 0.8, y - 0.8, y + 0.8, z, z + up * 0.04, LAMP)
+    for t in (-0.07, up * 0.04 - 0.01):
+        eased(k, square(x, y, 1.72), z + t, z + t + 0.08, TRIM, 0.015)
+    k.pipe([(x + 0.72, y - 0.35, h + 0.46), (x + 0.60, y - 0.35, h + up * 0.62)], 0.05, 10, TRIM)
+    for t in (0.2, 0.5):
+        k.box(x + 0.45, x + 0.78, y - 0.41, y - 0.29, h + up * t, h + up * t + 0.05, TRIM)
+
+
+def great_roof(k, h):
+    """A slab of deep coffers on four blades, over the end of the water; behind it a wall of glass with its doors."""
+    x0, x1, y0, y1 = 5, 48, 28, 49.4
+    for x in (11, 24, 37, 45.6):
+        eased(k, rect(x - 1.0, x + 1.0, 39.6, 48.0), h - 0.02, h + 0.5, DECK, 0.04, 2)
+        upright_(k, rect(x - 0.66, x + 0.66, 39.94, 47.66), h + 0.49, h + 0.60, TRIM, 0.03, (-2,))
+        for i in range(3):
+            # (Poured in three lifts, a groove at each stop.)
+            a, b = h + 0.58 + 1.95 * i, h + 0.58 + 1.95 * (i + 1) - 0.036
+            eased(k, rect(x - 0.6, x + 0.6, 40, 47.6), a, b, DECK, 0.015, corner=0.06, under=i > 0)
+            if i:
+                upright_(k, rect(x - 0.56, x + 0.56, 40.04, 47.56), a - 0.06, a + 0.02, DECK, 0.05)
+    k.loft([(rect(x0 + 2, x1 - 2, y0 + 9, y1 - 1), h + 6.0), (rect(x0, x1, y0, y1), h + 8.4), (rect(x0, x1, y0, y1), h + 10.1)], [PLATES, STONE], ROOF, PLATES)
+    coursed(k, rect(x0, x1, y0, y1), nosed(-0.7, 0.05, h + 10.0, h + 10.24, 0.03, 1), DECK, 4.3, 0.014, True)
+    run(k, rect(x0, x1, y0, y1), (rect(-0.05, 0.05, h + 8.30, h + 8.62), [0] * 4), TRIM, True, ())
+    # (The ribs of its coffers, seen by who sits under it.)
+    for y in (37.4, 39.8):
+        k.box(x0 + 2.4, x1 - 2.4, y - 0.14, y + 0.14, h + 5.62, h + 6.05, DECK)
+        without(k, 1)
+    for x in (14.2, 17.5, 20.8, 27.2, 30.5, 33.8, 40.0, 42.8):
+        k.box(x - 0.14, x + 0.14, 37.5, 47.3, h + 5.66, h + 6.05, DECK)
+        without(k, 1)
+    k.box(12, 44, 47.2, 48.4, h - 0.02, h + 6.1, BANDS)
+    run(k, [(12, 47.2), (44, 47.2)], nosed(-0.1, 0.10, h - 0.02, h + 0.5, 0.02, 1), DECK)
+    with k.wall((12, 47.2), (44, 47.2)):
+        for x in (5.6, 18.4):
+            k.box(x - 1.5, x + 1.5, h - 0.02, h + 3.2, -0.1, 0.14, DECK)
+            with k.frame(Matrix.Translation((0, 0, 0.14))):
+                door(k, x, h + 0.02, 1.9, 2.5)
+        for x in (1.0, 9.0, 11.0, 15.0, 22.2, 24.0, 28.0, 31.0):
+            k.box(x - 0.08, x + 0.08, h + 0.4, h + 6.0, -0.05, 0.14, TRIM)
+    for x in (13.2, 20.0, 26.4, 32.8, 39.4):
+        slab_seat(k, x, x + 3.4, 43.6, 44.35, h)
+    cabinet(k, 42.2, 46.85, h)
+    for x in (17.4, 30.4, 41.2):
+        for y in (44.74, 45.26):
+            k.box(x - 2.46, x + 2.46, y - 0.05, y + 0.05, h + 5.62, h + 6.1, TRIM)
+        k.box(x - 2.4, x + 2.4, 44.8, 45.2, h + 5.7, h + 6.1, LAMP)
+    cannons(k, [(10 + 6.4 * j, 45, 1.3) for j in range(6)], h + 10.1, 3.4, -PI / 2)
+
+
+def stair_hall(k, z):
+    """The hall for the stairs that go down: glass between two blades under a heavy lid, its doors to the square."""
+    k.box(-47.6, -36, -47.6, -34, z - 0.02, z + 4.2, BANDS, ROOF)
+    k.box(-48.6, -34.4, -48.6, -32.4, z + 4.0, z + 5.5, STONE, ROOF)
+    lid = rect(-48.6, -34.4, -48.6, -32.4)
+    coursed(k, lid, nosed(-0.6, 0.05, z + 5.42, z + 5.62, 0.03, 1), DECK, 3.6, 0.014, True)
+    run(k, lid, (rect(-0.05, 0.05, z + 3.94, z + 4.18), [0] * 4), TRIM, True, ())
+    for x in (-47.8, -35.0):
+        for i in range(2):
+            eased(k, rect(x - 0.4, x + 0.4, -48, -33), z - 0.02 + 2.0 * i, z + 2.0 * (i + 1) - 0.05, DECK, 0.02, corner=0.06, under=i > 0)
+        k.box(x - 0.36, x + 0.36, -47.96, -33.04, z + 1.9, z + 2.05, DECK)
+    with k.wall((-36, -34), (-47.6, -34)):
+        run_ = [(0.3, 2.3), (4.7, 6.9), (9.3, 11.3)]
+        for a, b in run_:
+            eased(k, rect(a, b, z - 0.02, z + 0.45), -0.05, 0.10, DECK, 0.02)
+        for x in (3.5, 8.1):
+            k.box(x - 1.3, x + 1.3, z - 0.02, z + 3.1, -0.1, 0.14, DECK)
+            with k.frame(Matrix.Translation((0, 0, 0.14))):
+                door(k, x, z + 0.02, 1.8, 2.5)
+        for x in (1.3, 5.8, 10.3):
+            k.box(x - 0.08, x + 0.08, z + 0.4, z + 4.0, -0.05, 0.12, TRIM)
+
+
+def parapets(k, h, e, outs):
+    """The edge: a parapet of blocks between two beams, with an opening on each side, never in the middle."""
+    for q, at in enumerate((-9.6, -4.0, 9.6, 12.0)):
+        with k.at(turn=q * PI / 2):
+            y, up = -e + 0.7, h + 0.03 * q  # (never quite level where they meet at the corners)
+            c = 0.5 if q % 2 else 1.3  # (they do not cross at the corners)
+            coursed(k, outs[q], nosed(-0.5, 0.05, h - 0.12, h + 0.05, 0.03, 1), DECK, 3.0)
+            for a, b in ((-e + c, at - 7.85), (at + 7.85, e - c)):
+                coursed(k, [(a, y), (b, y)], nosed(-0.46, 0.46, h - 0.02, up + 0.30, 0.04, 2), DECK, 3.9)
+                coursed(k, [(a, y), (b, y)], nosed(-0.42, 0.42, up + 0.94, up + 1.2, 0.05, 2), DECK, 3.9, blind=())
+                run(k, [(a, y), (b, y)], (rect(-0.24, 0.24, up + 0.86, up + 0.96), [0] * 4), TRIM, blind=(2,))
                 n = max(2, round((b - a) / 2.6))
                 for i in range(n + 1):
                     x = lerp(a + 0.6, b - 0.6, i / n)
-                    k.box(x - 0.6, x + 0.6, y - 0.26, y + 0.26, h, h + 1.0, STONE)
+                    upright_(k, square(x, y, 1.2, 0.52), up + 0.28, up + 0.88, DECK, 0.04)
+                    if i < n:
+                        # (Between two blocks a rail of steel, for the hand and against a fall.)
+                        g = lerp(a + 0.6, b - 0.6, (i + 1) / n)
+                        k.box(x + 0.58, g - 0.58, y - 0.03, y + 0.03, up + 0.58, up + 0.66, TRIM)
+                        without(k, 3, 5)
+                grate(k, (a + 0.8, y + 0.62), (b - (0.0 if b < 0.8 else 0.8), y + 0.62), h, 0.2)
             for x in (at - 7, at + 7):
                 # A block at each side of the opening, split by its light.
-                for g in (-1, 1) if k.near else (0,):
-                    w = 0.40 if k.near else 0.8
-                    k.box(x + g * 0.52 - w, x + g * 0.52 + w, y - 0.72, y + 0.72, h - SINK, h + 2.3 - 0.4 * (g > 0), STONE)
-                if k.near:
-                    k.box(x - 0.15, x + 0.15, y - 0.5, y + 0.5, h + 0.2, h + 1.6, LAMP)
-
-
-def bench(k, x0, x1, y0, y1, z):
-    """A seat: a slab on two blocks."""
-    k.box(x0, x1, y0, y1, z + 0.30, z + 0.46, STONE)
-    for x in (x0 + 0.4, x1 - 0.9):
-        k.box(x, x + 0.5, y0 + 0.1, y1 - 0.1, z - SINK, z + 0.36, STONE)
+                eased(k, square(x, y, 2.0, 1.62), h - 0.02, h + 0.18, DECK, 0.03, 2, corner=0.05)
+                for g in (-1, 1):
+                    cast(k, x + g * 0.52, y, 0.80, 1.44, h + 0.17, h + 2.3 - 0.4 * (g > 0), 1.1, 0.05)
+                k.box(x - 0.15, x + 0.15, y - 0.5, y + 0.5, h + 0.17, h + 1.6, LAMP)
+                for z in (0.6, 1.1, 1.56):
+                    k.box(x - 0.14, x + 0.14, y - 0.6, y + 0.6, h + z, h + z + 0.06, TRIM)

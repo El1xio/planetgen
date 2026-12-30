@@ -92,6 +92,27 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
+def bent(path, thick, step=0.2, most=1e9):
+    """A path and its thicknesses, each elbow turned in a curve (at most `step` radians a side) that lies inside it and
+    begins no more than `most` metres before it. Its ends stay."""
+    p = [Vector(q) for q in path]
+    out, hs = [p[0]], [thick[0]]
+    for i in range(1, len(p) - 1):
+        a, b = p[i - 1] - p[i], p[i + 1] - p[i]
+        n = math.ceil((PI - a.angle(b, PI)) / step)
+        if n < 2:
+            out.append(p[i])
+            hs.append(thick[i])
+            continue
+        d = min(0.45 * min(a.length, b.length), most)
+        s, t = d / a.length, d / b.length
+        for j in range(n + 1):
+            u = j / n
+            out.append(p[i] + a * (s * (1 - u) ** 2) + b * (t * u * u))
+            hs.append(thick[i] + (thick[i - 1] - thick[i]) * s * (1 - u) ** 2 + (thick[i + 1] - thick[i]) * t * u * u)
+    return out + [p[-1]], hs + [thick[-1]]
+
+
 class Solid:
     """Points of the world, faces (corners, matter, flag, uv or None), and its box."""
     __slots__ = ("v", "f", "lo", "hi")
@@ -118,6 +139,7 @@ class Mason:
         self.style = style
         self.scale = 1.0  # of the hairs' breadths, less for small things
         self.lod, self.near, self.far = lod, lod == 0, lod == 2
+        self.round = False  # near, what is round has as many sides as it takes not to see them (sortes.py: ronds)
         self.m = Matrix.Identity(4)
         self.heaps = EMPTY()
         self.into = "add"
@@ -130,6 +152,10 @@ class Mason:
 
     def by(self, near, middle, far):
         return (near, middle, far)[self.lod]
+
+    def sides(self, r, n, part=1.0):
+        """How many sides to a round (or part of one) of this radius: its chords leave it by four centimetres at most."""
+        return max(n, min(48, math.ceil(part * max(10, PI / math.sqrt(0.08 / max(r, 0.01)))))) if self.round else n
 
     @contextmanager
     def heap(self, name):
@@ -302,6 +328,8 @@ class Mason:
 
     def lathe(self, prof, n, mats, c=(0.0, 0.0), top=None, turn=0.0, flags=(1,)):
         """Turned round z: (radius, height) from below to above, closed at both ends."""
+        if 1 in flags:
+            n = self.sides(max(r for r, _ in prof), n)
         self.loft([([c] if r < 1e-4 else ring(*c, r, n, turn), z) for r, z in prof], mats, top, None, flags)
 
     def hoop(self, prof, n, mats, c=(0.0, 0.0), a=None, squash=1.0):
@@ -310,6 +338,7 @@ class Mason:
         shape = prof if callable(prof) else lambda t: prof
         m, whole = len(shape((a or (0.0,))[0])), a is None
         a0, a1 = a or (0.0, TAU)
+        n = self.sides(max(r for r, _ in shape(a0)), n, abs(a1 - a0) / TAU)
         mats = list(mats) if isinstance(mats, (list, tuple)) else [mats]
         mats += [mats[-1]] * (m - len(mats))
         steps = n if whole else n + 1
@@ -334,7 +363,7 @@ class Mason:
 
     def barrel(self, l0, l1, w, z0, spring, rise, wall, top, end, n=None):
         """A barrel vault along x, `w` wide: straight up from z0 to `spring`, then round."""
-        n = n or (self.by(12, 6, 4) if w > 9 else self.by(6, 4, 3))
+        n = self.sides(max(w / 2, rise), n or (self.by(12, 6, 4) if w > 9 else self.by(6, 4, 3)), 0.5)
         arc = [(w / 2 * math.cos(PI * k / n), spring + rise * math.sin(PI * k / n)) for k in range(n + 1)]
         sect = arc if spring - z0 < 1e-3 else [(-w / 2, z0), (w / 2, z0)] + arc
         s, first = len(sect), len(sect) - n - 1
@@ -355,7 +384,7 @@ class Mason:
 
     def arch(self, x, w, y0, head, z0, z1, side, cap, crown=None, n=None):
         """In the frame of a wall: a block, or a cutter, with a round head, from z0 out to z1."""
-        n = n or self.by(8, 4, 3)
+        n = self.sides(w / 2, n or self.by(8, 4, 3), 0.5)
         r, h = w / 2, head - w / 2
         o = [(x - r, y0), (x + r, y0)] + [(x + r * math.cos(PI * k / n), h + r * math.sin(PI * k / n)) for k in range(n + 1)]
         self.plate(o, z0, z1, side, cap, [0, 0] + [1] * n + [0])
@@ -374,7 +403,9 @@ class Mason:
             self.box(-w / 2, w / 2, -h / 2, h / 2, 0, d.length, mat, top)
 
     def pipe(self, path, r, n, mat):
-        """A pipe along a path, mitred at its elbows."""
+        """A pipe along a path, mitred at its elbows (or bent)."""
+        if self.round:
+            n, path = self.sides(r, n), bent(path, [r] * len(path), 0.3, 2.2 * r)[0]
         p = [Vector(q) for q in path]
         m = len(p)
         way = [(p[k + 1] - p[k]).normalized() for k in range(m - 1)]
@@ -399,34 +430,37 @@ class Mason:
         f.append((tuple(range((m - 1) * n, m * n)), mat, 0, None))
         self.put(v, f)
 
-    def beam(self, path, w, h, mat, side=None):
+    def beam(self, path, w, h, mat, side=None, edge=0.0):
         """A flat bar bent along a path of one plane: w across that plane, h thick in it (one, or one to
-        each point). `side`: the way across, when the path is straight."""
+        each point). `side`: the way across, when the path is straight; `edge`: how much of its edges is worn off."""
         p = [Vector(q) for q in path]
+        hs = list(h) if isinstance(h, (list, tuple)) else [h] * len(p)
+        if self.round and len(p) > 2:
+            p, hs = bent(p, hs)
         m = len(p)
-        hs = list(h) if isinstance(h, (list, tuple)) else [h] * m
         way = [(p[k + 1] - p[k]).normalized() for k in range(m - 1)]
         if side is None:
             side = max((a.cross(b) for a in way for b in way), key=lambda q: q.length)
             if side.length < 1e-3:
                 side = way[0].cross(Vector((0, 0, 1)))
         s = Vector(side).normalized()
-        v, f, along = [], [], 0.0
+        v, f, along, q = [], [], 0.0, 8 if edge else 4
         for k in range(m):
             a, b = way[max(k - 1, 0)], way[min(k, m - 2)]
             t = (a + b).normalized()
             up = s.cross(t) * (hs[k] / 2 / max(a.dot(t), 0.4))
-            v += [tuple(p[k] + s * (x * w / 2) + up * y) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            c, d = 1 - 2 * edge / w, 1 - 2 * edge / hs[k]
+            v += [tuple(p[k] + s * (x * w / 2) + up * y) for x, y in (((-c, -1), (c, -1), (1, -d), (1, d), (c, 1), (-c, 1), (-1, d), (-1, -d)) if edge else ((-1, -1), (1, -1), (1, 1), (-1, 1)))]
         # (Corners go round the way ahead: across, then up.)
         for k in range(m - 1):
             l = (p[k + 1] - p[k]).length
-            for i in range(4):
-                j = (i + 1) % 4
-                flat = i in (1, 3) or m == 2
-                f.append(((4 * k + j, 4 * k + i, 4 * k + 4 + i, 4 * k + 4 + j), mat, 0 if flat else 1, None if flat else [(w, along), (0, along), (0, along + l), (w, along + l)]))
+            for i in range(q):
+                j = (i + 1) % q
+                flat = i % (q // 2) != 0 or m == 2
+                f.append(((q * k + j, q * k + i, q * k + q + i, q * k + q + j), mat, 2 if edge and i % 2 else 0 if flat else 1, None if flat else [(w, along), (0, along), (0, along + l), (w, along + l)]))
             along += l
-        f.append(((0, 1, 2, 3), mat, 0, None))
-        f.append(((4 * m - 1, 4 * m - 2, 4 * m - 3, 4 * m - 4), mat, 0, None))
+        f.append((tuple(range(q)), mat, 0, None))
+        f.append((tuple(reversed(range(q * m - q, q * m))), mat, 0, None))
         self.put(v, f)
 
     def mast(self, x, y, z, r, h, n=5):

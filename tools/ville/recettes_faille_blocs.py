@@ -201,7 +201,7 @@ def bloc2(k, p, s):
     front(k, (50, 50), (-12.6, 50), 18, h, s + 4, 2)
     front(k, (-18, 50), (-50, 50), 18, h, s + 6, 0)
     front(k, (-50, 50), (-50, -50), 18, h, s + 5)
-    n = k.by(28, 14, 8)
+    n = k.by(48, 14, 8)
     with k.heap("cut"):
         k.prism(ring(*c, R, n), low, h + 5, k.by(STONE, PIERS, PIERS), ROOF, DECK, edges=[1] * n)
         k.prism([(-14, -60), (20, -60), (24, -18), (-18, -18)], low, h + 5, k.by(STONE, PIERS, PIERS), ROOF, DECK)
@@ -425,7 +425,7 @@ def bloc4(k, p, s):
         k.prism([on(c, w0, a + 6), on(c, w1, a + 6), on(c, w1, b - 2), on(c, w0, b - 2)], z - SINK, z + 0.4, STONE, WATER)
     # The well, its water, its lantern.
     with k.heap("cut"):
-        n = k.by(24, 12, 6)
+        n = k.by(48, 12, 6)
         k.prism(ring(*c, r0, n), 30, 130, k.by(STONE, PIERS, PIERS), ROOF, DECK, edges=[1] * n)
     if not k.far:
         basin(k, [on((3, 0), 8.6, a) for a in range(0, 360, 45)], 30)
@@ -569,7 +569,7 @@ def bloc5(k, p, s):
         clutter(k, (28, 48.5, -4, 14), h, 7.5, 3.4, s + 23)
         clutter(k, (43, 48.5, -48, -8), h, 5, 2.6, s + 24, False)
         clutter(k, (36, 48.5, 36, 48.5), h, 6, 3, s + 25, False)
-        for x, y, t, q in ((-47.6, 25, 15, z), (47.4, 34.4, 14, h), (-24, -45, 13, z + 5)):
+        for x, y, t, q in ((-47.6, 25, 15, z), (47.4, 34.4, 14, h), (-24, -45, 13, z + 5))[: k.by(0, 3, 3)]:  # (Near they never had room, and the middle mesh does not follow.)
             k.mast(x, y, q - SINK, 0.35, t)
     stratum(k, (26, 48.5, 16, 33), h, h + 4.6)
     if not k.far:
@@ -705,7 +705,7 @@ def bloc7(k, p, s):
     front(k, (50, 7), (50, 50), 18, h, s + 3, 0)
     front(k, (50, 50), (-50, 50), 18, h, s + 4, 2)
     front(k, (-50, 50), (-50, -50), 18, h, s + 5, 1)
-    n = k.by(36, 16, 8)
+    n = k.by(48, 16, 8)
     with k.heap("cut"):
         k.hoop([(ra, low), (rb, low), (rb, h + 5), (ra, h + 5)], n, [DECK, k.by(STONE, PLATES, PLATES), STONE, k.by(STONE, PIERS, PIERS)], c)
     if not k.far:
@@ -893,7 +893,7 @@ def bloc8(k, p, s):
 
 def drum(k, x, y, r, z0, z1, top, seed):
     """A tall drum of stone in bronze ribs and hoops; top: what it carries."""
-    n = k.by(16, 9, 5 if r > 11 else 4)
+    n = k.by(32, 9, 5 if r > 11 else 4)
     o, q = ring(x, y, r, n, 0.2), random.Random(seed)
     if k.far and top in ("dome", "glass"):
         z1 += r * 0.6
@@ -911,8 +911,8 @@ def drum(k, x, y, r, z0, z1, top, seed):
         over = top in ("dome", "glass")
         way = [(r + 0.3, z0 - 0.5), (r + 1.0, z1 + 0.6), (r - 0.4, z1 + 2.8), (r * 0.66, z1 + (2.8 if over else 0.2))]
         k.beam([(*on((x, y), d, a), w) for d, w in way], 1.0, [1.7, 1.7, 1.4, 0.9], TRIM)
-    for i in range(0, n, 4):
-        a, b = o[i], o[(i + 1) % n]
+    for i in range(0, 16, 4):
+        a, b = (ring(x, y, r, 16, 0.2)[j] for j in (i, i + 1))
         windows(k, a, b, lerp(z0, z1, q.choice((0.3, 0.45, 0.55))), z1 - 3, 9, 1.3, 0.5)
     if top == "water":
         k.lathe([(0, z - SINK), (r - 0.4, z - SINK), (r - 0.4, z + 1.2), (r - 1.4, z + 1.2), (r - 1.4, z + 0.3), (0, z + 0.3)], n, [STONE, STONE, STONE, STONE, WATER], (x, y), flags=(0,))
@@ -1075,7 +1075,7 @@ def bloc10(k, p, s):
 def horn(k, a, half, t0, t1, z, steep, gap):
     """In the frame of its apex: a ribbed vault that widens as it goes, between two rays."""
     w = lambda t: t * math.tan(half) - gap
-    n = k.by(8, 5, 3)
+    n = k.by(16, 5, 3)
     sect = lambda t, more=0.0: [(t, (w(t) + more) * math.cos(PI * j / n), z + (w(t) * steep + more) * math.sin(PI * j / n) ** 0.85 if 0 < j < n else z - (8 if k.far else SINK)) for j in range(n + 1)]
     p0, p1 = sect(t0), sect(t1)
     f = []
@@ -1136,7 +1136,7 @@ def bloc11(k, p, s):
                 cleft(k, (37.5, q + 5, -1.15, 1.15), 42, h, 16, top=h + 1, deep=(q - 40) / 2)
     # The concourse: a quarter of a round, three slabs slid back from one another, water at its foot.
     def quarter(r, z0, z1, mats, a0=3, a1=87, at=c):
-        n = k.by(16, 8, 3)
+        n = k.by(28, 8, 3)
         k.loft([([at] + [on(at, r, lerp(a0, a1, i / n)) for i in range(n + 1)], z) for z in (z0, z1)], mats, ROOF, TRIM, edges=[0] + [1] * n + [0])
     e = (-48.5, -48.5)
     with k.heap("cut"):

@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------- the racks
 // Dwellings hung in trays between pylons, painted long ago in four colours, and all that shines on them:
-// signs in a writing nobody reads, screens, lines of light along the edges.
+// signs in Japanese over small shops, screens with their ads, lines of light along the edges.
 
 const NEONS: array<vec3f, 4> = array<vec3f, 4>(vec3f(1.0, 0.035, 0.36), vec3f(0.035, 0.70, 1.0), vec3f(1.0, 0.56, 0.025), vec3f(1.0, 0.065, 0.025));
 
@@ -15,6 +15,8 @@ fn rack_neon(own: vec2f, kind: i32) -> i32 {
 fn rack_shines(code: i32, own: vec2f, neon: i32) -> bool {
     if (code / 17 >= 4) { return true; }
     if (neon == 0) { return false; }
+    // (Where a house pays for its light, all its screens run.)
+    if (code / 17 == 3) { return true; }
     let h = fract(f32(code) * 0.618 + own.x * 17.0);
     if (neon == 1) { return (code >= 17) && (h < 0.40); }
     return h < 0.60;
@@ -28,12 +30,12 @@ fn rack_unlit(i: PlantOut, N: vec3f, v: vec3f, code: i32, own: vec2f, fw: vec2f,
     if (what == 1 || what == 2) {
         alb = mix(vec3f(0.075), rack_paint(fract(own.x * 31.0 + f32(which) * 0.37)), 0.75) * 0.75;
         let f = max(max(fw.x, fw.y), 1e-4);
-        let c = i.uv;
-        let h = grain3(vec3f(floor(c), f32(which) * 7.0 + floor(own.x * 61.0)));
-        let p = select(c - floor(c), (c - floor(c)).yx, which >= 8);
-        let ink = clamp((0.055 - letter(p, h)) / f + 0.5, 0.0, 1.0);
+        let ink = clamp(letter_at(i.uv, which, own, false, f) / f + 0.5, 0.0, 1.0);
         alb = mix(alb, vec3f(0.36, 0.33, 0.28), mix(0.17, ink, smoothstep(1.4, 0.45, f)) * 0.8);
-    } else if (what == 3 || which == 16) {
+    } else if (what == 3) {
+        // (The same ads, printed: they turn, and do not shine.)
+        alb = ad_at(i.uv, which, own, false, fw) * 0.42;
+    } else if (which == 16) {
         alb = vec3f(0.012, 0.014, 0.018);
         pane = 1.0;
     }
@@ -128,6 +130,55 @@ fn hue_of(which: i32, own: vec2f, fixed_: bool) -> i32 {
     return array<i32, 8>(0, 1, 0, 2, 1, 3, 0, 1)[(which + select(i32(own.x * 8.0), 0, fixed_)) & 7];
 }
 
+// How far inside a stroke of its Japanese letter a point of a sign is, in letters. `c` counts them, 64 more for each
+// letter the sign has (signs.rs): words of one to four, a blank between. Those from 8 on read from above to below.
+fn letter_at(c: vec2f, which: i32, own: vec2f, fixed_: bool, f: f32) -> f32 {
+    let tall = which >= 8;
+    let along = select(c.x, c.y, tall);
+    let n = i32(along / 64.0);
+    let at = vec2i(floor(select(vec2f(c.x - 64.0 * f32(n), c.y), vec2f(c.x, c.y - 64.0 * f32(n)), tall)));
+    let k = clamp(select(at.x, n - 1 - at.y, tall), 0, max(n - 1, 0));
+    let line = select(at.y, at.x, tall);
+    let long = min(n - k / 5 * 5, 4);
+    if (k % 5 >= long) { return -1.0; }
+    let h = grain3(vec3f(f32(k / 5), f32(line), f32(which) * 7.0 + floor(own.x * 61.0) * select(1.0, 0.0, fixed_))).x;
+    let glyph = (WORDS[(long - 1) * 8 + min(i32(h * 8.0), 7)] >> u32(8 * (k % 5))) & 255u;
+    var p = clamp(fract(c), vec2f(0.02), vec2f(0.98));
+    if (tall && glyph == LONG_STROKE) { p = vec2f(1.0 - p.y, p.x); }
+    let q = (vec2f(f32(glyph % 8u), f32(glyph / 8u)) + p) / 8.0;
+    return (textureSampleLevel(grain, soft, q, 3, clamp(log2(f * 128.0), 0.0, 5.0)).r - 0.5) * 0.25;
+}
+
+// The ads of a screen, two or three in turn. Its uv count ads (signs.rs); `which`: + 4 a long band where they go by
+// without end, + 8 those that stand.
+fn ad_at(c: vec2f, which: i32, own: vec2f, fixed_: bool, fw: vec2f) -> vec3f {
+    let h = grain3(vec3f(f32(which) + 0.5, select(floor(own * 61.0), vec2f(3.0, 8.0), fixed_)));
+    let many = select(2, 3, h.x > 0.35);
+    let stands = which >= 8;
+    let t = u.cam.w + 60.0 * h.y;
+    var x = select(c.x, -c.y, stands);
+    var turn_: i32;
+    if ((which & 4) != 0) {
+        x += t * 0.07;
+        turn_ = i32(floor(x));
+        x = fract(x);
+    } else {
+        // Seven seconds each, then the next one pushes it away. (None is wider than one and a half: no seam at rest.)
+        if (stands) { x += 1.0; }
+        turn_ = i32(floor(t / 7.0));
+        x += 1.5 * smoothstep(6.1, 7.0, t - 7.0 * floor(t / 7.0));
+        if (x > 1.25) { x -= 1.5; turn_ += 1; }
+    }
+    let n = (i32(h.z * 11.99) + 5 * (turn_ % many)) % 12;
+    let sheet = select(vec2f(2.0, 3.0), vec2f(3.0, 2.0), stands);
+    let lod = clamp(log2(max(fw.x / sheet.x, fw.y / sheet.y) * 1024.0) - 0.4, 0.0, 5.0);
+    let rim = 0.5 * exp2(ceil(lod)) / 1024.0 * sheet;
+    let p = clamp(select(vec2f(x, c.y), vec2f(c.x, 1.0 - x), stands), rim, 1.0 - rim);
+    let k = n % 6;
+    let q = (vec2f(f32(k % i32(sheet.x)), f32(k / i32(sheet.x))) + p) / sheet;
+    return pow(textureSampleLevel(grain, soft, q, 4 + n / 6 + select(0, 2, stands), lod).rgb, vec3f(2.2));
+}
+
 // All that shines (matter 42). The generator says which it is (atelier.py, `signs`): 17 numbers to each of 0 a
 // tube, 1 letters of light, 2 dark letters on a lit sheet, 3 a screen, 4 the inside of a stall. `c`: where on
 // it, in cells or metres; `fw`: how much of that a pixel covers.
@@ -148,42 +199,22 @@ fn neon_sign(code: i32, c: vec2f, fw: vec2f, own: vec2f, fixed_: bool) -> vec3f 
     }
     if (kind == 0) { return hue + 0.10; }
     if (kind == 1 || kind == 2) {
-        // (Some run along, a letter at a time.)
-        // (From 8 on they stand one over the other.)
-        let tall = which >= 8;
-        let runs = select(0.0, floor(t * 1.6), which % 8 == 3 && grain3(vec3f(own * 71.0, 3.0)).x < 0.4);
-        let cell = floor(c) + select(vec2f(runs, 0.0), vec2f(0.0, runs), tall);
-        let h = grain3(vec3f(cell, f32(which) * 7.0 + floor(own.x * 61.0) * select(1.0, 0.0, fixed_)));
-        let p = select(c - floor(c), (c - floor(c)).yx, tall);
         let shown = smoothstep(1.4, 0.45, f);
-        let d = letter(p, h);
+        let d = letter_at(c, which, own, fixed_, f);
         // (Now and then a letter that has lost its hold.)
-        let bad = select(1.0, step(0.35, fract(sin(floor(t * 11.0) * 12.9898 + cell.x) * 43758.5)), h.z > 0.965);
-        let ink = clamp((0.055 - d) / f + 0.5, 0.0, 1.0);
+        let bad = select(1.0, step(0.35, fract(sin(floor(t * 11.0) * 12.9898 + floor(c.x)) * 43758.5)), grain3(vec3f(floor(c), f32(which) + floor(own.x * 61.0))).z > 0.965);
+        let ink = clamp(d / f + 0.5, 0.0, 1.0);
         if (kind == 1) {
-            let halo = exp(-max(d - 0.05, 0.0) * 9.0) * 0.12;
+            let halo = exp(min(d, 0.0) * 14.0) * 0.14;
             return mix(hue * 0.30, (hue + 0.16) * ink * 1.15 * bad + hue * (halo + 0.035), shown);
         }
         return mix(hue * 0.40, hue * (0.60 - 0.56 * ink * bad), shown);
     }
     if (kind == 3) {
-        // Folds that drift, like the grain of a wood or water, in three colours.
-        let s = f32(which) * 3.7 + 11.0 * floor(own.x * 8.0) * select(1.0, 0.0, fixed_);
-        var p = c * 0.55;
-        p += 0.55 * vec2f(sin(p.y * 1.9 + s + t * 0.11), sin(p.x * 1.6 - s + t * 0.09));
-        p += 0.35 * vec2f(sin(p.y * 3.1 - s * 2.0 - t * 0.07), sin(p.x * 3.7 + s));
-        let v = sin(p.x * 2.2 + p.y * 1.3 + s) + 0.6 * sin(p.y * 2.9 - p.x * 1.1 + t * 0.15);
-        let band = fract(v * 1.3 + t * 0.02);
-        let a = NEONS[hue_of(which, own, fixed_)];
-        let b = NEONS[(hue_of(which, own, fixed_) + 1) & 3];
-        let edge = 1.3 * f;
-        var col = mix(vec3f(0.05, 0.012, 0.10), a * 0.50, smoothstep(0.30 - edge, 0.30 + edge, band));
-        col = mix(col, mix(b, vec3f(0.75, 0.85, 1.0), 0.25) * 0.42, smoothstep(0.66 - edge, 0.66 + edge, band));
-        // (Its points, close by; a line that goes down it.)
-        let dots = c * 14.0 - floor(c * 14.0) - 0.5;
-        let near_ = smoothstep(0.05, 0.015, f);
-        col *= mix(1.0, 1.9 * smoothstep(0.52, 0.22, length(dots)), near_);
-        return col * (0.86 + 0.14 * sin(c.y * 1.5 + t * 1.3));
+        // (Its points, close by.)
+        let p = c * 160.0;
+        let dots = mix(1.0, 1.7 * smoothstep(0.62, 0.20, length(p - floor(p) - 0.5)), 0.6 * smoothstep(0.0030, 0.0010, f));
+        return ad_at(c, which, own, fixed_, fw) * dots * 0.24;
     }
     // The inside of a stall: its back wall lit from above, shelves, what is on them.
     let bay = floor(c.x / 2.6);

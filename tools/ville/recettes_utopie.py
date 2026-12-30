@@ -911,7 +911,7 @@ def someone(k, x, y, z, turn, r):
 
 # ---- The square ----
 
-def plaza(k, p, s):
+def square_afar(k, p, s):
     """The square: pale stone level with the deck, two broad walks free across it; water in steps round a flower of
     composite with a heart of light, a gallery under three petals, a wood in raised beds, a sports ground and its
     seats; a rail of glass over the void."""

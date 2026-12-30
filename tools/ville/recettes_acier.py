@@ -1588,7 +1588,7 @@ def tribune(k, h, r):
             tube(k, (x - 1.1, -18.56, h + .08), (x + 1.1, -18.56, h + .08), .02, WARM)
 
 
-def plaza(k, p, s):
+def square_afar(k, p, s):
     """The square: dark stone and great plates of steel, level with the deck; two broad walks free across it. In one corner two
     slabs that lean together over black water, in the next a low plated house with a lit hall, a mouth that leads down, a
     tribune of thick plates with three blades; round it all a wall one can lean on."""

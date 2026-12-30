@@ -41,6 +41,8 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `recettes_<style>_gradins.py` | ses six immeubles d'habitation en gradins, faits de cellules |
 | `recettes_acier_dalle_sols.py`, `recettes_acier_dalle_lieux.py` | la dalle des quartiers d'affaires (acier seulement) : ses sols, puis ce qui y est posé ; formes de sculta `dalle_*`, `lieu_*` |
 | `recettes_<style>_port.py` | son spatioport et la tour de contrôle |
+| `recettes_place.py`, `recettes_<style>_place.py`, `recettes_mobilier.py` | les places vues à hauteur d'homme : arêtes adoucies, bancs, étals, garde-corps (néon et consortium : dans leurs recettes, avec `recettes_mobilier.py`) |
+| `enseignes.py` | la planche de caractères japonais des enseignes du néon et les douze fausses pubs en français de ses écrans (à relancer après avoir changé `MOTS` ou `PUBS` ; Blender apporte la police) |
 | `silhouette.py` | la règle des tours : du plus large, en bas, au plus fin, en haut |
 | `grammaire.py` | les mots des recettes : façades, toits, édicules, morceaux de tours |
 | `kit.py` | les outils du maçon : solides fermés, matières, uv |
@@ -174,3 +176,12 @@ Les solides y sont seulement posés les uns dans les autres : ni booléens, ni d
 Trois autres encore, de la même façon : `style_beton.py`, `style_aile.py` (coques et pétales) et `style_serre.py`
 (terrasses et serres), que met en scène `etalage.py` ; la commande est en tête du fichier. Le béton est depuis dans le
 programme : `recettes_beton.py`.
+
+## À hauteur d'homme
+
+- `ronds=True` dans `sortes.py` donne aux courbes proches assez de côtés pour qu'on ne les compte pas ; `de(nom, style)` lit une sorte avec ce que son style y change.
+- Le programme ajoute lui-même, au chargement, ce qui sert à ceux qui y travaillent (`town/dress.rs`) : couvertines, garde-corps, échelles, portes,
+  descentes d'eau, chemins de câbles. Rien à dessiner dans les recettes ; au-delà de 125 m ils disparaissent. Les places, la dalle et les ports n'en ont pas.
+- Les arêtes vives sont arrondies à l'image (`edges_worn` dans low_city.wgsl), de 5,5 cm : ne pas ajouter de chanfrein pour cela.
+- Néon : `town/signs.rs` mesure chaque enseigne et chaque écran au chargement. Une recette n'a qu'à poser `board(...)` avec LETTERS, SHEET ou SCREEN :
+  les mots s'ajustent au nombre de lettres, et un écran montre deux ou trois pubs à tour de rôle, ou les fait défiler s'il est très long.

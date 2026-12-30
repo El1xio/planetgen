@@ -10,6 +10,7 @@ import math
 import random
 from kit import BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, facet, grown, lerp, rect, square
 from mathutils import Matrix, Vector
+from recettes_mobilier import bench, bent, bin_, bolt, cabinet, cooler, fine as small, footing, grille, railing, raw, rod, soft_box, trunk
 from recettes_neon import laid, less, panel, stand
 
 SUNK = 0.06  # how deep what is laid on goes into what bears it
@@ -117,7 +118,7 @@ def gantry(k, x, y0, y1, z, h, r, load=True):
 
 def stack(k, x, y, z, r, h, hoops=3):
     """A stack: its foot, its hoops, its ochre ring, a red mouth."""
-    n = k.by(12, 7, 4)
+    n = k.by(16, 7, 4)
     if k.far:
         return k.lathe([(r * 1.2, z - .3), (r * .9, z + h)], n, STONE, (x, y), top=LAMP, flags=(1,))
     prof = [(r * 1.45, z - .3), (r * 1.45, z + h * .09), (r, z + h * .19), (r * .87, z + h * .72), (r * .87, z + h * .80), (r * .85, z + h * .94), (r * 1.05, z + h * .95), (r * 1.05, z + h), (r * .78, z + h), (r * .7, z + h - r * .5)]
@@ -284,7 +285,7 @@ def flank(k, prof, y, face, z0, z1, r, step=17.0, halls=True, light=1.0):
 def mains(k, path, r, mat=STONE):
     """A pipe of the yard."""
     if not k.far:
-        k.pipe(path, r, k.by(7, 4, 3), mat)
+        k.pipe(path, r, k.by(9, 4, 3), mat)
 
 
 def castle(k, back, d, top, y0, y1, w=14.0):
@@ -523,8 +524,524 @@ def vaults(k, p, s):
             k.box(11.2, 16.8, -52, 52.4, 82, 90, SHELL)
 
 
+def box_of_goods(k, x0, x1, y0, y1, z, mat, back=False):
+    """A freight box one stands beside: its sides folded like a screen, a frame, the castings by which it is lifted, two
+    doors with their bars, keepers and handles at one end."""
+    h, d = 2.60, .06
+    for x in (x0, x1 - .16):
+        for y in (y0, y1 - .16):
+            k.box(x, x + .16, y, y + .16, z + .01, z + h, mat)
+            less(k, 0, 1)
+            for q in (0, h - .10):
+                k.box(x - .008, x + .168, y - .008, y + .168, z + q, z + q + .115, TRIM)
+                less(k, 0, 3 if x == x0 else 5, 4 if y == y0 else 2, *(() if q else (1,)))
+    for y in (y0 + .02, y1 - .10):
+        for q in (.03, h - .13):
+            k.box(x0 + .16, x1 - .16, y, y + .08, z + q, z + q + .11, mat)
+            less(k, 3, 5)
+    a, b, n = x0 + .16, x1 - .16, 11
+    for y, s in ((y0 + .03, 1), (y1 - .03, -1)):
+        pts = [(a, 0.0)]
+        for i in range(n):
+            pts += [(lerp(a, b, (i + q) / n), e) for q, e in ((.40, 0.0), (.50, d), (.90, d), (1.0, 0.0))]
+        v = [(x, y + s * e, z + q) for q in (.13, h - .12) for x, e in pts]
+        m = len(pts)
+        f = [((i, i + 1, m + i + 1, m + i), mat, 0, None) for i in range(m - 1)]
+        raw(k, v, f if s > 0 else [(tuple(reversed(c)), *q) for c, *q in f])
+    k.box(x0 + .05, x1 - .05, y0 + .05, y1 - .05, z + h - .06, z + h - .025, mat)
+    less(k, 0, 2, 3, 4, 5)
+    for x, s in ((x0, -1), (x1, 1)):
+        e = x - s * .03
+        k.put([(e, y, z + q) for y, q in ((y0 + .1, .1), (y1 - .1, .1), (y1 - .1, h - .1), (y0 + .1, h - .1))] + [(e - s * .02, y, z + q) for y, q in ((y0 + .1, .1), (y1 - .1, .1), (y1 - .1, h - .1), (y0 + .1, h - .1))], [((0, 1, 2, 3), mat, 0, None), ((7, 6, 5, 4), mat, 0, None), ((1, 0, 4, 5), mat, 0, None), ((2, 1, 5, 6), mat, 0, None), ((3, 2, 6, 7), mat, 0, None), ((0, 3, 7, 4), mat, 0, None)])
+        less(k, 1, 2, 3, 4, 5)
+        if (s > 0) == back:
+            for i in range(5):
+                y = lerp(y0 + .3, y1 - .3, i / 4)
+                k.box(min(e, e + s * .035), max(e, e + s * .035), y - .11, y + .11, z + .14, z + h - .14, mat)
+                less(k, 0, 1, 5 if s > 0 else 3)
+            continue
+        m = (y0 + y1) / 2
+        k.box(min(e, e + s * .02), max(e, e + s * .02), m - .02, m + .02, z + .12, z + h - .12, TRIM)
+        for y in (m - .82, m - .32, m + .32, m + .82):
+            rod(k, [(e + s * .045, y, z + .10), (e + s * .045, y, z + h - .08)], .019, 6)
+            for q in (h - .18,):
+                k.box(min(e, e + s * .068), max(e, e + s * .068), y - .05, y + .05, z + q, z + q + .06, TRIM)
+                less(k, 5 if s > 0 else 3)
+            t = .30 if y < m else -.30
+            k.box(min(e + s * .055, e + s * .075), max(e + s * .055, e + s * .075), min(y, y + t), max(y, y + t), z + 1.10, z + 1.14, TRIM)
+            less(k, 5 if s > 0 else 3)
+        for q in (.35, 1.2, 2.1):
+            for y in (y0 + .14, y1 - .20):
+                k.box(min(e, e + s * .03), max(e, e + s * .03), y, y + .06, z + q, z + q + .13, TRIM)
+                less(k, 5 if s > 0 else 3)
+
+
+def rows(k, p, z, r, most, share, mats=(HULL, SHELL, HULL, STONE)):
+    """Freight one walks among: straight rows of whole boxes, one on the other."""
+    x0, x1, y0, y1 = p
+    for i in range(max(1, int((x1 - x0) / 12.8))):
+        x = x0 + 12.8 * i
+        for j in range(max(1, int((y1 - y0) / 2.9))):
+            if r.random() < share:
+                for q in range(r.randint(1, most)):
+                    box_of_goods(k, x + .1 * (q % 2), min(x + 12.2, x1) + .1 * (q % 2) - .1, y0 + 2.9 * j, y0 + 2.9 * j + 2.44, z + 2.62 * q, mats[(i + j + q) % len(mats)], r.random() < .5)
+
+
+def lit_mast(k, x, y, z, h):
+    """A rack of hard lights on a pole one stands beside: a flange with its bolts and stiffeners, a collar, steps up it, each
+    light in its hood."""
+    k.lathe([(.52, z - .01), (.52, z + .035), (.50, z + .05)], 20, TRIM, (x, y), TRIM, flags=(2,))
+    less(k, -2)
+    for i in range(6):
+        a = TAU * i / 6 + .2
+        bolt(k, x + .42 * math.cos(a), y + .42 * math.sin(a), z + .05, .036, .03)
+        with k.at(x, y, z, a + PI / 6):
+            k.put([(q, e, w) for e in (-.012, .012) for q, w in ((.2, .05), (.47, .05), (.2, .42))], [((0, 1, 2), TRIM, 0, None), ((5, 4, 3), TRIM, 0, None), ((0, 3, 4, 1), TRIM, 0, None), ((1, 4, 5, 2), TRIM, 0, None), ((2, 5, 3, 0), TRIM, 0, None)])
+            less(k, 2, 4)
+    k.lathe([(.23, z + .03), (.20, z + 2.2), (.13, z + h + .2)], 14, SHELL, (x, y), TRIM)
+    less(k, -2)
+    k.lathe([(.25, z + 2.14), (.25, z + 2.26)], 14, TRIM, (x, y))
+    soft_box(k, x - .13, x + .13, y - .36, y - .16, z + 1.05, z + 1.55, MACHINE, r=.02, under=True)
+    for i in range(int((h - 3) / .6)):
+        k.box(x - .34, x + .34, y - .014, y + .014, z + 2.7 + .6 * i, z + 2.728 + .6 * i, TRIM)
+    k.box(x - 2.1, x + 2.1, y - .10, y + .10, z + h - .02, z + h + .10, TRIM)
+    k.box(x - 2.1, x + 2.1, y - .10, y + .10, z + h + 1.10, z + h + 1.20, TRIM)
+    for i in range(3):
+        c = x - 1.25 + 1.25 * i
+        soft_box(k, c - .56, c + .56, y - .30, y + .18, z + h + .08, z + h + 1.12, MACHINE, r=.05, under=True)
+        k.box(c - .5, c + .5, y - .335, y - .28, z + h + .15, z + h + 1.05, ENGINE)
+        less(k, 4)
+        k.put([(u, y + q, z + h + w) for u in (c - .58, c + .58) for q, w in ((-.28, 1.13), (-.62, 1.05), (-.62, 1.08), (-.28, 1.17))], [((0, 1, 2, 3), TRIM, 0, None), ((7, 6, 5, 4), TRIM, 0, None)] + [((j, 4 + j, 4 + (j + 1) % 4, (j + 1) % 4), TRIM, 0, None) for j in range(4)])
+
+
+def bollard(k, x, y, z, mat=SHELL):
+    """What ships are tied to: a flange held by eight bolts, a waist, a round head."""
+    k.lathe([(.58, z - .01), (.58, z + .04)], 24, TRIM, (x, y))
+    less(k, -2)
+    for i in range(6):
+        bolt(k, x + .49 * math.cos(TAU * i / 6), y + .49 * math.sin(TAU * i / 6), z + .04, .036, .03)
+    k.lathe([(.42, z + .03), (.33, z + .13), (.29, z + .30), (.29, z + .62), (.34, z + .76), (.46, z + .86), (.54, z + .93), (.55, z + 1.0), (.52, z + 1.06), (.45, z + 1.10), (.32, z + 1.12)], 19, mat, (x, y), mat)
+    less(k, -2)
+
+
+def hatch(k, x, y, w, d, z):
+    """A cover over the deep: a curb, two leaves with folded ribs, hinges, rings to lift them by, blades round it."""
+    soft_box(k, x, x + w, y, y + d, z - .02, z + .34, TRIM, r=.04, n=2)
+    for i in range(2):
+        a, b = x + .12 + i * (w - .20) / 2, x + .08 + (i + 1) * (w - .20) / 2
+        soft_box(k, a, b, y + .12, y + d - .12, z + .33, z + .46, PLATES, r=.03)
+        for j in range(3):
+            q = lerp(a, b, (j + .5) / 3)
+            soft_box(k, q - .10, q + .10, y + .30, y + d - .30, z + .45, z + .50, PLATES, r=.025)
+        for q in (.2, .8):
+            u, v = (x + .02, y + d * q) if i == 0 else (x + w - .30, y + d * q)
+            soft_box(k, u, u + .28, v - .16, v + .16, z + .33, z + .52, SHELL, r=.03)
+            rod(k, [(u + .14, v - .22, z + .50), (u + .14, v + .22, z + .50)], .035, 8, ends=True)
+        c = (b - .22) if i == 0 else (a + .22)
+        rod(k, bent([(c, y + d / 2 - .16, z + .45), (c, y + d / 2 - .16, z + .58), (c, y + d / 2 + .16, z + .58), (c, y + d / 2 + .16, z + .45)], .05, 2), .016, 6)
+    for t in (0, PI):
+        with k.at(x + w / 2, y + d / 2, z, t):
+            k.box(-w * .4, w * .4, -d / 2 - .004, -d / 2 + .01, .08, .27, UNDER)
+            less(k, 0, 1, 3, 4, 5)
+            grille(k, -w * .4, w * .4, -d / 2 - .03, .08, .27, 3, TRIM, .02)
+
+
+def flanged(k, x0, x1, y, z, r, mat, valve=None):
+    """A pipe of the yard along x: it comes up out of the floor and goes back into it, joined by flanges; a valve on it."""
+    up = z + .70
+    k.pipe(bent([(x0, y, z - .02), (x0, y, up), (x1, y, up), (x1, y, z - .02)], 2.2 * r, 3), r, 18, mat)
+    less(k, -1, -2)
+    for x in (x0, x1):
+        k.lathe([(r * 1.6, z - .01), (r * 1.6, z + .05), (r * 1.15, z + .06)], 16, TRIM, (x, y))
+        less(k, -2)
+    marks = [lerp(x0, x1, q) for q in (.16, .50, .84)]
+    for x in marks:
+        with k.frame(Matrix.Translation((x, y, up)) @ Matrix.Rotation(PI / 2, 4, "Y")):
+            for q in (-.055, .008):
+                k.lathe([(r * 1.42, q), (r * 1.42, q + .047)], 20, TRIM)
+            for i in range(6):
+                a = TAU * i / 6
+                rod(k, [(r * 1.24 * math.cos(a), r * 1.24 * math.sin(a), -.09), (r * 1.24 * math.cos(a), r * 1.24 * math.sin(a), .09)], .018, 4, ends=True)
+    if valve is not None:
+        x = lerp(x0, x1, valve)
+        with k.at(x, y):
+            with k.frame(Matrix.Translation((0, 0, up)) @ Matrix.Rotation(PI / 2, 4, "Y")):
+                k.lathe([(r * 1.1, -.30), (r * 1.45, -.16), (r * 1.45, .16), (r * 1.1, .30)], 16, SHELL)
+            k.lathe([(r * .6, up + r), (r * .6, up + r * 1.9), (r * .3, up + r * 2.0), (.022, up + r * 2.1), (.022, up + r * 3.1)], 10, TRIM)
+            k.hoop([(.21 + .02 * math.cos(q * TAU / 5), up + r * 3 + .02 * math.sin(q * TAU / 5)) for q in range(5)], 16, SHELL)
+            for i in range(2):
+                with k.at(turn=i * PI / 2 + .3):
+                    k.box(-.20, .20, -.012, .012, up + r * 3 - .01, up + r * 3 + .012, SHELL)
+
+
+def wicket(k, x, w, y0, h, mat=SHELL, glass=True):
+    """On a wall: a door in its frame, its own panes, hinges, handle, a hood over it, a sill."""
+    for a, b in ((x - w / 2 - .12, x - w / 2), (x + w / 2, x + w / 2 + .12)):
+        soft_box(k, a, b, y0, y0 + h + .12, -.05, .14, TRIM, r=.015)
+    soft_box(k, x - w / 2, x + w / 2, y0 + h, y0 + h + .12, -.05, .14, TRIM, r=.015)
+    soft_box(k, x - w / 2 + .012, x + w / 2 - .012, y0 + .02, y0 + h - .012, -.05, .05, mat, r=.012)
+    if glass:
+        soft_box(k, x - w * .28, x + w * .28, y0 + h * .56, y0 + h * .86, .04, .068, TRIM, r=.01)
+        k.box(x - w * .22, x + w * .22, y0 + h * .59, y0 + h * .83, .05, .074, BANDS)
+        less(k, 0)
+    soft_box(k, x - w * .32, x + w * .32, y0 + .14, y0 + h * .44, .04, .062, mat, r=.01)
+    for q in (.16, .5, .84):
+        rod(k, [(x - w / 2 + .03, y0 + h * q - .07, .06), (x - w / 2 + .03, y0 + h * q + .07, .06)], .018, 6, ends=True)
+    rod(k, bent([(x + w * .36, y0 + h * .44, .05), (x + w * .36, y0 + h * .44, .11), (x + w * .36, y0 + h * .54, .11), (x + w * .36, y0 + h * .54, .05)], .03, 2), .013, 6)
+    soft_box(k, x - w / 2 - .25, x + w / 2 + .25, y0 + h + .22, y0 + h + .30, -.05, .62, SHELL, r=.02)
+
+
+def booth(k, x, y, z, turn):
+    """Where the watchman sits: glazed on three sides over a panelled foot, a door behind, a roof that stands out, its lamp."""
+    with k.at(x, y, z, turn):
+        soft_box(k, -1.35, 1.35, -1.25, 1.25, -.02, .12, TRIM, r=.02)
+        soft_box(k, -1.2, 1.2, -1.1, 1.1, .11, .98, STONE, r=.04, n=2)
+        k.box(-1.12, 1.12, -1.02, 1.02, .97, 2.32, BANDS)
+        less(k, 0, 1)
+        for u in (-1.2, 1.08):
+            for v in (-1.1, .98):
+                soft_box(k, u, u + .12, v, v + .12, .97, 2.34, SHELL, r=.02)
+        for a, l, n in ((0, 1.2, 3), (PI / 2, 1.1, 2), (-PI / 2, 1.1, 2)):
+            with k.at(turn=a):
+                d = -1.1 if a == 0 else -1.2
+                for i in range(1, n):
+                    u = lerp(-l, l, i / n)
+                    k.box(u - .03, u + .03, d + .01, d + .10, .97, 2.33, TRIM)
+                    less(k, 0, 1, 4)
+                soft_box(k, -l + .1, l - .1, d - .03, d + .1, .96, 1.02, TRIM, r=.014)
+                for i in range(n):
+                    k.box(lerp(-l, l, i / n) + .10, lerp(-l, l, (i + 1) / n) - .10, d - .016, d + .02, .24, .86, STONE)
+                    less(k, 4)
+        soft_box(k, -1.5, 1.5, -1.5, 1.35, 2.32, 2.50, SHELL, r=.05, n=2, under=True)
+        soft_box(k, -1.2, 1.2, -1.1, 1.0, 2.49, 2.58, TRIM, r=.03)
+        cooler(k, -.5, .5, 2.62, 3.12, .5, .8)
+        with k.wall((1, 1.1), (-1, 1.1)):
+            wicket(k, 1.0, .85, .12, 2.05)
+
+
+def flight_(k, x, y0, z0, n, w, rise=.19, run=.27):
+    """Steps of grating between two stringers, up toward -y; a handrail; a landing at the top."""
+    y1, z1 = y0 - n * run, z0 + n * rise
+    for u in (x - w / 2 - .03, x + w / 2 + .03):
+        k.put([(u + e, y, z) for e in (-.03, .03) for y, z in ((y0 + .05, z0), (y1, z1 - .12), (y1, z1 + .10), (y0 + .05, z0 + .24))], [((0, 1, 2, 3), SHELL, 0, None), ((7, 6, 5, 4), SHELL, 0, None)] + [((j, 4 + j, 4 + (j + 1) % 4, (j + 1) % 4), SHELL, 0, None) for j in range(4)])
+        rod(k, bent([(u, y0 - .1, z0 + .1), (u, y0 - .1, z0 + 1.10), (u, y1, z1 + 1.05), (u, y1 - 1.3, z1 + 1.05)], .12, 2), .024, 8)
+        for i in range(1, 5):
+            t = i / 4
+            rod(k, [(u, lerp(y0, y1, t), lerp(z0, z1, t) + .05), (u, lerp(y0, y1, t), lerp(z0, z1, t) + 1.05)], .018, 6)
+    for i in range(n):
+        y, z = y0 - run * (i + 1), z0 + rise * (i + 1)
+        grating(k, x - w / 2, x + w / 2, y, y + run + .02, z, 4)
+    grating(k, x - w / 2 - .06, x + w / 2 + .06, y1 - 1.3, y1, z1, 14)
+    for q in ((x - w / 2, y1 - 1.2), (x + w / 2, y1 - 1.2), (x - w / 2, y1 - .1), (x + w / 2, y1 - .1)):
+        rod(k, [(*q, z0), (*q, z1 - .04)], .045, 9)
+        footing(k, *q, z0, .22, r=.018)
+    return y1 - .65, z1
+
+
+def grating(k, x0, x1, y0, y1, z, n):
+    """Bars on edge in a frame, one sees between them; its top at z."""
+    for y in (y0, y1 - .012):
+        k.box(x0, x1, y, y + .012, z - .045, z, TRIM)
+    for i in range(1, n):
+        y = lerp(y0, y1, i / n)
+        k.box(x0, x1, y - .005, y + .005, z - .03, z - .003, TRIM)
+        less(k, 3, 5)
+    for x in (x0, x1 - .012):
+        k.box(x, x + .012, y0, y1, z - .045, z - .001, TRIM)
+
+
+def gully(k, x0, x1, y, z):
+    """A drain along the walk: two lips, bars across."""
+    k.box(x0, x1, y - .13, y + .13, z - .02, z + .012, UNDER)
+    less(k, 0, 2, 3, 4, 5)
+    for d in (-.17, .13):
+        k.box(x0, x1, y + d, y + d + .04, z - .02, z + .034, TRIM)
+        less(k, 0)
+    n = round((x1 - x0) / .55)
+    for i in range(n):
+        x = lerp(x0, x1, (i + .5) / n)
+        k.box(x - .03, x + .03, y - .13, y + .13, z - .02, z + .028, TRIM)
+        less(k, 0, 2, 4)
+
+
+def track(k, x0, x1, y, z):
+    """A rail for the crane: a sole, a head, clips by pairs."""
+    k.box(x0, x1, y - .15, y + .15, z - .02, z + .03, TRIM)
+    less(k, 0)
+    soft_box(k, x0, x1, y - .055, y + .055, z + .02, z + .16, STONE, r=.018)
+    n = round((x1 - x0) / 2.2)
+    for i in range(n):
+        x = lerp(x0, x1, (i + .5) / n)
+        for d in (-.13, .07):
+            k.box(x - .05, x + .05, y + d, y + d + .06, z + .028, z + .06, TRIM)
+            less(k, 0)
+    for x in (x0 + .15, x1 - .15):
+        soft_box(k, x - .15, x + .15, y - .20, y + .20, z, z + .55, SHELL, r=.04, n=2)
+
+
+def portal(k, x, y0, y1, z, h):
+    """The crane that straddles the hatch: bogies on two rails, legs of plate with their flanges, a girder of box plate with
+    walkway and rail, the trolley, a beam that grips the boxes, hung from four ropes."""
+    if not k.near:
+        for y in (y0, y1):
+            for d in (-1, 1):
+                k.bar((x + d * 3.6, y, z - SUNK), (x + d * 1.6, y, z + h), .8, .8, SHELL)
+        k.box(x - 2.1, x + 2.1, y0 - 1.2, y1 + 1.2, z + h - .1, z + h + 1.7, SHELL)
+        return
+    for y, s in ((y0, 1), (y1, -1)):
+        for d in (-1, 1):
+            a, b = x + d * 3.6, x + d * 1.6
+            # A bogie: two wheels in a case.
+            soft_box(k, a - .95, a + .95, y - .30, y + .30, z + .42, z + .92, SHELL, r=.05, n=2, under=True)
+            for u in (-.55, .55):
+                with k.frame(Matrix.Translation((a + u, y, z + .40)) @ Matrix.Rotation(PI / 2, 4, "X")):
+                    k.lathe([(.25, -.09), (.25, .09)], 18, TRIM)
+                    k.lathe([(.29, .06), (.29, .10)], 18, TRIM)
+                    k.lathe([(.08, -.33), (.08, .33)], 10, TRIM)
+            with k.at(a, y - .30, z):
+                grille(k, -.35, .35, -.012, .56, .78, 3, TRIM, .02)
+            # A leg: four faces that lean, flanges down its corners.
+            o = lambda c, w: rect(c - w, c + w, y - w, y + w)
+            k.loft([(o(a, .36), z + .90), (o(a, .36), z + 1.02)], TRIM)
+            k.loft([(o(a, .27), z + 1.0), (o(b, .27), z + h)], SHELL)
+            less(k, -1, -2)
+            for u in (-.27, .27):
+                k.loft([(rect(a + u - .03, a + u + .03, y - .36, y + .36), z + 1.0), (rect(b + u - .03, b + u + .03, y - .36, y + .36), z + h)], SHELL)
+                less(k, -1, -2)
+            for i in range(4):
+                bolt(k, a + (-.31, .31, -.31, .31)[i], y + (-.31, -.31, .31, .31)[i], z + 1.02, .032, .03)
+        soft_box(k, x - 2.9, x + 2.9, y - .16, y + .16, z + h * .40, z + h * .40 + .42, SHELL, r=.02, under=True)
+        # A ladder up one leg.
+        if s > 0:
+            for u in (-.22, .22):
+                rod(k, [(x + 3.3 + u, y - .46, z + 1.2), (x + 1.65 + u, y - .46, z + h + 1.0)], .02, 6)
+            for i in range(int((h - 1) / .32)):
+                t = (.1 + .32 * i) / (h - .2)
+                q = x + lerp(3.3, 1.65, t)
+                k.box(q - .22, q + .22, y - .472, y - .448, z + 1.2 + (h - .2) * t, z + 1.224 + (h - .2) * t, TRIM)
+                less(k, 3, 5)
+    for d in (-1.5, 1.5):
+        soft_box(k, x + d - .34, x + d + .34, y0 - 1.2, y1 + 1.2, z + h, z + h + 1.5, SHELL, r=.03, under=True)
+        n = 12
+        for i in range(n + 1):
+            y = lerp(y0 - 1.0, y1 + 1.0, i / n)
+            k.box(x + d - .385, x + d + .385, y - .02, y + .02, z + h + .06, z + h + 1.46, SHELL)
+            less(k, 0, 1)
+    for y in (y0 - 1.0, y1 + 1.0):
+        soft_box(k, x - 1.2, x + 1.2, y - .2, y + .2, z + h + .2, z + h + 1.2, SHELL, r=.03, under=True)
+    # Walkway outside, its rail.
+    grating(k, x + 1.9, x + 2.6, y0 - 1.0, y1 + 1.0, z + h + .30, 60)
+    for q in (.55, 1.05):
+        rod(k, [(x + 2.58, y0 - 1, z + h + .3 + q), (x + 2.58, y1 + 1, z + h + .3 + q)], .022, 6, ends=True)
+    for i in range(10):
+        y = lerp(y0 - .95, y1 + .95, i / 9)
+        rod(k, [(x + 2.58, y, z + h + .26), (x + 2.58, y, z + h + 1.35)], .018, 5)
+        k.bar((x + 1.84, y, z + h + .04), (x + 2.6, y, z + h + .24), .05, .06, SHELL)
+    # The trolley, its cabin, the ropes, the beam that grips.
+    y = lerp(y0, y1, .42)
+    soft_box(k, x - 1.9, x + 1.9, y - 1.5, y + 1.5, z + h + 1.52, z + h + 1.85, TRIM, r=.04, under=True)
+    soft_box(k, x - .9, x + .5, y - 1.0, y + 1.0, z + h + 1.84, z + h + 2.7, MACHINE, r=.06, n=2)
+    with k.frame(Matrix.Translation((x + 1.1, y, z + h + 2.25)) @ Matrix.Rotation(PI / 2, 4, "X")):
+        k.lathe([(.48, -1.1), (.48, -1.02), (.34, -1.0), (.34, 1.0), (.48, 1.02), (.48, 1.1)], 16, TRIM)
+    soft_box(k, x - .8, x + .8, y + 1.6, y + 3.2, z + h - 2.2, z + h - .1, BANDS, SHELL, r=.05, under=True)
+    soft_box(k, x - .9, x + .9, y + 1.5, y + 3.3, z + h - 2.35, z + h - 2.0, STONE, r=.05, under=True)
+    k.box(x - .5, x + .5, y - .5, y + .5, z + h - .22, z + h - .12, ENGINE)
+    low = z + h * .52
+    for a in (-1, 1):
+        for b in (-1, 1):
+            rod(k, [(x + a * .9, y + b * .8, z + h + 1.5), (x + a * .9, y + b * .8, low + .5)], .018, 4)
+    soft_box(k, x - 1.2, x + 1.2, y - 1.0, y + 1.0, low + .12, low + .5, SHELL, r=.05, under=True)
+    for b in (-1, 1):
+        soft_box(k, x - 5.6, x + 5.6, y + b * .55 - .14, y + b * .55 + .14, low, low + .30, SHELL, r=.03, under=True)
+        for a in (-1, 1):
+            soft_box(k, x + a * 5.75 - .17, x + a * 5.75 + .17, min(y + b * .4, y + b * 1.22), max(y + b * .4, y + b * 1.22), low - .06, low + .32, SHELL, r=.03, under=True)
+            k.box(x + a * 5.75 - .07, x + a * 5.75 + .07, y + b * 1.1 - .07, y + b * 1.1 + .07, low - .24, low - .04, TRIM)
+
+
+def landing(k, p, z):
+    """A place to come down, empty: a rim round a plate, a ring, lamps at the corners; shut doors over the hold under it."""
+    x0, x1, y0, y1 = p
+    cx, cy, q = (x0 + x1) / 2, (y0 + y1) / 2, min(x1 - x0, y1 - y0)
+    for a in ((x0, x1, y0, y0 + 1.0), (x0, x1, y1 - 1.0, y1), (x0, x0 + 1.0, y0 + 1.004, y1 - 1.004), (x1 - 1.0, x1, y0 + 1.004, y1 - 1.004)):
+        soft_box(k, *a, z, z + .28, SHELL, r=.05, n=2)
+    k.hoop([(q * .28, z - .03), (q * .28 + .7, z - .03), (q * .28 + .68, z + .035), (q * .28 + .02, z + .035)], 56, SHELL, (cx, cy))
+    less(k, *range(0, 224, 4))
+    # Two leaves, their seam, the plates of their hinges, sunk eyes.
+    for s in (-1, 1):
+        a, b = sorted((cx + s * .06, cx + s * 6.2))
+        soft_box(k, a, b, cy - 5.2, cy + 5.2, z - .02, z + .07, PLATES, r=.03)
+        for i in range(4):
+            y = cy - 3.9 + 2.6 * i
+            soft_box(k, min(b, a + 5.3) - .5 if s > 0 else a - .1, b + .1 if s > 0 else a + .9, y - .3, y + .3, z + .06, z + .13, TRIM, r=.02)
+            for u in (.15, .6):
+                bolt(k, (b - u) if s > 0 else (a + u), y, z + .13, .04, .03)
+        soft_box(k, *sorted((cx + s * .10, cx + s * .42)), cy - 5.0, cy + 5.0, z + .06, z + .085, SHELL, r=.01)
+    for x in (x0 + .5, x1 - .5):
+        for y in (y0 + .5, y1 - .5):
+            beacon(k, x, y, z, .4, 1.1, .3)
+
+
+def beacon(k, x, y, z, w, h, lamp):
+    """A low post of light: a foot, a panelled case, the light in a cage under its lid."""
+    soft_box(k, x - w - .08, x + w + .08, y - w - .08, y + w + .08, z - .02, z + .32, SHELL, r=.04, n=2)
+    soft_box(k, x - w * .92, x + w * .92, y - w * .92, y + w * .92, z + .31, z + h - .06, TRIM, r=.03)
+    for a in range(4):
+        with k.at(x, y, z, a * PI / 2):
+            k.box(-w * .66, w * .66, -w * .92 - .018, -w * .9, .42, h - .30, SHELL)
+            less(k, 4)
+            grille(k, -w * .6, w * .6, -w * .92 - .02, h - .25, h - .11, 2, TRIM, .02)
+    soft_box(k, x - w, x + w, y - w, y + w, z + h - .07, z + h, SHELL, r=.02, under=True)
+    e = lamp / .3 * .3
+    k.box(x - e, x + e, y - e, y + e, z + h - .01, z + h + lamp, ENGINE)
+    less(k, 0)
+    for a in (-1, 1):
+        for b in (-1, 1):
+            rod(k, [(x + a * (e + .035), y + b * (e + .035), z + h - .02), (x + a * (e + .035), y + b * (e + .035), z + h + lamp + .03)], .02, 6)
+    soft_box(k, x - e - .09, x + e + .09, y - e - .09, y + e + .09, z + h + lamp + .004, z + h + lamp + .06, TRIM, r=.02, under=True)
+
+
+def shelter(k, x0, x1, h):
+    """The shelter along the north side, built: frames of plate with their flanges on bolted feet, struts, purlins, a folded
+    roof, a glazed back in its posts, benches, lamps in their troughs."""
+    way = [(48.6, -.05), (47.6, 5.4), (43, 7.6), (36.4, 8.9)]
+    deep = [1.3, 1.1, .9, .4]
+    for i in range(7):
+        x = lerp(x0, x1, i / 6)
+        k.beam([(x, y, h + z) for y, z in way], .07, deep, SHELL, (1, 0, 0))
+        for s in (-1, 1):
+            path = []
+            for j, (y, z) in enumerate(way):
+                a, b = way[max(j - 1, 0)], way[min(j + 1, 3)]
+                l = math.dist(a, b)
+                path.append((x, y + s * deep[j] / 2 * (b[1] - a[1]) / l, h + z - s * deep[j] / 2 * (b[0] - a[0]) / l))
+            path[0] = (x, path[0][1], h)
+            k.beam(path, .42, .05, SHELL, (1, 0, 0))
+        footing(k, x, 48.55, h, .8, 1.75, thick=.045, r=.045)
+        rod(k, [(x, 41.4, h), (x, 43.6, h + 7.3)], .13, 12)
+        footing(k, x, 41.4, h, .5, thick=.035, r=.034)
+        soft_box(k, x - .2, x + .2, 43.3, 43.95, h + 7.0, h + 7.14, SHELL, r=.02, under=True)
+    for y, z in ((47.0, 5.95), (45.0, 6.92), (42.0, 8.10), (39.2, 8.68), (36.9, 9.10)):
+        k.box(x0 - .6, x1 + .6, y - .07, y + .07, h + z, h + z + .22, TRIM)
+        less(k, 1)
+    n = 21
+    prof = [(48.3, 5.85), (43, 8.35), (36, 9.55)]
+    v, f = [], []
+    for i in range(2 * n + 1):
+        u = lerp(x0 - .8, x1 + .8, i / (2 * n))
+        v += [(u, y, h + z + (.05 if i % 4 in (1, 2) else 0)) for y, z in prof]
+    for i in range(2 * n):
+        for j in range(2):
+            f.append(((3 * i + j, 3 * i + 3 + j, 3 * i + 4 + j, 3 * i + 1 + j), ROOF, 0, None))
+    raw(k, v, [(tuple(reversed(c)), *q) for c, *q in f])
+    raw(k, [(x, y, z - .02) for x, y, z in v], [(c, PLATES, *q) for c, _, *q in f])
+    k.box(x0 - .85, x1 + .85, 35.9, 36.0, h + 9.40, h + 9.68, SHELL)
+    stand(k, x0 + 1, x1 - 1, 47.0, 47.2, h, h + 5.2, BANDS)
+    m = 11
+    for i in range(m + 1):
+        x = lerp(x0 + 1, x1 - 1, i / m)
+        soft_box(k, x - .05, x + .05, 46.90, 47.02, h, h + 5.2, TRIM, r=.012)
+    for z in (0, .95, 3.2, 5.12):
+        k.box(x0 + 1, x1 - 1, 46.93, 47.01, h + z, h + z + .09, TRIM)
+        less(k, 4)
+    for i in range(4):
+        a, b = x0 + 2.4 + 7 * i, x0 + 6.4 + 7 * i
+        bench(k, (a + b) / 2, 45.6, h, PI, 4.0, SHELL)
+        k.box(a, b, 42.0, 42.3, h + 7.62, h + 7.72, ENGINE)
+        k.put([(u, 42.15 + p, h + q) for u in (a - .06, b + .06) for p, q in ((-.26, 7.60), (-.15, 7.80), (.15, 7.80), (.26, 7.60))], [((3, 2, 1, 0), TRIM, 0, None), ((4, 5, 6, 7), TRIM, 0, None)] + [((j, (j + 1) % 4, 4 + (j + 1) % 4, 4 + j), TRIM, 0, None) for j in range(4)])
+        less(k, 5)
+        for u in (a + .3, b - .3):
+            rod(k, [(u, 42.15, h + 7.78), (u, 42.15, h + 8.12)], .014, 4)
+    for i in range(3):
+        bin_(k, x0 + 8.0 + 7 * i - .1, 45.6, h, SHELL)
+
+
+def quay(k, h, r):
+    """All that one stands beside on the quay (near)."""
+    landing(k, (4, 48, 8, 44), h)
+    for y in (10.6, 41.4):
+        track(k, 6.2, 45.8, y, h)
+    portal(k, 27.5, 10.6, 41.4, h, 11.5)
+    shelter(k, -47, -18, h)
+    # The control house: its steps with a nosing, the masses, then its doors, stairs, gutters, what cools it.
+    for i in range(3):
+        soft_box(k, -50, -24 + .8 * i, -50, -26 + .8 * i, h, h + .45 - .15 * i, PLATES, DECK, r=.025)
+        k.box(-49.9, -24.03 + .8 * i, -26.10 + .8 * i, -26.03 + .8 * i, h + .44 - .15 * i, h + .457 - .15 * i, SHELL)
+        k.box(-24.10 + .8 * i, -24.03 + .8 * i, -49.9, -26.12 + .8 * i, h + .44 - .15 * i, h + .457 - .15 * i, SHELL)
+    z = h + .45
+    tole(k, [(-46, z - .1), (-31, z - .1), (-29, z + 8.6), (-33, z + 12), (-46, z + 12)], -47, -36, PLATES, STONE, ROOF)
+    tole(k, [(-47, z + 8.4), (-28.6, z + 8.4), (-27.2, z + 11), (-31, z + 13.2), (-47, z + 13.2)], -48, -35, BANDS, BANDS, ROOF)
+    with k.wall((-31, -36), (-46, -36)):
+        mouth(k, 7, 5, z + .1, 3.4, .7)
+        wicket(k, 12.6, .95, z, 2.15)
+        for u in (.9, 13.9):
+            rod(k, [(u, z, .16), (u, z + 8.4, .16)], .075, 12, TRIM)
+            for q in range(4):
+                soft_box(k, u - .11, u + .11, z + .4 + 2.3 * q, z + .47 + 2.3 * q, 0, .25, TRIM, r=.012, under=False)
+        for u in (3.55, 10.45):
+            soft_box(k, u - .16, u + .16, z, z + .95, .75, 1.10, SHELL, r=.04, n=2)
+        for q in range(3):
+            # Plates riveted on, the joints one sees.
+            soft_box(k, .25, 14.6, z + 5.75 + .95 * q, z + 5.83 + .95 * q, -.02, .035, TRIM, r=.01)
+    y, top = flight_(k, -46.85, -36.6, z, 18, 1.0)
+    with k.wall((-46, -36), (-46, -47)):
+        wicket(k, -36 - y, .85, top, 2.05)
+        for q in range(2):
+            with k.upright():
+                cooler(k, 8.6, 9.9, z + 1.0 + 1.6 * q, z + 1.95 + 1.6 * q, .02, .5)
+    for q in (z + 8.4, z + 13.12):
+        k.box(-47.1, -31, -35.03, -34.93, q - .02, q + .10, SHELL)
+        less(k, 4)
+    k.mast(-42, -42, z + 13.1, .2, 4)
+    booth(k, -26.6, -28.8, z, PI / 2)
+    cabinet(k, -30.6, -27.6, z, PI, 1.0, .5, 1.5, STONE)
+    cabinet(k, -31.75, -27.6, z, PI, 1.0, .5, 1.5, STONE)
+    # Freight in rows, by the south walk and in the west.
+    r2 = random.Random(4)
+    rows(k, (2, 28, -47, -38), h, r2, 2, .75)
+    rows(k, (32, 46, -47, -32), h, r2, 3, .7, (SHELL, HULL, STONE, HULL))
+    rows(k, (-49, -36, 8, 26), h, r2, 2, .55, (STONE, HULL, SHELL, HULL))
+    for x in (4.5, 11.5, 17.5, 24.5):
+        soft_box(k, x - .9, x + .9, -36.9, -36.66, h - .02, h + .17, SHELL, r=.05, n=2)
+        for u in (-.7, .7):
+            bolt(k, x + u, -36.78, h + .17, .034, .02)
+    for i in range(9):
+        bollard(k, 6 + 5 * i, 5.2, h)
+    for x, y, w, d in ((-32, 10, 8, 6), (-30, 20, 6, 7), (12, -28, 9, 7)):
+        hatch(k, x, y, w, d, h)
+    for i in range(3):
+        flanged(k, -34, -19.4, 29 + i * .85, h, .20, (STONE, SHELL, STONE)[i], (.33, None, .67)[i])
+    for x in (-31.4, -22.0):
+        soft_box(k, x - .10, x + .10, 28.55, 31.15, h, h + .49, TRIM, r=.02)
+    trunk(k, -20.4, -19.0, 25.9, 26.7, h, .8, HULL)
+    trunk(k, -22.0, -20.6, 25.9, 26.7, h, .8, STONE)
+    for x, y in ((-18, -14), (0, -14), (-18, 6), (0.5, 48), (49, -14), (-49, 5)):
+        lit_mast(k, x, y, h, 11)
+    gully(k, 3, 48, 3.2, h)
+    gully(k, -48, -17, 3.2, h)
+
+
+def rim_of(k, h, e):
+    """A rail of steel with an opening on each side, never in the middle; a post of light each side of it."""
+    for q, at in enumerate((-9.6, -4.0, 9.6, 12.0)):
+        with k.at(turn=q * PI / 2):
+            y, up = -e + .5, h + .02 * q
+            for a, b in ((-e + .3, at - 7), (at + 7, e - .3)):
+                if k.near:
+                    with small(k):
+                        railing(k, a, b, y, h, up, SHELL, .22)
+                    continue
+                stand(k, a, b, y - .3, y + .3, h, up + .22, SHELL)
+                k.box(a, b, y - .12, y + .12, up + 1.02, up + 1.18, TRIM)
+            for x in (at - 7, at + 7):
+                if k.near:
+                    with small(k):
+                        beacon(k, x, y, h, .62, 1.9, .5)
+                else:
+                    stand(k, x - .7, x + .7, y - .7, y + .7, h, h + 1.9, SHELL, TRIM)
+
+
 def plaza(k, p, s):
-    """The quay: a square level with the deck, two broad walks free across it. A ship at its berth, freight, a
+    """The quay: a square level with the deck, two broad walks free across it. An empty berth under its crane, freight, a
     raked shelter, the control house; hard lights over all of it. The deck is at the top."""
     h, r, e = 90.0, random.Random(s), 52.0
     with k.heap("body"):
@@ -545,65 +1062,39 @@ def plaza(k, p, s):
     if k.far:
         k.box(-46, -18, 38, 48, h - .3, h + 9, PLATES, ROOF)
         with laid(k):
-            return ship(k, 27, 24, h, .2, 1.1)
+            return portal(k, 27.5, 10.6, 41.4, h, 11.5)
     with laid(k):
-        berth(k, (4, 48, 8, 44), h, True, .1)
+        rim_of(k, h, e)
+        if k.near:
+            with small(k):
+                return quay(k, h, r)
+        portal(k, 27.5, 10.6, 41.4, h, 11.5)
         # The shelter along the north side: raked frames that carry a roof of plates.
         x0, x1 = -47, -18
-        for i in range(k.by(7, 3, 0)):
-            x = lerp(x0, x1, i / k.by(6, 2, 1))
+        for i in range(3):
+            x = lerp(x0, x1, i / 2)
             k.beam([(x, 48.6, h - .05), (x, 47.6, h + 5.4), (x, 43, h + 7.6), (x, 36.4, h + 8.9)], .5, [1.3, 1.1, .9, .4], SHELL, (1, 0, 0))
             k.bar((x, 41.4, h - .05), (x, 43.6, h + 7.4), .3, .3, TRIM)
         o = [(48.2, 5.7), (43, 8.15), (36, 9.35), (36, 9.65), (43, 8.5), (48.4, 6.1)]
         v = [(x, y, h + z) for x in (x0 - .8, x1 + .8) for y, z in o]
         k.put(v, [(tuple(range(6)), TRIM, 0, None), (tuple(reversed(range(6, 12))), TRIM, 0, None)] + [((6 + j, 6 + (j + 1) % 6, (j + 1) % 6, j), ROOF if j in (3, 4) else PLATES, 0, None) for j in range(6)])
         stand(k, x0 + 1, x1 - 1, 47.0, 47.4, h, h + 5.2, BANDS)
-        for i in range(k.by(4, 0, 0)):
-            stand(k, x0 + 2.4 + 7 * i, x0 + 6.4 + 7 * i, 44.6, 45.4, h, h + .46, TRIM)
-            k.box(x0 + 2.4 + 7 * i, x0 + 6.4 + 7 * i, 42.0, 42.3, h + 8.0, h + 8.2, ENGINE)
         # The control house on its raised corner, three steps up.
         for i in range(3):
             stand(k, -50, -24 + .8 * i, -50, -26 + .8 * i, h, h + .45 - .15 * i, PLATES, DECK)
         z = h + .45
         tole(k, [(-46, z - .1), (-31, z - .1), (-29, z + 8.6), (-33, z + 12), (-46, z + 12)], -47, -36, PLATES, STONE, ROOF)
         tole(k, [(-47, z + 8.4), (-28.6, z + 8.4), (-27.2, z + 11), (-31, z + 13.2), (-47, z + 13.2)], -48, -35, BANDS, BANDS, ROOF)
-        if k.near:
-            with k.wall((-31, -36), (-46, -36)):
-                mouth(k, 7, 5, z + .1, 3.4, .7)
         k.mast(-42, -42, z + 13.1, .2, 4)
         # Freight in rows, by the south walk and in the west.
-        freight(k, (2, 28, -47, -36), h, r, 2, fine=True)
-        freight(k, (32, 46, -47, -30), h, r, 3, fine=True)
-        freight(k, (-49, -36, 8, 26), h, r, 2, .6, fine=True)
-        # Bollards, hatches, a low rack of pipes.
-        for i in range(k.by(9, 0, 0)):
-            k.lathe([(.5, h - .05), (.32, h + .3), (.32, h + .75), (.55, h + .9), (.55, h + 1.05)], 8, SHELL, (6 + 5 * i, 5.2), top=SHELL)
+        freight(k, (2, 28, -47, -36), h, r, 2)
+        freight(k, (32, 46, -47, -30), h, r, 3)
+        freight(k, (-49, -36, 8, 26), h, r, 2, .6)
+        # Hatches.
         for x, y, w, d in ((-32, 10, 8, 6), (-30, 20, 6, 7), (12, -28, 9, 7)):
             stand(k, x, x + w, y, y + d, h, h + .5, TRIM, MACHINE)
-        if k.near:
-            for i in range(3):
-                k.pipe([(-34, 29 + i * .7, h + .7), (-19, 29 + i * .7, h + .7)], .28, 7, (STONE, SHELL, STONE)[i])
-            for x in (-33, -26.5, -20):
-                stand(k, x - .2, x + .2, 28.4, 31.0, h, h + .5, TRIM)
         for x, y in ((-18, -14), (0, -14), (-18, 6), (0.5, 48), (49, -14), (-49, 5)):
             flood(k, x, y, h, 11)
-        # The edge: a rail of steel with an opening on each side, never in the middle.
-        for q, at in enumerate((-9.6, -4.0, 9.6, 12.0)):
-            with k.at(turn=q * PI / 2):
-                y, up = -e + .5, h + .02 * q
-                for a, b in ((-e + .3, at - 7), (at + 7, e - .3)):
-                    stand(k, a, b, y - .3, y + .3, h, up + .22, SHELL)
-                    k.box(a, b, y - .12, y + .12, up + 1.02, up + 1.18, TRIM)
-                    if k.near:
-                        k.box(a, b, y - .05, y + .05, up + .6, up + .68, TRIM)
-                        n = max(2, round((b - a) / 4))
-                        for i in range(n + 1):
-                            x = lerp(a + .15, b - .15, i / n)
-                            stand(k, x - .1, x + .1, y - .1, y + .1, up + .2, up + 1.05, TRIM)
-                for x in (at - 7, at + 7):
-                    stand(k, x - .7, x + .7, y - .7, y + .7, h, h + 1.9, SHELL, TRIM)
-                    if k.near:
-                        k.box(x - .5, x + .5, y - .5, y + .5, h + 1.88, h + 2.25, ENGINE)
 
 
 # ---- Towers: from the floor of the streets up; the crust hides them to about 90 m ----
@@ -1417,17 +1908,43 @@ def mast(k, p, s):
     k.scale = .03
     if k.far:
         return k.box(-.16, .16, -.16, .16, -.4, 14, TRIM)
+    if k.near:
+        # On a flange with its bolts and stiffeners; joints, a switch box and its pipe, steps, each lamp in its hood.
+        with k.heap("body"):
+            k.lathe([(.27, -.4), (.25, 2.4), (.19, 7.6), (.12, 12.6)], 16, TRIM, top=TRIM)
+        with laid(k), small(k):
+            soft_box(k, -.46, .46, -.46, .46, -.02, .10, SHELL, r=.03, n=2)
+            k.lathe([(.39, .09), (.39, .14)], 20, TRIM)
+            less(k, -2)
+            for i in range(8):
+                a = TAU * i / 8
+                bolt(k, .335 * math.cos(a), .335 * math.sin(a), .14, .026, .03)
+            for i in range(4):
+                with k.at(turn=i * PI / 2 + PI / 8):
+                    k.put([(q, e, z) for e in (-.01, .01) for q, z in ((.2, .13), (.37, .13), (.2, .62))], [((0, 1, 2), SHELL, 0, None), ((5, 4, 3), SHELL, 0, None), ((0, 3, 4, 1), SHELL, 0, None), ((1, 4, 5, 2), SHELL, 0, None), ((2, 5, 3, 0), SHELL, 0, None)])
+                    less(k, 2, 4)
+            for r_, z in ((.262, 1.0), (.235, 5.0), (.205, 8.0)):
+                k.lathe([(r_, z), (r_, z + .12)], 16, SHELL)
+            soft_box(k, -.19, .19, -.44, -.17, 2.2, 3.1, SHELL, r=.025, n=2, under=True)
+            soft_box(k, -.15, .15, -.455, -.42, 2.25, 3.05, SHELL, r=.012, under=True)
+            rod(k, bent([(.10, -.32, 3.08), (.10, -.32, 3.4), (.10, -.21, 3.55), (.10, -.10, 12.4)], .08, 2), .018, 6)
+            for i in range(9):
+                k.box(-.36, .36, -.012, .012, 3.6 + .9 * i, 3.626 + .9 * i, TRIM)
+            for z in (12.52, 13.20, 13.88):
+                k.box(-.59, .59, -.06, .06, z, z + .07, TRIM)
+            for i in range(2):
+                for j in range(2):
+                    x, z = -.52 + .55 * i, 12.62 + .68 * j
+                    soft_box(k, x - .025, x + .515, -.20, .13, z - .02, z + .58, MACHINE, r=.035, under=True)
+                    k.box(x, x + .49, -.24, -.18, z, z + .56, ENGINE)
+                    less(k, 4)
+                    k.box(x - .03, x + .52, -.38, -.19, z + .565, z + .585, TRIM)
+        return
     with k.heap("body"):
         k.loft([(square(0, 0, .78), -.4), (square(0, 0, .78), .5), (square(0, 0, .34), .8), (square(0, 0, .2), 12.6)], [SHELL, SHELL, TRIM], TRIM, TRIM)
     k.box(-.58, .58, -.13, .13, 12.5, 13.98, TRIM)
     for i in range(2):
-        for j in range(k.by(2, 1, 0)):
-            z = 12.62 + .68 * j
-            k.box(-.52 + .55 * i, -.03 + .55 * i, -.24, -.1, z, z + k.by(.56, 1.2, 0), ENGINE)
-    if k.near:
-        k.box(-.2, .2, -.44, -.08, 2.2, 3.1, SHELL)
-        for z in (5, 8):
-            k.box(-.22, .22, -.22, .22, z, z + .12, SHELL)
+        k.box(-.52 + .55 * i, -.03 + .55 * i, -.24, -.1, 12.62, 13.82, ENGINE)
 
 
 def bridge(k, p, s):
@@ -1467,12 +1984,14 @@ def rail(k, p, s):
 def statue(k, p, s):
     """The mark of the yard: a frame of a ship set upright, a plate caught in it."""
     k.scale = .05
-    with k.heap("body"):
-        k.prism(square(0, 0, 4.9), -.4, .9 if not k.far else 1.6, STONE, DECK, STONE, .08)
-    if not k.far:
-        k.prism(square(0, 0, 3.8), .8, 1.7, PLATES, TRIM, TRIM, .06)
     if k.far:
-        return tole(k, [(-1.6, 1.6), (1.6, 1.6), (.6, 15.8), (-.4, 15.8)], -.4, .4, TRIM, TRIM, TRIM)
+        with k.heap("body"):
+            tole(k, [(-1.6, .5), (1.6, .5), (.6, 15.8), (-.4, 15.8)], -.4, .4, TRIM, TRIM, TRIM)
+        with laid(k):
+            return stand(k, -2.45, 2.45, -2.45, 2.45, -.34, 1.6, STONE, DECK)
+    with k.heap("body"):
+        k.prism(square(0, 0, 4.9), -.4, .9, STONE, DECK, STONE, .05)
+    k.prism(square(0, 0, 3.8), .8, 1.7, PLATES, TRIM, TRIM, .04)
     for y in (-.75, .45):
         tole(k, [(-1.7, 1.6), (-1.0, 1.6), (-.2, 9.0), (1.4, 14.2), (.9, 15.4 + y), (-.9, 9.4)], y, y + .3, TRIM, SHELL, TRIM)
         tole(k, [(1.0, 1.6), (1.7, 1.6), (.9, 7.2), (.1, 7.8)], y, y + .3, TRIM, SHELL, TRIM)
@@ -1480,8 +1999,26 @@ def statue(k, p, s):
     if k.near:
         for z in (3.0, 5.6, 8.2, 11.0):
             k.box(-1.5 + z * .12, -.7 + z * .15, -.7, .7, z, z + .18, TRIM)
-        for x in (-2.0, 1.8):
-            k.box(x, x + .3, -1.4, 1.4, .85, 1.06, ENGINE)
+        with laid(k), small(k):
+            # Stood on the plinth as a frame is: shoes with their bolts, a kerb to sit on, lamps in troughs.
+            for a, b in ((-1.95, -.75), (.75, 1.95)):
+                for y in (-.6, .6):
+                    k.box(a, b, y - .36, y + .36, 1.69, 1.74, TRIM)
+                    less(k, 0)
+                    for u in (a + .10, b - .10):
+                        for v in (-.27, .27):
+                            bolt(k, u, y + v, 1.74, .035, .03)
+            for i in range(4):
+                with k.at(turn=i * PI / 2):
+                    soft_box(k, -2.49, 2.49, -2.49, -2.36, .74, .915, SHELL, r=.035, n=2, under=True)
+                    for j in range(3):
+                        soft_box(k, -1.72 + 1.18 * j, -.64 + 1.18 * j, -1.935, -1.86, 1.0, 1.55, PLATES, r=.015)
+            for x in (-2.0, 1.8):
+                k.box(x, x + .3, -1.4, 1.4, .85, 1.06, ENGINE)
+                less(k, 0)
+                for u in (x - .05, x + .30):
+                    k.box(u, u + .05, -1.46, 1.46, .88, 1.13, TRIM)
+                    less(k, 0)
 
 
 def ledge(k, p, s):

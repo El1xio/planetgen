@@ -4,8 +4,8 @@ Everything is sunk a little into what bears it."""
 import math
 import random
 from contextlib import contextmanager
-from mathutils import Matrix
-from kit import (BANDS, DECK, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, WATER, facet, curve, grown, lerp, rect, ring, soft, square)
+from mathutils import Matrix, Vector
+from kit import (BANDS, DECK, EMPTY, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, WATER, facet, curve, grown, lerp, rect, ring, soft, square)
 
 SINK = 0.3
 
@@ -16,8 +16,13 @@ def cornice(k, x0, x1, y, h, out, mat=STONE):
     """A ledge along the wall: a drip under it, its face, its planed top."""
     p = [(0.4, y), (0.4, y + h), (-out * 0.8, y + h), (-out, y + h * 0.75), (-out, y + h * 0.3), (-out * 0.5, y)] if k.near else [(0.4, y), (0.4, y + h), (-out, y + h), (-out, y)]
     m = Matrix(((0, 0, 1, x0), (0, 1, 0, 0), (-1, 0, 0, 0), (0, 0, 0, 1)))
+    f = [0, 0, 2, 0, 2, 0] if k.near else None
+    if k.round:
+        # (Its nose round, its drip hollowed.)
+        nose = [(-out * (0.7 + 0.3 * math.sin(PI / 6 * j)), y + h * (0.62 + 0.38 * math.cos(PI / 6 * j))) for j in range(4)]
+        p, f = p[:2] + nose + [(-out, y + h * 0.34), (-out * 0.72, y + h * 0.22), (-out * 0.5, y)], [0, 0, 2, 2, 2, 0, 2, 2, 0]
     with k.frame(m):
-        k.plate(p, 0, x1 - x0, mat, mat, [0, 0, 2, 0, 2, 0] if k.near else None)
+        k.plate(p, 0, x1 - x0, mat, mat, f)
 
 
 def pier(k, x, w, out, y0, y1, mat=STONE, head=1.0):
@@ -29,7 +34,11 @@ def pier(k, x, w, out, y0, y1, mat=STONE, head=1.0):
         c = min(w, out) * 0.16
         o = [(a, -out + c), (a + c, -out), (b - c, -out), (b, -out + c), (b, 0.4), (a, 0.4)]
         t = [(a, min(-0.05, -out + c + out * head)), (a + c, min(-0.05, -out + out * head)), (b - c, min(-0.05, -out + out * head)), (b, min(-0.05, -out + c + out * head)), (b, 0.4), (a, 0.4)]
-        k.loft([(o, y0), (o, y1 - out * head), (t, y1)], [mat, STONE], mat, mat, (0,), [2, 0, 2, 0, 0, 0])
+        e = [2, 0, 2, 0, 0, 0]
+        if k.round:
+            o, e = filleted(rect(a, b, -out, 0.4), c, 3, (0, 1))
+            t = [(x_, max(y_, min(-0.05, y_ + out * head))) for x_, y_ in o]
+        k.loft([(o, y0), (o, y1 - out * head), (t, y1)], [mat, STONE], mat, mat, (0,), e)
 
 
 def niche(k, x, w, y0, y1, deep, back=BANDS, round_=False, mat=STONE):
@@ -66,7 +75,7 @@ def rib_over(k, x, y0, h, rise, back, w=1.6):
     if not k.near:
         p = [p[0], p[2], p[4], p[6]]
     q = p[:1] + curve(p[1:], 9) if k.near else p
-    k.beam(q, w, [2.6] + [lerp(2.6, 1.4, i / 9) for i in range(10)] if k.near else 2.0, k.style["metal"], (1, 0, 0))
+    k.beam(q, w, [2.6] + [lerp(2.6, 1.4, i / 9) for i in range(10)] if k.near else 2.0, k.style["metal"], (1, 0, 0), edge=0.12 if k.round else 0.0)
 
 
 def side_rhythm(k, n, h, foot, seed, gaps=(), ribs=None):
@@ -369,7 +378,7 @@ def rib_hall(k, p, z, h, every=7.0, skew=0.75, over=0.0, low=0.0, glass=True):
     steep foot, that far out and `low` metres down."""
     w, d = p[1] - p[0], p[3] - p[2]
     l, s, turn = (w, d, 0.0) if w >= d else (d, w, PI / 2)
-    n = k.by(7, 4, 3)
+    n = k.sides(max(s / 2, h), k.by(7, 4, 3), 0.4)
     # Half its section: from the steep foot over the top.
     o = [(s / 2 - s * i / n, h * math.sin(PI * (i / n) ** skew) ** 0.8 if 0 < i < n else -SINK) for i in range(n + 1)]
     with k.at((p[0] + p[1]) / 2, (p[2] + p[3]) / 2, z, turn):
@@ -408,7 +417,7 @@ def glass_house(k, x, y, r, z0, z1, n=6, turn=0.3, slope=0.0, ribs=True):
         for i in range(n):
             c, s = math.cos(TAU * i / n), math.sin(TAU * i / n)
             top = z1 - slope * r * c
-            k.beam([(c * r, s * r, z0 - SINK), (c * r * 1.02, s * r * 1.02, top + r * 0.1), (c * r * 0.72, s * r * 0.72, top + r * 0.4 + slope * r * c * 0.3), (c * w * 0.7, s * w * 0.7, z1 + r * 0.55)], w, w * 1.6, metal, (-s, c, 0))
+            k.beam([(c * r, s * r, z0 - SINK), (c * r * 1.02, s * r * 1.02, top + r * 0.1), (c * r * 0.72, s * r * 0.72, top + r * 0.4 + slope * r * c * 0.3), (c * w * 0.7, s * w * 0.7, z1 + r * 0.55)], w, w * 1.6, metal, (-s, c, 0), edge=w * 0.1 if k.round else 0.0)
         k.lathe([(0, z1 + r * 0.40), (w * 1.5, z1 + r * 0.44), (w * 1.5, z1 + r * 0.68), (0, z1 + r * 0.8)], 6, metal, flags=(0,))
         for t in (0.33, 0.66):
             q = lerp(z0, z1 - slope * r, t)
@@ -550,7 +559,7 @@ def flute(k, o, z0, z1, pitch, back=None, head=6.0, crest=2.6, beams=(), round_=
         with k.heap("body"):
             if k.near:
                 c = min(1.2, pitch * k.style["biseau"])
-                p, e = facet(o, c)
+                p, e = filleted(o, c, 3) if k.round else facet(o, c)
                 k.loft([(p, z0), (p, z1 + fall - c), (grown(p, -c * 0.8), z1 + fall)], [mur], ROOF, TRIM, (0, 2), e)
             else:
                 k.prism(o, z0, z1 + fall, PIERS)
@@ -622,3 +631,222 @@ def aerials(k, z, r, top, n):
     for i in range(1, n):
         q = r * (0.35 + 0.6 * i / n)
         k.mast(q * math.cos(2.4 * i), q * math.sin(2.4 * i), z, r * 0.07, (top - z) * (0.72 - 0.42 * i / n), 4)
+
+
+# ---- Where people walk ----
+# Near only: things of the size of a hand, their edges worn round, with joints, feet, hinges. Of DECK, TRIM and MACHINE:
+# the other matters have a relief as deep as a wall's (ground_city_relief.wgsl), which tears small things to ribbons.
+
+@contextmanager
+def by_hand(k, floor):
+    """Set down on what is there, not made one with it, and true to two millimetres; without the faces under the floor."""
+    was, k.scale, heaps, k.heaps, into, k.into = k.scale, 0.15, k.heaps, EMPTY(), k.into, "add"
+    yield k
+    new = [s for h in k.heaps.values() for s in h]
+    for s in new:
+        s.f = [f for f in s.f if any(s.v[i].z > floor for i in f[0])]
+    k.laid = getattr(k, "laid", []) + new
+    k.scale, k.heaps, k.into = was, heaps, into
+
+
+def without(k, *which):
+    """The last solid without some of its faces: those nobody will see."""
+    f = k.heaps[k.into][-1].f
+    for i in sorted({w % len(f) for w in which}, reverse=True):
+        f.pop(i)
+
+
+def filleted(o, r, n=2, only=None):
+    """An outline with its corners (or only some) rounded, and the flags of its sides."""
+    out, flags = [], []
+    for i, p in enumerate(o):
+        a, b = (Vector(q) - Vector(p) for q in (o[i - 1], o[(i + 1) % len(o)]))
+        half = a.angle(b) / 2
+        if (only is not None and i not in only) or half > 1.5 or r <= 0:
+            out.append(p)
+            flags.append(0)
+            continue
+        t = min(r / math.tan(half), 0.45 * a.length, 0.45 * b.length)
+        a, b = a.normalized(), b.normalized()
+        c = (a + b).normalized() * (t / math.cos(half))
+        u, v = a * t - c, b * t - c
+        turn = u.angle(v)
+        for j in range(n + 1):
+            q = Vector(p) + c + (u * math.sin(turn * (1 - j / n)) + v * math.sin(turn * j / n)) / math.sin(turn)
+            out.append((q.x, q.y))
+            flags.append(2 if j < n else 0)
+    return out, flags
+
+
+def eased(k, o, z0, z1, mat, r=0.02, n=1, corner=None, under=False, top=None):
+    """A block on an outline, the edges of its top (and of its under side) worn round by r. No under side otherwise."""
+    corner = max(1.5 * r, 0.012) if corner is None else corner
+    o, e = filleted(o, corner, 1 if corner < 0.06 else min(6, max(2, round(corner / 0.08))))
+    up = [(grown(o, -r * (1 - math.cos(PI / 2 * j / n))), z1 - r + r * math.sin(PI / 2 * j / n)) for j in range(n + 1)]
+    low = [(q, z0 + z1 - z) for q, z in reversed(up)] if under else [(o, z0)]
+    k.loft(low + up, mat, top or mat, mat, [2] * (len(low) - 1) + [0] + [2] * n, e)
+    if not under:
+        without(k, -2)
+
+
+def nosed(d0, d1, z0, z1, r=0.02, n=2, low=False):
+    """The section of a kerb or a tread, (out, up): its upper corners round, its lower ones too if told."""
+    return filleted(rect(d0, d1, z0, z1), r, n, None if low else (2, 3))
+
+
+def stretch(k, a, u, s0, s1, t0, t1, sect, mat, open_=False, blind=(0,)):
+    """A section drawn from s0 to s1 along the way u from a, its ends cut aslant by t0 and t1 (0: square). open_: without
+    its ends; blind: its sides nobody sees (0: the lower one)."""
+    (o, flags), m = sect, len(sect[0])
+    v = [(a[0] + u[0] * (s + d * t) + u[1] * d, a[1] + u[1] * (s + d * t) - u[0] * d, z) for s, t in ((s0, -t0), (s1, t1)) for d, z in o]
+    f = [((j, (j + 1) % m, m + (j + 1) % m, m + j), mat, flags[j], None) for j in range(m)]
+    k.put(v, f + [(tuple(reversed(range(m))), mat, 0, None), (tuple(range(m, 2 * m)), mat, 0, None)])
+    without(k, *blind, *((m, m + 1) if open_ else ()))
+
+
+def along(path, closed=False):
+    """The sides of a path of the plan: where each begins, its way, its length, how its ends are cut to meet the next."""
+    p = [Vector(q) for q in path]
+    m = len(p) if closed else len(p) - 1
+    way = [(p[(i + 1) % len(p)] - p[i]).normalized() for i in range(m)]
+
+    def cut(i, j):
+        a, b = way[i % m], way[j % m]
+        return math.tan(math.atan2(a.x * b.y - a.y * b.x, a.dot(b)) / 2)
+    return [(p[i], way[i], (p[(i + 1) % len(p)] - p[i]).length, cut(i - 1, i) if closed or i else 0.0, cut(i, i + 1) if closed or i < m - 1 else 0.0) for i in range(m)]
+
+
+def run(k, path, sect, mat, closed=False, blind=(0,)):
+    """A section drawn along a path in one piece to a side; out is to its right."""
+    for a, u, l, t0, t1 in along(path, closed):
+        stretch(k, a, u, 0, l, t0, t1, sect, mat, closed, blind)
+
+
+def coursed(k, path, sect, mat, every=1.8, gap=0.012, closed=False, blind=(0,), free=None):
+    """The same in stones of about one length, open joints between them, round a curve one to each of its sides. free:
+    whether one may lie there."""
+    for a, u, l, t0, t1 in along(path, closed):
+        n = max(1, round(l / every))
+        for i in range(n):
+            if free is None or free(a + u * (l * (i + 0.5) / n)):
+                stretch(k, a, u, l * i / n + gap / 2, l * (i + 1) / n - gap / 2, 0 if i else t0, 0 if i < n - 1 else t1, sect, mat, True, blind)
+
+
+def upright_(k, o, z0, z1, mat, r=0.03, ends=(-1, -2)):
+    """An upright between two other pieces: its edges worn, without its ends (or with its top: ends=(-2,))."""
+    q, e = filleted(o, r, 1)
+    k.loft([(q, z0), (q, z1)], mat, mat, mat, edges=e)
+    without(k, *ends)
+
+
+def bolts(k, x, y, w, d, z, r=0.022):
+    """Four bolt heads at the corners of a foot plate."""
+    for a in (-1, 1):
+        for b in (-1, 1):
+            k.loft([(ring(x + a * w / 2, y + b * d / 2, r, 5), z - 0.01), (ring(x + a * w / 2, y + b * d / 2, r * 0.8, 5), z + 0.02)], TRIM)
+            without(k, -2)
+
+
+def seat(k, x0, x1, y0, y1, z, back=0, high=0.46):
+    """A bench: slabs of stone with joints on a sunk bronze frame, cheeks of stone under it. back: 1 or -1, the side of its
+    back; the seat is at `high`."""
+    w, d = x1 - x0, y1 - y0
+    l, s = max(w, d), min(w, d)
+    with k.at((x0 + x1) / 2, (y0 + y1) / 2, z, 0.0 if w >= d else PI / 2):
+        n = max(1, round(l / 1.5))
+        k.box(-l / 2 + 0.16, l / 2 - 0.16, -s / 2 + 0.13, s / 2 - 0.13, high - 0.17, high - 0.08, TRIM)
+        without(k, 0, 1)
+        for i in range(n + 1):
+            x = lerp(-l / 2 + 0.30, l / 2 - 0.30, i / n)
+            upright_(k, square(x, 0, 0.26, s - 0.14), -0.02, high - 0.08, DECK, 0.02)
+        for i in range(n):
+            # (No under side: it is not seen from where people stand.)
+            eased(k, rect(-l / 2 + l * i / n + 0.006, -l / 2 + l * (i + 1) / n - 0.006, -s / 2, s / 2), high - 0.11, high, DECK, 0.025)
+        if back:
+            y = back * (s / 2 - 0.07)
+            for i in range(n + 1):
+                x = lerp(-l / 2 + 0.30, l / 2 - 0.30, i / n)
+                k.beam([(x, y - back * 0.05, high - 0.06), (x, y + back * 0.10, high + 0.46)], 0.05, [0.05, 0.03], TRIM, (1, 0, 0))
+            for q in (0.16, 0.30, 0.44):
+                with k.frame(Matrix.Translation((0, y + back * (q * 0.24 - 0.055), high + q))):
+                    k.box(-l / 2 + 0.1, l / 2 - 0.1, -0.018, 0.018, -0.045, 0.045, TRIM, bevel=0.012)
+
+
+def door(k, x, y, w, h, leaves=2):
+    """In the frame of a wall: a door of bronze in its frame, with sill, hinges, fields, handles."""
+    for a, b, c, d in ((x - w / 2 - 0.16, x - w / 2, y, y + h + 0.16), (x + w / 2, x + w / 2 + 0.16, y, y + h + 0.16), (x - w / 2, x + w / 2, y + h, y + h + 0.16)):
+        eased(k, rect(a, b, c, d), -0.05, 0.12, TRIM, 0.012)
+    eased(k, rect(x - w / 2 - 0.24, x + w / 2 + 0.24, y - 0.06, y + 0.035), -0.05, 0.38, DECK, 0.015)
+    l = w / leaves
+    for i in range(leaves):
+        a, b = x - w / 2 + l * i + 0.006, x - w / 2 + l * (i + 1) - 0.006
+        k.box(a, b, y + 0.04, y + h - 0.008, -0.05, 0.03, TRIM)
+        for c, d in ((0.12, 0.36), (0.42, 0.93)):
+            eased(k, rect(a + 0.10, b - 0.10, y + h * c, y + h * d), 0.02, 0.048, TRIM, 0.012)
+        edge, inner = (a, b) if i == 0 else (b, a)
+        s = 1 if i == 0 else -1
+        for t in (0.12, 0.5, 0.88):
+            k.box(edge - 0.018, edge + 0.018, y + h * t - 0.07, y + h * t + 0.07, 0.0, 0.065, TRIM)
+        q = inner - s * 0.055
+        for t in (0.88, 1.32):
+            k.box(q - 0.012, q + 0.012, y + t - 0.012, y + t + 0.012, 0.0, 0.10, TRIM)
+        k.pipe([(q, y + 0.82, 0.10), (q, y + 1.38, 0.10)], 0.016, 9, TRIM)
+        k.box(q - 0.028, q + 0.028, y + 1.40, y + 1.52, 0.0, 0.04, TRIM)
+
+
+def cabinet(k, x, y, z, w=1.3, d=0.5, h=1.3, turn=0.0):
+    """A technical cupboard on its plinth: two doors with louvres, hinges and a lock; its front looks to -y."""
+    with k.at(x, y, z, turn):
+        eased(k, square(0, 0, w + 0.14, d + 0.14), -0.02, 0.10, DECK, 0.02)
+        eased(k, square(0, 0, w, d), 0.08, h, MACHINE, 0.03)
+        eased(k, square(0, 0, w + 0.05, d + 0.05), h - 0.10, h - 0.06, TRIM, 0.01)
+        with k.wall((-w / 2, -d / 2), (w / 2, -d / 2)):
+            for i in (0, 1):
+                a, b = w * (0.05 + 0.455 * i), w * (0.495 + 0.455 * i)
+                eased(k, rect(a, b, 0.17, h - 0.14), -0.02, 0.018, MACHINE, 0.008)
+                for j in range(5):
+                    y_ = h - 0.30 - 0.055 * j
+                    k.box(a + 0.08, b - 0.08, y_, y_ + 0.022, 0.0, 0.034, TRIM)
+                for t in (0.30, h - 0.24):
+                    q = a if i == 0 else b
+                    k.box(q - 0.012, q + 0.012, t - 0.05, t + 0.05, 0.0, 0.036, TRIM)
+            k.box(w * 0.525, w * 0.545, h * 0.42, h * 0.56, 0.0, 0.05, TRIM)
+
+
+def spun(k, x, y, prof, n, mats, z=0.0):
+    """Turned like a baluster: (radius, height), the under side left out."""
+    k.lathe([(0, z + prof[0][1])] + [(r, z + h) for r, h in prof], n, mats, (x, y))
+
+
+def bollard(k, x, y, z, h=0.92):
+    spun(k, x, y, [(0.15, -0.02), (0.15, 0.05), (0.095, 0.09), (0.085, h - 0.17), (0.11, h - 0.15), (0.11, h - 0.08), (0.075, h - 0.02), (0.0, h)], 11, [TRIM, TRIM, TRIM, MACHINE, TRIM], z)
+
+
+def litter(k, x, y, z):
+    """A litter bin: a drum of bronze staves round a pail, on a foot, under a ring."""
+    spun(k, x, y, [(0.17, -0.02), (0.17, 0.06), (0.21, 0.07), (0.21, 0.80), (0.17, 0.80), (0.16, 0.50), (0.0, 0.50)], 12, MACHINE, z)
+    for i in range(12):
+        with k.at(x, y, z, TAU * i / 12):
+            k.box(0.20, 0.24, -0.038, 0.038, 0.09, 0.80, TRIM)
+            without(k, 0, 1, 5)
+    k.hoop([(0.17, z + 0.79), (0.26, z + 0.79), (0.26, z + 0.835), (0.24, z + 0.85), (0.17, z + 0.85)], 16, TRIM, (x, y))
+
+
+def grate(k, a, b, z, w=0.22):
+    """A drain: long bars over a dark bed, a bar across each metre, between two irons."""
+    l = math.dist(a, b)
+    with k.at(*a, z, math.atan2(b[1] - a[1], b[0] - a[0])):
+        for y, t in ((-w / 2, 0.022), (w / 2, 0.022), (-w / 6, 0.012), (w / 6, 0.012)):
+            k.box(0, l, y - t, y + t, -0.02, 0.012, TRIM)
+            without(k, 0, 3, 5)
+        n = int(l / 3)
+        for i in range(n + 1):
+            k.box(i * l / n - 0.015, i * l / n + 0.015, -w / 2, w / 2, -0.02, 0.008, TRIM)
+            without(k, 0, 2, 4)
+
+
+def basin_rim(k, o, z, h, wide, every=2.3):
+    """The rim of a basin (a convex outline, its outer side): a foot, a wall set back, a coping of jointed stones."""
+    run(k, o, nosed(-0.12, 0.05, z - 0.02, z + 0.09, 0.03, 1), DECK, True, (0, 5))
+    run(k, o, (rect(-wide + 0.05, -0.05, z - 0.02, z + h - 0.06), [0] * 4), DECK, True, (0, 2))
+    coursed(k, o, nosed(-wide, 0.0, z + h - 0.085, z + h, 0.03, 1), DECK, every, 0.012, True)

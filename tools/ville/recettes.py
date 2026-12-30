@@ -6,8 +6,8 @@ import math
 import random
 from kit import (curve, BANDS, DECK, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, WATER, facet, grown, lerp, oval, rect, ring, soft, square, turned)
 from mathutils import Matrix, Vector
-from grammaire import (SINK, aerials, basin, cleft, clutter, conduits, cornice, flute, fluted, gangway, glass_house, lantern, lots, louvres, niche, pad, parapet, pier, rib_hall, rib_over, saw, side_arcade,
-                       side_rhythm, skylight, span, stratum, tank, tray, upright_section)
+from grammaire import (SINK, aerials, basin, basin_rim, bollard, bolts, by_hand, cabinet, cleft, clutter, conduits, cornice, coursed, door, eased, filleted, flute, fluted, gangway, glass_house,
+                       grate, lantern, litter, lots, louvres, niche, nosed, pad, parapet, pier, rib_hall, rib_over, run, saw, seat, side_arcade, side_rhythm, skylight, span, spun, stratum, tank, tray, upright_, upright_section, without)
 
 
 # ---- Megablocks ----
@@ -75,7 +75,7 @@ def court(k, p, s):
         for i in range(k.by(9, 4, 0)):
             x = lerp(8, 93, i / k.by(8, 3, 1))
             with k.side(1):
-                k.beam([(x, 16, 1.4), (x, h - 8, 2.4), (x, h + 5, 1.8), (x, h + 9, -3.4)], 1.5, [2.4, 2.4, 1.8, 1.2], TRIM, (1, 0, 0))
+                k.beam([(x, 16, 1.4), (x, h - 8, 2.4), (x, h + 5, 1.8), (x, h + 9, -3.4)], 1.5, [2.4, 2.4, 1.8, k.by(0.5, 1.2, 1.2)], TRIM, (1, 0, 0), edge=0.12 if k.near else 0.0)
         span(k, (-6, -27), (28, -24), h + 0.6, 4.5)
         span(k, (-3, 4), (29, 1), h + 8.5, 3.4)
         gangway(k, (-6, 40), (28, 37), h + 2.4, 4.4)
@@ -254,41 +254,12 @@ def vaults(k, p, s):
             k.mast(x, y, h - SINK, 0.4, t)
 
 
-def bench(k, x0, x1, y0, y1, z):
-    k.box(x0 + 0.12, x1 - 0.12, y0 + 0.12, y1 - 0.12, z - SINK, z + 0.36, TRIM)
-    k.box(x0, x1, y0, y1, z + 0.34, z + 0.48, STONE, bevel=0.03)
-
-
-def nook(k, x, y, z, w, d, turn=0.0):
-    """A place out of the way: a screen of bronze blades on two sides, a seat in its lee, light at its foot."""
-    with k.at(x, y, z, turn):
-        k.box(-0.3, w, d - 0.18, d + 0.18, -SINK, 0.12, STONE)
-        k.box(-0.21, 0.21, d * 0.35, d + 0.05, -SINK, 0.06, STONE)
-        n = int(w / 0.75)
-        for i in range(n + 1):
-            u = w * i / n
-            k.box(u - 0.035, u + 0.035, d - 0.14, d + 0.14, 0.05, 2.5 - 0.9 * (i / n) ** 2, TRIM)
-        for i in range(1, int(d * 0.65 / 0.75) + 1):
-            k.box(-0.13, 0.13, d - 0.75 * i - 0.035, d - 0.75 * i + 0.035, 0.05, 2.5, TRIM)
-        k.box(0.5, w - 0.6, d - 0.26, d - 0.19, 0.02, 0.09, LAMP)
-        bench(k, 0.7, w * 0.62, d - 1.5, d - 0.75, 0)
-        k.lathe([(0, -SINK), (0.62, -SINK), (0.62, 0.62), (0.5, 0.74), (0, 0.74)], 10, STONE, (w * 0.8, d - 1.6))
-
-
-def light_blade(k, x, y, z, h, turn=0.0):
-    """A light of the squares: two blades of bronze and the light between them."""
-    with k.at(x, y, z, turn):
-        k.box(-0.62, 0.62, -0.42, 0.42, -SINK, 0.32, STONE, bevel=0.04)
-        for s, t in ((-1, h), (1, h * 0.86)):
-            k.beam([(s * 0.42, 0, 0.2), (s * 0.24, 0, h * 0.35), (s * 0.17, 0, t)], 0.34, [0.22, 0.16, 0.07], TRIM, (0, 1, 0))
-        k.box(-0.2, 0.2, -0.07, 0.07, h * 0.42, h * 0.84, LAMP)
-
-
 def plaza(k, p, s):
     """A square to stay in, level with the deck: water with a sculpture in it, a portico, a raised corner
     with its lantern, benches and lights; two broad walks across it are free. The deck is at the top."""
-    h, e, foot, r = 90.0, 52.0, 20.0, random.Random(s)
+    h, e, foot = 90.0, 52.0, 20.0
     t = h - 3
+    was, k.round = k.round, False  # (Of its sides nothing is seen from close by: the room is for what stands on it.)
     with k.heap("body"):
         k.mass(-50, 50, -50, 50, -0.35 * 90, h - 1, STONE, foot=foot, bevel=0.3, sides=[STONE] * 4 if k.near else [PIERS, BANDS, PIERS, BANDS])
         o, i = square(0, 0, 2 * e), square(0, 0, 2 * e - 1.6)
@@ -300,146 +271,348 @@ def plaza(k, p, s):
     side_rhythm(k, 1, t, foot, s + 82, ribs=0)
     side_rhythm(k, 2, t, foot, s + 83, ribs=0)
     side_arcade(k, 3, t, foot, 6, s + 85, head=5)
+    k.round = was
+    if k.near:
+        # (Little light: not the line that burns at the back of a cleft from the street to the deck.)
+        k.heaps["last"][:] = [q for q in k.heaps["last"] if any(m != LAMP for _, m, _, _ in q.f)]
+        return plaza_near(k, h, e)
 
     # The paving: arcs round the water, bands along the walks, one line of light from edge to edge.
     c = (22, 20)
     arcs = [(ring(*c, q, 48), m) for q, m in ((44, STONE), (43.2, DECK), (33, STONE), (31.6, DECK), (31.0, TRIM), (30.75, DECK))]
     walks = [(rect(-51, 51, -9.6, -8.8), STONE), (rect(-51, 51, 1.4, 2.2), STONE), (rect(-15.4, -14.6, -51, 51), STONE), (rect(-4.6, -3.8, -51, 51), STONE)]
-    line = [([(-50.5, -31.2), (50.5, -13.2), (50.5, -13.0), (-50.5, -31.0)], LAMP)]
-    grid = [(rect(-51, 51, y, y + 0.35), STONE) for y in (-42, -27, 33, 44)] + [(rect(x, x + 0.35, -51, 51), STONE) for x in (-44, -30, 8, 36)]
-    k.inlay(h, DECK, k.by(arcs + grid + walks + line, arcs[:2] + walks[:1] + walks[2:3], []))
+    k.inlay(h, DECK, k.by((), arcs[:2] + walks[:1] + walks[2:3], []))
     if k.far:
         k.box(-46, -18, 40, 48, h - SINK, h + 7.5, STONE, SHELL)
         return basin(k, [(4, 10), (36, 6), (44, 14), (40, 38), (10, 34)], h)
 
-    # The water, the slabs one crosses it by, the sculpture: three blades that lean on nothing, a ring.
-    pool = [(5, 9), (36, 6), (45, 14), (41, 38), (10, 35)]
-    basin(k, pool, h, 0.45, 0.9)
-    if k.near:
-        for i in range(7):
-            k.box(8 + 4.6 * i, 11.4 + 4.6 * i, 15.2 + 1.1 * i, 17.4 + 1.1 * i, h - SINK, h + 0.42, STONE, bevel=0.04)
+    # (From here on, the middle mesh: the near one is plaza_near.)
+    basin(k, [(5, 9), (36, 6), (45, 14), (41, 38), (10, 35)], h, 0.45, 0.9)
     with k.at(28, 27, h):
         k.box(-4.6, 4.6, -3, 3, -SINK, 0.5, STONE, bevel=0.06)
-        for x, lean, w, up in ((-2.6, 0.10, 1.7, 11.5), (0.2, -0.05, 2.1, 15.2), (2.7, -0.16, 1.5, 8.6)):
+        for x, lean, w, up in BLADES:
             a, b = rect(x - w / 2, x + w / 2, -0.55, 0.55), rect(x - w * 0.12 + lean * up, x + w * 0.2 + lean * up, -0.16, 0.16)
             k.loft([(a, 0.3), ([(lerp(q[0], z[0], 0.45) + 0.35, lerp(q[1], z[1], 0.3)) for q, z in zip(a, b)], up * 0.5), (b, up)], TRIM, TRIM, TRIM, (2,))
-        n = k.by(20, 8, 0)
-        k.pipe([(1.0 + 3.6 * math.cos(TAU * i / n), 0.9 * math.sin(TAU * i / n) - 0.4, 7.2 + 3.6 * math.sin(TAU * i / n)) for i in range(n + 1)], 0.2, k.by(6, 4, 3), STONE)
-
-    # The portico along the north side: leaning ribs that carry a roof of glass and shell.
+        k.pipe([(1.0 + 3.6 * math.cos(TAU * i / 8), 0.9 * math.sin(TAU * i / 8) - 0.4, 7.2 + 3.6 * math.sin(TAU * i / 8)) for i in range(9)], 0.2, 4, STONE)
     x0, x1, y0, y1 = -47, -17, 38.5, 48
     k.box(x0 - 0.6, x1 + 0.6, y0 - 1.2, y1 + 0.6, h - SINK, h + 0.16, STONE)
-    m = k.by(9, 4, 0)
-    for i in range(m):
-        x = lerp(x0, x1, i / (m - 1))
-        up = 7.4 + 1.4 * i / (m - 1)
-        k.beam([(x, y1 - 0.5, h), (x, y1 - 0.2, h + up * 0.55), (x, y1 - 1.6, h + up * 0.94), (x, y0 + 3.5, h + up), (x, y0 - 2.2, h + up * 0.93)], 0.42, k.by([0.9, 0.8, 0.8, 0.6, 0.25], 0.8, 1), TRIM, (1, 0, 0))
-        if k.near:
-            # The post in front: a shoe of stone, a collar, two cheeks that take the rib.
-            k.beam([(x, y0 + 1.8, h), (x, y0 + 1.2, h + up * 0.97)], 0.26, 0.40, TRIM, (1, 0, 0))
-            k.prism(*(lambda o, e: (o, h - SINK, h + 0.34, STONE, STONE, STONE, 0.05, e))(*facet(square(x, y0 + 1.78, 0.74, 0.86), 0.09)))
-            k.box(x - 0.24, x + 0.24, y0 + 1.42, y0 + 2.08, h + 0.3, h + 0.52, TRIM, bevel=0.03)
-            for s in (-1, 1):
-                k.beam([(x + s * 0.17, y0 + 1.70, h + 0.5), (x + s * 0.17, y0 + 1.5, h + up * 0.5), (x + s * 0.17, y0 + 0.75, h + up * 0.96)], 0.07, [0.62, 0.30, 0.74], TRIM, (1, 0, 0))
-            for z in (1.15, 2.35):
-                k.box(x - 0.25, x + 0.25, y0 + 1.79 - 0.09 * z - 0.29, y0 + 1.79 - 0.09 * z + 0.29, h + z, h + z + 0.07, TRIM)
-            k.box(x - 0.23, x + 0.23, y1 - 1.04, y1 + 0.06, h - SINK, h + 0.42, STONE, bevel=0.05)
-    v = [(x, y, z) for x, up in ((x0 - 0.5, 7.4), (x1 + 0.5, 8.8)) for y, z in ((y1 - 1.6, h + up * 0.94 + 0.3), (y0 + 3.5, h + up + 0.3), (y0 - 2.4, h + up * 0.93 + 0.12), (y0 - 2.4, h + up * 0.93 + 0.32), (y0 + 3.5, h + up + 0.56), (y1 - 1.6, h + up * 0.94 + 0.56))]
-    k.put(v, [((0, 1, 2, 3, 4, 5), TRIM, 0, None), ((11, 10, 9, 8, 7, 6), TRIM, 0, None)] + [((6 + j, 6 + (j + 1) % 6, (j + 1) % 6, j), TRIM if j in (2, 5) else SHELL, 0, None) for j in range(6)])
+    for i in range(4):
+        x, up = lerp(x0, x1, i / 3), 7.4 + 1.4 * i / 3
+        k.beam([(x, y1 - 0.5, h), (x, y1 - 0.2, h + up * 0.55), (x, y1 - 1.6, h + up * 0.94), (x, y0 + 3.5, h + up), (x, y0 - 2.2, h + up * 0.93)], 0.42, 0.8, TRIM, (1, 0, 0))
+    portico_roof(k, x0, x1, y0, y1, h)
     k.box(x0 + 1, x1 - 1, y1 - 0.9, y1 - 0.5, h, h + 5.6, BANDS, STONE)
-    if k.near:
-        for i in range(4):
-            bench(k, x0 + 2.4 + 7 * i, x0 + 6.4 + 7 * i, y1 - 2.6, y1 - 1.8, h + 0.16)
-        for i in range(8):
-            x = lerp(x0, x1, (i + 0.5) / 8)
-            k.box(x - 0.9, x + 0.9, y1 - 1.05, y1 - 0.85, h + 5.5, h + 5.75, LAMP)
-
-    # Over the walk that goes north, ribs that grow from one to the next: one walks under them.
-    for i in range(k.by(8, 4, 0)):
-        t = i / k.by(7, 3, 1)
-        y, up = lerp(-3, 34, t), lerp(4.6, 10.5, t ** 1.3)
-        way = curve([(-19.4, y, h - 0.1), (-19.8, y, h + up * 0.5), (-17.4, y, h + up * 0.93), (-11.5, y, h + up), (-5.4, y, h + up * 0.80), (-2.2, y, h + up * 0.46), (-0.6 - t, y, h + 1.9 + 0.8 * t)], k.by(11, 5, 1))
-        k.beam(way, 0.42, [lerp(0.95, 0.30, j / (len(way) - 1)) for j in range(len(way))], TRIM, (0, 1, 0))
-        if k.near:
-            k.box(-20.3, -18.6, y - 0.55, y + 0.55, h - SINK, h + 0.42, STONE, bevel=0.04)
-
-    # The raised corner: three low steps, a lantern house, gardens round it.
+    for i in range(4):
+        way, thick, _ = walk_rib(h, i / 3, 5)
+        k.beam(way, 0.42, thick, TRIM, (0, 1, 0))
     for j in range(3):
-        k.prism([(-49.6, -49.6), (-22 - 0.8 * j, -49.6), (-18.5 - 0.8 * j, -31 - 0.5 * j), (-28 - 0.6 * j, -21 - 0.8 * j), (-49.6, -19 - 0.8 * j)], h - SINK, h + 0.15 * (j + 1), STONE, DECK)
-    z = h + 0.45
-    glass_house(k, -37, -36, 4.6, z, h + 9.5, 6, 0.3, 0.25)
-    if k.near:
-        k.loft([(ring(-37, -36, 5.6, 6, 0.3), z - SINK), (ring(-37, -36, 5.6, 6, 0.3), z + 0.3)], STONE, STONE, STONE)
-        basin(k, rect(-47.6, -44.4, -45, -27), z, 0.4, 0.5)
-        for i in range(4):
-            k.box(-46.6, -45.4, -43 + 4.6 * i, -41.8 + 4.6 * i, z - SINK, z + 0.55 + 0.5 * (i % 2), TRIM, bevel=0.05)
-        nook(k, -30, -48.2, z, 8, 4.2, PI)
-        nook(k, -40, -28.6, z, 9, 4.0)
-        bench(k, -43.4, -42.6, -42, -34, z)
-
-    # The fourth quarter, for sitting: nooks turned to a chain of small waters, a low stage of slid slabs.
-    if k.near:
-        for x, y, w, d, a in ((4, -44.4, 9, 4.6, PI), (30, -46.4, 10, 4.6, PI), (47.4, -44, 9, 4.6, PI / 2), (3.4, -31, 8, 4.4, 0.0)):
-            nook(k, x, y, h, w, d, a) if a < 3 else nook(k, x + w, y, h, w, d, a)
-        for i, (x, y, w, d) in enumerate(((16, -27, 12, 8), (19, -25.4, 11, 7.4), (21.4, -26.4, 8, 6))):
-            k.box(x, x + w, y - d, y, h - SINK, h + 0.15 * (i + 1), STONE, DECK, bevel=0.03)
-        for i, (x, y, w, d) in enumerate(((18, -43.6, 7, 4.2), (34, -39.6, 4.4, 9))):
-            basin(k, rect(x, x + w, y, y + d), h, 0.45, 0.45)
+        k.prism(corner(j), h - SINK, h + 0.15 * (j + 1), STONE, DECK)
+    glass_house(k, -37, -36, 4.6, h + 0.45, h + 9.5, 6, 0.3, 0.25)
     basin(k, rect(36.4, 45, -28, -22.4), h, 0.45, 0.5)
-    lights = [(-17.6, -14), (-1.6, -14), (1.2, 30), (-23, 38), (10, -12.4), (34, -12.4), (-34, 5.2), (46, 4)]
-    for x, y in lights if k.near else lights[::3]:
+    for x, y in LIGHTS[::3]:
         light_blade(k, x, y, h, 7.5, 0.0 if abs(x) < 25 else PI / 2)
-    for x, y, up in ((-37, 12, 5.2), (-28, 21, 6.1), (-39, 27, 4.7)) if k.near else ():
-        # Parasols, a round seat about each foot.
-        k.lathe([(0, h - SINK), (1.5, h - SINK), (1.5, h + 0.46), (0.22, h + 0.46), (0.16, h + up - 1.2), (3.9, h + up), (3.9, h + up + 0.16), (0, h + up - 0.5)], 9, [STONE, STONE, STONE, TRIM, SHELL, TRIM, TRIM], (x, y))
-    if k.near:
-        for i in range(8):
-            # Seats without backs, near the water and along the walks.
-            a = (i % 4) * 7.5
-            if i < 4:
-                bench(k, 6 + a, 9 + a, 3.4, 4.2, h)
-            else:
-                bench(k, -20.4, -19.6, 8 + a * 0.8, 11 + a * 0.8, h)
-
-    # The edge: a balustrade with an opening on each side, never in the middle, and a stage before it.
     for q, at in enumerate((-9.6, -4.0, 9.6, 12.0)):
         with k.at(turn=q * PI / 2):
-            m = k.by(12, 5, 2)
-            half = [(at + 6 * math.cos(PI + PI * i / m), -e + 0.5 + 3.4 * math.sin(PI + PI * i / m)) for i in range(m + 1)]
-            with k.heap("body"):
-                k.loft([([(lerp(at, x, 0.7), -e + 0.5 + (y + e - 0.5) * 0.3) for x, y in half], h - 2.2), (half, h - 0.5), (half, h)], STONE, DECK, TRIM)
+            stage(k, h, e, at, 5)
             y, up = -e + 0.7, h + 0.03 * q  # (never quite level where they meet at the corners)
             for a, b in ((-e + 0.5, at - 7), (at + 7, e - 0.5)):
                 k.box(a, b, y - 0.55, y + 0.55, h - SINK, up + 0.12, STONE)
                 k.box(a, b, y - 0.33, y + 0.33, up + 1.0, up + 1.2, STONE, bevel=0.05)
-                if not k.near:
-                    k.box(a, b, y - 0.1, y + 0.1, h, h + 1.1, STONE)
-                    continue
-                n = max(2, round((b - a) / 5))
+                k.box(a, b, y - 0.1, y + 0.1, h, h + 1.1, STONE)
+            for x in (at - 7, at + 7):
+                k.box(x - 0.7, x + 0.7, y - 0.68, y + 0.68, h - SINK, h + 2.2, STONE, TRIM)
+
+
+# What the near and the middle mesh of the square have in common.
+BLADES = ((-2.6, 0.10, 1.7, 11.5), (0.2, -0.05, 2.1, 15.2), (2.7, -0.16, 1.5, 8.6))
+LIGHTS = ((-17.6, -14), (-1.6, -14), (1.2, 30), (-23, 38), (10, -12.4), (34, -12.4), (-34, 5.2), (46, 4))
+
+
+def portico_roof(k, x0, x1, y0, y1, h):
+    v = [(x, y, z) for x, up in ((x0 - 0.5, 7.4), (x1 + 0.5, 8.8)) for y, z in ((y1 - 1.6, h + up * 0.94 + 0.3), (y0 + 3.5, h + up + 0.3), (y0 - 2.4, h + up * 0.93 + 0.12), (y0 - 2.4, h + up * 0.93 + 0.32), (y0 + 3.5, h + up + 0.56), (y1 - 1.6, h + up * 0.94 + 0.56))]
+    k.put(v, [((0, 1, 2, 3, 4, 5), TRIM, 0, None), ((11, 10, 9, 8, 7, 6), TRIM, 0, None)] + [((6 + j, 6 + (j + 1) % 6, (j + 1) % 6, j), TRIM if j in (2, 5) else SHELL, 0, None) for j in range(6)])
+
+
+def walk_rib(h, t, n):
+    """One of the ribs over the walk that goes north, each grown from the last: its way, its thicknesses, where it stands."""
+    y, up = lerp(-3, 34, t), lerp(4.6, 10.5, t ** 1.3)
+    way = curve([(-19.4, y, h - 0.1), (-19.8, y, h + up * 0.5), (-17.4, y, h + up * 0.93), (-11.5, y, h + up), (-5.4, y, h + up * 0.80), (-2.2, y, h + up * 0.46), (-0.6 - t, y, h + 1.9 + 0.8 * t)], n)
+    return way, [lerp(0.95, 0.30, j / n) for j in range(n + 1)], y
+
+
+def corner(j):
+    """The outline of a step of the raised corner."""
+    return [(-49.6, -49.6), (-22 - 0.8 * j, -49.6), (-18.5 - 0.8 * j, -31 - 0.5 * j), (-28 - 0.6 * j, -21 - 0.8 * j), (-49.6, -19 - 0.8 * j)]
+
+
+def stage(k, h, e, at, n):
+    """What oversails the street before an opening of the balustrade."""
+    half = [(at + 6 * math.cos(PI + PI * i / n), -e + 0.5 + 3.4 * math.sin(PI + PI * i / n)) for i in range(n + 1)]
+    with k.heap("body"):
+        k.loft([([(lerp(at, x, 0.7), -e + 0.5 + (y + e - 0.5) * 0.3) for x, y in half], h - 2.2), (half, h - 0.5), (half, h)], STONE, DECK, TRIM, *([(0,), [2] * n + [0]] if k.near else []))
+    return half
+
+
+def plaza_near(k, h, e):
+    """The same square for who stands on it: everything within reach is built, with joints, feet, hinges and worn edges."""
+    c, x0, x1, y0, y1 = (22, 20), -47, -17, 38.5, 48
+    # The paving. Lines of bronze let into it; the borders of the walks and the arcs are of stones a finger proud.
+    lines = [(ring(*c, 31.0, 90), TRIM), (ring(*c, 30.75, 90), DECK)]
+    lines += [(rect(-51, 51, y, y + 0.06), TRIM) for y in (-42, -27, 33, 44, -9.6, -8.86, 1.4, 2.14)] + [(rect(x, x + 0.06, -51, 51), TRIM) for x in (-44, -30, 8, 36, -15.4, -14.66, -4.6, -3.86)]
+    k.inlay(h, DECK, lines + [([(-50.5, -31.2), (50.5, -13.2), (50.5, -13.0), (-50.5, -31.0)], LAMP)])
+    clear = lambda q: abs(q.y - (-31.1 + (q.x + 50.5) * 18 / 101)) > 1.2
+    halves = []
+    for q, at in enumerate((-9.6, -4.0, 9.6, 12.0)):
+        with k.at(turn=q * PI / 2):
+            halves.append(stage(k, h, e, at, 16))
+    # (From the deck up: its foot is one with it.)
+    glass_house(k, -37, -36, 4.6, h, h + 9.5, 6, 0.3, 0.25)
+    with by_hand(k, h):
+        for q, n in ((43.6, 110), (32.3, 96)):
+            coursed(k, ring(*c, q, n), (rect(-0.38, 0.38, h - 0.02, h + 0.014), [0] * 4), DECK, 9.0, 0.014, True, free=lambda q: max(abs(q.x), abs(q.y)) < 49.4 and clear(q))
+        for w in (-9.2, 1.8):
+            coursed(k, [(-50.4, w), (50.4, w)], (rect(-0.31, 0.31, h - 0.02, h + 0.026), [0] * 4), DECK, 4.6, 0.014, free=clear)
+        for w in (-15.0, -4.2):
+            coursed(k, [(w, -50.4), (w, -9.62)], (rect(-0.31, 0.31, h - 0.02, h + 0.026), [0] * 4), DECK, 4.6, 0.014, free=clear)
+            coursed(k, [(w, -8.78), (w, 1.38)], (rect(-0.31, 0.31, h - 0.02, h + 0.026), [0] * 4), DECK, 4.6, 0.014)
+            coursed(k, [(w, 2.22), (w, 50.4)], (rect(-0.31, 0.31, h - 0.02, h + 0.026), [0] * 4), DECK, 4.6, 0.014)
+        balustrades(k, h, e, halves)
+
+        # The water: its rim of jointed stones, the slabs one crosses it by on their piers.
+        pool = [(5, 9), (36, 6), (45, 14), (41, 38), (10, 35)]
+        k.prism(grown(pool, -0.45), h - 0.1, h + 0.18, WATER, WATER)
+        basin_rim(k, pool, h, 0.45, 0.9)
+        for i in range(7):
+            x, y = 8 + 4.6 * i, 15.2 + 1.1 * i
+            eased(k, rect(x + 0.5, x + 2.9, y + 0.4, y + 1.8), h, h + 0.32, TRIM, 0.01)
+            eased(k, rect(x, x + 3.4, y, y + 2.2), h + 0.27, h + 0.42, DECK, 0.03)
+        sculpture(k, h)
+        portico(k, x0, x1, y0, y1, h)
+
+        # Over the walk that goes north, ribs that grow from one to the next: one walks under them.
+        for i in range(8):
+            way, thick, y = walk_rib(h, i / 7, 11)
+            k.beam(way, 0.42, thick, TRIM, (0, 1, 0), edge=0.035)
+            eased(k, rect(-20.3, -18.6, y - 0.55, y + 0.55), h - 0.02, h + 0.36, DECK, 0.04)
+            eased(k, square(-19.45, y, 1.35, 0.8), h + 0.34, h + 0.39, TRIM, 0.01)
+            for g in (-1, 1):
+                k.loft([(rect(-19.95, -18.95, y + g * 0.235 - 0.02, y + g * 0.235 + 0.02), h + 0.38), (rect(-19.85, -19.15, y + g * 0.235 - 0.02, y + g * 0.235 + 0.02), h + 1.05)], TRIM)
+                without(k, -2)
+
+        # The raised corner: three low steps with worn treads, a lantern house and its door, water beside it.
+        z = h + 0.45
+        for j in range(3):
+            o, up = corner(j), h + 0.15 * (j + 1)
+            k.prism([(max(x, 0.02 * j - 49.57), max(y, 0.02 * j - 49.57)) for x, y in grown(o, -0.03)], h - 0.05, up - 0.012, DECK, DECK)
+            coursed(k, o[1:], nosed(-0.40, 0.0, up - 0.055, up + 0.004, 0.022, 1), DECK, 2.3, 0.012, blind=(0, 5))
+            run(k, [Vector(q) for q in grown(o, -0.30)[1:]], nosed(-0.02, 0.02, up - 0.01, up + 0.009, 0.003, 1), TRIM)
+        lantern_house(k, z)
+        long = rect(-47.6, -44.4, -45, -27)
+        k.prism(grown(long, -0.25), z - 0.1, z + 0.18, WATER, WATER)
+        basin_rim(k, long, z, 0.4, 0.5)
+        for i in range(4):
+            # Fountains: blocks of bronze with a lip the water runs over.
+            up = z + 0.55 + 0.5 * (i % 2)
+            eased(k, square(-46, -42.4 + 4.6 * i, 1.0, 1.0), z, up - 0.10, TRIM, 0.02)
+            eased(k, square(-46, -42.4 + 4.6 * i, 1.2, 1.2), up - 0.14, up, TRIM, 0.03)
+            k.box(-46.3, -45.2, -42.6 + 4.6 * i, -42.2 + 4.6 * i, up - 0.03, up + 0.03, TRIM, bevel=0.012)
+        nook(k, -30, -48.2, z, 8, 4.2, PI)
+        nook(k, -40, -28.6, z, 9, 4.0)
+        seat(k, -43.4, -42.8, -42, -34, z)
+
+        # The fourth quarter, for sitting: nooks turned to a chain of small waters, a low stage of slid slabs.
+        for x, y, w, d, a in ((4, -44.4, 9, 4.6, PI), (30, -46.4, 10, 4.6, PI), (47.4, -44, 9, 4.6, PI / 2), (3.4, -31, 8, 4.4, 0.0)):
+            nook(k, x, y, h, w, d, a) if a < 3 else nook(k, x + w, y, h, w, d, a)
+        for i, (x, y, w, d) in enumerate(((16, -27, 12, 8), (19, -25.4, 11, 7.4), (21.4, -26.4, 8, 6))):
+            up = h + 0.15 * (i + 1)
+            k.box(x + 0.03, x + w - 0.03, y - d + 0.03, y - 0.03, h - 0.05, up - 0.012, DECK)
+            coursed(k, rect(x, x + w, y - d, y), nosed(-0.40, 0.0, up - 0.055, up + 0.004, 0.022, 1), DECK, 2.3, 0.012, True, (0, 5))
+        for q in ((18, 25, -43.6, -39.4), (34, 38.4, -39.6, -30.6), (36.4, 45, -28, -22.4)):
+            o = rect(*q)
+            k.prism(grown(o, -0.22), h - 0.1, h + 0.18, WATER, WATER)
+            basin_rim(k, o, h, 0.45, 0.45)
+            # (A spout at the head of each.)
+            x, y = (q[0] + q[1]) / 2, q[3] - 0.22
+            eased(k, square(x, y, 0.62, 0.30), h + 0.44, h + 0.80, TRIM, 0.03)
+            k.box(x - 0.16, x + 0.16, y - 0.42, y, h + 0.62, h + 0.66, TRIM, bevel=0.01)
+        for x, y in LIGHTS:
+            light_blade(k, x, y, h, 7.5, 0.0 if abs(x) < 25 else PI / 2)
+        for x, y, up in ((-37, 12, 5.2), (-28, 21, 6.1), (-39, 27, 4.7)):
+            parasol(k, x, y, h, up)
+        for i in range(8):
+            # Seats without backs near the water, with backs along the walk.
+            a = (i % 4) * 7.5
+            if i < 4:
+                seat(k, 6 + a, 9 + a, 3.4, 4.1, h)
+            else:
+                seat(k, -21.9, -21.3, 8 + a * 0.8, 11 + a * 0.8, h, 1)
+        # Along the walk that goes across: posts between the masts, bins by the seats.
+        for x in (-32.1, -25.7, 6.4, 12.8, 25.7, 32.1):
+            bollard(k, x, 1.8, h + 0.012)
+        for x, y in ((4.4, 3.75), (34.4, 3.75), (-21.6, 7.0)):
+            litter(k, x, y, h)
+
+
+def balustrades(k, h, e, halves):
+    """The edge: a balustrade with an opening on each side, never in the middle, and the stage before it."""
+    for q, at in enumerate((-9.6, -4.0, 9.6, 12.0)):
+        with k.at(turn=q * PI / 2):
+            y, up = -e + 0.7, h + 0.03 * q  # (never quite level where they meet at the corners)
+            run(k, halves[q], nosed(-0.42, 0.05, h - 0.10, h + 0.055, 0.03, 2), DECK)
+            for a, b in ((-e + (0.5 if q % 2 else 1.1), at - 7.8), (at + 7.8, e - (0.5 if q % 2 else 1.1))):
+                coursed(k, [(a, y), (b, y)], nosed(-0.40, 0.40, h - 0.02, up + 0.14, 0.03, 1), DECK, 3.0)
+                coursed(k, [(a, y), (b, y)], nosed(-0.27, 0.27, up + 1.01, up + 1.18, 0.055, 2), DECK, 3.8)
+                n = max(2, round((b - a) / 6.4))
                 for i in range(n + 1):
                     x = lerp(a + 0.25, b - 0.25, i / n)
-                    k.box(x - 0.2, x + 0.2, y - 0.2, y + 0.2, h, h + 1.1, STONE)
-                    k.box(x - 0.27, x + 0.27, y - 0.27, y + 0.27, h + 0.1, up + 0.27, STONE, bevel=0.03)
-                k.box(a + 0.1, b - 0.1, y - 0.06, y + 0.06, h + 0.05, h + 0.76, TRIM)
+                    upright_(k, square(x, y, 0.34), h + 0.1, up + 1.02, DECK)
+                    k.box(x - 0.23, x + 0.23, y - 0.23, y + 0.23, h + 0.12, up + 0.27, DECK, bevel=0.025)
+                    if i == n:
+                        continue
+                    x_, w = x + 0.17, (b - a - 0.5) / n - 0.34
+                    for z, t in ((up + 0.26, 0.03), (up + 0.86, 0.022)):
+                        k.box(x_, x_ + w, y - 0.03, y + 0.03, z - t, z + t, TRIM)
+                        without(k, 3, 5)
+                    m = round(w / 0.85)
+                    for j in range(1, m):
+                        g = x_ + w * j / m
+                        k.box(g - 0.06 * (1 + j % 2), g + 0.06 * (1 + j % 2), y - 0.012, y + 0.012, up + 0.28, up + 0.85, TRIM)
+                        without(k, 0, 1)
             for x in (at - 7, at + 7):
-                if not k.near:
-                    k.box(x - 0.7, x + 0.7, y - 0.68, y + 0.68, h - SINK, h + 2.2, STONE, TRIM)
-                    continue
-                # A block in two halves, the light between them; a plinth, a band, a cap that oversails.
-                o, edges = facet(square(x, y, 1.62, 1.5), 0.12)
-                k.prism(o, h - SINK, h + 0.26, STONE, STONE, STONE, 0.05, edges)
-                for s in (-1, 1):
-                    o, edges = facet(square(x + s * 0.41, y, 0.58, 1.24), 0.08)
-                    k.prism(o, h + 0.2, h + (1.86 if s < 0 else 1.62), STONE, STONE, STONE, 0.05, edges)
-                    o, edges = facet(square(x + s * 0.41, y, 0.70, 1.36), 0.09)
-                    top = h + (1.82 if s < 0 else 1.58)
-                    k.prism(o, top, top + 0.15, TRIM, TRIM, TRIM, 0.03, edges)
-                    for g in (-1, 1):
-                        a, b = sorted((y + g * 0.60, y + g * 0.655))
-                        k.box(x + s * 0.41 - 0.17, x + s * 0.41 + 0.17, a, b, h + 0.46, h + 1.28, TRIM)
+                # A block in two halves, the light between them; a plinth, a moulding, a cap that oversails.
+                eased(k, square(x, y, 1.62, 1.5), h - 0.02, h + 0.20, DECK, 0.03)
+                for g in (-1, 1):
+                    top = h + (1.82 if g < 0 else 1.58)
+                    upright_(k, square(x + g * 0.41, y, 0.58, 1.24), h + 0.18, top + 0.02, DECK, 0.05)
+                    eased(k, square(x + g * 0.41, y, 0.64, 1.30), h + 0.18, h + 0.30, DECK, 0.02)
+                    eased(k, square(x + g * 0.41, y, 0.70, 1.36), top, top + 0.15, TRIM, 0.03)
+                    for d in (-1, 1):
+                        with k.wall(*(((x + g * 0.41 - 0.2, y - 0.62), (x + g * 0.41 + 0.2, y - 0.62)) if d < 0 else ((x + g * 0.41 + 0.2, y + 0.62), (x + g * 0.41 - 0.2, y + 0.62)))):
+                            k.box(0.03, 0.37, h + 0.46, h + 1.28, -0.02, 0.03, TRIM)
+                            without(k, 0)
                 k.box(x - 0.13, x + 0.13, y - 0.46, y + 0.46, h + 0.2, h + 1.44, LAMP)
                 for z in (0.52, 0.94, 1.36):
                     k.box(x - 0.14, x + 0.14, y - 0.58, y + 0.58, h + z, h + z + 0.05, TRIM)
+            for a, b in ((-e + 1.4, at - 8), (at + 8, e - 1.4)):
+                grate(k, (a, y + 0.60), (b, y + 0.60), h, 0.2)
+
+
+def sculpture(k, h):
+    """Three blades that lean on nothing, a ring, on a moulded base in the water."""
+    with k.at(28, 27, h):
+        eased(k, rect(-4.6, 4.6, -3, 3), -0.1, 0.36, DECK, 0.05)
+        eased(k, rect(-4.3, 4.3, -2.7, 2.7), 0.34, 0.5, DECK, 0.05)
+        for x, lean, w, up in BLADES:
+            a, b = rect(x - w / 2, x + w / 2, -0.55, 0.55), rect(x - w * 0.12 + lean * up, x + w * 0.2 + lean * up, -0.16, 0.16)
+            m = [(lerp(q[0], z[0], 0.45) + 0.35, lerp(q[1], z[1], 0.3)) for q, z in zip(a, b)]
+            eased(k, grown(a, 0.16), 0.48, 0.56, TRIM, 0.015)
+            rings = []
+            for j in range(11):
+                u = j / 10
+                o = [tuple((1 - u) * (1 - 2 * u) * q[i] + 4 * u * (1 - u) * r[i] + u * (2 * u - 1) * z[i] for i in (0, 1)) for q, r, z in zip(a, m, b)]
+                rings.append((filleted(o, 0.05, 1)[0], lerp(0.5, up, u)))
+            k.loft(rings, TRIM, TRIM, TRIM, (2,))
+            without(k, -2)
+        k.pipe([(1.0 + 3.6 * math.cos(TAU * i / 32), 0.9 * math.sin(TAU * i / 32) - 0.4, 7.2 + 3.6 * math.sin(TAU * i / 32)) for i in range(33)], 0.2, 9, TRIM)
+
+
+def portico(k, x0, x1, y0, y1, h):
+    """Along the north side: leaning ribs that carry a roof, posts in stone shoes, a wall with its doors, seats in its lee."""
+    k.box(x0 - 0.57, x1 + 0.57, y0 - 1.17, y1 + 0.57, h - 0.05, h + 0.156, DECK)
+    coursed(k, [(x0 - 0.6, y1 + 0.6), (x0 - 0.6, y0 - 1.2), (x1 + 0.6, y0 - 1.2), (x1 + 0.6, y1 + 0.6)], nosed(-0.42, 0.0, h + 0.10, h + 0.165, 0.022, 1), DECK, 2.4, 0.012, blind=(0, 5))
+    for i in range(9):
+        x, up = lerp(x0, x1, i / 8), 7.4 + 1.4 * i / 8
+        k.beam([(x, y1 - 0.5, h), (x, y1 - 0.2, h + up * 0.55), (x, y1 - 1.6, h + up * 0.94), (x, y0 + 3.5, h + up), (x, y0 - 2.2, h + up * 0.93)], 0.42, [0.9, 0.8, 0.8, 0.6, 0.25], TRIM, (1, 0, 0))
+        k.beam([(x, y0 + 1.8, h + 0.3), (x, y0 + 1.2, h + up * 0.97)], 0.26, 0.40, TRIM, (1, 0, 0), edge=0.02)
+        eased(k, square(x, y0 + 1.78, 0.74, 0.86), h + 0.1, h + 0.44, DECK, 0.03)
+        eased(k, square(x, y0 + 1.76, 0.56, 0.70), h + 0.42, h + 0.47, TRIM, 0.01)
+        for s in (-1, 1):
+            k.beam([(x + s * 0.17, y0 + 1.70, h + 0.46), (x + s * 0.17, y0 + 1.5, h + up * 0.5), (x + s * 0.17, y0 + 0.75, h + up * 0.96)], 0.07, [0.62, 0.30, 0.74], TRIM, (1, 0, 0))
+        eased(k, rect(x - 0.32, x + 0.32, y1 - 1.04, y1 + 0.06), h + 0.1, h + 0.42, DECK, 0.03)
+    portico_roof(k, x0, x1, y0, y1, h)
+    # (Its purlins, and a gutter along its front.)
+    for y, t in ((y0 - 0.6, 0.955), (y0 + 1.4, 0.972), (y0 + 5.6, 0.975)):
+        k.bar((x0 - 0.3, y, h + 7.4 * t + 0.24), (x1 + 0.3, y, h + 8.8 * t + 0.24), 0.12, 0.2, TRIM)
+    k.pipe([(x0 - 0.5, y0 - 2.46, h + 7.4 * 0.93 + 0.16), (x1 + 0.5, y0 - 2.46, h + 8.8 * 0.93 + 0.16)], 0.09, 10, TRIM)
+    w = y1 - 0.9
+    k.box(x0 + 1, x1 - 1, w, w + 0.4, h, h + 5.6, BANDS, STONE)
+    run(k, [(x0 + 0.95, w), (x1 - 0.95, w)], nosed(-0.1, 0.07, h + 0.1, h + 0.62, 0.02, 2), DECK)
+    run(k, [(x0 + 0.95, w), (x1 - 0.95, w)], nosed(-0.1, 0.09, h + 5.45, h + 5.65, 0.02, 1), TRIM, blind=())
+    with k.wall((x0 + 1, w), (x1 - 1, w)):
+        for x in (14.0,):
+            # (Doors, each with a blind frame that keeps the windows off it.)
+            k.box(x - 1.5, x + 1.5, h, h + 3.3, -0.1, 0.11, DECK)
+            with k.frame(Matrix.Translation((0, 0, 0.11))):
+                door(k, x, h + 0.17, 1.9, 2.5)
+        for x in (3.5, 7.0, 10.5, 17.5, 21.0, 24.5):
+            k.box(x - 0.09, x + 0.09, h + 0.6, h + 5.5, -0.05, 0.12, TRIM)
+    for x in (-44.6, -36.0, -29.8, -22.2):
+        seat(k, x, x + 3.4, w - 1.0, w - 0.35, h + 0.16, 1)
+    cabinet(k, -18.9, w - 0.45, h + 0.16)
+    for i in range(8):
+        x = lerp(x0, x1, (i + 0.5) / 8)
+        k.box(x - 0.95, x + 0.95, w - 0.20, w + 0.02, h + 5.71, h + 5.79, TRIM)
+        k.box(x - 0.9, x + 0.9, w - 0.15, w + 0.05, h + 5.5, h + 5.72, LAMP)
+
+
+def lantern_house(k, z):
+    """The house of glass between its ribs, on a base of two courses; its door looks over the square."""
+    x, y, r = -37, -36, 4.6
+    o = ring(x, y, r, 6, 0.3)
+    base = ring(x, y, 5.6, 6, 0.3)
+    k.prism(grown(base, -0.03), z - 0.05, z + 0.296, DECK, DECK)
+    coursed(k, base, nosed(-0.5, 0.0, z + 0.2, z + 0.304, 0.03, 1), DECK, 1.45, 0.012, True, (0, 5))
+    run(k, grown(o, 0.02), nosed(-0.2, 0.12, z + 0.25, z + 0.62, 0.025, 2), DECK, True)
+    with k.wall(o[0], o[1]):
+        k.box(1.05, 3.55, z + 0.28, z + 3.25, -0.2, 0.2, TRIM)
+        with k.frame(Matrix.Translation((0, 0, 0.2))):
+            door(k, 2.3, z + 0.32, 1.7, 2.5)
+
+
+def nook(k, x, y, z, w, d, turn=0.0):
+    """A place out of the way: a screen of bronze blades on two sides, a seat in its lee, light at its foot."""
+    with k.at(x, y, z, turn):
+        run(k, [(w, d), (0, d), (0, d * 0.35)], nosed(-0.18, 0.18, -0.02, 0.12, 0.02, 2), DECK)
+        n = int(w / 0.9)
+        for i in range(n + 1):
+            u, up = w * i / n, 2.5 - 0.9 * (i / n) ** 2
+            upright_(k, rect(u - 0.035, u + 0.035, d - 0.14, d + 0.14), 0.10, up, TRIM, 0.012, (-2,))
+        for i in range(1, int(d * 0.65 / 0.9) + 1):
+            upright_(k, rect(-0.13, 0.13, d - 0.9 * i - 0.035, d - 0.9 * i + 0.035), 0.10, 2.5, TRIM, 0.012, (-2,))
+        for t in (0.42, 1.45):
+            run(k, [(w, d), (0, d), (0, d * 0.35)], (rect(-0.02, 0.02, t, t + 0.05), [0] * 4), TRIM, blind=())
+        k.box(0.5, w - 0.6, d - 0.26, d - 0.19, 0.02, 0.09, LAMP)
+        seat(k, 0.7, w * 0.62, d - 1.45, d - 0.8, 0, 1)
+        # A drum of stone to put things on.
+        spun(k, w * 0.8, d - 1.6, [(0.50, -0.02), (0.50, 0.06), (0.46, 0.09), (0.46, 0.55), (0.62, 0.62), (0.62, 0.70), (0.59, 0.74), (0.0, 0.74)], 18, [TRIM, TRIM, TRIM, DECK])
+
+
+def light_blade(k, x, y, z, h, turn=0.0):
+    """A light of the squares: two blades of bronze and the light between them."""
+    with k.at(x, y, z, turn):
+        if not k.near:
+            k.box(-0.62, 0.62, -0.42, 0.42, -SINK, 0.32, STONE, bevel=0.04)
+        else:
+            eased(k, rect(-0.62, 0.62, -0.42, 0.42), -0.02, 0.30, DECK, 0.03)
+            eased(k, rect(-0.54, 0.54, -0.33, 0.33), 0.29, 0.335, TRIM, 0.01)
+            bolts(k, 0, 0, 0.94, 0.52, 0.335)
+            for t in (0.40, 0.86):
+                k.box(-0.27, 0.27, -0.20, 0.20, h * t, h * t + 0.07, TRIM, bevel=0.012)
+            for s in (-1, 1):
+                k.box(s * 0.36 - 0.035, s * 0.36 + 0.035, -0.17, 0.17, 0.3, 0.62, TRIM, bevel=0.012)
+        for s, t in ((-1, h), (1, h * 0.86)):
+            k.beam([(s * 0.42, 0, 0.2), (s * 0.24, 0, h * 0.35), (s * 0.17, 0, t)], 0.34, [0.22, 0.16, 0.07], TRIM, (0, 1, 0), edge=0.015 if k.near else 0.0)
+        k.box(-0.2, 0.2, -0.07, 0.07, h * 0.42, h * 0.84, LAMP)
+
+
+def parasol(k, x, y, h, up):
+    """A canopy on its pole, ribbed below, a round seat about its foot."""
+    spun(k, x, y, [(1.30, -0.02), (1.30, 0.32), (1.50, 0.35), (1.50, 0.42), (1.46, 0.46), (0.42, 0.46), (0.38, 0.51), (0.16, 0.55), (0.13, up - 1.1), (0.0, up - 1.1)], 32, [DECK] * 6 + [TRIM], h)
+    n = 24
+    k.lathe([(0, h + up - 1.12), (0.13, h + up - 1.12), (2.0, h + up - 0.62), (3.82, h + up), (3.9, h + up + 0.04), (3.9, h + up + 0.12), (3.8, h + up + 0.16), (0.25, h + up - 0.62), (0, h + up - 0.5)], n, [TRIM, SHELL, SHELL, TRIM, TRIM, TRIM], (x, y))
+    for i in range(8):
+        with k.at(x, y, h, TAU * i / 8):
+            for a, b, t in (((0.12, 0, up - 1.18), (2.0, 0, up - 0.68), [0.14, 0.09]), ((1.98, 0, up - 0.685), (3.8, 0, up - 0.05), [0.09, 0.05])):
+                k.beam([a, b], 0.06, t, TRIM, (0, 1, 0))
 
 
 # ---- Towers: from the floor of the streets up; the crust hides them to about 90 m ----

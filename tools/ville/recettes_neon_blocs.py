@@ -253,7 +253,7 @@ def coolers(k, w, d, z, r, hue):
         for j in range(ny):
             x, y = w * ((i + .5) / nx - .5), d * ((j + .5) / ny - .5)
             stand(k, x - 1.5, x + 1.5, y - 1.8, y + 1.8, z, z + 2.0, MACHINE, TRIM)
-            k.lathe([(1.2, z + 1.9), (1.2, z + 2.4), (0, z + 2.15)], 7, [SHELL, TRIM], (x, y))
+            k.lathe([(1.2, z + 1.9), (1.2, z + 2.4), (0, z + 2.15)], 12, [SHELL, TRIM], (x, y))
             less(k, -1)
     stand(k, -w / 2, w / 2, -.3, .3, z, z + 1.2, TRIM)
 
@@ -291,7 +291,7 @@ def plant(k, w, d, z, r, hue):
     n = max(2, min(4, int(w / 2.6)))
     for i in range(n):
         x, t = w * ((i + .5) / n - .5), .34 + .1 * (i % 2)
-        k.pipe([(x, -d / 2 + m - .2, z + 2.2 + .4 * (i % 2)), (x, d / 2 - .8, z + 2.2 + .4 * (i % 2)), (x, d / 2 - .8, z - .1)], t, 6, (SHELL, HULL, TRIM, SHELL)[(i + n) % 4])
+        k.pipe([(x, -d / 2 + m - .2, z + 2.2 + .4 * (i % 2)), (x, d / 2 - .8, z + 2.2 + .4 * (i % 2)), (x, d / 2 - .8, z - .1)], t, 9, (SHELL, HULL, TRIM, SHELL)[(i + n) % 4])
         less(k, -1, -2)
     stand(k, -w * .3, w * .1, -d / 2 + m * .25, -d / 2 + m * .75, z + 4.4, z + 5.9, MACHINE, TRIM)
 
@@ -1110,7 +1110,7 @@ def bloc7(k, p, s):
             for q, n in (((40, 47, -47, -14), 3), ((-47, 0, -47, -45), 1), ((-4, 14, -20, -6), 2), ((-36, 5, 3, 8), 2), ((8, 14, 6, 26), 2), ((34, 47, 26, 32), 1), ((-47, -34, 13, 27), 1), ((42, 47, -12, 24), 2)):
                 quilt(k, q, z0, n, f)
         return
-    n = k.by(24, 12, 7)
+    n = k.by(36, 12, 7)
     with laid(k):
         x, y, q, z = A
         # The one that breathes: a bell of sheet, the cage it slides in.
@@ -1193,9 +1193,9 @@ def bloc7(k, p, s):
         # A stack of tanks, and the stack.
         x, y, q, z = F
         for j, h in enumerate((z0, z0 + 11, z0 + 21)):
-            k.lathe([(q - .9 * j, h - .1), (q - .9 * j, h + 8.6), (q - 1.8 - .9 * j, h + 9.8), (2.5, h + 11)], k.by(14, 8, 5), [(SHELL, HULL, SHELL)[j], TRIM, TRIM], (x, y))
+            k.lathe([(q - .9 * j, h - .1), (q - .9 * j, h + 8.6), (q - 1.8 - .9 * j, h + 9.8), (2.5, h + 11)], k.by(22, 8, 5), [(SHELL, HULL, SHELL)[j], TRIM, TRIM], (x, y))
         x, y, q, z = G
-        k.lathe([(q + 2, z0 - .1), (q + 1.6, z0 + 8), (q, z0 + 14), (q - 1.3, z), (q - 1.8, z), (q - 1.8, z - 2), (0, z - 2)], k.by(14, 8, 5), [PLATES, STONE, PLATES, TRIM, TRIM, UNDER], (x, y))
+        k.lathe([(q + 2, z0 - .1), (q + 1.6, z0 + 8), (q, z0 + 14), (q - 1.3, z), (q - 1.8, z), (q - 1.8, z - 2), (0, z - 2)], k.by(24, 8, 5), [PLATES, STONE, PLATES, TRIM, TRIM, UNDER], (x, y))
         less(k, -1)
         for i, h in enumerate((58, 66, 73, 78)):
             o = ring(x, y, lerp(q, q - 1.3, (h - z0 - 14) / (z - z0 - 14)) + .3, k.by(12, 5, 4))
@@ -1203,7 +1203,7 @@ def bloc7(k, p, s):
                 tube(k, (*a, h), (*b, h), k.by(.14, .25, .4), hues[i % 2])
         # The floor between them: mains, halls, people who have found room.
         for a, b, h, q in (((-3, -14), (7, -23), 46, 1.2), ((-9, 9), (-22, 0), 44, 1.5), ((1, 24), (17, 19), 48, 1.3), ((26, -11), (27, -4), 45, 1.4), ((10, 3), (15, 8), 52, 1.0), ((34, 27), (37, 33), 50, 1.1), ((-1, 1), (-5, -10), 56, .9)):
-            k.pipe([(*a, h), (*b, h)], q, k.by(8, 5, 3), r.choice((SHELL, HULL, TRIM)))
+            k.pipe([(*a, h), (*b, h)], q, k.by(12, 5, 3), r.choice((SHELL, HULL, TRIM)))
             less(k, -1, -2)
             if k.near:
                 m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)

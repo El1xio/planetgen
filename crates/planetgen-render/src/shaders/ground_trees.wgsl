@@ -28,7 +28,24 @@ fn built(i: PlantIn, deep: f32) -> vec3f {
     var v = i.pos * i.at.w * vec3f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0), min(i.look.z, 1.0));
     let kind = i32(floor(i.look.x / 10.0));
     if (i.pos.y < 0.0 && (kind < 14 || kind > 19)) { v.y = i.pos.y / 0.35 * deep; }
+    if (is_thin(i)) { v += thickness(i, v); }
     return v;
+}
+
+// Handrails, rungs, cables (town/dress.rs) are told by their centre lines, a hundred more in part.x; part.y holds
+// four numbers of six bits: the light, and how far this corner is from the line, steps of 4 mm.
+fn is_thin(i: PlantIn) -> bool { return i.part.x > 99.5; }
+// They shrink to nothing where they get thinner than a pixel, all the corners of a piece about as much.
+fn thickness(i: PlantIn, v: vec3f) -> vec3f {
+    let n = u32(i.part.y);
+    let o = (vec3f(f32((n >> 6u) & 63u), f32((n >> 12u) & 63u), f32(n >> 18u)) - 32.0) * 0.004;
+    let c = cos(i.look.x);
+    let s = sin(i.look.x);
+    let far = distance(i.at.xyz + vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z), G.eye.xyz);
+    // (Copings, told by their height alone, sooner, all of them alike: they lie along the edges, and would crawl there.)
+    let coping = o.x == 0.0 && o.z == 0.0;
+    let least = select(0.35, 1.0, coping);
+    return o * smoothstep(least, least * 2.0, select(length(o), 0.08, coping) / (far * u.screen.z)) * smoothstep(125.0, 95.0, far);
 }
 
 // The wind: gusts that cross the country, grass that lies down before them and gets up again, leaves
@@ -81,6 +98,7 @@ fn vs_plant(i: PlantIn) -> PlantOut {
     o.pos = G.view_proj * vec4f(pn[0] - G.eye.xyz, 1.0);
     o.normal = pn[1];
     o.part = i.part;
+    if (is_thin(i)) { o.part = vec2f(i.part.x - 100.0, f32(u32(i.part.y) & 63u) / 63.0); }
     o.look = i.look;
     o.model = i.pos * i.at.w;
     o.tone = i.tone;

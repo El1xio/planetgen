@@ -8,7 +8,7 @@ the height of its foot, which stays: all over it is brought down to the size sai
 BLOC, TOUR, REPERE, MASSIF = (16000, 2000, 220), (14000, 2000, 220), (26000, 3000, 300), (18000, 2400, 260)
 
 # Where the recipes of a style are looked for, in this order: recettes_<style><end>.py, for each of these ends.
-SUITES = ("", "_blocs", "_tours", "_quartiers", "_plus_blocs", "_plus_tours", "_nouvelles_tours", "_sculta", "_port", "_astroports", "_gradins", "_dalle_sols", "_dalle_lieux")
+SUITES = ("", "_blocs", "_tours", "_quartiers", "_plus_blocs", "_plus_tours", "_nouvelles_tours", "_sculta", "_port", "_astroports", "_gradins", "_dalle_sols", "_dalle_lieux", "_place")
 
 SORTES = {
     "court": dict(numero=0, large=110, haut=90, toits=75, triangles=BLOC, fin=1.6, params={}),
@@ -34,7 +34,7 @@ SORTES = {
     "statue": dict(numero=19, large=5, haut=16, toits=None, triangles=(1500, 200, 24), fin=0.4, params={}),
     "ledge": dict(numero=22, large=46, haut=12, toits=None, croute="mur", triangles=(3000, 260, 44), fin=0.8, params={}),
     "steps": dict(numero=23, large=40, haut=4, toits=None, marche=True, triangles=(1600, 160, 24), fin=0.6, params={}),
-    "plaza": dict(numero=20, large=110, haut=90, toits=90, marche=True, triangles=(19000, 2000, 220), fin=0.9, params={}),
+    "plaza": dict(numero=20, large=110, haut=90, toits=90, marche=True, triangles=(60000, 2000, 220), fin=0.9, params={}),
     # More of each, the same for every style, each style with recipes of its own (recettes_<style>_blocs.py,
     # recettes_<style>_tours.py). `cousin`: the kind whose place it may take in the plan (plan.rs: PARENT).
     "bloc1": dict(numero=24, cousin="court", large=110, haut=90, toits=75, triangles=BLOC, fin=1.6, params={}),
@@ -132,6 +132,19 @@ SORTES = {
     "large9": dict(numero=105, large=260, haut=700, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
     "large10": dict(numero=106, large=300, haut=540, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
 }
+
+# The blocks of the first style are full of ribs, vaults and drums, looked at from the squares: near, as many sides to
+# what is round as it takes not to see them (Mason.sides), and the room for it.
+for _n in ("court", "terrace", "works", "vaults", *(f"bloc{_i}" for _i in range(1, 13))):
+    SORTES[_n]["faille"] = dict(triangles=(24000, 2000, 220), ronds=True)
+for _s in ("faille", "beton"):
+    SORTES["plaza"][_s] = dict(ronds=True)
+
+
+def de(nom, style):
+    """A kind as a style makes it."""
+    return {c: v for c, v in SORTES[nom].items() if c not in ("faille", "beton")} | SORTES[nom].get(style, {})
+
 
 # The slab of the quarters of affairs (recettes_acier_dalle_sols.py, recettes_acier_dalle_lieux.py; `slab` in town/plan.rs), in steel
 # alone so far: a floor laid between the towers, level with the deck. (107 to 114 are kept for the starports in the shape of a star.)

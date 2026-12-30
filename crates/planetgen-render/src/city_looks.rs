@@ -34,12 +34,20 @@ fn own(style: Style) -> Option<&'static [u8]> {
 fn cast_for(style: Style) -> Vec<(u32, [Vec<u8>; 3])> {
     let own = own(style).map_or_else(Vec::new, |f| cast(f, &[]));
     let had: Vec<u32> = own.iter().map(|c| c.0).collect();
-    own.into_iter().chain(cast(CAST, &had)).collect()
+    let signs = if style == Style::Racks { signs() } else { Vec::new() };
+    own.into_iter().chain(cast(CAST, &had)).chain(signs).collect()
 }
 
 const CLOSE: u32 = 100;
 /// Stone, concrete, metal.
 const GRAINS: u32 = 3;
+
+/// After the grains, for the racks alone: the letters of their signs, then four sheets of ads (tools/ville/enseignes.py).
+fn signs() -> Vec<(u32, [Vec<u8>; 3])> {
+    let read = |p: &[u8]| image::load_from_memory_with_format(p, image::ImageFormat::Png).expect("signs").into_rgba8().into_raw();
+    let all = [read(include_bytes!("assets/enseignes-lettres.png")), read(include_bytes!("assets/enseignes-pubs.png"))].concat();
+    all.chunks_exact((SIDE * SIDE * 4) as usize).zip(CLOSE + GRAINS..).map(|(t, k)| (k, [t.to_vec(), Vec::new(), Vec::new()])).collect()
+}
 
 /// The tiles that were cast, their texels; not those of `but`.
 fn cast(file: &[u8], but: &[u32]) -> Vec<(u32, [Vec<u8>; 3])> {
@@ -122,7 +130,8 @@ impl CityLooks {
         };
         let kept = |label| tex(label, LAYERS, mips, wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST);
         let (a, b) = (kept("city looks a"), kept("city looks b"));
-        let close = tex("city grain", GRAINS, mips, wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::COPY_DST);
+        let grains = cast.iter().map(|c| c.0 + 1).max().map_or(GRAINS, |k| k.saturating_sub(CLOSE).max(GRAINS));
+        let close = tex("city grain", grains, mips, wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::COPY_DST);
         let array = wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() };
         let levels = |t: &wgpu::Texture| -> Vec<_> { (0..mips).map(|k| t.create_view(&wgpu::TextureViewDescriptor { base_mip_level: k, mip_level_count: Some(1), ..array.clone() })).collect() };
         let (la, lb) = (levels(&a), levels(&b));
@@ -189,7 +198,7 @@ impl CityLooks {
         let lc = levels(&close);
         for k in 0..mips as usize - 1 {
             let g = (SIDE >> (k + 1)).div_ceil(8);
-            run(&mut enc, &halve, &[view(&lc[k]), view(&lc[k + 1])], [g, g, GRAINS]);
+            run(&mut enc, &halve, &[view(&lc[k]), view(&lc[k + 1])], [g, g, grains]);
         }
         turns::submit(queue, enc.finish());
         CityLooks { a: a.create_view(&array), b: b.create_view(&array), close: close.create_view(&array), relief: relief_.create_view(&array) }

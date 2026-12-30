@@ -4,6 +4,8 @@
 //! textures are made when a city is first flown over: no other world needs them.
 
 pub mod decks;
+mod dress;
+mod signs;
 pub mod map;
 mod plan;
 pub mod roofs;
@@ -19,7 +21,7 @@ use crate::beacons::{Beacons, Lamps};
 use crate::plumes::{Mouths, Plumes};
 use crate::city_looks::CityLooks;
 use crate::flora::Vertex;
-use crate::flora_city::{self, CITY_KINDS, CityMesh, Style, is_block, is_small};
+use crate::flora_city::{self, CITY_FORMS, CITY_KINDS, CityMesh, Style, is_block, is_small};
 pub use plan::DECK;
 use plan::{BATCHES, Batch, Number, Quarter, SITES, Temper};
 
@@ -169,12 +171,33 @@ impl Town {
         let (mut lamps, mut mouths) = (Lamps::default(), Mouths::default());
         use wgpu::util::DeviceExt;
         let (mut v, mut i, mut parts) = (Vec::<Vertex>::new(), Vec::<u32>::new(), Vec::new());
-        let all: Vec<_> = flora_city::all(style).collect();
+        let mut all: Vec<_> = flora_city::all(style).collect();
         // (No mesh for those it does not build: the plan has none of them.)
         let none = CityMesh::default();
         let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
         let solids = std::sync::Arc::new(walls::Solids::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
         let decks = std::sync::Arc::new(decks::Decks::new(|k| all[k].as_ref().map(|f| &f[0])));
+        for (kind, forms) in all.iter().enumerate().filter_map(|(k, f)| f.as_ref().map(|f| (k, f))) {
+            lamps.add(kind, &forms[0]);
+            mouths.add(kind, style, &forms[0]);
+        }
+        // (Those above look for flat roofs and tips: only then come handrails and ladders.)
+        let bare = std::sync::Mutex::new(all.iter_mut().zip(CITY_FORMS).filter(|(_, form)| dress::takes(*form)));
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| loop {
+                    let Some((forms, form)) = bare.lock().expect("a building").next() else { break };
+                    if let Some(f) = forms {
+                        dress::dress(&mut f[0], form, style);
+                    }
+                });
+            }
+        });
+        if style == Style::Racks {
+            for (forms, form) in all.iter_mut().zip(CITY_FORMS) {
+                forms.iter_mut().flatten().for_each(|m| signs::lettered(m, flora_city::natural(form)));
+            }
+        }
         for (kind, forms) in all.into_iter().enumerate() {
             let Some(forms) = forms else {
                 parts.extend([(0, 0, 0); LODS]);
@@ -188,8 +211,6 @@ impl Town {
                 v.extend(&m.v);
                 i.extend(&m.i);
             }
-            lamps.add(kind, &forms[0]);
-            mouths.add(kind, style, &forms[0]);
             if far.is_none() {
                 parts.push(parts[parts.len() - 1]);
             }

@@ -11,6 +11,7 @@ import random
 from contextlib import contextmanager
 from kit import BANDS, DECK, EMPTY, ENGINE, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, WATER, facet, grown, lerp, rect, ring, soft, square
 from mathutils import Matrix, Vector
+from recettes_mobilier import bench, bent, bin_, bolt, cooler, crate, fine, footing, goods, grille, parasol, pole, railing, raw, rod, sheet, soft_box, spun, stool, trunk
 
 SUNK = 0.06  # how deep what is laid on goes into what bears it
 TUBE, LETTERS, SHEET, SCREEN, STALL = range(5)  # what a sign may be
@@ -142,36 +143,130 @@ def someone(k, x, y, z, turn, r, shade=False):
             k.lathe([(.60, h + .22), (.34, h + .45), (0, h + .55)], 7, r.choice((SHELL, HULL, PLATES)), (.19, 0))
 
 
-def stalls(k, l, h, r, first=0, deep=2.6, blades=(), step=(4.4, 7.2)):
+def stalls(k, l, h, first=0, deep=2.6, blades=()):
     """In the frame of a wall, from its left end to `l`, on the floor `h`: stalls side by side, each lit, each with
     its counter, its awning and its name over it."""
-    x, i = 0.0, first
-    while x < l - 3:
-        w = min(r.uniform(*step), l - x)
-        if l - x - w < 3:
-            w = l - x
-        a, b = x + .16, x + w - .16
+    r = random.Random(first * 7 + 11)
+    m = round(l / 6.3)
+    cuts = [0.0] + [l * i / m + r.uniform(-.35, .35) for i in range(1, m)] + [l]
+    for i, (x, end) in enumerate(zip(cuts, cuts[1:]), first):
+        a, b = x + .16, end - .16
         c = (RED, MAG, CYAN, ACID, MAG, RED, CYAN)[i % 7]
         board(k, (a, h + .02, .12), (b - a, 0, 0), (0, 3.45, 0), STALL, r.randrange(17), (b - a, 3.45), .1)
         less(k, 1)
-        n = max(3, round((w - .5) / 1.05))
-        board(k, (x + .25, h + 3.72, deep + .14), (w - .5, 0, 0), (0, 1.05, 0), SHEET if i % 3 == 2 else LETTERS, c, (n, 1), .16)
-        k.box(x - .11, x + .11, h - .05, h + 5.1, -SUNK, deep, r.choice(PAINTS))
-        less(k, 0, 2)
+        n = max(3, round((end - x - .5) / 1.05))
+        board(k, (x + .25, h + 3.72, deep + .14), (end - x - .5, 0, 0), (0, 1.05, 0), SHEET if i % 3 == 2 else LETTERS, c, (n, 1), .16)
+        paint = r.choice(PAINTS)
         if k.near:
-            k.box(a, a + (b - a) * r.uniform(.5, .74), h - .05, h + 1.0, deep - 1.0, deep - .35, r.choice(PAINTS))
-            k.box(a - .06, a + (b - a) * .76, h + 1.0, h + 1.07, deep - 1.08, deep - .27, TRIM)
-            awning(k, a, b, h + 3.62, deep - .1, deep + r.uniform(.75, 1.05), r.uniform(.25, .6), r.choice((SHELL, HULL, SHELL, PLATES)))
-            k.box(lerp(a, b, .3), lerp(a, b, .7), h + 3.30, h + 3.38, deep - 1.5, deep - 1.3, LAMP)
-            for _ in range(r.choice((0, 1, 2))):
-                u, s = r.uniform(a, b - .9), r.uniform(.45, .8)
-                k.box(u, u + s, h - .05, h + r.uniform(.4, 1.3), deep - .1, deep - .1 + s, r.choice(PAINTS))
+            # (Not PLATES: the lines of light the program draws on walls would fall anywhere on it.)
+            with k.upright(), fine(k):
+                shop(k, x, end, h, deep, HULL if paint == PLATES else paint, random.Random(first * 100 + i))
+        else:
+            k.box(x - .11, x + .11, h - .05, h + 5.1, -SUNK, deep, paint)
+            less(k, 0, 2)
         if i - first in blades:
             top, wide = blades[i - first]
-            blade(k, x + w * .5, h + 5.6, h + top, deep + .1, wide, c, .30)
-        x, i = x + w, i + 1
-    k.box(l - .11, l + .11, h - .05, h + 5.1, -SUNK, deep, SHELL)
-    less(k, 0, 2)
+            blade(k, (x + end) / 2, h + 5.6, h + top, deep + .1, wide, c, .30)
+    if k.near:
+        with k.upright(), fine(k):
+            soft_box(k, l - .11, l + .11, -deep, .05, h - .05, h + 5.1, SHELL, r=.028)
+    else:
+        k.box(l - .11, l + .11, h - .05, h + 5.1, -SUNK, deep, SHELL)
+        less(k, 0, 2)
+
+
+def shop(k, x, end, h, deep, paint, r):
+    """What a stall is made of, x along it and -y toward the walk: its wall, a floor of boards, shelves and what is on them
+    before the light, a counter, a shutter half up in its rails, a sheet drawn over its frame, a hood over the lamp."""
+    a, b, front = x + .13, end - .13, -deep
+    soft_box(k, x - .11, x + .11, front, .05, h - .05, h + 5.1, paint, r=.028)
+    k.box(a, b, front + .42, -.10, h - .02, h + .085, DECK)
+    less(k, 0, 3, 4, 5)
+    # Shelves on a post, where those drawn on the lit wall are.
+    u = (a + b) / 2
+    k.box(u - .02, u + .02, -.52, -.48, h + .08, h + 2.62, TRIM)
+    less(k, 0, 1, 4)
+    for j in range(2, 5):
+        z = h + .02 + .55 * j
+        k.box(a + .02, b - .02, -.50, -.13, z, z + .028, TRIM)
+        less(k, 3, 4, 5)
+    # The counter: a foot drawn back, boards, a slab with a round lip; a till, what is for sale.
+    c0, c1 = (a + .10, a + (b - a) * r.uniform(.56, .72)) if r.random() < .5 else (b - (b - a) * r.uniform(.56, .72), b - .10)
+    y0, y1, m = front + .38, front + .98, r.choice((SHELL, HULL, SHELL, MACHINE))
+    k.box(c0 + .05, c1 - .05, y0 + .07, y1 - .03, h, h + .12, TRIM)
+    less(k, 0, 1, 4)
+    soft_box(k, c0, c1, y0, y1, h + .10, h + .985, m, r=.022)
+    q = max(2, round((c1 - c0) / .95))
+    for i in range(q):
+        k.box(lerp(c0, c1, i / q) + .045, lerp(c0, c1, (i + 1) / q) - .045, y0 - .016, y0 + .02, h + .17, h + .90, m)
+        less(k, 4)
+    soft_box(k, c0 - .06, c1 + .06, y0 - .10, y1 + .04, h + .985, h + 1.045, TRIM, r=.03, under=True)
+    t = c0 + .10
+    k.put([(t + .33 * p, y0 + u, h + w) for p in (0, 1) for u, w in ((.14, 1.04), (.14, 1.12), (.33, 1.34), (.44, 1.34), (.44, 1.04))], [((0, 4, 3, 2, 1), MACHINE, 0, None), ((5, 6, 7, 8, 9), MACHINE, 0, None), ((0, 1, 6, 5), MACHINE, 0, None), ((1, 2, 7, 6), TRIM, 0, None), ((2, 3, 8, 7), MACHINE, 0, None), ((3, 4, 9, 8), MACHINE, 0, None), ((4, 0, 5, 9), MACHINE, 0, None)])
+    less(k, 6)
+    goods(k, t + .5, c1 - .1, y0 + .06, y0 + .40, h + 1.043, .34, r, (SHELL, HULL, DECK, MACHINE), .42)
+    # The shutter: its drum, its rails, a few blades let down.
+    y = front + .20
+    soft_box(k, a, b, y - .14, y + .16, h + 3.24, h + 3.56, MACHINE, r=.05, under=True)
+    for u in (a, b - .06):
+        k.box(u, u + .06, y - .035, y + .035, h, h + 3.25, TRIM)
+        less(k, 0, 1)
+    low, blades_ = h + 3.25, r.choice((3, 4, 6, 9))
+    v, f = [], []
+    for i in range(blades_ + 1):
+        for d, z in ((0, 0.0), (-.018, -.028), (-.018, -.062)):
+            v += [(u, y + d, low - .09 * i + z) for u in (a + .05, b - .05)]
+    for i in range(3 * blades_):
+        f.append(((2 * i + 2, 2 * i + 3, 2 * i + 1, 2 * i), SHELL, 2, None))
+    raw(k, v[:6 * blades_ + 2], f)
+    low -= .09 * blades_
+    k.box(a + .045, b - .045, y - .03, y + .02, low - .07, low + .01, TRIM)
+    less(k, 1, 3, 5)
+    # The lamp under its hood, hung from two rods.
+    u0, u1 = lerp(a, b, .3), lerp(a, b, .7)
+    k.box(u0, u1, front + 1.1, front + 1.3, h + 2.98, h + 3.05, LAMP)
+    less(k, 1)
+    v = [(u, front + 1.2 + p, h + q) for u in (u0 - .04, u1 + .04) for p, q in ((-.17, 3.02), (-.10, 3.13), (.10, 3.13), (.17, 3.02))]
+    k.put(v, [((3, 2, 1, 0), TRIM, 0, None), ((4, 5, 6, 7), TRIM, 0, None)] + [((i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i), TRIM, 0, None) for i in range(4)])
+    less(k, 3)
+    for u in (lerp(u0, u1, .15), lerp(u0, u1, .85)):
+        rod(k, [(u, front + 1.2, h + 3.12), (u, front + 1.2, h + 5.2)], .008, 3)
+    # The awning: arms, ribs, the sheet, its hem.
+    out, drop, m = front - r.uniform(.80, 1.05), r.uniform(.30, .55), r.choice((SHELL, HULL))
+    bays = max(2, round((b - a) / 1.8))
+    sheet(k, a, b, (front - .02, h + 3.64), (out, h + 3.64 - drop), bays, m, .20, round((b - a) / .55) if r.random() < .5 else 0)
+    for i in range(1, bays):
+        u = lerp(a + .02, b - .02, i / bays)
+        rod(k, [(u, front, h + 3.60), (u, out + .02, h + 3.60 - drop)], .014, 3)
+    for u in (a + .03, b - .03):
+        rod(k, [(u, front + .01, h + 2.75), (u, lerp(front, out, .82), h + 3.60 - drop * .82)], .014, 5)
+    # The name has a frame.
+    for z0, z1 in ((3.665, 3.715), (4.775, 4.825)):
+        k.box(x + .21, end - .21, front - .19, front + .05, h + z0, h + z1, TRIM)
+        less(k, 4)
+    for u in (x + .21, end - .25):
+        k.box(u, u + .035, front - .185, front + .03, h + 3.71, h + 4.78, TRIM)
+        less(k, 0, 1, 4)
+    # On the pavement, against the counter or the wall, in line.
+    u, what = c0 + .15 if c0 - a > .5 else c0 + .3, r.randrange(5)
+    y = front - .06
+    if what == 0:
+        crate(k, u, u + .60, y - .42, y, h, .30, DECK, SHELL)
+        crate(k, u + .68, u + 1.28, y - .42, y, h, .30, DECK, HULL)
+    elif what == 1:
+        for i in range(2):
+            stool(k, c0 + .5 + .9 * i, y - .30, h, HULL)
+    elif what == 2:
+        trunk(k, u, u + .82, y - .52, y, h, .52, SHELL)
+        trunk(k, u + .06, u + .72, y - .48, y - .04, h + .52, .38, HULL)
+    elif what == 3:
+        bin_(k, u + .3, y - .28, h, MACHINE)
+    elif what == 4:
+        # Fruit of the vats, on a slope.
+        k.put([(p, y - d, h + z) for p in (u, u + 1.1) for d, z in ((0, 0), (.62, 0), (.62, .42), (0, .80))], [((0, 3, 2, 1), m, 0, None), ((4, 5, 6, 7), m, 0, None), ((1, 0, 4, 5), m, 0, None), ((2, 1, 5, 6), m, 0, None), ((3, 2, 6, 7), DECK, 0, None), ((0, 3, 7, 4), m, 0, None)])
+        with k.frame(Matrix.Translation((u, y - .62, h + .42)) @ Matrix.Rotation(math.atan2(.38, .62), 4, "X")):
+            for i in range(2):
+                crate(k, .04 + .52 * i, .51 + .52 * i, .03, .69, .004, .15, TRIM, (HULL, SHELL)[i])
 
 
 def balconies(k, l, y0, y1, r, full=0.8, storey=None):
@@ -209,7 +304,7 @@ def balconies(k, l, y0, y1, r, full=0.8, storey=None):
 
 
 def tank(k, x, y, z, r, h):
-    n = k.by(9, 6, 4)
+    n = k.by(16, 6, 4)
     if k.near:
         for a in range(4):
             c, s = x + math.cos(a * PI / 2 + .8) * r * .78, y + math.sin(a * PI / 2 + .8) * r * .78
@@ -288,7 +383,7 @@ def roof(k, p, z, r, which=None):
                 k.box(q[0] + .8, q[1] - .8, panelled, panelled + .4, z + .8, z + 3.8, MACHINE)
                 for u in range(3):
                     x = lerp(q[0], q[1], .25 + .25 * u)
-                    k.pipe([(x, q[2] + sy * .4, z + 2.4 + u * .4), (x, q[3] - 1, z + 2.4 + u * .4), (x, q[3] - 1, z - .1)], .42, 6, r.choice((SHELL, HULL, TRIM)))
+                    k.pipe([(x, q[2] + sy * .4, z + 2.4 + u * .4), (x, q[3] - 1, z + 2.4 + u * .4), (x, q[3] - 1, z - .1)], .42, 9, r.choice((SHELL, HULL, TRIM)))
                     less(k, -1, -2)
                 k.mast(q[0] + 1.3, q[2] + 1.3, z + 4.5, .22, r.uniform(5, 9))
         elif k.near:
@@ -358,7 +453,10 @@ def plaza(k, p, s):
             c = rect(-50, 50, -50, 50)
             with k.wall(c[q], c[(q + 1) % 4]):
                 if not k.far:
+                    # (Nobody can lean out so far as to see these from close by.)
+                    was, k.near = k.near, False
                     balconies(k, 100, 34, 78, r, .5, 5.5)
+                    k.near = was
                 for j in range(k.by(3, 2, 0)):
                     blade(k, 18 + 31 * j + r.uniform(-5, 5), r.uniform(28, 40), r.uniform(56, 76), 1.4, r.uniform(2.4, 3.0), (MAG, CYAN, ACID, RED)[(q + j) % 4])
                 if k.near:
@@ -376,14 +474,18 @@ def plaza(k, p, s):
         flats(k, (-50, -19, 6, 50), h, r)
         # Across the walk: a lower row, a single storey over it.
         x0, x1, y0, y1 = 6, 50, -23, -14.6
-        stand(k, x0, x1, y0, y1, h, h + 5.3, PLATES, ROOF)
-        stand(k, x0 - .8, x1 + .6, y0 + .8, y1 + 1.6, h + 5.4, h + 9.0, STONE, ROOF)
+        if k.near:
+            soft_box(k, x0, x1, y0, y1, h - SUNK, h + 5.3, PLATES, ROOF, r=.05)
+            soft_box(k, x0 - .8, x1 + .6, y0 + .8, y1 + 1.6, h + 5.34, h + 9.0, STONE, ROOF, r=.05, under=True)
+        else:
+            stand(k, x0, x1, y0, y1, h, h + 5.3, PLATES, ROOF)
+            stand(k, x0 - .8, x1 + .6, y0 + .8, y1 + 1.6, h + 5.4, h + 9.0, STONE, ROOF)
         stand(k, x0 + 4, x0 + 21, y0 + 1.5, y1 + .3, h + 9.0, h + 12.4, PIERS, ROOF)
         roof(k, (x0 + 22, x1, y0 + 1, y1 + 1), h + 9.0, r)
         with k.wall((x1, y1), (x0, y1)):
-            stalls(k, x1 - x0, h, r, 1, 2.4, {1: (11.5, 1.35), 5: (12.5, 1.5)})
+            stalls(k, x1 - x0, h, 1, 2.4, {1: (11.5, 1.35), 5: (12.5, 1.5)})
         with k.wall((x1 + .6, y1 + 1.6), (x0 - .8, y1 + 1.6)):
-            balconies(k, x1 - x0 + 1.4, h + 5.5, h + 9.0, r, .85, 3.5)
+            homes(k, x1 - x0 + 1.4, h + 5.5, h + 9.0, r, 3)
         with k.wall((x0, y0), (x1, y0)):
             for i in range(k.by(9, 0, 0)):
                 panel(k, 2 + 4.7 * i, 3.4 + 4.7 * i, h + 2.2, h + 3.3, .6, MACHINE)
@@ -391,12 +493,22 @@ def plaza(k, p, s):
         with k.wall((19, 45), (43, 45)):
             screen(k, 0, 24, h + 3.6, h + 16.2, .5, 0, False, .55)
             for x in (2, 12, 22):
+                if k.near:
+                    with k.upright(), fine(k):
+                        bearer(k, x, h, 16)
+                    continue
                 k.box(x - .45, x + .45, h - .05, h + 16, -.9, .1, TRIM)
                 less(k, 0)
+            if k.near:
+                with k.upright(), fine(k):
+                    behind(k, 0, 24, h + 3.6, h + 16.2, .1)
             tube(k, (-.5, h + 3.0, .7), (24.5, h + 3.0, .7), .08, CYAN)
         kitchen(k, -33, -30, h, r)
         # A pylon of the deep comes up through the floor; signs on it.
         pylon(k, -44, -19, 4.6, h - .5, h + 12.6, r, CYAN, False)
+        if k.near:
+            with fine(k), k.at(-44, -19, h):
+                climb(k, 2.3, 12.6)
         with k.wall((-41.7, -21.3), (-41.7, -16.7)):
             blade(k, 2.3, h + 3.6, h + 14.6, .1, 1.7, MAG)
         with k.wall((-46.3, -21.3), (-41.7, -21.3)):
@@ -406,39 +518,144 @@ def plaza(k, p, s):
             fittings(k, h, r)
 
 
+def homes(k, l, y0, y1, r, seed, high=False):
+    """In the frame of a wall, one storey over the square: its balconies one by one, a slab, a rail of bars or a painted
+    parapet, a window in its frame, and what each has hung there. high: a storey nobody sees from close by."""
+    if not k.near:
+        return balconies(k, l, y0, y1, r, .85, 3.5)
+    r = random.Random(seed * 31 + 7)
+    m = max(1, round(l / 5.2))
+    w, last = l / m, None
+    with k.upright(), fine(k):
+        for i in range(m):
+            a, b, out = i * w + .12, (i + 1) * w - .12, r.uniform(1.0, 1.35)
+            what = r.choice([q for q in range(5) if q != last])
+            last, paint = what, r.choice(PAINTS)
+            if high:
+                k.box(a, b, -out, .05, y0 - .13, y0 + .06, DECK, TRIM)
+                less(k, 4)
+            else:
+                soft_box(k, a, b, -out, .05, y0 - .13, y0 + .06, DECK, TRIM, r=.03, under=True)
+            if what == 0:
+                # Closed in, with windows of their own.
+                k.box(a, b, -out, .05, y0 + .06, y0 + 1.05, paint)
+                less(k, 0, 4)
+                k.box(a + .05, b - .05, -out + .05, .05, y0 + 1.05, y1 - .42, BANDS)
+                less(k, 0, 1, 4)
+                k.box(a - .04, b + .04, -out - .10, .05, y1 - .42, y1 - .32, HULL)
+                less(k, 4)
+                for j in range(4):
+                    u = lerp(a + .03, b - .03, j / 3)
+                    k.box(u - .03, u + .03, -out + .01, -out + .07, y0 + 1.05, y1 - .42, TRIM)
+                    less(k, 0, 1, 4)
+                continue
+            # The window: a frame that stands out, a post, its panes lie back.
+            c, d = lerp(a, b, .10), lerp(a, b, .62)
+            for u0, u1 in ((c - .09, c), (d, d + .09), ((c + d) / 2 - .04, (c + d) / 2 + .04)):
+                k.box(u0, u1, -.12, .02, y0 + .06, y0 + 2.42, TRIM)
+                less(k, 0, 1, 4)
+            k.box(c - .09, d + .09, -.12, .02, y0 + 2.42, y0 + 2.54, TRIM)
+            less(k, 1, 4)
+            k.box(c, d, -.035, .02, y0 + .10, y0 + 2.42, BANDS)
+            less(k, 0, 1, 3, 4, 5)
+            if what in (1, 3):
+                k.box(a, b, -out, -out + .06, y0 + .06, y0 + 1.02, paint)
+                less(k, 0, 1)
+            else:
+                n = round((b - a) / (1.5 if high else .75))
+                for j in range(n + 1):
+                    u = lerp(a + .03, b - .03, j / n)
+                    k.box(u - .014, u + .014, -out + .016, -out + .044, y0 + .06, y0 + 1.0, TRIM)
+                    less(k, 0, 1, 4)
+            rod(k, [(a, -out + .03, y0 + 1.05), (b, -out + .03, y0 + 1.05)], .035, 4 if high else 6, ends=not high)
+            if what == 2:
+                u = r.uniform(.60, .72)
+                cooler(k, lerp(a, b, u), lerp(a, b, u) + 1.05, y0 + 1.5, y0 + 2.25, .02, .46, high=True)
+            if what in (3, 4):
+                sheet(k, a + .1, b - .1, (.02, y1 - .30), (-out - .35, y1 - .80), 1 if high else 2, r.choice((SHELL, HULL)), .16)
+                for u in (a + .12, b - .12):
+                    rod(k, [(u, .02, y1 - 1.0), (u, -out - .30, y1 - .84)], .014, 3)
+            if what == 4 or (what == 2 and high):
+                # The washing.
+                rod(k, [(a + .1, -out + .1, y0 + 1.75), (b - .1, -out + .1, y0 + 1.75)], .008, 3)
+                u = a + .3
+                while u < b - .8:
+                    q, g, paint = r.uniform(.40, .75), r.uniform(.5, .62), r.choice((HULL, SHELL, DECK))
+                    for back in (0, 1):
+                        v = [(p, -out + .1 + .012 * back, y0 + z) for p, z in ((u, 1.758 - g), (u + q, 1.758 - g), (u + q, 1.758), (u, 1.758))]
+                        raw(k, v, [((3, 2, 1, 0) if back else (0, 1, 2, 3), paint, 0, None)])
+                    u += q + r.uniform(.05, .3)
+
+
 def flats(k, p, h, r):
     """Stalls round a corner, and three storeys over them, each pushed out as it could be."""
     x0, x1, y0, y1 = p
-    stand(k, x0, x1, y0, y1, h, h + 5.4, PLATES, ROOF)
+    if k.near:
+        soft_box(k, x0, x1, y0, y1, h - SUNK, h + 5.4, PLATES, ROOF, r=.05)
+    else:
+        stand(k, x0, x1, y0, y1, h, h + 5.4, PLATES, ROOF)
     z = h + 5.3
     for j, o in enumerate((1.4, 2.7, 1.9)):
         q = (x0 + .3 * j, x1 + o, y0 - o * .8, y1 + .7 - .5 * j)
-        k.box(*q, z, z + 3.6, (STONE, PIERS, STONE)[j], ROOF, 0)
+        if k.near:
+            soft_box(k, *q, z, z + 3.6, (STONE, PIERS, STONE)[j], ROOF, r=.04, under=True)
+        else:
+            k.box(*q, z, z + 3.6, (STONE, PIERS, STONE)[j], ROOF, 0)
         with k.wall((q[1], q[2]), (q[1], q[3])):
-            balconies(k, q[3] - q[2], z + .1, z + 3.6, r, .85, 3.5)
+            homes(k, q[3] - q[2], z + .1, z + 3.6, r, j, j > 0)
         with k.wall((q[0], q[2]), (q[1], q[2])):
-            balconies(k, q[1] - q[0], z + .1, z + 3.6, r, .85, 3.5)
+            homes(k, q[1] - q[0], z + .1, z + 3.6, r, j + 5, j > 0)
         if j == 1:
             tube(k, (q[1] + .1, q[2], z - .12), (q[1] + .1, q[3], z - .12), .09, MAG)
             tube(k, (q[0], q[2] - .1, z - .12), (q[1], q[2] - .1, z - .12), .09, MAG)
         z += 3.62
     if k.near:
+        # Under what is pushed out: pipes and a tray of cables, clipped to it.
+        with fine(k):
+            for i, q in enumerate((.055, .09, .055)):
+                rod(k, [(x1 + .35 + .26 * i, y0 - .9, h + 5.30 - q), (x1 + .35 + .26 * i, y1 + .5, h + 5.30 - q)], q, 9, (TRIM, HULL, STONE)[i])
+                rod(k, [(x0 + .2, y0 - .30 - .24 * i, h + 5.30 - q), (x1 + 1.2, y0 - .30 - .24 * i, h + 5.30 - q)], q, 9, (TRIM, HULL, STONE)[i])
+            for i in range(8):
+                y = lerp(y0 + 1.5, y1 - 1.5, i / 7)
+                k.box(x1 + .22, x1 + 1.02, y - .025, y + .025, h + 5.08, h + 5.12, TRIM)
         for i in range(7):
             x, y = r.uniform(x0 + 3, x1 - 4), y0 + 4 + 6 * i
             stand(k, x, x + 2.4, y, y + 2.2, z, z + r.uniform(.8, 1.25), MACHINE, TRIM)
     with k.wall((x1, y0), (x1, y1)):
-        stalls(k, y1 - y0, h, r, 0, 2.5, {1: (13.5, 1.6), 3: (12.0, 1.35), 5: (14.5, 1.75)})
+        stalls(k, y1 - y0, h, 0, 2.5, {1: (13.5, 1.6), 3: (12.0, 1.35), 5: (14.5, 1.75)})
     with k.wall((x0, y0), (x1, y0)):
-        stalls(k, x1 - x0, h, r, 2, 2.5, {1: (11.0, 1.3), 3: (13.2, 1.5)})
+        stalls(k, x1 - x0, h, 2, 2.5, {1: (11.0, 1.3), 3: (13.2, 1.5)})
 
 
 def kitchen(k, x, y, h, r):
     """A bar under a roof of sheets, stools round it, lanterns out to four posts."""
-    stand(k, x - 3.2, x + 3.2, y - 2, y + 2, h, h + 1.05, SHELL, TRIM)
+    if k.near:
+        with fine(k):
+            soft_box(k, x - 3.1, x + 3.1, y - 1.9, y + 1.9, h, h + .13, TRIM, r=.01)
+            soft_box(k, x - 3.2, x + 3.2, y - 2, y + 2, h + .12, h + .99, SHELL, r=.05, n=3, under=True)
+            soft_box(k, x - 3.32, x + 3.32, y - 2.14, y + 2.14, h + .99, h + 1.05, TRIM, r=.026, n=2, under=True)
+            for t in (-1, 1):
+                for i in range(5):
+                    u = x - 2.44 + 1.22 * i
+                    k.box(u - .56, u + .56, y + t * 2 - .016, y + t * 2 + .016, h + .20, h + .90, SHELL)
+                    less(k, 0)
+            rod(k, bent([(x - 3.0, y - 2.2, h + .30), (x + 3.0, y - 2.2, h + .30)], .1), .022, 8, ends=True)
+            rod(k, bent([(x - 3.0, y + 2.2, h + .30), (x + 3.0, y + 2.2, h + .30)], .1), .022, 8, ends=True)
+            for t in (-1, 1):
+                for i in range(7):
+                    # Bowls.
+                    u = x - 2.7 + .9 * i
+                    spun(k, [(.035, h + 1.048), (.080, h + 1.115), (.03, h + 1.08)], 8, (HULL, SHELL)[(i + t) % 2], (u, y + t * 1.72)) if (i + t) % 3 else None
+    else:
+        stand(k, x - 3.2, x + 3.2, y - 2, y + 2, h, h + 1.05, SHELL, TRIM)
     stand(k, x - 2, x + 2, y - 1, y + 1, h, h + 2.9, PLATES)
     for q in ((x - 3, y - 1.9), (x + 3, y - 1.9), (x + 3, y + 1.9), (x - 3, y + 1.9)):
-        k.box(q[0] - .06, q[0] + .06, q[1] - .06, q[1] + .06, h, h + 3.0, TRIM)
-        less(k, 0, 1)
+        if k.near:
+            rod(k, [(*q, h + 1.04), (*q, h + 3.0)], .05, 10)
+            footing(k, *q, h + 1.05, .20, thick=.014, r=.012)
+        else:
+            k.box(q[0] - .06, q[0] + .06, q[1] - .06, q[1] + .06, h, h + 3.0, TRIM)
+            less(k, 0, 1)
     c = rect(x - 2, x + 2, y - 1, y + 1)
     for i in range(4):
         a, b = c[i], c[(i + 1) % 4]
@@ -446,7 +663,16 @@ def kitchen(k, x, y, h, r):
         with k.wall(a, b):
             board(k, (.05, h + 1.0, .06), (l - .1, 0, 0), (0, 1.8, 0), STALL, 3 + i, (l, 2.4), .06)
             less(k, 1)
-    k.prism(rect(x - 4, x + 4, y - 2.9, y + 2.9), h + 2.95, h + 3.12, HULL, HULL, TRIM)
+    if k.near:
+        # The roof: a round gutter all along, folds from ridge to eaves, bearers under it.
+        with fine(k):
+            soft_box(k, x - 4, x + 4, y - 2.9, y + 2.9, h + 3.02, h + 3.12, HULL, r=.045, under=True, both=True)
+            for i in range(9):
+                u = x - 3.8 + .95 * i
+                k.box(u - .05, u + .05, y - 2.86, y + 2.86, h + 2.93, h + 3.03, TRIM)
+                less(k, 1)
+    else:
+        k.prism(rect(x - 4, x + 4, y - 2.9, y + 2.9), h + 2.95, h + 3.12, HULL, HULL, TRIM)
     c = rect(x - 3.6, x + 3.6, y - 2.6, y + 2.6)
     for i in range(4):
         a, b = c[i], c[(i + 1) % 4]
@@ -455,27 +681,93 @@ def kitchen(k, x, y, h, r):
             board(k, (.1, h + 3.2, .08), (l - .2, 0, 0), (0, 1.0, 0), LETTERS, RED if i % 2 == 0 else ACID, (round(l - .2), 1), .14)
     if not k.near:
         return
-    for i in range(7):
-        for t in (-1, 1):
-            u = x - 2.7 + .9 * i
-            k.box(u - .16, u + .16, y + t * 2.75 - .16, y + t * 2.75 + .16, h + .62, h + .70, HULL)
-            k.box(u - .03, u + .03, y + t * 2.75 - .03, y + t * 2.75 + .03, h, h + .62, TRIM)
-            less(k, 0, 1)
     posts = [(x - 14, y - 11), (x + 9, y - 14), (x + 15.5, y + 12), (x - 5, y + 14)]
-    for q in posts:
-        stand(k, q[0] - .11, q[0] + .11, q[1] - .11, q[1] + .11, h, h + 6.3, TRIM)
-    for q in posts:
-        lanterns(k, (x, y, h + 5.2), (*q, h + 6.2), 1.0, 7)
-    k.box(x - .07, x + .07, y - .07, y + .07, h + 3, h + 5.3, TRIM)
+    with fine(k):
+        for i in range(7):
+            for t in (-1, 1):
+                if i % 6 or t < 0:
+                    stool(k, x - 2.7 + .9 * i, y + t * 2.75, h, HULL)
+        for i, q in enumerate(posts):
+            pole(k, *q, h, 6.3, box=math.atan2(q[1] - y, q[0] - x) - PI / 2 if i % 2 else None)
+        for q in posts:
+            lampions(k, (x, y, h + 5.2), (*q, h + 6.2), 1.0, 7)
+        rod(k, [(x, y, h + 3), (x, y, h + 5.3)], .05, 9)
+        for i in range(5):
+            # Tables, each with its lamp.
+            a = i * TAU / 5 + .4
+            u, v = x + 8.2 * math.cos(a), y + 7.4 * math.sin(a)
+            k.lathe([(.27, h), (.26, h + .016)], 20, TRIM, (u, v))
+            less(k, -2)
+            rod(k, [(u, v, h + .01), (u, v, h + .70)], .036, 8)
+            parasol(k, u, v, h, a, (HULL, SHELL)[i % 2])
+            k.lathe([(.52, h + .70), (.55, h + .74), (.535, h + .76)], 20, [TRIM, DECK], (u, v), DECK)
+            k.box(u - .07, u + .07, v - .07, v + .07, h + .79, h + .97, LAMP)
+            for z in (.758, .968):
+                k.box(u - .085, u + .085, v - .085, v + .085, h + z, h + z + .034, TRIM)
+            for c, d in ((-.95, 0), (.95, 0)):
+                stool(k, u + c, v + d, h, HULL, .45, .19)
+
+
+def lampions(k, a, b, sag, n):
+    """Lamps of paper on a string: as bright as those of `lanterns`, round."""
+    p = [(lerp(a[0], b[0], i / n), lerp(a[1], b[1], i / n), lerp(a[2], b[2], i / n) - sag * 4 * (i / n) * (1 - i / n)) for i in range(n + 1)]
+    rod(k, p, .028, 3)
+    for x, y, z in p[1:-1]:
+        k.lathe([(.09, z - .54), (.175, z - .46), (.21, z - .31), (.175, z - .16), (.08, z - .08)], 6, LAMP, (x, y), TRIM, flags=(2,))
+
+
+def bearer(k, x, h, tall):
+    """A leg of the screen: two flanges and a web, stiffeners, a foot plate with its bolts, a brace behind."""
+    for y in (-.06, .86):
+        soft_box(k, x - .32, x + .32, y - .035, y + .035, h, h + tall, TRIM, r=.014)
+    k.box(x - .03, x + .03, -.03, .83, h, h + tall, TRIM)
+    less(k, 0, 1, 2, 4)
+    for i in range(3):
+        z = h + .9 + 1.3 * i
+        k.box(x - .28, x + .28, -.02, .82, z, z + .03, TRIM)
+        less(k, 2, 4)
+    footing(k, x, .4, h, 1.0, 1.5, thick=.05, r=.045)
+    rod(k, [(x, .85, h + 7.5), (x, 4.0, h + .08)], .09, 10)
+    footing(k, x, 4.0, h, .50, thick=.03, r=.03)
+
+
+def behind(k, x0, x1, z0, z1, y):
+    """The back of a great screen: a frame of bars, cases with their blades, a tray of cables down to the floor."""
+    for i in range(7):
+        x = lerp(x0 + .2, x1 - .2, i / 6)
+        k.box(x - .06, x + .06, y - .14, y + .08, z0, z1, TRIM)
+    for i in range(5):
+        z = lerp(z0 + .2, z1 - .2, i / 4)
+        k.box(x0, x1, y - .10, y + .05, z - .05, z + .05, TRIM)
     for i in range(6):
-        # Tables, each with its lamp.
-        a = i * TAU / 6 + .4
-        u, v = x + 8.2 * math.cos(a), y + 7.4 * math.sin(a)
-        k.box(u - .55, u + .55, v - .55, v + .55, h + .70, h + .76, PLATES)
-        k.box(u - .05, u + .05, v - .05, v + .05, h, h + .7, TRIM)
-        k.box(u - .07, u + .07, v - .07, v + .07, h + .76, h + .98, LAMP)
-        for c, d in ((-.95, 0), (.95, 0), (0, .95)):
-            stand(k, u + c - .19, u + c + .19, v + d - .19, v + d + .19, h, h + .44, HULL)
+        for j in range(2):
+            x, z = lerp(x0 + .2, x1 - .2, (i + .5) / 6), lerp(z0 + .2, z1 - .2, (j * 2 + .5) / 4)
+            k.box(x - 1.1, x + 1.1, y - .08, y + .34, z - .8, z + .8, MACHINE)
+            with k.at(x, y + .34, 0, PI):
+                grille(k, -.8, .8, -.012, z - .5, z + .5, 3, TRIM, .02)
+    for i in range(3):
+        rod(k, bent([(x0 + 3.2 + .09 * i, y + .20, z1 - 2), (x0 + 3.2 + .09 * i, y + .20, z0 - .3), (x0 + 2.45, y + .55, z0 - .8), (x0 + 2.45, y + .55 + .06 * i, z0 - 3.55)], .3, 1), .025, 5)
+
+
+def climb(k, half, tall):
+    """On the shaft that comes up through the floor: a collar bolted down, a ladder, pipes in their clips."""
+    for a in range(4):
+        with k.at(turn=a * PI / 2):
+            soft_box(k, -half * .8, half * .8, -half - .34, -half + .1, -.03, .07, TRIM, r=.015)
+            for i in range(2):
+                bolt(k, lerp(-half * .7, half * .7, i), -half - .22, .07, .04, .03)
+    with k.at(turn=PI):
+        for u in (-1.25, -.85):
+            rod(k, [(u, -half - .20, .05), (u, -half - .20, tall + .9)], .022, 7, ends=True)
+        for i in range(int(tall / .30)):
+            k.box(-1.25, -.85, -half - .212, -half - .188, .34 + .30 * i, .364 + .30 * i, TRIM)
+            less(k, 3, 4, 5)
+    with k.at(turn=-PI / 2):
+        for i, q in enumerate((.10, .07, .05)):
+            u = 1.0 + .26 * i
+            rod(k, bent([(u, -half - .2, 0), (u, -half - .2, tall - 1.0 - .5 * i), (u, -half + .2, tall - 1.0 - .5 * i)], .3), q, 9, (SHELL, TRIM, HULL)[i])
+        for i in range(4):
+            k.box(.84, 1.66, -half - .33, -half + .02, 1.2 + 2.1 * i, 1.26 + 2.1 * i, TRIM)
 
 
 def edges(k, h, e, gates):
@@ -484,52 +776,147 @@ def edges(k, h, e, gates):
         with k.at(turn=q * PI / 2):
             y, up = -e + .5, h + .02 * q
             for a, b in ((-e + .3, at - 7), (at + 7, e - .3)):
-                stand(k, a, b, y - .3, y + .3, h, up + .18, TRIM)
                 tube(k, (a, y + .36, up + .10), (b, y + .36, up + .10), .045, (CYAN, MAG)[q % 2])
-                k.box(a, b, y - .06, y + .06, up + 1.04, up + 1.14, TRIM)
                 if k.near:
-                    for z in (.42, .73):
-                        k.box(a, b, y - .025, y + .025, up + z, up + z + .05, TRIM)
-                    n = max(2, round((b - a) / 3.4))
-                    for i in range(n + 1):
-                        x = lerp(a + .1, b - .1, i / n)
-                        k.box(x - .05, x + .05, y - .05, y + .05, up + .12, up + 1.06, TRIM)
-                        less(k, 0, 1)
+                    with fine(k):
+                        railing(k, a, b, y, h, up)
+                    continue
+                stand(k, a, b, y - .3, y + .3, h, up + .18, TRIM)
+                k.box(a, b, y - .06, y + .06, up + 1.04, up + 1.14, TRIM)
             for x in (at - 7, at + 7):
-                stand(k, x - .4, x + .4, y - .4, y + .4, h, h + 2.3, TRIM)
+                if k.near:
+                    with fine(k):
+                        gatepost(k, x, y, h, q)
+                else:
+                    stand(k, x - .4, x + .4, y - .4, y + .4, h, h + 2.3, TRIM)
                 tube(k, (x, y + .44, h + .3), (x, y + .44, h + 2.1), .05, (CYAN, MAG)[q % 2])
 
 
-def fittings(k, h, r):
-    """What stands about: strings of lanterns over the walks, machines that sell, benches, crates; people."""
-    for y in (9, 17, 25, 33, 41, 48):
-        stand(k, -3.3, -3.1, y - .1, y + .1, h, h + 6.4, TRIM)
-        lanterns(k, (-3.2, y, h + 6.3), (-16.4, y + r.uniform(-2, 2), h + 7.2), 1.1, 7)
-    for x in (9, 19, 29, 39, 48):
-        stand(k, x - .1, x + .1, 2.6, 2.8, h, h + 6.2, TRIM)
-        lanterns(k, (x, 2.7, h + 6.1), (x + r.uniform(-2, 2), -12.6, h + 6.6), 1.1, 7)
-    for i, (x, y, t) in enumerate(((2.2, 47, 0), (3.5, 47, 0), (4.8, 47, 0), (-21, -11.2, PI), (-22.3, -11.2, PI), (48.4, 24, -PI / 2), (48.4, 25.3, -PI / 2))):
-        with k.at(x, y, 0, t):
-            stand(k, -.55, .55, -.4, .4, h, h + 1.95, SHELL if i % 2 else HULL)
-            board(k, (-.45, -.42, h + .75), (.9, 0, 0), (0, 0, 1.1), (SCREEN, SHEET, STALL)[i % 3], (CYAN, MAG, ACID, 6)[i % 4], ((1.6, 2) if i % 3 == 0 else (2, 2.4) if i % 3 == 1 else (1.6, 2)), .06)
-    for x, y, t in ((6, 8, 0), (13, 8, 0), (6, 30, .5), (14, 26, .5), (-8, -30, 1.57), (-1, -30, 1.57), (34, 12, 0), (42, 30, 1.2)):
-        with k.at(x, y, 0, t):
-            k.box(-1.5, 1.5, -.25, .25, h + .40, h + .48, HULL)
-            for a in (-1.2, 1.2):
-                k.box(a - .07, a + .07, -.2, .2, h, h + .4, TRIM)
+def gatepost(k, x, y, h, q):
+    """At an opening of the rail: a post of the services. A foot of stone, four angles with panels set back between them, a
+    door, blades, a groove where the tube is, a lid that throws the rain."""
+    with k.at(x, y, h):
+        soft_box(k, -.48, .48, -.48, .40, -.03, .16, DECK, r=.035, n=2)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                a, b = sorted((sx * .39, sx * .30)), sorted((sy * .39, sy * .30))
+                soft_box(k, *a, *b, .155, 2.15, TRIM, r=.022)
+                bolt(k, sx * .44, sy * .40 - .04, .16, .021, .018)
+            # The sides: a panel, a band of blades under the lid.
+            with k.at(turn=-sx * PI / 2 + PI):
+                soft_box(k, -.29, .29, -.352, -.25, .20, 1.62, SHELL, r=.015)
+                k.box(-.31, .31, -.33, -.32, 1.6, 2.15, UNDER)
+                less(k, 0, 1, 3, 4, 5)
+                grille(k, -.30, .30, -.365, 1.68, 2.08, 4)
+        # To the walk: a door each side of the groove; to the void, one panel.
+        for u0, u1 in ((-.29, -.10), (.10, .29)):
+            k.box(u0, u1, .25, .352, .20, 2.05, SHELL)
+            less(k, 0, 1, 2)
+        k.box(-.12, .12, .25, .33, .15, 2.15, MACHINE)
+        less(k, 0, 1, 2, 3, 5)
+        for u in (-.085, .055):
+            k.box(u, u + .03, .32, .43, .20, 2.12, TRIM)
+            less(k, 0, 4 if u > 9 else 2)
+        k.box(-.29, .29, -.352, -.25, .20, 2.05, SHELL)
+        less(k, 0, 1, 4)
+        rod(k, [(.13, .345, .95), (.13, .378, .97), (.13, .378, 1.13), (.13, .345, 1.15)], .009, 4)
+        soft_box(k, -.44, .44, -.44, .42, 2.14, 2.20, TRIM, r=.02, under=True)
+        k.loft([(square(0, 0, .80), 2.195), (square(0, 0, .72), 2.235), (square(0, 0, .30), 2.30)], TRIM, flags=(2,))
+        less(k, -2)
+
+
+def seller(k, x, y, h, turn, i, mat):
+    """A machine that sells: a case on four feet, its window set back in a round frame, rows of tins, keys, a tray."""
+    with k.at(x, y, h, turn):
+        for u in (-.46, .46):
+            for v in (-.26, .30):
+                k.box(u - .04, u + .04, v - .04, v + .04, -.01, .11, TRIM)
                 less(k, 0, 1)
-    for x, y in ((12, 17), (31, 24), (4, -34), (22, -38), (38, -33)):
-        # A tree-box: grass that glows, a mast of light.
-        stand(k, x - 1.6, x + 1.6, y - 1.6, y + 1.6, h, h + .55, PLATES, UNDER)
-        tube(k, (x, y, h + .5), (x, y, h + 4.6), .07, (CYAN, MAG)[int(x) % 2])
-        for a in range(5):
-            u, v = x + 1.0 * math.cos(a * 1.257), y + 1.0 * math.sin(a * 1.257)
-            k.lathe([(.32, h + .5), (.5, h + 1.0), (0, h + r.uniform(1.6, 2.4))], 5, HULL, (u, v))
-            less(k, -1)
-    crowd = [(r.uniform(-14.6, -11.6), r.uniform(8, 50)) for _ in range(9)] + [(r.uniform(-48, -18), r.uniform(-.6, 1.4)) for _ in range(6)] + [(r.uniform(8, 48), r.uniform(-11.2, -7.6)) for _ in range(8)]
-    crowd += [(-33 + 4.0 * math.cos(a), -30 + 3.6 * math.sin(a)) for a in (.4, 1.3, 2.2, 3.7, 4.6, 5.4)] + [(r.uniform(2, 46), r.uniform(6, 38)) for _ in range(10)] + [(r.uniform(-1, 46), r.uniform(-48, -28)) for _ in range(5)]
-    for x, y in crowd:
-        someone(k, x, y, h, r.uniform(0, TAU), r, r.random() < .42)
+        soft_box(k, -.55, .55, -.32, .40, .10, 1.95, mat, r=.04, n=2, under=True)
+        # Its door, a frame round the window and the tray.
+        w0, w1, z0, z1 = -.47, .22, .74, 1.80
+        for a, b, c, d in ((-.53, .53, z1, 1.92), (-.53, .53, .60, z0), (-.53, .53, .13, .34)):
+            soft_box(k, a, b, -.41, -.30, c, d, mat, r=.018, under=c > .7)
+        for a, b in ((-.53, w0), (w1, .53)):
+            k.box(a, b, -.408, -.30, z0 - .01, z1 + .01, mat)
+            less(k, 0, 1, 4)
+        for a, b in ((-.53, -.36), (.12, .53)):
+            k.box(a, b, -.405, -.30, .335, .605, mat)
+            less(k, 0, 1, 4)
+        board(k, (w0, -.345, z0), (w1 - w0, 0, 0), (0, 0, z1 - z0), (SCREEN, SHEET, STALL)[i % 3], (CYAN, MAG, ACID, 6)[i % 4], ((1.6, 2) if i % 3 == 0 else (2, 2.4) if i % 3 == 1 else (1.6, 2)), .03)
+        less(k, 1, 2, 3, 4, 5)
+        for j in range(4):
+            z = z0 + .02 + .262 * j
+            k.box(w0, w1, -.385, -.345, z, z + .022, TRIM)
+            less(k, 3, 4, 5)
+            for t in range(4):
+                u = w0 + .10 + .163 * t
+                if j < 3 and (t * 5 + j * 3 + i) % 6:
+                    k.loft([(ring(u, -.366, .034, 6), z + b) for b in (.02, .15)], (SHELL, HULL, DECK, SHELL)[(j + t // 2 + i) % 4], TRIM, flags=(2,))
+                    less(k, -2)
+        # The tray and its flap.
+        k.box(-.36, .12, -.33, -.32, .34, .60, UNDER)
+        less(k, 0, 1, 3, 4, 5)
+        k.box(-.35, .11, -.385, -.365, .44, .595, TRIM)
+        with k.wall((0, -.41), (1, -.41)):
+            k.box(.27, .49, 1.18, 1.66, -.004, .012, TRIM)
+            less(k, 0)
+            for a in range(3):
+                for b in range(2):
+                    k.box(.300 + .058 * a, .342 + .058 * a, 1.26 + .10 * b, 1.32 + .10 * b, .010, .022, DECK)
+                    less(k, 0)
+            k.box(.30, .46, 1.51, 1.62, .010, .018, MACHINE)
+            less(k, 0)
+            k.box(.33, .43, .92, 1.08, -.004, .018, DECK)
+            less(k, 0)
+
+
+def vent(k, x, y, h, q):
+    """Where the deep breathes: a low round-cornered curb with a grating of blades, a horn, a mast of light."""
+    soft_box(k, x - 1.6, x + 1.6, y - 1.6, y + 1.6, h, h + .10, TRIM, r=.02)
+    for a in range(4):
+        with k.at(x, y, h, a * PI / 2):
+            soft_box(k, -1.52, 1.20, -1.52, -1.20, .09, .52, DECK, r=.05)
+            k.box(-1.1, .8, -1.525, -1.51, .17, .38, UNDER)
+            less(k, 0, 1, 3, 4, 5)
+            grille(k, -1.1, .8, -1.545, .17, .38, 3, TRIM, .012)
+    for i in range(7):
+        u = x - 1.05 + .35 * i
+        k.box(u - .014, u + .014, y - 1.2, y + 1.2, h + .28, h + .40, TRIM)
+        less(k, 0, 2, 4)
+    for a in ((0,) if q == CYAN else (1,)):
+        with k.at(x, y, h, a * PI + PI / 4):
+            z = 1.05 + .28 * a
+            rod(k, bent([(.95, 0, .30), (.95, 0, z), (1.30, 0, z)], .26, 2), .15, 9, (HULL, SHELL)[a])
+            with k.frame(Matrix.Translation((1.29, 0, z)) @ Matrix.Rotation(PI / 2, 4, "Y")):
+                k.lathe([(.185, -.03), (.185, .04), (.12, -.01)], 10, TRIM)
+                less(k, -2)
+            k.lathe([(.21, .39), (.21, .43)], 10, TRIM, (.95, 0))
+            less(k, -2)
+    spun(k, [(.14, h + .30), (.14, h + .62), (.09, h + .74)], 10, TRIM, (x, y))
+    tube(k, (x, y, h + .7), (x, y, h + 4.6), .07, q)
+    rod(k, [(x + .115, y, h + .66), (x + .115, y, h + 4.62)], .018, 5)
+    for z in (1.6, 3.1, 4.6):
+        k.box(x - .085, x + .135, y - .085, y + .085, h + z, h + z + .03, TRIM)
+
+
+def fittings(k, h, r):
+    """What stands about: strings of lanterns over the walks, machines that sell, benches, vents."""
+    with fine(k):
+        for i, y in enumerate((9, 17, 25, 33, 41, 48)):
+            pole(k, -3.2, y, h, 6.4, box=PI / 2 if i % 2 else None)
+            lampions(k, (-3.2, y, h + 6.3), (-16.4, y + r.uniform(-2, 2), h + 7.2), 1.1, 7)
+        for i, x in enumerate((9, 19, 29, 39, 48)):
+            pole(k, x, 2.7, h, 6.2, box=PI if i % 2 else None)
+            lampions(k, (x, 2.7, h + 6.1), (x + r.uniform(-2, 2), -12.6, h + 6.6), 1.1, 7)
+        for i, (x, y, t) in enumerate(((2.2, 47, 0), (3.5, 47, 0), (4.8, 47, 0), (-21, -11.2, PI), (-22.3, -11.2, PI), (48.4, 24, -PI / 2), (48.4, 25.3, -PI / 2))):
+            seller(k, x, y, h, t, i, SHELL if i % 2 else HULL)
+        for x, y, t in ((6, 8, 0), (13, 8, 0), (6, 30, .5), (14, 26, .5), (-8, -30, 1.57), (-1, -30, 1.57), (34, 12, 0), (42, 30, 1.2)):
+            bench(k, x, y, h, t)
+        for x, y in ((8.6, 8), (-20.2, -11.2), (6, 47), (36.4, 12)):
+            bin_(k, x, y, h, SHELL)
+        for x, y in ((12, 17), (31, 24), (4, -34), (22, -38), (38, -33)):
+            vent(k, x, y, h, (CYAN, MAG)[int(x) % 2])
 
 
 # ---- The crust: from the deck down into the streets, by the hundred ----
@@ -1682,6 +2069,39 @@ def barge(k, p, s):
 
 def mast(k, p, s):
     """A street lamp: a post, an arm of light, a box of letters no larger than a hand."""
+    if k.near:
+        # Bolted down, its door, its collars; the light on clips, the letters in a frame held by two arms.
+        with k.heap("body"):
+            k.lathe([(.15, 0), (.135, 5.7), (.10, 13.3)], 14, TRIM, top=TRIM)
+        with laid(k), fine(k):
+            soft_box(k, -.30, .30, -.30, .30, -.02, .10, DECK, r=.025, n=2)
+            for a in (-1, 1):
+                for b in (-1, 1):
+                    bolt(k, a * .24, b * .24, .10, .022, .022)
+            k.lathe([(.215, .09), (.205, .62), (.16, .70)], 14, TRIM)
+            less(k, -2)
+            k.box(-.07, .07, -.222, -.18, .20, .52, SHELL)
+            for r_, z in ((.165, 1.2), (.155, 5.8), (.14, 9.2)):
+                k.lathe([(r_, z), (r_, z + .10)], 14, TRIM)
+            soft_box(k, -.45, -.12, -.12, .12, 2.6, 3.3, MACHINE, r=.02, n=2, under=True)
+            grille(k, -.41, -.17, -.135, 2.72, 2.98, 4, TRIM, .02)
+            rod(k, bent([(-.30, 0, 3.28), (-.30, 0, 3.6), (-.10, 0, 3.8)], .1, 2), .016, 5)
+            tube(k, (0, -.19, 3.2), (0, -.19, 12.0), .035, CYAN)
+            for i in range(6):
+                k.box(-.05, .05, -.235, -.08, 3.15 + 1.75 * i, 3.19 + 1.75 * i, TRIM)
+            for a in (-1, 1):
+                soft_box(k, *sorted((a * .08, a * .58)), -.09, .09, 12.30, 12.42, TRIM, r=.02, under=True)
+                k.box(*sorted((a * .11, a * .55)), -.06, .06, 12.18, 12.30, LAMP)
+                less(k, 1)
+            k.lathe([(.09, 13.28), (.115, 13.40), (.115, 13.90), (.09, 13.98)], 12, LAMP, top=TRIM)
+            for z in (13.24, 13.62, 13.965):
+                k.lathe([(.125, z), (.125, z + .03)], 12, TRIM)
+            board(k, (.155, -.05, 6.2), (.40, 0, 0), (0, 0, 2.6), LETTERS, MAG + 8, (1, 6), .1, True)
+            for z in (6.17, 8.79):
+                k.box(.10, .585, -.07, .07, z, z + .03, TRIM)
+            for x in (.133, .558):
+                k.box(x, x + .02, -.07, .07, 6.18, 8.80, TRIM)
+        return
     with k.heap("body"):
         k.loft([(square(0, 0, .30), 0), (square(0, 0, .16), 13.4)], TRIM, TRIM, TRIM)
     with laid(k):
@@ -1691,12 +2111,6 @@ def mast(k, p, s):
         tube(k, (0, -.14, 3.2), (0, -.14, 12.6), .035, CYAN)
         k.box(-.55, .55, -.07, .07, 12.3, 12.42, TRIM)
         k.box(-.55, .55, -.06, .06, 12.18, 12.30, LAMP)
-        if k.near:
-            board(k, (.12, -.13, 6.2), (.42, 0, 0), (0, 0, 2.6), LETTERS, MAG + 8, (1, 6), .1, True)
-            k.box(-.26, .26, -.26, .26, 0, .5, PLATES)
-            for z in (1.2, 5.8, 9.2):
-                k.box(-.2, .2, -.2, .2, z, z + .1, TRIM)
-            k.box(-.45, -.12, -.12, .12, 2.6, 3.3, MACHINE)
 
 
 def bridge(k, p, s):
@@ -1755,7 +2169,8 @@ def statue(k, p, s):
         return
     with k.heap("body"):
         k.box(-.6, .6, -.6, .6, 0, 15.2, TRIM)
-        k.box(-2.4, 2.4, -2.4, 2.4, 0, .5, PLATES, HULL)
+        if not k.near:
+            k.box(-2.4, 2.4, -2.4, 2.4, 0, .5, PLATES, HULL)
     with laid(k):
         for i in range(4):
             with k.at(turn=i * PI / 2), k.wall((-1.1, -.62), (1.1, -.62)):
@@ -1763,7 +2178,27 @@ def statue(k, p, s):
                 if k.near:
                     board(k, (.7, 10.4, .3), (.8, 0, 0), (0, 4.0, 0), LETTERS, (CYAN, MAG, ACID, CYAN)[i] + 8, (1, 5), .2)
                     tube(k, (.0, .6, .1), (.0, 5.0, .1), .05, CYAN)
-                    k.box(-.6, 2.8, 4.9, 5.05, .1, .7, TRIM)
+        if k.near:
+            # The bench: a foot drawn back, a skirt, slats all round; the mast has corners of angle, frames round what shines.
+            with fine(k):
+                for i in range(4):
+                    with k.at(turn=i * PI / 2):
+                        k.box(-2.19, 2.19, -2.2, -2.0, 0, .30, TRIM)
+                        less(k, 0, 4)
+                        soft_box(k, -2.39, 2.39, -2.4, -2.28, .16, .43 - .004 * (i % 2), DECK, r=.02, under=True)
+                        for j in range(3):
+                            soft_box(k, -2.42 + .45 * j, 1.99 - .45 * j, -2.42 + .45 * j, -2.01 + .45 * j, .43, .50 + .004 * (i % 2), HULL, r=.02, under=True)
+                        soft_box(k, -.66, -.52, -.66, -.52, 0, 15.25, TRIM, r=.02)
+                        k.box(-.94, .94, -.95, -.6, 0, .75 + .004 * (i % 2), TRIM)
+                        less(k, 0, 4)
+                        for u in (-.8, 0, .8):
+                            bolt(k, u, -.86, .75, .035, .03)
+                        with k.wall((-1.1, -.62), (1.1, -.62)):
+                            y = 5.2 + .9 * i
+                            for a, b, c, d in ((-.09, 2.29, y - .09, y - .01), (-.09, 2.29, y + 3.61, y + 3.69), (-.09, -.01, y - .01, y + 3.61), (2.21, 2.29, y - .01, y + 3.61)):
+                                k.box(a, b, c, d, .16, .58, TRIM)
+                            for c in (.6, 1.6):
+                                k.box(c - .05, c + .05, y - .35, y - .09, -.04, .45, TRIM)
 
 
 def ledge(k, p, s):

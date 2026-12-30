@@ -52,7 +52,7 @@ def rim(k, o, z, up=0.5, w=0.8, mat=SHELL, down=0.03):
 
 def drum(k, x, y, z, q, h, mat=TRIM, mouth_=MACHINE):
     """A fan in its drum."""
-    k.lathe([(q, z - SUNK), (q, z + h), (q * .82, z + h), (q * .7, z + h * .55)], k.by(8, 5, 4), mat, (x, y), top=mouth_, flags=(0,))
+    k.lathe([(q, z - SUNK), (q, z + h), (q * .82, z + h), (q * .7, z + h * .55)], k.by(10, 5, 4), mat, (x, y), top=mouth_, flags=(0,))
     less(k, -2)
 
 
@@ -105,7 +105,7 @@ def plant(k, p, z, r, cell=10.0, share=0.85, tall=1.0):
 
 def tank(k, x, y, z, q, t, kind=0, mat=STONE, turn=0.0):
     """A tank: 0 domed, 1 open on its floating lid, 2 under a cone; a hoop, a stair that winds up it."""
-    n = k.by(16 if q > 7 else 12, 8, 5)
+    n = k.by(20 if q > 7 else 12, 8, 5)
     prof, mats, top = {
         0: ([(q, z - SUNK), (q, z + t * .8), (q * .78, z + t * .95), (0, z + t * 1.03)], [mat, TRIM, TRIM], None),
         1: ([(q, z - SUNK), (q, z + t * .9), (q, z + t), (q - .7, z + t), (q - .7, z + t * .74)], [mat, SHELL, TRIM, TRIM], ROOF),
@@ -131,7 +131,7 @@ def tank(k, x, y, z, q, t, kind=0, mat=STONE, turn=0.0):
 
 def ball(k, x, y, z, q, mat=STONE):
     """A sphere on its legs, a walk round its waist."""
-    n, m = k.by(12, 7, 5), k.by(6, 4, 3)
+    n, m = k.by(14, 7, 5), k.by(6, 4, 3)
     c = z + q * 1.2
     k.lathe([(0 if i in (0, m) else q * math.sin(PI * i / m), c - q * math.cos(PI * i / m)) for i in range(m + 1)], n, mat, (x, y))
     if not k.near:
@@ -1078,7 +1078,7 @@ def bloc7(k, p, s):
 
 def furnace(k, x, y, z, top, q, r):
     """A blast furnace: hearth, belly, the long throat; the ring that blows it, floors round it, its head gear."""
-    h, n = top - z, k.by(14, 9, 5)
+    h, n = top - z, k.by(20, 9, 5)
     prof = [(q, z - SUNK), (q, z + 5), (q * .74, z + 7.4), (q * .94, z + 12.6), (q * .94, z + 15), (q * .55, z + h * .72), (q * .55, z + h * .78), (q * .34, z + h * .86), (q * .34, z + h * .93)]
     k.lathe(prof if k.near else [prof[i] for i in (0, 1, 3, 5, 8)], n, [TRIM, LAMP, STONE, SHELL, PLATES, SHELL, PLATES, TRIM] if k.near else [TRIM, STONE, PLATES, PLATES], (x, y), top=TRIM)
     if not k.near:
@@ -1093,8 +1093,8 @@ def furnace(k, x, y, z, top, q, r):
         less(k, 0)
     for f, e in ((.5, .80), (.68, .65), (.87, .4)):
         c = z + h * f
-        k.hoop([(q * e - .8, c), (q * e + 2.4, c), (q * e + 2.4, c + .35), (q * e - .8, c + .35)], 9, TRIM, (x, y))
-        k.hoop([(q * e + 2.2, c + 1.2), (q * e + 2.4, c + 1.2), (q * e + 2.4, c + 1.4), (q * e + 2.2, c + 1.4)], 9, SHELL, (x, y))
+        k.hoop([(q * e - .8, c), (q * e + 2.4, c), (q * e + 2.4, c + .35), (q * e - .8, c + .35)], 14, TRIM, (x, y))
+        k.hoop([(q * e + 2.2, c + 1.2), (q * e + 2.4, c + 1.2), (q * e + 2.4, c + 1.4), (q * e + 2.2, c + 1.4)], 14, SHELL, (x, y))
     # The head: two uptakes, a frame, the wheels of the skip.
     c = z + h * .88
     for e in (-1, 1):
@@ -1225,7 +1225,7 @@ def bloc8(k, p, s):
 
 def cooler(k, x, y, z, q, h):
     """A cooling tower: a skirt of struts over its basin, the shell drawn in at the waist, dark inside."""
-    n = k.by(20, 12, 6)
+    n = k.by(30, 12, 6)
     form = lambda f: q * (.64 + .36 * (1 - f / .82) ** 1.9 if f < .82 else .64 + .03 * (f - .82) / .18)
     fs = k.by((0, .16, .34, .56, .82, 1), (0, .3, .82, 1), (0, .5, 1))
     prof = [(form(f), z + 4.6 + (h - 4.6) * f) for f in fs]
@@ -1238,14 +1238,14 @@ def cooler(k, x, y, z, q, h):
         return k.lathe([(q * .86, z), (q * .86, z + 5)], n, PIERS, (x, y))
     k.lathe([(q * .84, z + 1), (q * .84, z + 5)], n, PIERS, (x, y), flags=(0,))
     less(k, -1, -2)
-    for i in range(2 * n):
-        a, b = PI * (i + (0 if i % 2 else 1)) / n, PI * (i + (1 if i % 2 else 0)) / n
+    for i in range(40):
+        a, b = PI * (i + (0 if i % 2 else 1)) / 20, PI * (i + (1 if i % 2 else 0)) / 20
         k.bar((x + (q + .4) * math.cos(a), y + (q + .4) * math.sin(a), z + 1), (x + (q - .3) * math.cos(b), y + (q - .3) * math.sin(b), z + 5), .5, .5, TRIM)
         less(k, 0, 1)
     k.hoop([(q - .4, z + 4.3), (q + .5, z + 4.3), (q + .5, z + 5.3), (q - .4, z + 5.3)], n, SHELL, (x, y))
     for i in range(10):
         # (Down the middle of a facet, away from its corners.)
-        a, c = TAU * (i + .25) / 10, math.cos(PI / n)
+        a, c = TAU * (i / 10 + .5 / n), math.cos(PI / n)
         way = [(x + (form(f) * c + .14) * math.cos(a), y + (form(f) * c + .14) * math.sin(a), z + 4.6 + (h - 4.6) * f) for f in fs]
         for u, v in zip(way, way[1:]):
             k.bar(u, v, .55, .55, TRIM)

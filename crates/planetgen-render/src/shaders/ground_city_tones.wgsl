@@ -426,6 +426,18 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     return vec4f(max(col, vec3f(0.0)), max(dist * 1e-3, 1e-6));
 }
 
+// Handrails and ladders, or (`painted`) doors, lockers and machines: quiet greys, near the tone of the town.
+fn metalwork_of(painted: bool, made: Made) -> vec3f {
+    let s = city_style();
+    var c = vec3f(0.150, 0.153, 0.155);
+    if (s == 0) { c = vec3f(0.128, 0.112, 0.094); }
+    if (s == 2 || s == 3) { c = vec3f(0.080, 0.079, 0.078); }
+    if (s == 7) { c = vec3f(0.200, 0.208, 0.215); }
+    if (s == 8) { c = vec3f(0.205, 0.207, 0.206); }
+    if (s == 9) { c = vec3f(0.110, 0.116, 0.124); }
+    return select(c, mix(c * 1.35, made.stone, 0.40), painted);
+}
+
 fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec4f {
     mist_at = turned / 6.2831853;
     let rel = i.at - G.eye.xyz;
@@ -448,6 +460,13 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     if (of_port && of_glass()) { own = vec2f(0.009, 0.5); }
     if (of_port && of_steel()) { own = vec2f(0.24, 0.9); }
     var id = i32(i.part.x + 0.5) - 30;
+    // What the program lays on the buildings (town/dress.rs): copings of the matter of their wall, four tenths under
+    // its number; metalwork as much over it. Plain pieces all, without windows nor relief.
+    let set_ = i.part.x - round(i.part.x);
+    let laid = abs(set_) > 0.33;
+    let metalwork = set_ > 0.33;
+    let painted = id == 8;
+    if (metalwork) { id = 8; }
     // (Metres under the deck. The small things carry theirs, tens of metres, with their number.)
     let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88 && kind < 95 || kind > 118 && kind < 132;
     let deep = select(DECK_AT - i.model.y, floor(i.tone.w) * 10.0 + select(-1.0, 90.0, i.tone.w >= 1.0) - i.model.y, small);
@@ -556,7 +575,8 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         var g1 = textureSampleGrad(grain, soft, p1, metal_, uv_x * 0.5, uv_y * 0.5) - 0.5;
         var g2 = textureSampleGrad(grain, soft, p2, metal_, turn_ * uv_x * 0.37, turn_ * uv_y * 0.37) - 0.5;
         g2 = vec4f(g2.xy * turn_, g2.zw);
-        close = mix(g1, g2, which_) * near_;
+        // (Painted metal is smooth.)
+        close = mix(g1, g2, which_) * near_ * select(1.0, 0.18, metalwork);
         let worn = noised(vec3f(uv * 47.0, own.x * 19.0), 4096).yz * 0.0018 + noised(vec3f(uv * 6.0, own.x * 19.0), 4096).yz * 0.0018;
         at_uv += worn * smoothstep(0.016, 0.004, step_) * select(1.0, 0.0, ship);
     }
@@ -568,13 +588,13 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // ------------------------------------------------ its depth (ground_city_relief.wgsl)
     let axes = axes_of(N, uv_x, uv_y, at_x, at_y);
     let sharp = sqrt(max(fu * fv, 1e-8));
-    let solid = select(0.0, smoothstep(0.42, 0.16, fp), !ship && OUT_TO[id] > 0.0);
+    let solid = select(0.0, smoothstep(0.42, 0.16, fp), !ship && !laid && OUT_TO[id] > 0.0);
     let way = way_to(axes, N, v, 3.2) * solid;
     var lies = 0.0;
     var slid = vec2f(0.0);
     var hung = Hung(vec2f(0.0), -1, false, false, vec2f(0.0));
     var hung_b = hung;
-    var on_it = false;
+    var on_it = laid;
     let roof = N.y > 0.96 && (id == 4 || (id == 5 && kind != 20 && !to_come()));
     let cell_ = cell_of(roof);
     let tall_most = tallest(roof);
@@ -583,12 +603,12 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     if (roof && !ship && !small && !of_port && !grown) { hangs = select(0.20, 0.10, city_style() == 8) * smoothstep(1.3, 0.8, fp); }
     if (!wide_enough(i.part.x)) { hangs = 0.0; }
     var trim = Trim(vec2f(0.0), vec2f(0.0), vec2f(0.0));
-    if (!ship && !small && !of_port && abs(N.y) < 0.25 && !to_come()) {
+    if (!ship && !small && !of_port && !laid && abs(N.y) < 0.25 && !to_come()) {
         trim = trim_of(id, own);
         trim.out_ *= smoothstep(1.1, 0.5, fp);
     }
     let trimmed = max(trim.every.x, trim.every.y) > 0.0;
-    var on_trim = false;
+    var on_trim = laid;
     if (hangs > 0.0) {
         hung = hung_at(id, floor(uv / cell_), own, hangs, roof);
         let first = floor((uv + way * tall_most) / cell_);
@@ -647,6 +667,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     uv += slid;
     var a = textureSampleGrad(walls, soft, at_uv / size, id, tile_x / size, tile_y / size);
     var b = textureSampleGrad(slopes, soft, at_uv / size, id, tile_x / size, tile_y / size);
+    var numbered = vec3f(at_uv / size, f32(id));
     var stains = 0.0;
     var lot = vec2f(0.0);
     var shut_in = 1.0;
@@ -664,6 +685,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
                 a = ha;
                 b = textureSampleGrad(slopes, soft, q, sheet, uv_x / on_tile_, uv_y / on_tile_);
                 if (here.mirror) { b.r = 1.0 - b.r; }
+                numbered = vec3f(q, f32(sheet));
             } else {
                 // What runs down from it, and the shade it lies in.
                 stains = ha.r - 0.5;
@@ -713,6 +735,12 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // (A polished floor has less to feel than a cast wall.)
     lean += close.xy * 1.33 * bare_ * smoothstep(0.10, 0.55, a.b);
     var glass = a.a;
+    if (glass > 0.004 && !on_trim) {
+        // (The number of a window is read whole: between two of them lies that of any other, whose lamp would dot its edges.)
+        let level_ = i32(clamp(lod_, 0.0, 10.0));
+        let many_ = 1024 >> u32(level_);
+        b.a = textureLoad(slopes, min(vec2i(fract(numbered.xy) * f32(many_)), vec2i(many_ - 1)), i32(numbered.z), level_).a;
+    }
     // No two panes hang quite alike: each has a sun and a sky of its own.
     let pane_ = grain3(vec3f(floor(b.a * 255.0 + 0.5), place));
     let see_panes = glass * smoothstep(0.5, 0.15, fp);
@@ -730,6 +758,12 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     var alb = made.alb;
     var metal = b.b;
     var rough = a.b;
+    // (Upright, as dirty as the walls round them.)
+    if (laid && !metalwork) { alb *= mix(0.72, 1.0, smoothstep(0.0, 0.7, abs(N.y))); }
+    if (metalwork) {
+        alb = metalwork_of(painted, made);
+        rough = 0.48;
+    }
     if (id == 10) {
         // Painted hulls: creams and greys, some of them bright.
         let h = fract(own.x * 13.7);

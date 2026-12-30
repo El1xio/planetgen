@@ -17,7 +17,7 @@ import recettes
 import sans_vert
 import silhouette
 from kit import ENGINE, LAMP, STOREYS, WATER, Mason
-from sortes import SORTES, SUITES, TOURS
+from sortes import SUITES, TOURS, de
 from styles import STYLES
 
 
@@ -359,7 +359,7 @@ def recipe(style, name):
 def main():
     job = json.loads(sys.argv[sys.argv.index("--") + 1])
     finish.THREADS = 6
-    sort, style, begun = SORTES[job["nom"]], STYLES[job["style"]], time.time()
+    sort, style, begun = de(job["nom"], job["style"]), STYLES[job["style"]], time.time()
     real = sort
     if "dessin" in sort:
         sort = dict(sort, large=sort["dessin"][0], haut=sort["dessin"][1])
@@ -373,6 +373,7 @@ def main():
         t = [time.time()]
         k = Mason(lod, job["graine"], style)
         k.scale = min(1.0, sort["large"] / 40)
+        k.round = k.near and sort.get("ronds", False)
         sans_vert.guetter(k, job["style"], job["nom"])
         recipe(job["style"], job["nom"])(k, sort["params"], job["graine"])
         sans_vert.tailler(k, job["style"], job["nom"])

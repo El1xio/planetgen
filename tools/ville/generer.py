@@ -17,7 +17,7 @@ import menage
 import paquets
 import sans_vert
 import silhouette
-from sortes import SORTES, SUITES, TOURS
+from sortes import SORTES, SUITES, TOURS, de
 
 RACINE = os.path.dirname(os.path.dirname(ICI))
 RESERVE = os.path.join(RACINE, "target", "ville")
@@ -125,7 +125,7 @@ def empreinte(nom, graine, style):
     # (De l'atelier, seulement ce qui écrit les maillages : pas les aperçus.)
     ecrit = recettes_et_mots(lire("atelier.py"), "encode")
     mots = "\n".join(recettes_et_mots(lire("grammaire.py"), m) for m in sorted({m.id for m in ast.walk(ast.parse(recette)) if isinstance(m, ast.Name)}))
-    morceaux = [lire("kit.py"), lire("finish.py"), mots, ecrit, recette, style, dit_du_style(style), json.dumps(SORTES[nom], sort_keys=True), str(graine)]
+    morceaux = [lire("kit.py"), lire("finish.py"), mots, ecrit, recette, style, dit_du_style(style), json.dumps(de(nom, style), sort_keys=True), str(graine)]
     if sans_vert.touche(style, nom, recette):
         morceaux.append(lire("sans_vert.py"))
     # (Les formes taillées par sculta qu'elle lit, aux trois niveaux, et ce qui les pose : dans la recette même, forme("nom", ...).)

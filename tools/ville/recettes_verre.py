@@ -1908,7 +1908,7 @@ def flank(k, q, z, r, hue):
                     panel(k, u0, u1, z - 24, z - 8, .6, MACHINE)
 
 
-def plaza(k, p, s):
+def square_afar(k, p, s):
     """The square: pale stone level with the deck, two broad walks free across it. In one corner a house of glass under a
     thin roof, in the next a ball of lights over water, a grove; across the walk a great screen, kiosks, the way down;
     glass all round it, over the void."""
