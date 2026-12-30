@@ -38,8 +38,8 @@ impl super::App {
         if self.lights_open {
             let l = &mut self.view.lights;
             egui::Window::new("Debug lumière").open(&mut self.lights_open).resizable(false).default_pos([460.0, 60.0]).show(ctx, |ui| {
-                super::slider_with(ui, &mut l.around, 0.0..=MOST, "Lumière ambiante", true);
-                ui.small("Toutes les planètes, de jour comme de nuit");
+                super::slider_with(ui, &mut l.around, 0.0..=MOST, "Lumière ambiante, la nuit", true);
+                ui.small("Toutes les planètes ; le jour ne change pas");
                 ui.separator();
                 super::slider_with(ui, &mut l.towns, 0.0..=MOST, "Ambiance des villes, la nuit", true);
                 super::slider_with(ui, &mut l.beams, 0.0..=MOST, "Projecteurs des villes", true);

@@ -499,9 +499,9 @@ fn light_at(up_l: vec3f) -> Light {
         // low, when more and more of the light comes from the sky, only twice.
         let high = smoothstep(0.05, 0.45, mu) * near * u.atm2.y;
         let cool = mix(vec3f(1.0), vec3f(0.90, 1.0, 1.16), step(sky_tint().r, sky_tint().b));
-        return Light(e * day * red * mix(1.0, 1.32, high), (sky * cool * mix(0.96, 0.60, high) + night + e * 0.0015) * u.tune.x + other);
+        return Light(e * day * red * mix(1.0, 1.32, high), (sky * cool * mix(0.96, 0.60, high) + night + e * 0.0015) * tuned(mu) + other);
     }
-    return Light(e * day * red, (sky + night + e * 0.0015) * u.tune.x + other);
+    return Light(e * day * red, (sky + night + e * 0.0015) * tuned(mu) + other);
 }
 
 // The light that comes from all round on a surface: the sky above, less blue than its zenith, and

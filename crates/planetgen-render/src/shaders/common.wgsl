@@ -48,8 +48,11 @@ struct Frame {
     more_dir: array<vec4f, 2>, // the other stars of the system, as star_dir, star_color, star_view
     more_color: array<vec4f, 2>,
     more_view: array<vec4f, 2>,
-    tune: vec4f,         // set by hand for every world (View::lights), 1 as made: light from all round; of the towns by night; their projectors
+    tune: vec4f,         // set by hand for every world (View::lights), 1 as made: by night, light from all round; of the towns; their projectors
 }
+
+// The light from all round set by hand, where the sun stands that high (sine): days stay as made.
+fn tuned(mu: f32) -> f32 { return mix(u.tune.x, 1.0, smoothstep(-0.20, 0.05, mu)); }
 
 // Light of the neighbouring world falling on a surface facing `n` (world space). It comes from
 // a wide disc: it fades softly where that disc sinks below the horizon.

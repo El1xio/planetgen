@@ -182,7 +182,7 @@ impl Camera {
 /// Light set by hand over every world alike, 1: as each was first made.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lights {
-    /// What comes from all round: the sky, the night, the towns.
+    /// By night, what comes from all round: the sky, the stars, the towns.
     pub around: f32,
     /// What the towns send back to themselves by night, on top of that.
     pub towns: f32,
