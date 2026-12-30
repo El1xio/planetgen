@@ -4,11 +4,11 @@ elsewhere a tree is a light too (a tube numbered LEAVES)."""
 import math
 import random
 from contextlib import contextmanager
-from kit import BANDS, DECK, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, WATER, Solid, grown, lerp, rect, ring, soft, square
+from kit import DECK, HULL, LAMP, MACHINE, PI, PIERS, PLATES, ROOF, SHELL, STONE, TAU, TRIM, UNDER, WATER, Solid, grown, lerp, rect, ring, soft, square
 from mathutils import Vector
 from recettes_neon import SCREEN, STALL, TUBE, board, laid, less, stand
-from recettes_verre import dish, hem, leafy, line, lit, one, raw, rod, sheet, sides, strip
-from recettes_acier import AMBER, FLOOD, GREEN, HALL, ICE, TEAL, WARM, at_z, bay, beacon, blind_, chimney, crown, deckmass, frame_, gear, glare, ground, hull, kept, machined, mass, mast_, pips, portal, ramp, ribs, shaft, slab, slot, spot, storey, straight, trench, well
+from recettes_verre import hem, leafy, line, lit, one, raw, rod, sheet, sides, strip
+from recettes_acier import AMBER, FLOOD, GREEN, HALL, ICE, TEAL, WARM, at_z, bay, beacon, blind_, chimney, crown, deckmass, gear, glare, ground, hull, kept, machined, mass, mast_, pips, portal, ramp, ribs, shaft, slab, slot, spot, storey, straight, trench, well
 
 
 # ---- Words: from afar, ground, small things ----
@@ -1479,133 +1479,103 @@ def campanile(k, p, s):
 
 
 def ruche(k, p, s):
-    """A mountain of homes: four stepped hills, one twice as high as another, two gorges between them where the streets run and
-    the lamps burn; on every step rooms pulled out like drawers, gardens along the edge."""
+    """The bow: two long blind walls that meet at a sharp angle and never touch, a slot of white from the deck to the sky where
+    they come nearest; from there each goes back in three lengths, lower and lower, their heads planed; between them decks in
+    steps, and one straight trench of cold light down the middle."""
     r, t = random.Random(s * 37 + 151), 290.0
-    G = 8.5
-    # (which way it lies, its height, how far out it stands at the foot along x and y)
-    Q = [((1, 1), 287, 112, 108), ((-1, 1), 236, 110, 112), ((-1, -1), 192, 112, 106), ((1, -1), 150, 106, 112)]
+    c, n = math.cos(math.radians(29)), math.sin(math.radians(29))
+    y0, gap, Z = -103.0, 3.4, 62
 
-    def tiers(h, X, Y, q):
-        """(z0, z1, inner x, outer x, inner y, outer y) of each step."""
-        out, z, n = [], 58, max(3, round((h - 58) / 25))
-        for i in range(n):
-            z1 = lerp(58, h, (i + 1) / n) + (q.uniform(-4, 4) if i < n - 1 else 0)
-            f = i / n
-            x, y = lerp(X, 30, f ** .85) + q.uniform(-4, 4), lerp(Y, 30, f ** .85) + q.uniform(-4, 4)
-            out.append((z, z1, G + 1.6 * i * (i % 2), min(x, X), G + 1.6 * i * ((i + 1) % 2), min(y, Y)))
-            z = z1
-        return out
-    hills = [(w, tiers(h, X, Y, random.Random(s * 7 + i))) for i, (w, h, X, Y) in enumerate(Q)]
+    def place(m, a, d):
+        """a metres back along a wall from the bow, d metres in from its outer face; m: which wall."""
+        return (m * (gap + 3 + a * n - d * c), y0 + a * c + d * n)
+
+    def length(m, i, z, top):
+        """One length of a wall at a height: its outer face leans back a little."""
+        a0, a1, w = ((0, 92, 38), (90, 158, 33), (156, 219, 28))[i]
+        out = (0, 2.6, 5.2)[i] + 5.5 * z / 290
+        if i:
+            o = [place(m, a0, out), place(m, a1, out), place(m, a1, w), place(m, a0, w)]
+        else:
+            # The bow itself: cut along the slot, its edge planed.
+            e = lambda d: (d * c - 3) / n + .3 * z / 290
+            o = [place(m, e(out + 4.5), out + 4.5), place(m, e(out + 4.5) + 3.5, out), place(m, a1, out), place(m, a1, w), place(m, e(w), w)]
+        return o if m > 0 else o[::-1]
     o = soft(0, 0, 232, 232, 16, 1)
-    if k.far:
-        with k.heap("body"):
-            afar(k, t, o[::2], 58, PLATES)
-            for i, (w, T) in enumerate(hills):
-                n = len(T)
-                for j, (a, b) in enumerate(((0, n // 2), (n // 2, n)) if i < 3 else ((0, n),)):
-                    lo, hi = T[a], T[b - 1]
-                    c = lambda q, e: rect(*sorted((w[0] * q[2], w[0] * (q[3] + e))), *sorted((w[1] * q[4], w[1] * (q[5] + e))))
-                    lump(k, c(lo, 0), lo[0], c(hi, 3), hi[1], (BANDS, PIERS, PLATES)[(i + j) % 3], (ROOF, STONE, DECK)[(i + 2 * j) % 3])
-        with laid(k):
-            for x, y, a, b in ((0, -100, 0, 90), (0, 10, 0, 90), (-100, 0, 90, 0), (10, 0, 90, 0)):
-                sheet(k, (x - 1.5 if b else x, y - 1.5 if a else y, 59), (a or 3, 0, 0), (0, b or 3, 0), TUBE, WARM, (1, 1))
-        return
-    ground(k, r, t, 50, o, wide=(7, 18), files=.2)
+    ground(k, r, t, Z, o if not k.far else o[::2], wide=(7, 18), files=.10)
+    walls = {}
     with laid(k):
-        hull(k, [at_z(grown(o, .8), 49.4), at_z(grown(o, .8), 51), at_z(grown(o, -1), 52)], [TRIM, STONE], ROOF, TRIM)
-        less(k, -2)
-        for i, (w, T) in enumerate(hills):
-            q = random.Random(s * 13 + i)
-            for j, (z0, z1, x0, x1, y0, y1) in enumerate(T):
-                z0 = 51.9 if j == 0 else z0
-                c = (*sorted((w[0] * x0, w[0] * x1)), *sorted((w[1] * y0, w[1] * y1)))
-                m = (BANDS, PIERS, BANDS, PLATES, STONE)[(i * 2 + j) % 5]
-                cut = q.uniform(5, 11)
-                X, Y = w[0] * x1, w[1] * y1
-                # Its outer corner cut off; the step is a deck behind a parapet.
-                g = [(w[0] * x0, w[1] * y0), (X, w[1] * y0), (X, Y - w[1] * cut), (X - w[0] * cut, Y), (w[0] * x0, Y)]
-                g = g if w[0] * w[1] > 0 else g[::-1]
+        for m, tops in ((1, (246, 190, 134)), (-1, (212, 156, 106))):
+            for i, h in enumerate(tops):
+                A = [(Z - .3, length(m, i, Z, h)), (h, length(m, i, h, h))]
+                at, zs = mass(k, r, A, wide=(4, 11), step=(1.0, .9, .8)[i], files=.07, wall=(PIERS, PLATES, PIERS)[i], mats=(None, None, STONE, PLATES), over=.8, low=Z)
+                walls[m, i] = at, zs, h
+                # (Every head climbs towards the bow.)
                 with kept(k):
-                    if k.near:
-                        hull(k, [at_z(g, z0 - .2), at_z(g, z1 + 1.1), at_z(grown(g, -.7), z1 + 1.1), at_z(grown(g, -.7), z1)], [m, TRIM, STONE], (ROOF, DECK)[j % 2], TRIM)
-                    else:
-                        hull(k, [at_z(g, z0 - .2), at_z(g, z1)], m, (ROOF, DECK, STONE)[j % 3], TRIM)
-                    less(k, -2)
-                up = T[j + 1] if j + 1 < len(T) else None
-                n = max(1, round((z1 - z0) / 4))
-                for a, b in zip(g, g[1:] + g[:1]):
-                    l = math.dist(a, b)
-                    mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-                    inner = abs(mid[0]) < G + 14 and abs(b[0] - a[0]) < 1 or abs(mid[1]) < G + 14 and abs(b[1] - a[1]) < 1
-                    if l < 6:
-                        continue
-                    with k.wall(a, b):
-                        C, taken = max(1, int((l - 2) / 6.4)), set()
-                        for e in range(int(C * n * (k.by(.42, .06, 0) if not inner else k.by(.09, .012, 0)))):
-                            # A drawer: one room or two, a storey or two high, its window lit or not.
-                            c0, n0, c1, n1 = q.randrange(C), q.randrange(n), q.choice((1, 1, 2)), q.choice((1, 1, 2))
-                            on = {(x, y) for x in range(c0, c0 + c1) for y in range(n0, n0 + n1)}
-                            if c0 + c1 > C or n0 + n1 > n or on & taken:
-                                continue
-                            taken |= on
-                            u, v, W, H = 1 + (l - 2) * c0 / C, z0 + 4 * n0, (l - 2) * c1 / C - .5, 4 * n1 - .4
-                            d = q.choice((1.4, 2.2, 3.2)) if not inner else 1.2
-                            if v + H > z1:
-                                continue
-                            k.box(u, u + W, v + .2, v + H, -.1, d, q.choice((PLATES, STONE, SHELL, PIERS, MACHINE)), q.choice((STONE, ROOF, TRIM)))
+                    crown(k, at(h), h, r, (32, 22, 17)[i], 2.0, 4.5, (FLOOD, None, ICE)[i], .26, (-m * n, -c), n=(12, 10, 9)[i], masts=1, high=8 if i == 0 else 14)
+        # The one great light: up the slot of the bow, both its cheeks dark.
+        with kept(k):
+            strip(k, [(0, y0 + 13, Z + 6), (0, y0 + 13, 232)], (0, -1, 0), k.by(2.0, 2.4, 3.4), FLOOD)
+        k.box(-gap - 1, gap + 1, y0 + 13.6, y0 + 40, Z, 238, MACHINE, TRIM)
+        less(k, 0)
+        # Between the walls: decks that go down in three steps, cut in two by the trench.
+        for i, (a, b, x, z) in enumerate(((-26, 14, 30, 116), (14, 58, 52, 96), (58, 108, 74, 78))):
+            for m in (-1, 1):
+                q = (*sorted((m * 3.4, m * x)), a + .2 * m, b + .2 * m)
+                deckmass(k, q, Z - .2, z + 3 * (m > 0), r, 1.6, wall=(PIERS, PLATES, STONE)[i], plates_=False, grain=1.2, high=2.2)
+        trench(k, (0, -26), (0, 110), 6.6, 72, 96, r, ICE, light=1.8)
+        # Two blind houses thrown from wall to wall.
+        for y, x, z, h in ((34, 38, 128, 15), (78, 62, 104, 13)):
+            k.box(-x, x, y - 7, y + 7, z, z + h, (PLATES, PIERS)[y > 50], ROOF)
+            less(k, 2, 4)
+            if not k.far:
+                machined(k, (-x + 9, x - 9, y - 6, y + 6), z + h, r, 1.0, .3, 1.4)
+                for e in (-1, 1):
+                    k.box(-x, x, *sorted((y + e * 6.6, y + e * 7.6)), z + h - 2.2, z + h - .8, STONE)
+                    k.box(-x, x, *sorted((y + e * 6.6, y + e * 7.4)), z + .4, z + 1.6, TRIM)
+        # In the two corners the bow leaves, across a street from the walls: a blind wedge in two tiers, cut along the same line.
+        for m in (-1, 1):
+            for q, z, h in ((((30, -105), (106, -105), (106, -4), (86, -4)), Z - .2, 88 - 5 * m), (((62, -99), (100, -99), (100, -30), (98, -30)), 80, 108 - 6 * m)):
+                w = [(m * x, y) for x, y in q][::m]
+                deckmass(k, w, z, h, r, 1.4, wall=PIERS if h > 95 else PLATES, grain=0)
+                machined(k, (*sorted((m * q[0][0], m * q[1][0])), q[0][1], q[2][1]), h, r, 1.1, .3, 2.0, o=grown(w, -2.4))
+        if k.far:
+            return
+        for m in (-1, 1):
+            for i in range(3):
+                at, zs, h = walls[m, i]
+                # (Its outer and its inner side; the other wall's outline is read the other way.)
+                out, inn = ((1, 3) if m > 0 else (2, 0)) if i == 0 else ((0, 2) if m > 0 else (2, 0))
+                pips(k, at, out, .06, .94, Z + 24, h - 10, r, (40, 26, 18)[i])
+                pips(k, at, inn, .06, .94, Z + 40, h - 8, r, (22, 26, 20)[i])
+                if i == 1:
+                    storey(k, at, out, .1, .8, h - 34, 3.4, HALL + (m > 0))
+        for m, z in ((1, Z), (-1, Z)):
+            a, b = place(m, 24, -.6), place(m, 40, -.6)
+            bay(k, *((a, b) if m > 0 else (b, a)), z + 2, 7, r, m > 0, 1.0)
+        for x, y in ((98, 22), (-98, 24)):
+            chimney(k, x, y, Z, 3.2, 40, r)
+        # Long plates that run on up the bare heads, to just under the rim.
+        for (m, i), (at, zs, h) in walls.items():
+            top, l = (32, 22, 17)[i], (92, 68, 63)[i]
+            for d, side in ((0, 1), (1, -1)):
+                w, a = (38, 33, 28)[i], (4 if i == 0 else 3) if side > 0 else (72 if i == 0 else 3)
+                while a < l - 6:
+                    g = min(r.uniform(2.5, 9), l - 3 - a)
+                    e = (0, 90, 156)[i] + a
+                    s0 = (0, 2.6, 5.2)[i] + 5.5 * h / 290 if side > 0 else w
+                    u, v = place(m, e, s0), place(m, e + g, s0)
+                    rim = h + top - .26 * (e + g - (0, 90, 156)[i]) - 6
+                    if rim > h + 3 and r.random() < k.by(.72, .4, 0):
+                        with k.wall(*((u, v) if m * side > 0 else (v, u))):
+                            k.box(0, g, h - r.uniform(4, 26), rim - r.uniform(0, 5), -.6, r.uniform(.5, 1.7), r.choice((STONE, PLATES, PIERS, MACHINE)))
                             less(k, 0)
-                            if k.near and q.random() < .42:
-                                x = u + W * q.uniform(.15, .4)
-                                raw(k, [(x, v + 1.2, d + .07), (x + min(2.4, W * .5), v + 1.2, d + .07), (x + min(2.4, W * .5), v + 2.8, d + .07), (x, v + 2.8, d + .07)], [((0, 1, 2, 3), LAMP, 0, None)])
-                        if j % 2 == (0 if inner else 1) and not (k.lod and not inner):
-                            # A storey that is a street: open, lit from end to end.
-                            v = z0 + 4 * (n // 2) + .4
-                            sheet(k, (2, v, k.by(.12, .2, .2)), (l - 4, 0, 0), (0, 2.8, 0), STALL, HALL + j % 4, (l - 4, 2.8))
-                            if k.near:
-                                k.box(1, l - 1, v - .5, v, -.1, 2.0, TRIM)
-                                less(k, 0)
-                    if up and not inner and not (abs(a[0] - b[0]) > 1 and abs(a[1] - b[1]) > 1):
-                        # What grows along the edge of the step, a hut or a tank behind it.
-                        step = abs(X) - up[3] if abs(b[0] - a[0]) < 1 else abs(Y) - up[5]
-                        if step > 4.5:
-                            for e in range(max(1, int(l / k.by(11, 30, 99)))):
-                                f = (e + .5) / max(1, int(l / k.by(11, 30, 99)))
-                                x, y = lerp(a[0], b[0], f), lerp(a[1], b[1], f)
-                                nx, ny = ((-w[0], 0) if abs(b[0] - a[0]) < 1 else (0, -w[1]))
-                                D = min(step * .32, 3.4)
-                                x, y = x + nx * (1.2 + D), y + ny * (1.2 + D)
-                                L = q.uniform(3, 4.8) * k.by(1, 2, 1)
-                                hx, hy = (D, L) if nx else (L, D)
-                                if x * w[0] - hx < G or y * w[1] - hy < G:
-                                    continue
-                                if q.random() < .74:
-                                    stand(k, x - hx, x + hx, y - hy, y + hy, z1, z1 + k.by(1.3, 1.8, 1), TRIM)
-                                    leafy(k)
-                                    if k.near and q.random() < .5:
-                                        bush(k, x, y, z1 + .5, q.uniform(4.5, 7), q, int(q.random() < .6), True)
-                                else:
-                                    stand(k, x - hx * .7, x + hx * .7, y - hy * .7, y + hy * .7, z1, z1 + q.uniform(2.6, 4.6), q.choice((PLATES, MACHINE, SHELL, STONE)), ROOF)
-            z0, z1, x0, x1, y0, y1 = T[-1]
-            c = (*sorted((w[0] * (x0 + 2), w[0] * (x1 - 3))), *sorted((w[1] * (y0 + 2), w[1] * (y1 - 3))))
-            if k.near:
-                gear(k, rect(*c), z1, q, 6, (1.5, 3.0) if i == 0 else (2, 6), 1, 14)
-        # The gorges: a street of light at their foot, ways across, higher and higher.
-        for v in (0, 1):
-            for a, b in ((-114, -11), (11, 114)):
-                p0, p1 = ((a, 0), (b, 0)) if v == 0 else ((0, a), (0, b))
-                trench(k, p0, p1, 14, 52, 130, r, (WARM, AMBER)[v], light=2.2, pipes=2)
-            for i, (e, z) in enumerate(((-66, 84), (-34, 122), (30, 96), (52, 142), (78, 74), (24, 176)) if v else ((-74, 78), (-40, 108), (-26, 158), (28, 116), (60, 88), (34, 142))):
-                if k.near or i % 2 == 0:
-                    L = G + (4 if z < 120 else 9)
-                    c = (e - 2.4, e + 2.4, -L, L) if v == 0 else (-L, L, e - 2.4, e + 2.4)
-                    k.box(*c, z, z + 3.8, (PLATES, STONE)[i % 2], ROOF)
-                    less(k, *((2, 4) if v == 0 else (3, 5)))
-                    for m in (-2.5, 2.5) if k.near else ():
-                        a, b = ((e + m, -L), (e + m, L)) if v == 0 else ((-L, e + m), (L, e + m))
-                        line(k, [(*a, z + 2.2), (*b, z + 2.2)], .22, WARM)
-        for x, y, a in ((112, -108, .8), (-110, 110, 3.9)):
-            glare(k, x, y, 52, a, 6, 3, FLOOD, 22)
+                    a += g + r.choice((.4, .4, 1.6, 4))
+        if k.near:
+            machined(k, (-108, -82, 8, 50), Z, r, 1.4, .35, 2.2)
+            machined(k, (82, 108, 32, 50), Z, r, 1.4, .35, 2.2)
+            machined(k, (-30, 30, -114, -107), Z, r, 1.2, .35, 1.6)
+            glare(k, 0, 104, 80, 3.1, 5, 2.4, FLOOD, 9)
 
 
 def palais(k, p, s):
