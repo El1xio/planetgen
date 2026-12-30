@@ -127,7 +127,8 @@ fn windows_lit(uv: vec2f, glass: f32, id: f32, place: vec2f, own: vec2f, fu: f32
         let near_ = smoothstep(0.12, 0.03, max(fu, fv));
         let inside = grain3(vec3f(floor(uv.x * 1.7), floor(uv.y * 0.5), h.y * 91.0));
         let blind = smoothstep(0.02, 0.0, y - (0.62 - 0.5 * h.x / max(of_floor, 0.05) * step(h.y, 0.35)));
-        let room = mix(1.0, (0.45 + 0.75 * y) * mix(1.0, 0.45, step(0.62, inside.x) * step(y, 0.30 + 0.3 * inside.y)) * mix(0.55, 1.15, blind), near_);
+        let flat_room = mix(1.0, (0.45 + 0.75 * y) * mix(1.0, 0.45, step(0.62, inside.x) * step(y, 0.30 + 0.3 * inside.y)) * mix(0.55, 1.15, blind), near_);
+        let room = mix(vec3f(flat_room), behind.rgb * 1.35, behind.a);
         out += (1.0 - far_) * glass * on * bright * lamp_tone(by_house(h.z, own)) * room;
     }
     if (far_ > 0.0) {
@@ -453,7 +454,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let gap = select(select(24.0, floor(i.tone.w) * 10.0, i.tone.w >= 1.0), 60.0, small);
     let power = u.city.w * u.sun.w;
     if (id == 13 && city_style() == 2) { return vec4f(abyss_air(monolith(i, N, v, vec2f(length(vec2f(uv_x.x, uv_y.x)), length(vec2f(uv_x.y, uv_y.y))), own, L, night, ship), rel, dist, deep, L), far.w); }
-    if (id == 13 && of_glass()) { return vec4f(abyss_air(glass_wall(i, N, v, uv_x, uv_y, dist, own, L, night), rel, dist, deep, L), far.w); }
+    if (id == 13 && of_glass()) { return vec4f(abyss_air(glass_wall(i, N, v, uv_x, uv_y, axes_of(N, uv_x, uv_y, at_x, at_y), dist, own, L, night), rel, dist, deep, L), far.w); }
     if (id == 13) { return vec4f(abyss_air(basin(i, v, dist, L, night), rel, dist, deep, L), far.w); }
     if (id == 11 || id == 12) {
         var c = vec3f(0.0);
@@ -472,6 +473,13 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
             let red = own.x < 0.6 && i.model.y > DECK_AT + 60.0;
             let slow = 0.65 + 0.35 * sin(u.cam.w * 2.2 + own.x * 40.0);
             c = select(mix(vec3f(1.0, 0.90, 0.75), u.city.rgb, 0.5) * 0.22, vec3f(1.0, 0.06, 0.03) * 0.45 * slow, red) * (0.10 * u.sun.w + night);
+        }
+        // Lit panes in a wall are windows: a room behind each, not a sheet of light.
+        let fp_ = max(length(vec2f(uv_x.x, uv_y.x)), length(vec2f(uv_x.y, uv_y.y)));
+        let sheet_ = id == 12 && of_steel() && i32(i.part.y * 85.0 + 0.5) / 17 == 3;
+        if (!ship && !small && !of_port && (id == 11 || sheet_) && abs(N.y) < 0.4 && fp_ < 0.34) {
+            look_inside(i.uv + floor(own.x * 97.0) * vec2f(0.0, 4.0), way_to(axes_of(N, uv_x, uv_y, at_x, at_y), N, v, 6.0), own, fp_);
+            c *= mix(vec3f(1.0), behind.rgb * 1.5 + 0.06, behind.a);
         }
         // (It is never day down there.)
         c *= mix(1.0, 3.0, smoothstep(60.0, 260.0, deep) * (1.0 - eve));
@@ -551,12 +559,142 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         let worn = noised(vec3f(uv * 47.0, own.x * 19.0), 4096).yz * 0.0018 + noised(vec3f(uv * 6.0, own.x * 19.0), 4096).yz * 0.0018;
         at_uv += worn * smoothstep(0.016, 0.004, step_) * select(1.0, 0.0, ship);
     }
-    let a = textureSampleGrad(walls, soft, at_uv / size, id, tile_x / size, tile_y / size);
-    let b = textureSampleGrad(slopes, soft, at_uv / size, id, tile_x / size, tile_y / size);
     // What a pixel covers of the wall, across and up.
     let fu = length(vec2f(uv_x.x, uv_y.x));
     let fv = length(vec2f(uv_x.y, uv_y.y));
     let fp = max(fu, fv);
+
+    // ------------------------------------------------ its depth (ground_city_relief.wgsl)
+    let axes = axes_of(N, uv_x, uv_y, at_x, at_y);
+    let sharp = sqrt(max(fu * fv, 1e-8));
+    let solid = select(0.0, smoothstep(0.42, 0.16, fp), !ship && OUT_TO[id] > 0.0);
+    let way = way_to(axes, N, v, 3.2) * solid;
+    var lies = 0.0;
+    var slid = vec2f(0.0);
+    var hung = Hung(vec2f(0.0), -1, false, false, vec2f(0.0));
+    var hung_b = hung;
+    var on_it = false;
+    let roof = N.y > 0.96 && (id == 4 || (id == 5 && kind != 20 && !to_come()));
+    let cell_ = cell_of(roof);
+    let tall_most = tallest(roof);
+    // (Appliances: on upright walls, more on some houses than on others; the towns of glass and those to come hide theirs.)
+    var hangs = select(select(0.24, 0.12, city_style() > 6 && !of_steel()), 0.0, ship || small || of_port || abs(N.y) > 0.25 || (id > 3 && id != 9)) * (0.35 + 1.3 * fract(own.x * 43.7)) * smoothstep(0.75, 0.40, fp);
+    if (roof && !ship && !small && !of_port && !grown) { hangs = select(0.34, 0.16, city_style() == 8) * smoothstep(1.3, 0.8, fp); }
+    if (!wide_enough(i.part.x)) { hangs = 0.0; }
+    var trim = Trim(vec2f(0.0), vec2f(0.0), vec2f(0.0));
+    if (!ship && !small && !of_port && abs(N.y) < 0.25 && !to_come()) {
+        trim = trim_of(id, own);
+        trim.out_ *= smoothstep(1.1, 0.5, fp);
+    }
+    let trimmed = max(trim.every.x, trim.every.y) > 0.0;
+    var on_trim = false;
+    if (hangs > 0.0) {
+        hung = hung_at(id, floor(uv / cell_), own, hangs, roof);
+        let first = floor((uv + way * tall_most) / cell_);
+        hung_b = hung;
+        if (any(first != hung.cell)) { hung_b = hung_at(id, first, own, hangs, roof); }
+    }
+    if (hung.which >= 0 || hung_b.which >= 0 || trimmed) {
+        let lod = max(log2(sharp * select(64.0, 32.0, roof)) + 0.2, 0.0);
+        let from_ = max(max(trim.out_.x, trim.out_.y) + 0.02, select(0.0, tall_most, hung.which >= 0 || hung_b.which >= 0));
+        let n = i32(clamp(length(way) * from_ / (1.7 * sharp), 2.0, 18.0));
+        var before_ = from_;
+        for (var k = 1; k <= n; k++) {
+            let z = from_ * (1.0 - f32(k) / f32(n));
+            if (max(hung_height(hung, hung_b, uv + way * z, lod), trim_height(trim, uv + way * z)) > z + 0.012) {
+                var lo = z;
+                var hi = before_;
+                for (var j = 0; j < 3; j++) {
+                    let m = 0.5 * (lo + hi);
+                    if (max(hung_height(hung, hung_b, uv + way * m, lod), trim_height(trim, uv + way * m)) > m) { lo = m; } else { hi = m; }
+                }
+                on_it = true;
+                on_trim = trim_height(trim, uv + way * lo) > hung_height(hung, hung_b, uv + way * lo, lod);
+                lies = lo;
+                slid = way * lo;
+                break;
+            }
+            before_ = z;
+        }
+    }
+    let lod_ = max(log2(sharp * 1024.0 / size) + 0.2, 0.0);
+    // (Metres on the wall, told on the tile: the case may lie turned.)
+    if (!on_it && length(way) * (OUT_TO[id] + IN_TO[id]) > 0.8 * sharp) {
+        let tw = select(way, way.yx, on_tile.turn) * select(on_tile.flip, on_tile.flip.yx, on_tile.turn);
+        let top = OUT_TO[id];
+        let whole = top + IN_TO[id];
+        let n = i32(clamp(length(way) * whole / (1.7 * sharp), 2.0, 18.0));
+        var above = top;
+        lies = -IN_TO[id];
+        for (var k = 1; k <= n; k++) {
+            let z = top - whole * f32(k) / f32(n);
+            if (height_of(textureSampleLevel(heights, soft, (at_uv + tw * z) / size, id, lod_).r) >= z) {
+                var lo = z;
+                var hi = above;
+                for (var j = 0; j < 3; j++) {
+                    let m = 0.5 * (lo + hi);
+                    if (height_of(textureSampleLevel(heights, soft, (at_uv + tw * m) / size, id, lod_).r) >= m) { lo = m; } else { hi = m; }
+                }
+                lies = 0.5 * (lo + hi);
+                break;
+            }
+            above = z;
+        }
+        at_uv += tw * lies;
+        slid = way * lies;
+    }
+    uv += slid;
+    var a = textureSampleGrad(walls, soft, at_uv / size, id, tile_x / size, tile_y / size);
+    var b = textureSampleGrad(slopes, soft, at_uv / size, id, tile_x / size, tile_y / size);
+    var stains = 0.0;
+    var lot = vec2f(0.0);
+    var shut_in = 1.0;
+    {
+        let c = floor(uv / cell_);
+        let on_tile_ = cell_ * 4.0;
+        let sheet = select(11, 12, roof);
+        var here = hung_b;
+        if (all(c == hung.cell)) { here = hung; }
+        if (here.which >= 0 && all(c == here.cell)) {
+            let q = on_hung(here, uv);
+            lot = here.lot;
+            let ha = textureSampleGrad(walls, soft, q, sheet, uv_x / on_tile_, uv_y / on_tile_);
+            if (on_it && !on_trim) {
+                a = ha;
+                b = textureSampleGrad(slopes, soft, q, sheet, uv_x / on_tile_, uv_y / on_tile_);
+                if (here.mirror) { b.r = 1.0 - b.r; }
+            } else {
+                // What runs down from it, and the shade it lies in.
+                stains = ha.r - 0.5;
+                shut_in = ha.g * ha.g;
+            }
+        }
+    }
+    if (on_trim) {
+        // Ribs and ledges are of the stuff of the wall, whole pieces of it, their edges planed.
+        let e = 0.03;
+        let dx = trim_height(trim, uv + vec2f(e, 0.0)) - trim_height(trim, uv - vec2f(e, 0.0));
+        let dy = trim_height(trim, uv + vec2f(0.0, e)) - trim_height(trim, uv - vec2f(0.0, e));
+        let lean_ = clamp(-vec2f(dx, dy) / (2.0 * e) * 0.35, vec2f(-1.0), vec2f(1.0)) * smoothstep(0.35, 0.10, fp);
+        let piece = grain3(vec3f(floor(uv / 4.0), own.x * 19.0));
+        // (A joint each 4 m.)
+        let at4 = abs(uv - round(uv / 4.0) * 4.0);
+        let joint = smoothstep(0.02 + fp, 0.01, select(at4.y, at4.x, lies <= trim.out_.y && abs(uv.y - round(uv.y / max(trim.every.y, 1.0)) * trim.every.y) < trim.wide.y && trim.every.y > 0.0)) * smoothstep(0.20, 0.05, fp);
+        a = vec4f(0.52 + 0.10 * (piece.x - 0.5) - 0.18 * joint + 0.05 * min(length(lean_), 1.0), 1.0 - 0.3 * joint, 0.62, 0.0);
+        b = vec4f(0.5 + 0.5 * lean_, 0.15, 0.5);
+    } else if (trimmed && !on_it) {
+        // In their lee it is darker, and what runs off a ledge stains the wall under it.
+        let near2 = trim_height(Trim(trim.every, trim.wide + 0.80, vec2f(1.0)), uv);
+        shut_in *= 1.0 - 0.50 * smoothstep(0.0, 1.0, near2) * smoothstep(2.4, 1.0, fp);
+        if (trim.every.y > 0.0) {
+            let under = ceil(uv.y / trim.every.y) * trim.every.y - uv.y;
+            stains -= 0.13 * exp(-under / 1.6) * (0.3 + 0.7 * grain3(vec3f(floor(uv.x * 3.0), floor(uv.y / trim.every.y), own.x * 7.0)).x) * smoothstep(0.30, 0.10, fp);
+        }
+    }
+    a.g *= shut_in;
+    a.r = clamp(a.r + stains * (1.0 - a.a), 0.0, 1.0);
+    behind = vec4f(0.0);
+    if (a.a > 0.3 && fp < 0.34 && !ship && !flat_) { look_inside(uv, way_to(axes, N, v, 6.0), own, fp); }
 
     // The way u and v run on the wall, from how they change on the screen.
     let px = cross(at_y, N);
@@ -567,7 +705,9 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let k = inverseSqrt(max(max(dot(tu, tu), dot(tv, tv)), 1e-20));
     var lean = (b.rg - 0.5) * 2.0;
     // (As the case lies on the wall, not on its tile.)
-    lean = select(lean, lean.yx, on_tile.turn) * on_tile.flip;
+    if (!on_it) { lean = select(lean, lean.yx, on_tile.turn) * on_tile.flip; }
+    // (Told a third stronger than cast: from the air it is what draws the relief.)
+    lean *= 1.35;
     let bare_ = 1.0 - a.a;
     // (A polished floor has less to feel than a cast wall.)
     lean += close.xy * 1.33 * bare_ * smoothstep(0.10, 0.55, a.b);
@@ -615,6 +755,14 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         // (From afar they are drawn larger than they are: quieter too.)
         alb *= mix(1.0, 0.55, smoothstep(250.0, 1500.0, dist));
     }
+    if (on_it && !on_trim) {
+        // Appliances: painted the grey of plant rooms, some as the house, a few ochre or green; bare steel.
+        let h = grain3(vec3f(lot, own.x * 71.0));
+        var coat = mix(vec3f(0.37, 0.365, 0.35), vec3f(0.125, 0.13, 0.135), step(0.60, h.x));
+        coat = mix(coat, vec3f(0.33, 0.20, 0.055), step(0.97, h.x));
+        coat = mix(coat, vec3f(0.085, 0.13, 0.115), step(0.92, h.x) * step(h.x, 0.97));
+        alb = mix(coat, alb, 0.12 + 0.35 * h.y);
+    }
     // Glass between the ribs of some vaults (their panels, not the frames that stand out or lie in shade).
     let panes = made.glazed * smoothstep(0.66, 0.86, a.g) * (1.0 - glass);
     var tone_ = a.r;
@@ -641,7 +789,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     }
     // The bare metal of the texture: bronze in stone walls, steel among plates.
     let steel = mix(dark, vec3f(0.36, 0.35, 0.33), 0.35);
-    alb = mix(alb, select(steel, bronze, id == 0 || id == 2 || id == 5 || id == 3), metal * select(0.75, 0.0, id == 7 || id == 10 || made.glazed > 0.5));
+    alb = mix(alb, select(steel, bronze, !on_it && (id == 0 || id == 2 || id == 5 || id == 3)), metal * select(0.75, 0.0, id == 7 || id == 10 || made.glazed > 0.5));
     alb *= clamp(0.36 + 1.28 * tone_, 0.0, 1.6) * max(1.0 + 2.2 * close.z * bare_, 0.1);
     rough = clamp(rough + close.w * bare_ + 0.10 * f32(id == 5), 0.05, 1.0);
 
@@ -711,6 +859,14 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         // (Those to come are looked after.)
         let kept = select(1.0, 0.55, city_style() > 7);
         alb *= clamp(1.0 + 0.55 * stain * kept, 0.55, 1.4);
+        if (!flat_ && !small && glass < 0.5 && (id < 4 || id == 9)) {
+            // No two slabs were cast or replaced the same day: what a wall still shows from afar.
+            let slab = grain3(vec3f(floor(uv / vec2f(8.0, 4.0)), own.x * 57.0));
+            let bay = grain3(vec3f(floor(uv / vec2f(32.0, 24.0)), own.y * 57.0));
+            let told = kept * smoothstep(3.5, 1.2, fp);
+            alb *= 1.0 + told * (0.34 * (slab.x - 0.5) + 0.20 * (bay.x - 0.5) - 0.22 * step(0.93, slab.y));
+            rough = clamp(rough + 0.18 * told * (slab.z - 0.5), 0.05, 1.0);
+        }
         // Dirt where the light hardly comes, soot down in the canyons, tops bleached by the sun.
         let shut = 1.0 - i.part.y;
         let sooty = smoothstep(DECK_AT - 5.0, 10.0, high) * select(mix(0.26, 0.55, smoothstep(-90.0, -240.0, high)), 0.25, flat_);
@@ -779,6 +935,26 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         let known = smoothstep(-min(60.0 + 1.2 * gap, 500.0), -min(20.0 + 0.6 * gap, 300.0), high);
         if (known > 0.0) { shade = known * i.look.w * tree_shade(i.at + N * 0.4 + G.sun.xyz * 0.3, N) * (0.88 * smoothstep(-0.02, 0.26, dot(N, G.sun.xyz)) + 0.12 * smoothstep(-0.12, 0.05, dot(N, G.sun.xyz))); }
     }
+    if (shade > 0.0 && solid > 0.0) {
+        // The sun is stopped by the relief as well, softly further off.
+        let sw = way_to(axes, N, G.sun.xyz, 4.0) * solid;
+        let up_to = max(max(OUT_TO[id], max(trim.out_.x, trim.out_.y)), select(0.0, tall_most, hung.which >= 0 || hung_b.which >= 0));
+        let climb = up_to - lies;
+        if (climb > 0.01 && length(sw) * climb > 1.2 * sharp) {
+            let tw = select(sw, sw.yx, on_tile.turn) * select(on_tile.flip, on_tile.flip.yx, on_tile.turn);
+            var kept_out = 0.0;
+            for (var k = 0; k < 6; k++) {
+                let t = (f32(k) + 0.7) / 6.0;
+                let r = climb * t * t;
+                let z = lies + r;
+                var hh = max(max(hung_height(hung, hung_b, uv + sw * r, 1.0 + max(log2(fp * 64.0), 0.0)), trim_height(trim, uv + sw * r)), 0.0);
+                // (From an appliance on, the wall under it is not known on its tile: it is taken as flat.)
+                if (!on_it) { hh = max(select(-1.0, hh, hh > 0.012), height_of(textureSampleLevel(heights, soft, (at_uv + tw * r) / size, id, lod_).r)); }
+                kept_out = max(kept_out, clamp((hh - z - 0.012) / (0.03 + 0.7 * fp + 0.14 * r), 0.0, 1.0));
+            }
+            shade *= 1.0 - 0.94 * kept_out * smoothstep(0.42, 0.20, fp);
+        }
+    }
     let base = alb * (1.0 - metal);
     // (Pale matter fills its own hollows with light of its colour.)
     let am = clamp(alb, vec3f(0.0), vec3f(0.9));
@@ -820,6 +996,14 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
         let t = dot(h, along);
         let side = max(dot(nn, h), 0.0);
         col += L.sun * shade * f0 * 0.55 * pow(max(1.0 - t * t * 0.10, 0.0), 8.0) * pow(side, 90.0) * nl;
+    }
+
+    if (behind.a > 0.0) {
+        // By day the rooms are dim, dimmer further in; in some the lamps are on.
+        let through = glass * behind.a * (1.0 - 0.85 * pow(1.0 - nv, 4.0)) * (1.0 - snow);
+        let busy = step(0.80, grain3(vec3f(floor(uv / 4.0), own.y * 87.0)).x);
+        let day_in = (L.sky * open + L.sun * 0.10 * shade) * 0.10 * exp(-2.6 * far_in);
+        col += behind.rgb * through * (day_in + mix(vec3f(1.0, 0.80, 0.56), vec3f(0.86, 0.94, 1.0), step(0.5, fract(own.y * 9.7))) * busy * 0.020 * u.sun.w * (1.0 - eve));
     }
 
     // ------------------------------------------------ the city's own light

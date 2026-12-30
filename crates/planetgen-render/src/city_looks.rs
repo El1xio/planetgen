@@ -13,7 +13,7 @@ const FINISH: &str = include_str!("shaders/city_looks_finish.wgsl");
 const SHRINK: &str = include_str!("shaders/city_looks_shrink.wgsl");
 const HALVE: &str = include_str!("shaders/city_looks_halve.wgsl");
 
-/// "MAT1", how many; for each its tile, two lengths, two pictures (a, b), first row at the foot.
+/// "MAT2", how many; for each its tile, three lengths, three pictures (a, b, relief in grey), first row at the foot.
 /// From `CLOSE` on, the grain of the matters seen from a step away: a single picture.
 static CAST: &[u8] = include_bytes!("assets/matieres.bin");
 
@@ -31,7 +31,7 @@ fn own(style: Style) -> Option<&'static [u8]> {
 }
 
 /// All those of a style.
-fn cast_for(style: Style) -> Vec<(u32, [Vec<u8>; 2])> {
+fn cast_for(style: Style) -> Vec<(u32, [Vec<u8>; 3])> {
     let own = own(style).map_or_else(Vec::new, |f| cast(f, &[]));
     let had: Vec<u32> = own.iter().map(|c| c.0).collect();
     own.into_iter().chain(cast(CAST, &had)).collect()
@@ -42,31 +42,31 @@ const CLOSE: u32 = 100;
 const GRAINS: u32 = 3;
 
 /// The tiles that were cast, their texels; not those of `but`.
-fn cast(file: &[u8], but: &[u32]) -> Vec<(u32, [Vec<u8>; 2])> {
+fn cast(file: &[u8], but: &[u32]) -> Vec<(u32, [Vec<u8>; 3])> {
     let word = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
-    assert_eq!(&file[..4], b"MAT1", "matieres.bin");
+    assert_eq!(&file[..4], b"MAT2", "matieres.bin");
     let mut at = 8;
     (0..word(4))
         .filter_map(|_| {
-            let (layer, a, b) = (word(at), word(at + 4) as usize, word(at + 8) as usize);
-            let from = at + 12;
-            at = from + a + b;
+            let (layer, a, b, h) = (word(at), word(at + 4) as usize, word(at + 8) as usize, word(at + 12) as usize);
+            let from = at + 16;
+            at = from + a + b + h;
             if but.contains(&layer) {
                 return None;
             }
-            let texels = |p: &[u8]| {
+            let texels = |p: &[u8], grey: bool| {
                 if p.is_empty() {
                     return Vec::new();
                 }
-                let i = image::load_from_memory_with_format(p, image::ImageFormat::Png).expect("matieres.bin").into_rgba8();
-                assert_eq!(i.dimensions(), (SIDE, SIDE), "matieres.bin");
-                i.into_raw()
+                let i = image::load_from_memory_with_format(p, image::ImageFormat::Png).expect("matieres.bin");
+                assert_eq!((i.width(), i.height()), (SIDE, SIDE), "matieres.bin");
+                if grey { i.into_luma8().into_raw() } else { i.into_rgba8().into_raw() }
             };
             // (Both at once: most of the time goes there.)
             let both = std::thread::scope(|s| {
-                let first = s.spawn(|| texels(&file[from..from + a]));
-                let second = texels(&file[from + a..at]);
-                [first.join().expect("matieres.bin"), second]
+                let first = s.spawn(|| texels(&file[from..from + a], false));
+                let second = texels(&file[from + a..from + a + b], false);
+                [first.join().expect("matieres.bin"), second, texels(&file[from + a + b..at], true)]
             });
             Some((layer, both))
         })
@@ -75,7 +75,8 @@ fn cast(file: &[u8], but: &[u32]) -> Vec<(u32, [Vec<u8>; 2])> {
 
 /// Texels a side of each tile, and tiles (as in the shaders).
 const SIDE: u32 = 1024;
-pub const LAYERS: u32 = 11;
+/// The last two: what hangs on the walls, what stands on the roofs (ground_city_relief.wgsl).
+pub const LAYERS: u32 = 13;
 
 /// `a`: tone (0.5: neutral), ambient occlusion, roughness, glass.
 /// `b`: slope (-dh/du, -dh/dv in m/m, 0.5: flat), metal, a number of each window's own.
@@ -85,6 +86,26 @@ pub struct CityLooks {
     pub b: wgpu::TextureView,
     /// Stone, concrete, metal from a step away, 2 m a side: slope, tone, roughness, all about a half.
     pub close: wgpu::TextureView,
+    /// How far each place stands out: 0 a metre behind the face of the wall, 1 0.9 m before it.
+    pub relief: wgpu::TextureView,
+}
+
+/// The face of the wall, in there.
+const FACE: u8 = 134;
+
+/// A picture and all its smaller sizes, each the mean of the one before.
+fn shrunk(first: Vec<u8>) -> Vec<Vec<u8>> {
+    let mut all = vec![first];
+    let mut side = SIDE as usize;
+    while side > 1 {
+        let from = &all[all.len() - 1];
+        let at = |x: usize, y: usize| from[y * side + x] as u32;
+        let half = side / 2;
+        let next = (0..half * half).map(|i| { let (x, y) = (i % half * 2, i / half * 2); ((at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1) + 2) / 4) as u8 }).collect();
+        all.push(next);
+        side = half;
+    }
+    all
 }
 
 impl CityLooks {
@@ -92,7 +113,7 @@ impl CityLooks {
         Self::from(device, queue, [DRAW, FINISH, SHRINK], cast_for(style))
     }
 
-    fn from(device: &wgpu::Device, queue: &wgpu::Queue, [draw, finish, shrink]: [&str; 3], cast: Vec<(u32, [Vec<u8>; 2])>) -> CityLooks {
+    fn from(device: &wgpu::Device, queue: &wgpu::Queue, [draw, finish, shrink]: [&str; 3], cast: Vec<(u32, [Vec<u8>; 3])>) -> CityLooks {
         let mips = SIDE.ilog2() + 1;
         let tex = |label, layers, mips, format, usage| {
             let size = wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: layers };
@@ -141,6 +162,17 @@ impl CityLooks {
             run(&mut enc, &finish, &[view(&relief), view(&stuff), view(&marks), view(&la[0]), view(&lb[0]), which.as_entire_binding()], [SIDE / 8, SIDE / 8, 1]);
             turns::submit(queue, enc.finish());
         }
+        // (Those the GPU draws are taken as flat.)
+        let size = wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: LAYERS };
+        let relief_ = device.create_texture(&wgpu::TextureDescriptor { label: Some("city heights"), size, mip_level_count: mips, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::R8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
+        for layer in 0..LAYERS {
+            let first = cast.iter().find(|c| c.0 == layer).map_or_else(|| vec![FACE; (SIDE * SIDE) as usize], |c| c.1[2].clone());
+            for (k, texels) in shrunk(first).iter().enumerate() {
+                let side = SIDE >> k;
+                let to = wgpu::TexelCopyTextureInfo { mip_level: k as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, ..relief_.as_image_copy() };
+                queue.write_texture(to, texels, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side), rows_per_image: Some(side) }, wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 });
+            }
+        }
         for (layer, texels) in &cast {
             let (at, to) = if *layer >= CLOSE { (layer - CLOSE, [&close, &close]) } else { (*layer, [&a, &b]) };
             for (t, from) in to.into_iter().zip(texels).filter(|t| !t.1.is_empty()) {
@@ -160,7 +192,7 @@ impl CityLooks {
             run(&mut enc, &halve, &[view(&lc[k]), view(&lc[k + 1])], [g, g, GRAINS]);
         }
         turns::submit(queue, enc.finish());
-        CityLooks { a: a.create_view(&array), b: b.create_view(&array), close: close.create_view(&array) }
+        CityLooks { a: a.create_view(&array), b: b.create_view(&array), close: close.create_view(&array), relief: relief_.create_view(&array) }
     }
 }
 
@@ -189,6 +221,10 @@ mod tests {
             if layer >= CLOSE {
                 let mean = |c: usize| both[0].iter().skip(c).step_by(4).map(|&v| v as f64).sum::<f64>() / (SIDE * SIDE) as f64 / 255.0;
                 assert!((0..4).all(|c| (mean(c) - 0.5).abs() < 0.02), "grain {layer}");
+                continue;
+            }
+            assert_eq!(both[2].len(), (SIDE * SIDE) as usize, "relief of {layer}");
+            if layer >= LAYERS - 2 {
                 continue;
             }
             // Neutral on the whole, flat on the whole, panes that let the light of a room through.
@@ -251,9 +287,9 @@ mod tests {
     #[test]
     #[ignore]
     fn show_the_tiles() {
-        const NAMES: [&str; 11] = ["30_piers", "31_plates", "32_stone", "33_bands", "34_roof", "35_deck", "36_shell", "37_trim", "38_machine", "39_under", "40_hull"];
+        const NAMES: [&str; 13] = ["30_piers", "31_plates", "32_stone", "33_bands", "34_roof", "35_deck", "36_shell", "37_trim", "38_machine", "39_under", "40_hull", "41_fittings", "42_roofs"];
         // Colours close to those the city gives them.
-        const HUES: [[f32; 3]; 11] = [[0.62, 0.55, 0.46], [0.42, 0.40, 0.37], [0.64, 0.58, 0.50], [0.50, 0.47, 0.43], [0.50, 0.46, 0.40], [0.52, 0.48, 0.43], [0.50, 0.47, 0.44], [0.30, 0.22, 0.14], [0.34, 0.33, 0.32], [0.24, 0.23, 0.22], [0.50, 0.30, 0.16]];
+        const HUES: [[f32; 3]; 13] = [[0.62, 0.55, 0.46], [0.42, 0.40, 0.37], [0.64, 0.58, 0.50], [0.50, 0.47, 0.43], [0.50, 0.46, 0.40], [0.52, 0.48, 0.43], [0.50, 0.47, 0.44], [0.30, 0.22, 0.14], [0.34, 0.33, 0.32], [0.24, 0.23, 0.22], [0.50, 0.30, 0.16], [0.42, 0.41, 0.39], [0.42, 0.41, 0.39]];
         let env = |k| std::env::var(k).ok();
         let out = std::path::PathBuf::from(env("CITY_OUT").unwrap());
         std::fs::create_dir_all(&out).unwrap();

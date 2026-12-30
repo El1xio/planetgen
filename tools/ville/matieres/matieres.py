@@ -54,15 +54,15 @@ def paquet(gardees, table, reserve, fichier):
     # (Les trois grains, vus de près, sous les numéros 100 à 102 : une seule image chacun.)
     for i, nom in enumerate(GRAINS if "grains" in gardees else ()):
         with open(os.path.join(reserve, f"grains_{nom}.png"), "rb") as f:
-            corps.append(struct.pack("<III", 100 + i, os.path.getsize(f.name), 0) + f.read())
+            corps.append(struct.pack("<IIII", 100 + i, os.path.getsize(f.name), 0, 0) + f.read())
     for nom in [g for g in gardees if g != "grains"]:
         voies = []
-        for s in ("_a.png", "_b.png"):
+        for s in ("_a.png", "_b.png", "_h.png"):
             with open(os.path.join(reserve, nom + s), "rb") as f:
                 voies.append(f.read())
-        corps.append(struct.pack("<III", table[nom][0], len(voies[0]), len(voies[1])) + voies[0] + voies[1])
+        corps.append(struct.pack("<IIII", table[nom][0], *map(len, voies)) + b"".join(voies))
     with open(fichier + ".tmp", "wb") as f:
-        f.write(b"MAT1" + struct.pack("<I", len(corps)) + b"".join(corps))
+        f.write(b"MAT2" + struct.pack("<I", len(corps)) + b"".join(corps))
     os.replace(fichier + ".tmp", fichier)
     print(f"{os.path.basename(fichier)} : {', '.join(gardees)}, {os.path.getsize(fichier) / 2**20:.2f} Mo")
 
@@ -127,7 +127,7 @@ def main():
                     os.remove(f)
             with open(temoin, "w") as f:
                 f.write(fait)
-            print(f"  fait en {secondes:.0f} s, {pic:.0f} Mo au plus, {sum(os.path.getsize(sortie + s) for s in ([f'_{g}.png' for g in GRAINS] if nom == 'grains' else ('_a.png', '_b.png'))) / 2**20:.2f} Mo de fichiers")
+            print(f"  fait en {secondes:.0f} s, {pic:.0f} Mo au plus, {sum(os.path.getsize(sortie + s) for s in ([f'_{g}.png' for g in GRAINS] if nom == 'grains' else ('_a.png', '_b.png', '_h.png'))) / 2**20:.2f} Mo de fichiers")
     if rates:
         sys.exit(f"Ratées : {', '.join(rates)}")
     if o.ranger:

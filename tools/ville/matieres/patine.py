@@ -105,6 +105,8 @@ def age(job):
     b = np.stack([np.rint(np.rint((b[..., 0] - 0.5) * 84) * 1.5 + 127.5), np.rint(np.rint((b[..., 1] - 0.5) * 84) * 1.5 + 127.5), few(b[..., 2], 31), few(b[..., 3], 255)], -1).astype(np.uint8)
     write(job["sortie"] + "_a.png", a)
     write(job["sortie"] + "_b.png", b)
+    # Le relief, mesuré : de 1 m sous le nu du mur (0) à 0,9 m devant (255). Le programme y fait glisser le regard.
+    write(job["sortie"] + "_h.png", np.rint(np.clip((h + 1.0) / 1.9, 0.0, 1.0) * 255.0).astype(np.uint8)[..., None])
     if job.get("apercu"):
         import apercu
         apercu.sheet(job, a, b)
@@ -249,6 +251,23 @@ def coque(m):
     walls(m, 1.0, 0.75, 1.0)
     level(m, 0.50, 1.10)
     m["tone"] = np.where(m["glass"] > 0.5, 0.42, m["tone"])
+
+
+def equipements(m, wet=1.6):
+    """Des appareils sur un mur nu : lui ne garde que leurs coulures, le programme les ajoute au sien."""
+    walls(m, 1.0, wet, 1.1)
+    on = m["h"] > 0.012
+    side, seed = m["side"], m["seed"]
+    rust = step(0.7, 2.0, noise(seed + 30, side, 0.9, 0.03, 0.4) + 0.6 * m["dirt"]) * of(m, STEEL, DARK) * on
+    m["tone"] *= 1.0 - 0.25 * rust
+    m["rough"] += 0.2 * rust
+    m["metal"] *= 1.0 - 0.8 * rust
+    m["tone"] = np.where(on, (m["tone"] - m["tone"][on].mean()) * 1.25 + 0.52, m["tone"] - np.percentile(m["tone"][~on], 75) + 0.5)
+
+
+def terrasses(m):
+    # (Rien ne coule sur un toit.)
+    equipements(m, 0.0)
 
 
 def toits(m):

@@ -200,7 +200,7 @@ fn town_lights(id: i32, own: vec2f, high: f32) -> vec2f {
 
 // ---- walls of glass from floor to floor (matter 43)
 
-fn glass_wall(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, dist: f32, own: vec2f, L: Light, night: f32) -> vec3f {
+fn glass_wall(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, axes: Axes, dist: f32, own: vec2f, L: Light, night: f32) -> vec3f {
     // (Floors are level whatever the wall does.)
     let up_ = N.y > 0.70;
     let uv = vec2f(i.uv.x + floor(own.x * 97.0) * 1.5, select(i.model.y, i.uv.y, up_));
@@ -220,7 +220,11 @@ fn glass_wall(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, dist: f
     // Behind the pane: rooms one hardly makes out by day, blinds here and there, the edge of each floor.
     let floor_ = smoothstep(0.95 + fv, 0.95 - fv, q.y);
     let blind = step(0.72, pane.z) * smoothstep(3.9 - 2.6 * pane.x, 4.0 - 2.6 * pane.x, q.y) * near_;
-    let within = mix(vec3f(0.016, 0.021, 0.025), vec3f(0.15, 0.15, 0.145), 0.55 * blind) + vec3f(0.018) * floor_;
+    var within = mix(vec3f(0.016, 0.021, 0.025), vec3f(0.15, 0.15, 0.145), 0.55 * blind) + vec3f(0.018) * floor_;
+    if (!up_ && f < 0.34) {
+        look_inside(uv, way_to(axes, N, v, 6.0), own, f);
+        within = mix(within, behind.rgb * 0.17 * exp(-2.6 * far_in) + vec3f(0.018) * floor_, behind.a * (1.0 - floor_));
+    }
     // (The coat itself is seen, too: not all that comes back is a mirror.)
     var c = (within + coat * 0.13) * around(n, L) * open;
     c += city_seen(reflect(-v, n), L, 0.06) * fr * open * mix(1.0, 0.86, floor_);

@@ -567,6 +567,33 @@ fn in_the_wet(px: vec2i, at: vec3f, n: vec3f, under: vec3f) -> vec3f {
     return mix(under, under * (1.0 - 0.75 * f) + min(hit.rgb, vec3f(40.0)) * f, sure);
 }
 
+// No edge is as sharp as its mesh: corners that stand out are planed and worn, and catch the light of both
+// sides; those that go in keep some dust. Told from how the distances bend from one pixel to the next.
+fn edges_worn(px: vec2i, z: f32, at: vec3f, col: vec3f) -> vec3f {
+    let foot = z * C.lens.y * 2.0 * C.size.w;
+    // (Planed by a hand's breadth or two; seen from further than that shows, fainter.)
+    let reach = i32(clamp(round(0.11 / foot), 1.0, 5.0));
+    let hi = vec2i(C.size.xy) - 1;
+    let w0 = 1.0 / z;
+    var out_ = 0.0;
+    var in_ = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let way = array<vec2i, 4>(vec2i(1, 0), vec2i(0, 1), vec2i(1, 1), vec2i(1, -1))[k] * reach;
+        let a = 1.0 / textureLoad(deep, clamp(px - way, vec2i(0), hi), 0).r;
+        let b = 1.0 / textureLoad(deep, clamp(px + way, vec2i(0), hi), 0).r;
+        // How much the slope turns there: nought on a plane. (A thing before the sky, or far before another, is an edge too.)
+        let bend = (2.0 * w0 - a - b) * z * z / (foot * length(vec2f(way)));
+        out_ = max(out_, bend);
+        in_ = max(in_, -bend);
+    }
+    let seen_ = min(1.0, 0.16 / foot);
+    let rel = C.here.xyz + C.right.xyz * at.x + C.above.xyz * at.y + C.ahead.xyz * at.z;
+    let worn = 0.55 + 0.45 * sin(dot(rel, vec3f(1.7, 2.3, 1.9)) + 2.0 * sin(dot(rel, vec3f(0.61, -0.83, 0.72)))) * smoothstep(0.5, 0.1, foot);
+    let bright = smoothstep(0.35, 1.6, out_) * worn * seen_;
+    let dusty = smoothstep(0.5, 2.0, in_) * (1.0 - smoothstep(6.0, 14.0, in_)) * seen_;
+    return col * (1.0 + 0.42 * bright) * (1.0 - 0.28 * dusty);
+}
+
 @fragment
 fn fs_city(in: ScreenOut) -> @location(0) vec4f {
     let px = vec2i(in.pos.xy);
@@ -589,6 +616,7 @@ fn fs_city(in: ScreenOut) -> @location(0) vec4f {
             f += four.w[k] * textureLoad(facing, four.at[k], 0);
         }
         col = hollowed(h, f, hdr.rgb, vec3f(r.ndc * C.lens.xy, 1.0) * z, mus, e);
+        if (hdr.a > 0.0 && z < 1200.0) { col = edges_worn(px, z, vec3f(r.ndc * C.lens.xy, 1.0) * z, col); }
         let show = C.look.w;
         if (show > 0.5) {
             if (show < 1.5) { return vec4f(vec3f(h.a), -1.0); }

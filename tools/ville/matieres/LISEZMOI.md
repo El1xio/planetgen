@@ -41,3 +41,11 @@ s'approche : pente, teinte et rugosité, comptées autour du milieu.
 
 Le panneau se referme sur lui-même : une pièce qui dépasse revient de l'autre côté, `run` et `ground` font tout le tour.
 Une barre continue ne se pose jamais avec `box` d'un bord à l'autre : les voisins s'y superposeraient et l'occlusion serait noire.
+
+## La hauteur, et ce qu'on accroche
+
+Chaque matière a une troisième image, `_h.png` : sa hauteur, de 1 m sous le nu du mur (0) à 0,9 m devant (255). Le programme y fait glisser le regard
+et arrête le soleil (`ground_city_relief.wgsl`). `OUT_TO` et `IN_TO` y disent jusqu'où chaque matière sort et rentre, tous styles réunis : à revoir si un panneau devient plus profond.
+
+`equipements` (couche 11, 16 cases de 4 m, murs) et `terrasses` (couche 12, 16 cases de 8 m, toits, hauteurs à la moitié) sont posés sur un nu à z = 0 ;
+tout ce qui dépasse est semé par le programme sur les murs sans fenêtre et les toits. Une case ne doit pas toucher ses voisines, sauf 0 à 4 des murs, qui se suivent de bas en haut.

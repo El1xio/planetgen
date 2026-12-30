@@ -499,7 +499,12 @@ fn loosened(stream: &[u8], corners: usize, indices: usize) -> (Vec<u8>, Vec<u32>
 pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
     let elder = elder(kind as usize);
     let forms = [0, 1, 2].map(|lod| [(kind, style), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in the packs: tools/ville/generer.py tout")));
-    if stands_alone(kind as usize) { footed(forms, natural(kind)[1]) } else { forms }
+    let mut forms = if stands_alone(kind as usize) { footed(forms, natural(kind)[1]) } else { forms };
+    // (Nothing is sown on the ports nor on small things.)
+    for m in forms.iter_mut().filter(|_| !is_small(kind as usize) && kind != CityForm::Starport) {
+        narrow(m, natural(kind));
+    }
+    forms
 }
 
 /// Whether what goes down under it must be as wide as itself: towers and landmarks. (Blocks have only their
@@ -584,6 +589,45 @@ fn round(mut p: Vec<[f32; 2]>, most: usize) -> Vec<[f32; 2]> {
         h.remove((k + 2) % n);
     }
     h
+}
+
+/// Marks the faces too small for the appliances sown on walls and roofs (a quarter more in `part[0]`, `wide_enough`
+/// in ground_city_relief.wgsl): a machine there would be cut off by the edge of a beam.
+fn narrow(m: &mut CityMesh, [large, tall]: [f32; 2]) {
+    fn root(of: &mut [u32], mut k: u32) -> u32 {
+        while of[k as usize] != k {
+            of[k as usize] = of[of[k as usize] as usize];
+            k = of[k as usize];
+        }
+        k
+    }
+    // (A face: the triangles that share corners. A corner has one normal and one matter.)
+    let mut of: Vec<u32> = (0..m.v.len() as u32).collect();
+    for t in m.i.chunks_exact(3) {
+        let a = root(&mut of, t[0]);
+        for &k in &t[1..] {
+            let b = root(&mut of, k);
+            of[b as usize] = a;
+        }
+    }
+    let at = |k: u32| { let p = m.v[k as usize].pos; glam::Vec3::new(p[0] * large, p[1] * tall, p[2] * large) };
+    let mut faces = std::collections::HashMap::<u32, (f32, glam::Vec3, glam::Vec3)>::new();
+    for t in m.i.chunks_exact(3) {
+        let p = [at(t[0]), at(t[1]), at(t[2])];
+        let f = faces.entry(root(&mut of, t[0])).or_insert((0.0, p[0], p[0]));
+        f.0 += 0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length();
+        for q in p {
+            (f.1, f.2) = (f.1.min(q), f.2.max(q));
+        }
+    }
+    for k in 0..m.v.len() {
+        let Some(f) = faces.get(&root(&mut of, k as u32)) else { continue };
+        // Its mean width: 9 m for the cells of the roofs, 5 for those of the walls.
+        let least = if m.v[k].normal[1] > 0.9 { 9.0 } else { 5.0 };
+        if m.v[k].part[0] < 40.0 && f.0 < least * (f.2 - f.1).length() {
+            m.v[k].part[0] += 0.25;
+        }
+    }
 }
 
 /// No tower hangs over the void: where what goes down under one is narrower than its body, a plinth as wide as

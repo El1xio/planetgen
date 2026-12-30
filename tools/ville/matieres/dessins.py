@@ -1099,6 +1099,280 @@ def toits(side, seed):
     return p
 
 
+# ---------------------------------------------------------------- 41 : ce qu'on accroche aux murs
+
+def equipements(side, seed):
+    """Seize cases de 4 m d'appareils posés sur un mur nu (z = 0), que le programme sème sur les façades. Cases 0 à 4 : la même
+    descente de gaines et de tuyaux, qui se suit d'étage en étage, avec sa fin en haut (3) et en bas (4). Les autres tiennent seules."""
+    p = Panel(side, seed)
+    r = p.r
+    p.ground(0.0, CONCRETE)
+    tubes = ((2.25, 0.11, STEEL), (2.60, 0.075, BRONZE), (2.86, 0.055, STEEL), (3.06, 0.055, DARK))
+
+    def gaine(x, y0, y1, t=0.0):
+        """Une gaine en caissons, ses brides, ses cornières."""
+        n = max(round((y1 - y0) / 1.0), 1)
+        h = (y1 - y0) / n
+        for i in range(n):
+            p.box(x + 0.98, x + 1.72, y0 + h * i + 0.02, y0 + h * (i + 1) - 0.02, 0, 0.44, 0.05, STEEL, tone=t + r.gauss(0.05, 0.02))
+            p.box(x + 0.93, x + 1.77, y0 + h * i - 0.035, y0 + h * i + 0.035, 0, 0.49, 0.015, STEEL, tone=t)
+
+    def appareil(x, y, w, h, z=0.55):
+        """Un climatiseur : son coffre, sa grille carrée, ses pattes, son tuyau."""
+        t = r.gauss(0.08, 0.03)
+        for a in (x + 0.12, x + w - 0.20):
+            p.box(a, a + 0.08, y - 0.16, y + 0.02, 0, z + 0.03, 0.01, DARK, tone=0.05)
+        p.soft(x, x + w, y, y + h, 0, z, 0.05, 0.04, PAINT, tone=t)
+        g = min(h - 0.18, w * 0.62)
+        p.frame(x + 0.08, x + 0.08 + g, y + 0.09, y + h - 0.09, 0.035, z - 0.1, z + 0.035, 0.01, STEEL, tone=-0.05)
+        p.slats(x + 0.115, x + 0.045 + g, y + 0.125, y + h - 0.125, z + 0.012, 0.075, 0.05, STEEL, tone=-0.08)
+        p.box(x + 0.18 + g, x + w - 0.08, y + 0.5 * h, y + h - 0.12, z - 0.1, z + 0.012, 0.01, PAINT, tone=t - 0.05)
+        p.pipe([(x + w - 0.10, y + 0.12, z - 0.2), (x + w + 0.10, y + 0.12, z - 0.2), (x + w + 0.10, y - 0.25, 0.06), (x + w + 0.10, y - 0.42, 0.05)], 0.028, DARK, tone=0.1)
+
+    def coffret(x, y, w, h, z=0.22):
+        t = r.gauss(0.03, 0.05)
+        p.box(x, x + w, y, y + h, 0, z, 0.02, PAINT, tone=t)
+        p.box(x + 0.04, x + w - 0.04, y + 0.04, y + h - 0.04, z - 0.05, z + 0.022, 0.012, PAINT, tone=t + 0.03)
+        p.box(x + w - 0.13, x + w - 0.09, y + 0.42 * h, y + 0.58 * h, z, z + 0.055, 0.01, DARK)
+        p.box(x - 0.03, x + w + 0.03, y + h, y + h + 0.035, 0, z + 0.07, 0.01, STEEL)
+
+    def ventelles(x, y, w, h, z=0.16):
+        p.frame(x, x + w, y, y + h, 0.09, 0, z, 0.02, STEEL, tone=r.gauss(0, 0.03))
+        p.box(x + 0.08, x + w - 0.08, y + 0.08, y + h - 0.08, 0, 0.03, 0.0, DARK, tone=-0.08)
+        n = max(round((h - 0.18) / 0.15), 1)
+        for i in range(n):
+            c = y + 0.10 + (h - 0.20) * i / n
+            p.rail([(c, 0.03), (c, z - 0.01), (c + 0.03, z), (c + 0.115, 0.05), (c + 0.115, 0.03)][::-1], x + 0.08, x + w - 0.08, STEEL, tone=r.gauss(-0.02, 0.02))
+
+    for k in range(16):
+        x, y = 4.0 * (k % 4), 4.0 * (k // 4)
+        if k < 5:
+            haut, bas = 4.0 if k != 3 else 2.6, 0.0 if k != 4 else 1.4
+            gaine(x, y + bas, y + haut)
+            for q, rayon, quoi in tubes:
+                a, b, z = y + bas + (q - 2.2 if bas else 0), y + haut - (q - 2.2 if haut < 4 else 0), 0.16 + rayon
+                chemin = [(x + q, a, z), (x + q, b, z)]
+                if haut < 4:
+                    chemin += [(x + q, b + 0.35, z), (x + q, b + 0.35, -0.3)]
+                if bas:
+                    chemin = [(x + q, a - 0.35, -0.3), (x + q, a - 0.35, z)] + chemin
+                p.pipe(chemin, rayon, quoi, tone=r.gauss(0.03, 0.04), caps=False)
+            # (Aux mêmes hauteurs dans toutes : les colliers.)
+            for c in (0.95, 2.55):
+                if bas - 0.1 < c < haut:
+                    p.box(x + 2.05, x + 3.22, y + c, y + c + 0.09, 0, 0.13, 0.01, DARK, tone=0.1)
+                    for q, rayon, _ in tubes:
+                        p.box(x + q - 1.3 * rayon, x + q + 1.3 * rayon, y + c, y + c + 0.09, 0.1, 0.17 + 2.15 * rayon, 0.02, STEEL, tone=0.04)
+            if haut < 4:
+                p.box(x + 0.90, x + 1.80, y + haut - 0.02, y + haut + 0.42, 0, 0.56, 0.10, STEEL, tone=0.04)
+            if bas:
+                p.prism([(x + 0.90, y + bas - 0.5), (x + 1.80, y + bas - 0.5), (x + 1.80, y + bas + 0.02), (x + 0.90, y + bas + 0.02)], 0, 0.55, 0.08, STEEL, tone=0.02)
+            if k == 1:
+                coffret(x + 0.28, y + 1.6, 0.50, 0.85)
+                p.box(x + 2.02, x + 2.48, y + 1.45, y + 1.95, 0, 0.50, 0.04, STEEL, tone=0.08)
+                p.box(x + 1.08, x + 1.62, y + 1.25, y + 1.75, 0.3, 0.475, 0.015, STEEL, tone=-0.04)
+            if k == 2:
+                p.pipe([(x + 2.25, y + 3.3, 0.27), (x + 3.62, y + 3.3, 0.27), (x + 3.62, y + 3.3, -0.2)], 0.09, STEEL, tone=0.06)
+                p.disc(x + 2.60, y + 1.75, 0.15, 0.30, 0.36, 0.02, PAINT, tone=-0.1)
+                ventelles(x + 0.20, y + 0.6, 0.62, 1.5, 0.12)
+        elif k == 5:
+            appareil(x + 0.55, y + 0.75, 1.15, 0.85), appareil(x + 2.15, y + 0.75, 1.15, 0.85), appareil(x + 1.30, y + 2.35, 1.35, 0.95, 0.62)
+        elif k == 6:
+            ventelles(x + 0.5, y + 0.6, 3.0, 2.7, 0.22)
+        elif k == 7:
+            for a, b in ((0.45, 0.6), (2.05, 0.6), (0.45, 2.1), (2.05, 2.1)):
+                appareil(x + a, y + b, 1.2, 0.8, 0.46)
+        elif k == 8:
+            # Une échelle à crinoline carrée, sa trappe.
+            for a in (1.0, 1.52):
+                p.pipe([(x + a, y + 0.35, 0.25), (x + a, y + 3.65, 0.25)], 0.03, STEEL, tone=0.1)
+                for c in (0.6, 2.0, 3.4):
+                    p.box(x + a - 0.03, x + a + 0.03, y + c, y + c + 0.05, 0, 0.27, 0.01, STEEL)
+            for i in range(11):
+                p.pipe([(x + 1.0, y + 0.5 + 0.29 * i, 0.25), (x + 1.52, y + 0.5 + 0.29 * i, 0.25)], 0.018, STEEL, tone=0.12, n=8)
+            p.frame(x + 2.2, x + 3.4, y + 0.9, y + 3.0, 0.10, 0, 0.12, 0.02, STEEL)
+            p.box(x + 2.3, x + 3.3, y + 1.0, y + 2.9, 0, 0.07, 0.02, PAINT, tone=0.05)
+            p.bolts(x + 2.42, x + 3.18, y + 1.12, y + 2.78, 0.07, 0.55, 0.025)
+        elif k == 9:
+            coffret(x + 0.5, y + 1.9, 0.8, 1.2, 0.30), coffret(x + 1.6, y + 2.2, 0.55, 0.75), coffret(x + 2.5, y + 1.7, 0.95, 1.5, 0.34)
+            for a, b in ((0.7, 1.9), (0.85, 1.9), (1.8, 2.2), (2.8, 1.7), (3.1, 1.7)):
+                p.pipe([(x + a, y + b, 0.07), (x + a, y + 0.5 + 0.25 * r.random(), 0.07), (x + a, y + 0.45, -0.2)], 0.035, DARK, tone=0.14)
+        elif k == 10:
+            # Une passerelle de service : dalle, consoles, garde-corps devant sa porte.
+            p.box(x + 1.35, x + 2.35, y + 0.95, y + 3.1, 0, 0.05, 0.01, PAINT, tone=-0.06)
+            p.frame(x + 1.25, x + 2.45, y + 0.9, y + 3.2, 0.10, 0, 0.13, 0.02, STEEL)
+            p.box(x + 0.4, x + 3.6, y + 0.78, y + 0.93, 0, 0.85, 0.02, STEEL, tone=0.02)
+            for a in (0.55, 2.0, 3.35):
+                p.box(x + a, x + a + 0.10, y + 0.38, y + 0.80, 0, 0.55, 0.05, STEEL, tone=-0.04)
+            for c in (1.35, 1.90):
+                p.pipe([(x + 0.45, y + c, 0.80), (x + 3.55, y + c, 0.80)], 0.028, STEEL, tone=0.14)
+            for i in range(8):
+                p.box(x + 0.43 + 0.44 * i, x + 0.47 + 0.44 * i, y + 0.93, y + 1.92, 0.76, 0.82, 0.005, STEEL, tone=0.1)
+        elif k == 11:
+            # Une grosse centrale d'air.
+            p.soft(x + 0.45, x + 3.5, y + 0.8, y + 2.9, 0, 0.70, 0.08, 0.06, PAINT, tone=0.06)
+            for a in (0.6, 2.05):
+                p.frame(x + a, x + a + 1.28, y + 1.0, y + 2.7, 0.06, 0.5, 0.75, 0.015, STEEL)
+                p.slats(x + a + 0.06, x + a + 1.22, y + 1.06, y + 2.64, 0.72, 0.13, 0.12, STEEL, tone=-0.05)
+            p.box(x + 1.5, x + 2.4, y + 2.88, y + 3.5, 0, 0.45, 0.05, STEEL, tone=0.03)
+        elif k == 12:
+            for a, b, h in ((0.7, 1.0, 1.6), (1.35, 0.8, 2.1), (2.0, 1.1, 1.4)):
+                p.box(x + a, x + a + 0.38, y + b, y + b + h, 0.18, 0.36, 0.05, PAINT, tone=0.14)
+                for c in (0.25, h - 0.3):
+                    p.box(x + a + 0.12, x + a + 0.26, y + b + c, y + b + c + 0.1, 0, 0.2, 0.01, DARK, tone=0.05)
+            coffret(x + 2.75, y + 1.2, 0.6, 0.9)
+            p.pipe([(x + 0.9, y + 1.0, 0.1), (x + 0.9, y + 0.55, 0.08), (x + 3.0, y + 0.55, 0.08), (x + 3.0, y + 1.2, 0.08)], 0.03, DARK, tone=0.12)
+        elif k == 13:
+            ventelles(x + 0.4, y + 2.5, 3.2, 0.65), ventelles(x + 0.4, y + 1.0, 1.4, 0.65), ventelles(x + 2.2, y + 1.0, 1.4, 0.65)
+        elif k == 14:
+            # Des tuyaux coudés qui sortent du mur et y rentrent.
+            for a, b, q in ((0.7, 3.2, 0.13), (1.1, 2.85, 0.10), (1.45, 2.55, 0.07)):
+                p.flanged([(x + a, y + 0.6, -0.2), (x + a, y + 0.6, 0.12 + q), (x + a, y + b, 0.12 + q), (x + 3.3, y + b, 0.12 + q), (x + 3.3, y + b, -0.2)], q, 0.0, 1.1, STEEL, tone=r.gauss(0.05, 0.05))
+            coffret(x + 2.1, y + 0.9, 1.0, 0.9)
+        else:
+            # Un auvent et sa goulotte, un projecteur éteint.
+            p.box(x + 0.5, x + 3.5, y + 2.7, y + 2.82, 0, 0.60, 0.03, STEEL, tone=0.05)
+            for a in (0.8, 1.95, 3.1):
+                p.box(x + a, x + a + 0.08, y + 2.82, y + 3.2, 0, 0.35, 0.03, STEEL)
+            ventelles(x + 0.8, y + 0.7, 2.4, 1.6, 0.14)
+    return p
+
+
+# ---------------------------------------------------------------- 42 : ce qu'on pose sur les toits
+
+def terrasses(side, seed):
+    """Seize cases de 8 m d'appareils posés sur un toit nu. Les hauteurs sont à la moitié : le programme les double."""
+    p = Panel(side, seed)
+    r = p.r
+    p.ground(0.0, CONCRETE)
+
+    def centrale(x, y, w, h, z, grilles=2):
+        """Une centrale d'air : socle, caissons, grilles carrées, trappes."""
+        t = r.gauss(0.08, 0.03)
+        p.box(x - 0.12, x + w + 0.12, y - 0.12, y + h + 0.12, 0, 0.07, 0.01, CONCRETE, tone=0.05)
+        n = max(round(w / 1.5), 1)
+        for i in range(n):
+            p.box(x + w * i / n + 0.015, x + w * (i + 1) / n - 0.015, y, y + h, 0, z, 0.05, PAINT, tone=t + r.gauss(0, 0.02))
+        for i in range(grilles):
+            a = x + w * (i + 0.5) / grilles
+            q = 0.36 * min(h, w / grilles)
+            p.frame(a - q, a + q, y + 0.5 * h - q, y + 0.5 * h + q, 0.06, z - 0.1, z + 0.09, 0.02, STEEL)
+            p.slats(a - q + 0.06, a + q - 0.06, y + 0.5 * h - q + 0.06, y + 0.5 * h + q - 0.06, z + 0.05, 0.13, 0.09, STEEL, tone=-0.08)
+        p.bolts(x + 0.07, x + w - 0.07, y + 0.07, y + h - 0.07, z, 0.6, 0.025)
+
+    def gaine(points, l, z=0.42):
+        """Une gaine carrée posée sur ses pieds, bridée tous les mètres et demi."""
+        t = r.gauss(0.10, 0.03)
+        for (a, b), (c, d) in zip(points, points[1:]):
+            x0, x1, y0, y1 = min(a, c) - l, max(a, c) + l, min(b, d) - l, max(b, d) + l
+            p.box(x0, x1, y0, y1, 0.08, z + r.uniform(0, 0.004), 0.05, STEEL, tone=t)
+            long = x1 - x0 > y1 - y0
+            n = int((max(x1 - x0, y1 - y0) - 2 * l) / 1.5)
+            for i in range(1, n + 1):
+                s = (x0 if long else y0) + l + 1.5 * i - 0.75
+                q = (s - 0.04, s + 0.04, y0 - 0.05, y1 + 0.05) if long else (x0 - 0.05, x1 + 0.05, s - 0.04, s + 0.04)
+                p.box(*q, 0, z + 0.04, 0.012, STEEL, tone=t - 0.05)
+
+    def tuyaux(x0, x1, y, n, q=0.07):
+        for i in range(n):
+            e = q * r.choice((0.7, 1.0, 1.3))
+            p.pipe([(x0, y + 0.30 * i, -0.2), (x0, y + 0.30 * i, 0.12 + e), (x1, y + 0.30 * i, 0.12 + e), (x1, y + 0.30 * i, -0.2)], e, r.choice((STEEL, STEEL, BRONZE, DARK)), tone=r.gauss(0.06, 0.05))
+        for i in range(int((x1 - x0) / 1.4)):
+            p.box(x0 + 0.6 + 1.4 * i, x0 + 0.72 + 1.4 * i, y - 0.18, y + 0.30 * n - 0.12, 0, 0.12, 0.01, DARK, tone=0.1)
+
+    def verriere(x, y, w, h):
+        p.frame(x, x + w, y, y + h, 0.16, 0, 0.22, 0.03, CONCRETE, tone=0.05)
+        own, n = r.random(), max(round(w / 0.9), 1)
+        p.box(x + 0.15, x + w - 0.15, y + 0.15, y + h - 0.15, 0, 0.17, 0.0, GLASS, own=own)
+        for i in range(1, n):
+            p.box(x + w * i / n - 0.035, x + w * i / n + 0.035, y + 0.1, y + h - 0.1, 0, 0.24, 0.012, STEEL)
+        p.box(x + 0.1, x + w - 0.1, y + 0.5 * h - 0.05, y + 0.5 * h + 0.05, 0, 0.27, 0.02, STEEL)
+
+    def souche(x, y, q=0.32, z=0.30):
+        p.box(x - q, x + q, y - q, y + q, 0, z, 0.03, STEEL, tone=0.02)
+        p.box(x - 1.3 * q, x + 1.3 * q, y - 1.3 * q, y + 1.3 * q, z + 0.02, z + 0.10, 0.04, STEEL, tone=r.gauss(0.08, 0.04))
+
+    for k in range(16):
+        x, y = 8.0 * (k % 4), 8.0 * (k // 4)
+        if k == 0:
+            centrale(x + 1.2, y + 2.4, 5.4, 2.7, 0.80, 2), gaine([(x + 2.2, y + 6.8), (x + 2.2, y + 5.2)], 0.45, 0.5), tuyaux(x + 3.6, x + 6.6, y + 5.8, 3)
+        elif k == 1:
+            centrale(x + 0.9, y + 0.9, 2.6, 2.2, 0.62, 1), centrale(x + 4.4, y + 0.9, 2.6, 2.2, 0.62, 1)
+            gaine([(x + 2.2, y + 3.5), (x + 2.2, y + 6.4), (x + 6.6, y + 6.4)], 0.38), souche(x + 5.4, y + 4.6)
+        elif k == 2:
+            verriere(x + 1.0, y + 1.0, 6.0, 2.6), verriere(x + 1.0, y + 4.4, 6.0, 2.6)
+        elif k == 3:
+            gaine([(x + 1.0, y + 1.0), (x + 1.0, y + 4.0), (x + 6.9, y + 4.0), (x + 6.9, y + 7.0)], 0.42, 0.55), tuyaux(x + 2.2, x + 5.6, y + 1.2, 4), souche(x + 2.4, y + 6.0), souche(x + 4.0, y + 6.0)
+        elif k == 4:
+            # Deux réservoirs à pans coupés, leurs cerces, leur échelle.
+            for a in (1.2, 4.4):
+                c, d, e = x + a, y + 2.0, 0.55
+                pan = lambda g: [(c + e + g, d + g), (c + 2.5 - e - g, d + g), (c + 2.5 - g, d + e + g), (c + 2.5 - g, d + 3.4 - e - g), (c + 2.5 - e - g, d + 3.4 - g), (c + e + g, d + 3.4 - g), (c + g, d + 3.4 - e - g), (c + g, d + e + g)]
+                p.prism(pan(0.0), 0, 0.74, 0.10, PAINT, tone=0.10)
+                p.prism(pan(0.35), 0.7, 0.80, 0.04, PAINT, tone=0.05)
+                p.box(c + 0.95, c + 1.55, d + 1.4, d + 2.0, 0.7, 0.88, 0.03, STEEL)
+            tuyaux(x + 1.6, x + 6.6, y + 1.0, 2)
+        elif k == 5:
+            tuyaux(x + 0.8, x + 7.2, y + 1.6, 6, 0.09), tuyaux(x + 0.8, x + 5.0, y + 5.0, 3), souche(x + 6.4, y + 5.6, 0.45)
+        elif k == 6:
+            # L'édicule de l'escalier, sa porte, ses lampes éteintes.
+            p.box(x + 1.4, x + 4.8, y + 2.0, y + 5.6, 0, 0.88, 0.05, CONCRETE, tone=0.04)
+            p.frame(x + 1.3, x + 4.9, y + 1.9, y + 5.7, 0.22, 0.6, 0.90, 0.03, STEEL, tone=0.02)
+            souche(x + 6.2, y + 2.6), souche(x + 6.2, y + 4.2), souche(x + 6.2, y + 5.8)
+        elif k == 7:
+            for i in range(3):
+                for j in range(3):
+                    souche(x + 1.6 + 2.4 * i, y + 1.6 + 2.4 * j, r.choice((0.3, 0.42)), r.choice((0.25, 0.4)))
+        elif k == 8:
+            for j in range(4):
+                for i in range(4):
+                    a, b = x + 0.9 + 1.6 * i, y + 0.9 + 1.65 * j
+                    p.box(a, a + 1.5, b, b + 1.05, 0.05, 0.24, 0.015, DARK, tilt=(0, 0.16), tone=0.0, rough=-0.45)
+                    p.box(a + 0.73, a + 0.77, b + 0.02, b + 1.03, 0.1, 0.255, 0.005, STEEL, tilt=(0, 0.16))
+        elif k == 9:
+            for i in range(4):
+                a = x + 1.0 + 1.55 * i
+                p.box(a, a + 1.3, y + 1.4, y + 2.5, 0, 0.72, 0.04, PAINT, tone=r.gauss(0.05, 0.05))
+                p.box(a + 0.1, a + 1.2, y + 1.5, y + 2.4, 0.6, 0.745, 0.02, PAINT, tone=r.gauss(0.05, 0.05))
+            for q in (3.4, 5.6):
+                p.box(x + 0.8, x + 7.2, y + q, y + q + 0.5, 0, 0.16, 0.02, STEEL, tone=0.05)
+                for i in range(16):
+                    p.box(x + 0.9 + 0.4 * i, x + 0.97 + 0.4 * i, y + q + 0.05, y + q + 0.45, 0.1, 0.18, 0.005, DARK)
+        elif k == 10:
+            for a in (0.9, 4.2):
+                for b in (0.9, 4.2):
+                    centrale(x + a, y + b, 2.8, 2.8, 0.82, 1)
+        elif k == 11:
+            p.box(x + 2.2, x + 5.8, y + 2.2, y + 5.8, 0, 0.35, 0.04, CONCRETE, tone=0.03)
+            for a, b in ((2.8, 2.8), (4.6, 2.8), (2.8, 4.6), (4.6, 4.6)):
+                p.box(x + a, x + a + 0.55, y + b, y + b + 0.55, 0.3, 0.88, 0.06, PAINT, tone=0.14)
+            for a, b, c, d in ((2.2, 2.2, 0.8, 0.8), (5.8, 2.2, 7.2, 0.8), (2.2, 5.8, 0.8, 7.2), (5.8, 5.8, 7.2, 7.2)):
+                p.pipe([(x + a, y + b, 0.33), (x + c, y + d, 0.02)], 0.03, STEEL, tone=0.1)
+        elif k == 12:
+            # Une passerelle de caillebotis entre ses garde-corps.
+            p.box(x + 0.6, x + 7.4, y + 3.2, y + 4.8, 0, 0.14, 0.01, DARK)
+            for i in range(27):
+                p.box(x + 0.65 + 0.25 * i, x + 0.72 + 0.25 * i, y + 3.22, y + 4.78, 0.1, 0.19, 0.004, STEEL, tone=0.05)
+            for b in (3.15, 4.85):
+                p.pipe([(x + 0.6, y + b, 0.55), (x + 7.4, y + b, 0.55)], 0.04, STEEL, tone=0.14)
+                for i in range(5):
+                    p.box(x + 0.6 + 1.67 * i, x + 0.68 + 1.67 * i, y + b - 0.04, y + b + 0.04, 0, 0.55, 0.01, STEEL, tone=0.08)
+            souche(x + 2.0, y + 1.6), souche(x + 5.6, y + 6.4), tuyaux(x + 3.4, x + 7.0, y + 1.2, 3)
+        elif k == 13:
+            p.box(x + 1.0, x + 7.0, y + 1.0, y + 7.0, 0, 0.18, 0.04, CONCRETE, tone=0.06)
+            for a, b in ((1.5, 1.5), (4.4, 1.5), (1.5, 4.4)):
+                p.frame(x + a, x + a + 2.1, y + b, y + b + 2.1, 0.12, 0.1, 0.30, 0.02, STEEL)
+                p.box(x + a + 0.12, x + a + 1.98, y + b + 0.12, y + b + 1.98, 0.1, 0.24, 0.02, PAINT, tone=0.02)
+            centrale(x + 4.6, y + 4.6, 1.8, 1.8, 0.65, 1)
+        elif k == 14:
+            for i in range(11):
+                a, b, w, h = x + r.uniform(0.7, 5.6), y + r.uniform(0.7, 5.8), r.uniform(0.5, 1.6), r.uniform(0.5, 1.3)
+                p.box(a, a + w, b, b + h, 0, r.uniform(0.15, 0.6), 0.03, r.choice((PAINT, STEEL, CONCRETE)), tone=r.gauss(0.05, 0.08))
+        else:
+            verriere(x + 0.9, y + 0.9, 3.0, 6.2), centrale(x + 4.9, y + 1.0, 2.2, 3.0, 0.7, 1), gaine([(x + 6.0, y + 4.4), (x + 6.0, y + 6.8)], 0.4, 0.45)
+    return p
+
+
 # name: (layer, metres a side, which way the light comes from, samples)
 UP, OUT = (0.0, 0.62, 0.78), (0.0, 0.0, 1.0)
 MATIERES = {
@@ -1110,6 +1384,8 @@ MATIERES = {
     "dalles": (5, 24.0, OUT, 48),
     "coque": (6, 40.0, UP, 48),
     "fonds": (9, 32.0, UP, 48),
+    "equipements": (11, 16.0, UP, 64),
+    "terrasses": (12, 32.0, OUT, 64),
 }
 # Metres of the cases, across and up, that the program shuffles (CELL in ground_city_tones.wgsl).
 CASES = {"piliers": (8, 24), "plaques": (8, 8), "pierre": (8, 16), "bandeaux": (8, 4), "toits": (16, 16), "coque": (10, 10), "fonds": (6.4, 32)}
