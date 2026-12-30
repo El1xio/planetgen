@@ -525,30 +525,28 @@ impl Quarter {
     pub fn dir(&self, p: Vec2, radius: f64) -> DVec3 {
         (self.at + (self.x * p.x as f64 + self.z * p.y as f64) / radius).normalize()
     }
-    /// The buildings within `reach` of a point: their square, height and kind.
-    pub fn round(&self, p: Vec2, reach: f32) -> impl Iterator<Item = (Square, f32, u8)> + '_ {
+    /// All that is put up within `reach` of a point: its square, how high it hangs, its height, kind and dice.
+    fn sown(&self, p: Vec2, reach: f32) -> impl Iterator<Item = (Square, f32, f32, u8, u32)> + '_ {
         self.batches.iter().filter(move |b| b.what[2] == 0 && vec2(b.at[0], b.at[1]).distance(p) < b.at[2] + reach).flat_map(move |b| {
             let o = vec2(b.at[0], b.at[1]);
             self.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().filter_map(move |s| {
                 let c = o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1;
-                let half = (s[1] & 0xffff) as f32 * 0.05;
-                let a = (s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0;
-                let q = Square { c, half, way: Vec2::from_angle(a) };
-                let kind = (s[3] >> 24) as u8;
-                (!matches!(kind, BRIDGE | LEDGE | STEPS) && !PLATES.contains(&kind) && q.away(p) <= reach).then_some((q, (s[1] >> 16) as f32 * 0.1, kind))
+                let q = Square { c, half: (s[1] & 0xffff) as f32 * 0.05, way: Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0) };
+                (q.away(p) <= reach).then_some((q, (s[2] >> 16) as i16 as f32 * 0.2, (s[1] >> 16) as f32 * 0.1, (s[3] >> 24) as u8, s[3] & 0x3ffff))
             })
         })
     }
+    /// The buildings within `reach` of a point: their square, height and kind.
+    pub fn round(&self, p: Vec2, reach: f32) -> impl Iterator<Item = (Square, f32, u8)> + '_ {
+        self.standing(p, reach).filter(|h| !matches!(h.3, BRIDGE | LEDGE | STEPS)).map(|(s, _, tall, kind, _)| (s, tall, kind))
+    }
+    /// The same with what joins them and hangs on them; how high it hangs before the height, its dice last.
+    pub fn standing(&self, p: Vec2, reach: f32) -> impl Iterator<Item = (Square, f32, f32, u8, u32)> + '_ {
+        self.sown(p, reach).filter(|h| !PLATES.contains(&h.3))
+    }
     /// The plates that hover within `reach` of a point: their square, how high they hang, kind and dice.
     pub fn plates(&self, p: Vec2, reach: f32) -> impl Iterator<Item = (Square, f32, u8, u32)> + '_ {
-        self.batches.iter().filter(move |b| b.what[2] == 0 && vec2(b.at[0], b.at[1]).distance(p) < b.at[2] + reach).flat_map(move |b| {
-            let o = vec2(b.at[0], b.at[1]);
-            self.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().filter(|s| PLATES.contains(&((s[3] >> 24) as u8))).filter_map(move |s| {
-                let c = o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1;
-                let q = Square { c, half: (s[1] & 0xffff) as f32 * 0.05, way: Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0) };
-                (q.away(p) <= reach).then_some((q, (s[2] >> 16) as i16 as f32 * 0.2, (s[3] >> 24) as u8, s[3] & 0x3ffff))
-            })
-        })
+        self.sown(p, reach).filter(|h| PLATES.contains(&h.3)).map(|(s, lift, _, kind, own)| (s, lift, kind, own))
     }
 }
 

@@ -78,6 +78,8 @@ pub const GROUND_BELOW: f32 = 1.06;
 const TEPUIS: u32 = 25;
 /// Lowest flight above the ground, metres: standing on it, at about eye height.
 pub const LOWEST: f64 = 1.8;
+/// Numbers the GPU tells of the ground under the camera (`probe` in ground_plants.wgsl).
+const PROBED: usize = 4 + town::ASKED;
 /// Half-size of the finest patch (metres), and how much wider each next one is.
 const FINEST: f64 = 6000.0;
 const WIDER: f64 = 4.0;
@@ -245,6 +247,11 @@ impl GroundCam {
         let (st, ct) = self.tilt.sin_cos();
         (e * c - n * s, ahead * ct + d * st, ahead * st - d * ct)
     }
+}
+
+/// A direction as the key of what is known there.
+fn key(d: DVec3) -> [u64; 3] {
+    d.to_array().map(f64::to_bits)
 }
 
 /// Planet radius, metres.
@@ -579,6 +586,13 @@ pub(crate) struct Ground {
     plate: Option<(DVec3, u32)>,
     asked_plate: Option<DVec3>,
     floors: Vec<(DVec3, Option<f64>)>,
+    /// How far the nearest wall is while the buildings stop the camera (`bump`), metres.
+    solid: Option<f64>,
+    /// The buildings whose ground is asked for, those asked about with the height on its way, and the answers
+    /// by their direction, with when they came: None where none stands after all.
+    walls: Vec<(DVec3, u32, bool)>,
+    asked_walls: Vec<DVec3>,
+    feet: std::collections::HashMap<[u64; 3], (Option<f64>, u32)>,
     seen: Option<GroundCam>,
     quiet: u32,
     /// The camera the height on its way was asked for, and that of the last one read: a GPU that is
@@ -600,7 +614,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, basins: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), seen: None, quiet: 0, asked_cam: None, heard_cam: None, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
+        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, basins: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), solid: None, walls: Vec::new(), asked_walls: Vec::new(), feet: Default::default(), seen: None, quiet: 0, asked_cam: None, heard_cam: None, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
     }
 
     /// Another planet: its patches go.
@@ -617,6 +631,10 @@ impl Ground {
         self.rest = None;
         self.plate = None;
         self.floors.clear();
+        self.solid = None;
+        self.walls.clear();
+        self.asked_walls.clear();
+        self.feet.clear();
         self.standing = None;
         self.asked_cam = None;
         self.heard_cam = None;
@@ -808,7 +826,7 @@ impl Ground {
             if let Ok(ok) = self.heard.try_recv() {
                 self.reading = Reading::Idle;
                 if ok {
-                    let all = pipes.probe_read.slice(..).get_mapped_range().map(|d| <[f32; 4]>::try_from(bytemuck::cast_slice::<u8, f32>(&d[..])).unwrap_or_default()).unwrap_or_default();
+                    let all = pipes.probe_read.slice(..).get_mapped_range().map(|d| <[f32; PROBED]>::try_from(bytemuck::cast_slice::<u8, f32>(&d[..])).unwrap_or_default()).unwrap_or_default();
                     pipes.probe_read.unmap();
                     let v = all[0];
                     if let (Some((anchor, dir)), true) = (self.asked_at.filter(|_| self.landing), all.iter().all(|x| x.is_finite())) {
@@ -820,6 +838,12 @@ impl Ground {
                         self.floors.retain(|f| f.0 != d);
                         self.floors.insert(0, (d, Some(all[1] as f64).filter(|h| *h > 0.0)));
                         self.floors.truncate(16);
+                    }
+                    if self.feet.len() > 20_000 {
+                        self.feet.clear();
+                    }
+                    for (d, h) in self.asked_walls.drain(..).zip(&all[4..]) {
+                        self.feet.insert(key(d), (Some(*h as f64).filter(|h| *h > 0.0), self.tick));
                     }
                     let v = if v.is_finite() { v as f64 } else { 0.0 };
                     self.heard_height = v;
@@ -846,6 +870,11 @@ impl Ground {
     pub fn standing(&self) -> Option<[f64; 3]> {
         let fine = self.slots.iter().flatten().any(|s| s.level == 0 && s.fade >= 1.0);
         self.standing.filter(|_| fine).map(|d| d.to_array())
+    }
+
+    /// How near things are drawn: nearer than a wall one goes along.
+    pub(crate) fn near_plane(&self, p: &Preset, cam: &GroundCam) -> f64 {
+        near_plane(p, cam.altitude).min(self.solid.filter(|d| *d > 0.0).map_or(f64::INFINITY, |d| (d * 0.35).max(0.06)))
     }
 
     /// Which way to look from where one stands, if it is a square of a city: clockwise from north.
@@ -879,6 +908,32 @@ impl Ground {
             None => {}
         }
         self.rest = rest;
+    }
+
+    /// Has the buildings of a city stop the camera, the nearest so many metres off (0: it is in one after all, which
+    /// draws aside); None: it goes over the low ones and through the others.
+    pub fn bump(&mut self, solid: Option<f64>) {
+        self.solid = solid;
+        if solid.is_none() {
+            self.walls.clear();
+        }
+    }
+
+    /// What the buildings within `reach` metres of a direction fill, those the GPU has told the ground of; it is asked
+    /// about the others, the nearest first.
+    pub fn walls(&mut self, p: &Preset, dir: [f64; 3], reach: f32) -> Option<town::walls::Walls> {
+        let pipes = self.pipes.get().filter(|_| self.known)?;
+        let town = pipes.town.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let dir = DVec3::from(dir).normalize();
+        let mut near: Vec<_> = self.streets.as_ref()?.houses(dir, reach).into_iter().map(|h| (self.feet.get(&key(h.dir)).copied(), h)).collect();
+        near.sort_by(|(a, x), (b, y)| a.map(|a| a.1).cmp(&b.map(|b| b.1)).then(x.dir.distance_squared(dir).total_cmp(&y.dir.distance_squared(dir))));
+        self.walls = near.iter().take(town::ASKED).map(|(_, h)| (h.dir, h.own, h.hangs())).collect();
+        Some(town::walls::Walls::new(near.into_iter().filter_map(|(f, h)| Some((h, f?.0?))), town.solids.clone(), dir, radius(p)))
+    }
+
+    /// The level the city lives on under the camera, metres above the sea, whatever one stands on.
+    pub fn city_level(&self) -> f64 {
+        if self.rest.is_some() { self.heard_height } else { self.elevation }
     }
 
     pub fn resting(&self) -> Option<f64> {
@@ -953,7 +1008,7 @@ impl Ground {
 
     /// How high the clouds begin, metres above the sea: well above the ground one flies over.
     pub fn cloud_base(&self) -> f32 {
-        (1650.0 + 0.85 * (self.elevation - 300.0).max(0.0)) as f32
+        (1650.0 + 0.85 * (self.city_level() - 300.0).max(0.0)) as f32
     }
 
     /// What its camera sees, planet-fixed.
@@ -991,7 +1046,7 @@ impl Ground {
         let (right, up, fwd) = (local(right), local(up), local(fwd));
         let ty = (cam.fov() * 0.5).tan();
         let tx = ty * aspect;
-        let near = near_plane(p, cam.altitude);
+        let near = self.near_plane(p, cam);
         // Infinite, reversed depth: precise from the nearest branch to the horizon.
         let row = |v: DVec3, k: f64| (v * k).as_vec3().extend(0.0);
         let vp = Mat4::from_cols(row(right, 1.0 / tx) + row(fwd, jitter[0]), row(up, 1.0 / ty) + row(fwd, jitter[1]), Vec4::new(0.0, 0.0, 0.0, near as f32), row(fwd, 1.0)).transpose();
@@ -1255,7 +1310,7 @@ impl Ground {
             let (e, n) = compass(anchor);
             let (right, up, fore) = cam.axes();
             let ty = (cam.fov() * 0.5).tan();
-            let look = town::Look { anchor, t1: e, t2: -n, dir: DVec3::from(cam.dir).normalize(), eye: DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64), right, up, fore, open: glam::DVec2::new(ty * aspect as f64, ty), sun: DVec3::new(u.sun[0] as f64, u.sun[1] as f64, u.sun[2] as f64), altitude: cam.altitude, elevation: self.elevation, told: self.stand.is_some() || self.rest.is_some(), plate: self.plate };
+            let look = town::Look { anchor, t1: e, t2: -n, dir: DVec3::from(cam.dir).normalize(), eye: DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64), right, up, fore, open: glam::DVec2::new(ty * aspect as f64, ty), sun: DVec3::new(u.sun[0] as f64, u.sun[1] as f64, u.sun[2] as f64), altitude: cam.altitude, elevation: self.city_level(), told: self.stand.is_some() || self.rest.is_some() || self.solid.is_some(), plate: self.plate, walls: self.walls.clone(), solid: self.solid.is_some_and(|d| d > 0.0) };
             let seen = s.see(queue, town.expect("town"), &look.framed(), self.landing);
             (s, if plants { seen } else { 0 })
         });
@@ -1294,9 +1349,10 @@ impl Ground {
             pass.dispatch_workgroups(1, 1, 1);
         }
         if self.reading == Reading::Idle {
-            encoder.copy_buffer_to_buffer(&pipes.probe, 0, &pipes.probe_read, 0, 16);
+            encoder.copy_buffer_to_buffer(&pipes.probe, 0, &pipes.probe_read, 0, PROBED as u64 * 4);
             self.reading = Reading::Recorded;
             self.asked_plate = self.plate.filter(|_| streets.is_some()).map(|l| l.0);
+            self.asked_walls = self.walls.iter().filter(|_| streets.is_some()).map(|w| w.0).collect();
             self.asked_at = self.anchor.filter(|_| u.near_c[3] > 0.5).map(|a| (a, DVec3::from(cam.dir).normalize()));
             self.asked_radius = radius(p);
             self.asked_cam = Some(*cam);
@@ -1626,7 +1682,7 @@ fn source(parts: &[&str], variant: usize) -> String {
 }
 
 /// The nearest that is drawn, metres. (Towers stand close to one who flies between them.)
-pub fn near_plane(p: &Preset, altitude: f64) -> f64 {
+fn near_plane(p: &Preset, altitude: f64) -> f64 {
     (altitude * 0.04).clamp(0.06, if p.is_city_world() { 4.0 } else { 5000.0 })
 }
 
@@ -2214,8 +2270,8 @@ impl Pipes {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let probe = buffer("ground probe", 16, U::STORAGE | U::COPY_SRC);
-        let probe_read = buffer("ground probe read", 16, U::MAP_READ | U::COPY_DST);
+        let probe = buffer("ground probe", PROBED as u64 * 4, U::STORAGE | U::COPY_SRC);
+        let probe_read = buffer("ground probe read", PROBED as u64 * 4, U::MAP_READ | U::COPY_DST);
         let uniforms = buffer("ground uniforms", std::mem::size_of::<Uniforms>() as u64, U::UNIFORM | U::COPY_DST);
         // The grid of the ground, tile after tile (`tiles_in_view`), then the sheet of water.
         let [grid, flat] = [(GRID, TILE), (64, 64)].map(|(side, tile)| {

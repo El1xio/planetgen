@@ -466,6 +466,9 @@ dalles, portes de hangar fermées, terminal, lignes de lumière, et une tour de 
 **Des quartiers d'habitation en gradins** couvrent les mégablocs : des logements en cellules, empilés en terrasses, chaque toit servant de balcon
 au suivant. Six immeubles par style (vallée, arène, colline, cadre, falaise, tapis), jamais deux pareils côte à côte.
 
+**Les bâtiments sont solides** : en vol bas on bute contre les murs ou on glisse le long, on passe sous les ponts et les arches, et la molette pose sur n'importe quel toit, du plus bas
+à la pointe des tours. (Le mode contemplatif et la descente automatique suivent leur propre chemin.)
+
 **Des plateformes flottent** à côté de quelques grandes tours : une petite dalle de béton, de métal ou d'acier (ronde, rectangulaire, à pans coupés) où se poser, un quai du côté
 de la tour pour la navette, et des feux rouges anticollision aux coins et sous la coque. Elles sont solides : la caméra qui veut en
 traverser une, d'en haut, de côté ou d'en dessous, s'y pose à hauteur d'homme ; on y marche, et l'on repart en montant ou

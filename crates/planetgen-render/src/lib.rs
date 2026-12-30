@@ -6,7 +6,7 @@
 use glam::{Mat4, Vec2, Vec3};
 use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
 
-pub use town::{DECK, decks::Plate, roofs::{Perch, Rooftops}};
+pub use town::{DECK, decks::Plate, roofs::{Perch, Rooftops}, walls::{FEEL, Walls}};
 pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_close};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
@@ -1377,6 +1377,21 @@ impl Renderer {
         self.ground.resting()
     }
 
+    /// Has the buildings of a city stop the camera, the nearest so many metres off (see Ground::bump).
+    pub fn bump(&mut self, solid: Option<f64>) {
+        self.ground.bump(solid);
+    }
+
+    /// What the buildings within `reach` metres of a point fill (see Ground::walls).
+    pub fn walls(&mut self, p: &Preset, dir: [f64; 3], reach: f32) -> Option<Walls> {
+        self.ground.walls(p, dir, reach)
+    }
+
+    /// The level the city lives on under the camera, metres above the sea.
+    pub fn city_level(&self) -> f64 {
+        self.ground.city_level()
+    }
+
     /// The plates that hover within `reach` metres of a point (planet-fixed direction).
     pub fn plates(&self, dir: [f64; 3], reach: f32) -> Vec<Plate> {
         self.ground.plates(dir, reach)
@@ -2019,8 +2034,7 @@ impl Renderer {
                 let plumes = |encoder: &mut wgpu::CommandEncoder, scene: &wgpu::TextureView, air: [&wgpu::TextureView; 2], sight: plumes::Sight| self.ground.plumes(device, queue, encoder, preset, low_bg, scene, &t.depth_view, air, sight);
                 let town = preset.is_city_world().then(|| finish_city::Town {
                     depth: &t.depth_view,
-                    // (As `Ground::uniforms` sets it.)
-                    near: (cam.altitude * 0.04).clamp(0.06, 4.0) as f32,
+                    near: self.ground.near_plane(preset, cam) as f32,
                     above: cam.altitude as f32,
                     sun: yrot(tilt_inv(preset, Vec3::from(preset.star.direction).normalize_or(Vec3::Z)), -spin_angle(preset, view)),
                     built: preset.city.coverage.clamp(0.0, 1.0),
@@ -2033,7 +2047,7 @@ impl Renderer {
                     over: over.as_ref().map(|o| (o, orbit, ground::nearness(preset, cam))),
                     plumes: Some(&plumes),
                 });
-                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, finish_wild::Depth { view: &t.depth_view, near: ground::near_plane(preset, cam.altitude) as f32 }, mist.as_ref(), town);
+                self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, finish_wild::Depth { view: &t.depth_view, near: self.ground.near_plane(preset, cam) as f32 }, mist.as_ref(), town);
                 clock::stop(encoder);
                 return;
             }

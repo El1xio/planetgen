@@ -286,7 +286,7 @@ fn green_floor(b: i32) -> f32 {
     return 1.0;
 }
 
-@group(2) @binding(3) var<storage, read_write> probe: array<f32, 4>;
+@group(2) @binding(3) var<storage, read_write> probe: array<f32, 20>;
 
 // Height of the ground the camera must clear.
 @compute @workgroup_size(1)

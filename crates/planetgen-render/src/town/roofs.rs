@@ -25,21 +25,25 @@ impl Tops {
 
 fn heights(m: &CityMesh) -> Vec<f32> {
     let mut high = vec![0.0f32; N * N];
-    let at = |x: f32| (((x + 0.5) * N as f32).max(0.0) as usize).min(N - 1);
+    over(m, N, |c, y| high[c] = high[c].max(y));
+    high
+}
+
+/// Goes all over the surface of a building: each cell it lies in, of `n` a side, and its height there.
+pub(super) fn over(m: &CityMesh, n: usize, mut each: impl FnMut(usize, f32)) {
+    let at = |x: f32| (((x + 0.5) * n as f32).max(0.0) as usize).min(n - 1);
     for c in m.i.chunks_exact(3) {
         let p = [0, 1, 2].map(|k| glam::Vec3::from(m.v[c[k] as usize].pos));
         let (u, v) = (p[1] - p[0], p[2] - p[0]);
         let long = [u, v, v - u].iter().map(|e| vec2(e.x, e.z).length()).fold(0.0, f32::max);
-        let steps = ((long * N as f32 * 1.6).ceil() as usize).clamp(1, 96);
+        let steps = ((long * n as f32 * 1.6).ceil() as usize).clamp(1, 2 * n);
         for a in 0..=steps {
             for b in 0..=steps - a {
                 let q = p[0] + u * (a as f32 / steps as f32) + v * (b as f32 / steps as f32);
-                let h = &mut high[at(q.z) * N + at(q.x)];
-                *h = h.max(q.y);
+                each(at(q.z) * n + at(q.x), q.y);
             }
         }
     }
-    high
 }
 
 struct House {

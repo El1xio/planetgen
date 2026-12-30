@@ -57,6 +57,7 @@ impl App {
         let seeking = self.contemplation.as_ref().is_some_and(|c| c.seeking());
         self.renderer.look_for_standing(seeking || self.descent.as_ref().is_some_and(|d| !d.picked) && self.view.ground.is_some_and(|g| g.altitude < 8000.0));
         let Some(d) = &mut self.descent else { return false };
+        self.renderer.bump(None);
         let dt = ctx.input(|i| i.stable_dt).min(0.05) as f64;
         ctx.request_repaint();
         d.pace = (d.pace + dt / 0.8).min(1.0);

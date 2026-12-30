@@ -155,11 +155,11 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     if (is_plate(kind)) { lift += 0.5 * smoothstep(60.0, 260.0, away) * sin(u.cam.w * (0.45 + 0.25 * r.z) + 40.0 * r.w); }
     // (Galleries far down show from close by alone.)
     if (lift < 0.0 && away > 3500.0) { return; }
-    if (!may_show(place(q, max(G.eye.y - G.eye.w - 90.0, 0.0) + lift) - G.eye.xyz, max(tall, wide) + 400.0 + trail(kind))) { return; }
+    if (!may_show(place(q, P.foot.w + lift) - G.eye.xyz, max(tall, wide) + 400.0 + trail(kind))) { return; }
     let h = floor_at(q);
     if (h < 1.0 || built_at(q, r.x) < 0.5 || (lift == 0.0 && cleft_at(q, 60.0) > 0.45 + 0.1 * r.y) || (lift != 0.0 && cleft_at(q, 60.0) > 0.4)) { return; }
-    // (One the camera would be in draws aside.)
-    if (!is_block(kind) && !is_small(kind) && kind != 20 && kind != 88 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
+    // (One the camera would be in draws aside, unless it is kept out of it.)
+    if (P.count.w < 0.5 && !is_block(kind) && !is_small(kind) && kind != 20 && kind != 88 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
     if (is_plate(kind) && away < wide * 0.6 && G.eye.y > h + lift - 2.0 && G.eye.y < h + lift + 0.42 * tall) { return; }
     // Told to the shading (tone.w): how far down it hangs, or how wide the well it stands on, in tens
     // of metres.
@@ -252,6 +252,15 @@ fn city_sound(top: f32) {
     if (plate.w > 0.5) {
         let h = floor_at(plate.xy);
         if (h >= 1.0 && built_at(plate.xy, dice(u32(plate.z)).x) >= 0.5 && cleft_at(plate.xy, 60.0) <= 0.4) { probe[1] = h; }
+    }
+    // The same under the buildings one may bump into (ASKED in town.rs).
+    for (var i = 0; i < 16; i++) {
+        let s = P.spots[47 + i];
+        probe[4 + i] = -1e9;
+        if (s.w < 0.5) { continue; }
+        let r = dice(u32(s.z));
+        let h = floor_at(s.xy);
+        if (h >= 1.0 && built_at(s.xy, r.x) >= 0.5 && cleft_at(s.xy, 60.0) <= select(0.45 + 0.1 * r.y, 0.4, s.w > 1.5)) { probe[4 + i] = h; }
     }
     if (G.near_c.w < 0.5) { return; }
     // (In the wild, the place found so far, unless there is a square close by.)

@@ -323,9 +323,9 @@ struct App {
     lean: f64,
     /// Of that, what it still has to lose, having been told to count its altitude from elsewhere.
     lean_left: f64,
-    /// The plate of a city one stands on, and how far the nearest one is, metres.
+    /// The plate or the roof of a city one stands on, and how far the nearest thing to bump into is, metres.
     perch: Option<perch::Perch>,
-    plate_away: Option<f64>,
+    solid_away: Option<f64>,
     ground_busy: bool,
     /// The camera is turning back towards the planet's centre (middle button).
     recentring: bool,
@@ -565,7 +565,7 @@ impl App {
             lean: 0.0,
             lean_left: 0.0,
             perch: None,
-            plate_away: None,
+            solid_away: None,
             recentring: false,
             ground_busy: false,
             dust: glam::DVec3::ZERO,
@@ -1984,7 +1984,7 @@ impl App {
             if let Some(g) = self.view.ground.filter(|_| !self.bare) {
                 let tall = g.altitude + self.renderer.ground_elevation();
                 let km = |m: f64| if m < 10.0 { format!("{m:.1} m").replace('.', ",") } else if m < 10_000.0 { format!("{:.0} m", m) } else { format!("{:.0} km", m / 1000.0) };
-                let text = format!("{} au-dessus {} ({} d'altitude)\nZQSD : avancer à {} (Ctrl + molette : vitesse)\nglisser : se déplacer · clic droit : regarder autour · clic molette : recentrer", km(g.altitude), if self.perched() { "de la plateforme" } else { "du sol" }, km(tall), speed_text(self.low_pace(&g) * self.travel_speed));
+                let text = format!("{} au-dessus {} ({} d'altitude)\nZQSD : avancer à {} (Ctrl + molette : vitesse)\nglisser : se déplacer · clic droit : regarder autour · clic molette : recentrer", km(g.altitude), self.over(), km(tall), speed_text(self.low_pace(&g) * self.travel_speed));
                 let at = response.rect.center_bottom() - egui::vec2(0.0, 12.0);
                 let font = egui::FontId::proportional(13.0);
                 ui.painter().text(at + egui::vec2(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &text, font.clone(), egui::Color32::from_black_alpha(200));
@@ -2086,7 +2086,7 @@ impl App {
         let factor = 1.0 + ((-scroll as f64 * 0.004).exp() - 1.0) * pace / g.altitude;
         let low = scroll == 0.0 || g.rise(&self.preset, &self.view, factor, &mut self.lean);
         if low {
-            self.meet_plates(was, &mut g, ctx.input(|i| i.stable_dt).min(0.05) as f64);
+            self.meet_solids(was, &mut g, ctx.input(|i| i.stable_dt).min(0.05) as f64, scroll > 0.0);
             self.view.ground = Some(g);
         } else {
             let c = &mut self.view.camera;

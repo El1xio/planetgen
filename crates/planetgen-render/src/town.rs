@@ -7,6 +7,7 @@ pub mod decks;
 pub mod map;
 mod plan;
 pub mod roofs;
+pub mod walls;
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -141,6 +142,8 @@ pub struct Town {
     pub tops: std::sync::Arc<roofs::Tops>,
     /// The decks of the plates that hover.
     pub decks: std::sync::Arc<decks::Decks>,
+    /// What its buildings fill, for who bumps into them.
+    pub solids: std::sync::Arc<walls::Solids>,
     /// The lamps on its towers.
     pub beacons: Beacons,
     /// What its works breathe out.
@@ -164,6 +167,7 @@ impl Town {
         // (No mesh for those it does not build: the plan has none of them.)
         let none = CityMesh::default();
         let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
+        let solids = std::sync::Arc::new(walls::Solids::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
         let decks = std::sync::Arc::new(decks::Decks::new(|k| all[k].as_ref().map(|f| &f[0])));
         for (kind, forms) in all.into_iter().enumerate() {
             let Some(forms) = forms else {
@@ -202,6 +206,7 @@ impl Town {
             looks: CityLooks::new(device, queue, style),
             tops,
             decks,
+            solids,
             beacons: lamps.done(device, LODS),
             plumes: mouths.done(device, LODS),
             parts,
@@ -233,6 +238,8 @@ const KEPT: f64 = 62_000.0;
 const HANDS: usize = 3;
 /// Squares told to the shader that looks for one to land on.
 const SPOTS: usize = 64;
+/// Buildings whose ground is asked for at a time: the last spots but one.
+pub const ASKED: usize = 16;
 /// Above this height the look from orbit has taken over (finish_city::from_orbit), metres.
 pub const TOP: f64 = 29_500.0;
 /// How far the crust is drawn building by building; further off its map is all there is, metres.
@@ -287,6 +294,10 @@ pub struct Look {
     pub told: bool,
     /// The plate whose ground is asked for: the direction of its middle, its dice.
     pub plate: Option<(DVec3, u32)>,
+    /// The buildings whose ground is asked for: the same, and whether they hang over it.
+    pub walls: Vec<(DVec3, u32, bool)>,
+    /// The buildings stop the camera (Ground::bump): none draws aside for it.
+    pub solid: bool,
 }
 
 impl Look {
@@ -459,6 +470,12 @@ impl Streets {
         near.flat_map(|q| q.plates(q.local(dir, self.radius), reach).map(|s| decks::Plate::new(q, s, self.radius, town.decks.clone())).collect::<Vec<_>>()).collect()
     }
 
+    /// What one may bump into within `reach` metres of a direction.
+    pub fn houses(&self, dir: DVec3, reach: f32) -> Vec<walls::House> {
+        let far = 26_000.0 + reach as f64;
+        self.held.values().map(|h| &h.quarter).filter(|q| q.at.distance(dir) * self.radius < far).flat_map(|q| walls::House::round(q, dir, self.radius, reach)).collect()
+    }
+
     /// Finds which batches are in view and tells the GPU; how many.
     pub fn see(&self, queue: &wgpu::Queue, town: &Town, l: &Look, landing: bool) -> u32 {
         let r = self.radius;
@@ -466,7 +483,9 @@ impl Streets {
         let tangent = |d: DVec3| { let k = r / d.dot(l.anchor); [(d.dot(l.t1) * k) as f32, (d.dot(l.t2) * k) as f32] };
         // What is under the eye: a square, or roofs to clear.
         let [x, z] = tangent(l.dir);
-        let mut foot = [x, z, DECK, 0.0];
+        // (And the floor of the city about here.)
+        let floor = (l.elevation as f32 - DECK).max(0.0);
+        let mut foot = [x, z, DECK, floor];
         if let Some(q) = self.at(l.dir).filter(|_| !l.told) {
             let p = q.local(l.dir, r);
             let spare = (l.altitude as f32 - 6.0).max(0.0);
@@ -480,7 +499,7 @@ impl Streets {
                 if own { foot[2] = foot[2].min(over); }
                 if over > foot[2] || (kind == 20 && s.away(p) <= 0.0 && foot[2] <= DECK) {
                     let [x, z] = tangent(q.dir(s.c, r));
-                    foot = [x, z, over, 0.0];
+                    foot = [x, z, over, floor];
                 }
             }
         }
@@ -500,14 +519,18 @@ impl Streets {
                 }
             }
             spots.sort_by(|a, b| a[2].total_cmp(&b[2]));
-            spots.truncate(SPOTS - 1);
+            spots.truncate(SPOTS - 1 - ASKED);
         }
-        u.count = [spots.len() as f32, CRUST, std::env::var("PGLOD").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0), 0.0];
+        u.count = [spots.len() as f32, CRUST, std::env::var("PGLOD").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0), l.solid as u32 as f32];
         u.spots[..spots.len()].copy_from_slice(&spots);
         // (The last one is no square: the plate one asks about.)
         if let Some((d, own)) = l.plate {
             let [x, z] = tangent(d);
             u.spots[SPOTS - 1] = [x, z, own as f32, 1.0];
+        }
+        for (k, &(d, own, hangs)) in l.walls.iter().take(ASKED).enumerate() {
+            let [x, z] = tangent(d);
+            u.spots[SPOTS - 1 - ASKED + k] = [x, z, own as f32, if hangs { 2.0 } else { 1.0 }];
         }
         u.fades.copy_from_slice(&town.fades);
         queue.write_buffer(&self.fades, 0, bytemuck::cast_slice(&town.draws(false)));
