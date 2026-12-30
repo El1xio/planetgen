@@ -291,4 +291,45 @@ mod tests {
             assert!(landed > 20, "{code}");
         }
     }
+
+    /// On the slab of a quarter of affairs one goes on foot, over the avenues too, up to the great towers.
+    #[test]
+    fn one_walks_the_slab() {
+        let p = Preset::from_code("ECA-00000001").unwrap();
+        let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+        let none = CityMesh::default();
+        let meshes: Vec<Option<[CityMesh; 3]>> = flora_city::all(Style::of(&p)).collect();
+        let solids = Arc::new(Solids::new(meshes.iter().map(|m| m.as_ref().map_or(&none, |m| &m[0]))));
+        let (la, lo) = (12.74795f64.to_radians(), 18.15549f64.to_radians());
+        let here = DVec3::new(la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos());
+        let q = plan(&t, r, near(&t, r, here, 9_000.0)[0].1);
+        const WIDE: f32 = 400.0;
+        // (The ground at nought: the floor is as high as its tiles.)
+        let w = Walls::new(House::round(&q, here, r, WIDE + 50.0).map(|h| (h, 0.0)), solids, here, r);
+        let slab = |k: u8| flora_city::is_slab(k as usize);
+        let deck = w.walls.iter().find(|x| slab(x.kind)).unwrap().tall;
+        let away = |x: &Wall, p: Vec2| { let d = p - x.c; (vec2(d.dot(x.way), x.way.perp_dot(d)).abs() - x.half).max(Vec2::ZERO).length() };
+        // Step by step, two metres each, to all one can walk to from the middle.
+        let n = WIDE as i32;
+        let at = |c: (i32, i32)| vec2((c.0 - n / 2) as f32, (c.1 - n / 2) as f32) * 2.0;
+        let mut been = vec![false; (n * n) as usize];
+        let free = |p: Vec2| w.tight(p, deck).is_none() && w.under(p, deck + 1.0).is_some_and(|h| h > deck - 1.5);
+        let first = (0..n * n).map(|k| (k % n, k / n)).filter(|c| free(at(*c))).min_by(|a, b| at(*a).length().total_cmp(&at(*b).length())).unwrap();
+        let (mut next, mut walked) = (vec![first], Vec::new());
+        while let Some(c) = next.pop() {
+            if c.0.min(c.1) < 0 || c.0.max(c.1) >= n || std::mem::replace(&mut been[(c.1 * n + c.0) as usize], true) || !free(at(c)) {
+                continue;
+            }
+            walked.push(at(c));
+            next.extend([(c.0 + 1, c.1), (c.0 - 1, c.1), (c.0, c.1 + 1), (c.0, c.1 - 1)]);
+        }
+        let on = |p: Vec2| w.walls.iter().any(|x| slab(x.kind) && away(x, p) < 10.0);
+        let towers: Vec<&Wall> = w.walls.iter().filter(|x| x.foot == 0.0 && !is_block(x.kind as usize) && !flora_city::is_small(x.kind as usize) && x.c.abs().max_element() < WIDE - 80.0 && on(x.c)).collect();
+        let reached = towers.iter().filter(|x| walked.iter().any(|p| away(x, *p) < 25.0)).count();
+        println!("{} m2 walked over, {reached} of {} towers reached", walked.len() * 4, towers.len());
+        for x in towers.iter().filter(|x| !walked.iter().any(|p| away(x, *p) < 25.0)) {
+            println!("not {} at {}, {:.1}", x.kind, x.c, walked.iter().map(|p| away(x, *p)).fold(f32::MAX, f32::min));
+        }
+        assert!(towers.len() > 5 && reached == towers.len());
+    }
 }

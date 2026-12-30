@@ -437,7 +437,8 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     let eve = clamp(night / max(u.city.w * u.sun.w, 1e-4), 0.0, 1.0);
     let kind = i32(floor(i.look.x / 10.0));
     let ship = kind == 14 || kind == 15;
-    of_port = kind == 88 || kind == 56;
+    // (And the slab of the quarters of affairs, one floor from end to end: no tile of another steel than the next, no plant on it.)
+    of_port = kind == 88 || kind == 56 || (kind > 114 && kind < 122);
     // (Below nought: it flies by itself, and the picture must not look for it where it was; a hundred further
     // off, it is but a spark, thinner than a pixel: settle_city in finish.rs.)
     let spark = dist * u.screen.z > select(1.1, 5.5, kind == 15);
@@ -448,7 +449,7 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     if (of_port && of_steel()) { own = vec2f(0.24, 0.9); }
     var id = i32(i.part.x + 0.5) - 30;
     // (Metres under the deck. The small things carry theirs, tens of metres, with their number.)
-    let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88 && kind < 95;
+    let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88 && kind < 95 || kind > 118 && kind < 132;
     let deep = select(DECK_AT - i.model.y, floor(i.tone.w) * 10.0 + select(-1.0, 90.0, i.tone.w >= 1.0) - i.model.y, small);
     // How wide the gap is it stands on: streets, or the great wells.
     let gap = select(select(24.0, floor(i.tone.w) * 10.0, i.tone.w >= 1.0), 60.0, small);
@@ -749,6 +750,8 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
             if (k > 0.66) { alb = vec3f(0.27, 0.115, 0.080); }
             if (k > 0.76) { alb = vec3f(0.46, 0.27, 0.050); }
             if (k > 0.86) { alb = vec3f(0.060, 0.160, 0.170); }
+            // (The shops and the monuments of the slab: bronze.)
+            if (kind > 121 && kind < 132) { alb = vec3f(0.27, 0.19, 0.115); }
             if (of_steel()) { alb *= 0.6; }
         }
         alb = mix(alb * 0.72, vec3f(0.16, 0.155, 0.145), select(0.15, 0.60, kind == 15));

@@ -1,0 +1,21 @@
+# The needle of the slab: a square that turns by an eighth as it climbs, planed on eight sides, ended by one slant; round its foot a
+# jacket of thicker plates, each side cut at a height of its own.
+def sq(w) = [(-w,-w), (w,-w), (w,w), (-w,w)]
+_turn = loft([(1, sq(7.35)), (68, sq(1.55))]) | rot(0, 0, 45)
+_fut = loft([(1, sq(5.2)), (68, sq(3.3))]) | intersect(_turn)
+_slant = box(30, 30, 20, z0=0) | rot(0, 28, 0) | move(0, 0, 65.6)
+_rain = box(0.9, 3, 44, z0=9) | mat("TRIM", color=(.1,.1,.11))
+_fente = [_rain | move(0, -4.9, 0), _rain | move(0, 4.9, 0)]
+_cote = [_rain | rot(0, 0, 90) | move(-4.9, 0, 0), _rain | rot(0, 0, 90) | move(4.9, 0, 0)]
+fut = _fut
+  | mat("STONE", color=(.6,.62,.64))
+  | cut(_slant | mat("HULL", color=(.7,.6,.4)))
+  | cut(union(_fente + (_cote if lod < 2 else [])) if lod < 2 else (box(1, 1, 1) | move(90, 0, 0)))
+# The jacket: two pairs of slabs, the sides of the square, thick at the foot.
+_big = loft([(1, sq(6.9)), (24, sq(5.35))]) | intersect(loft([(1, sq(8.9)), (24, sq(6.6))]) | rot(0, 0, 45))
+def cale(x, y, z, a) = box(30, 30, 20, z0=0) | rot(-a * y, a * x, 0) | move(x * 6, y * 6, z)
+_joint = [box(1.5, 30, 40, z0=-1), box(30, 1.5, 40, z0=-1)]
+jaquette = _big
+  | mat("PLATES", color=(.36,.38,.4))
+  | cut(union([box(20, 20, 30, z0=0) | rot(0, 0, 0) | move(10.75, 10.75, 21), box(20, 20, 30, z0=0) | move(-10.75, 10.75, 16), box(20, 20, 30, z0=0) | move(-10.75, -10.75, 11), box(20, 20, 30, z0=0) | move(10.75, -10.75, 6.5)]) | mat("TRIM", color=(.1,.1,.1)))
+  | cut(union(_joint) | mat("TRIM", color=(.1,.1,.1)))

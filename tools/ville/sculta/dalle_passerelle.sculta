@@ -1,0 +1,21 @@
+# The footbridge: a deck with planed edges on two girders that swell toward the banks, ribs across under it, two straight-sided arches
+# of plate, end posts; one length of its parapet.
+def pr(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0, at=((x0 + x1) / 2, (y0 + y1) / 2, 0))
+def st(m) = m | mat("STONE", color=(.6,.6,.6))
+def tr(m) = m | mat("TRIM", color=(.1,.1,.1))
+def pl(m) = m | mat("PLATES", color=(.3,.3,.3))
+_tab = [(-10.6, 4.7), (10.6, 4.7), (12.9, 5.25), (12.9, 5.55), (12.6, 5.65), (-12.6, 5.65), (-12.9, 5.55), (-12.9, 5.25)]
+tablier = st(extrude2d(_tab if lod < 2 else [(-11, 3), (11, 3), (12.9, 5.7), (-12.9, 5.7)], -47.95 if lod < 2 else -49.9, 47.95 if lod < 2 else 49.9, plane="yz"))
+_pou = [(-47.94, .2), (-41, .2), (-22, 3), (22, 3), (41, .2), (47.94, .2), (47.94, 4.72), (-47.94, 4.72)]
+_vide = [(-39.5, 1.7), (-22.5, 3.9), (-22.5, 4.2), (-39.5, 4.2)]
+def poutre(y) = extrude2d(_pou, y - 1.3, y + 1.3, plane="xz")
+def creux(y) = extrude2d(_vide, y - 9, y - .95, plane="xz") | add(extrude2d(_vide, y + .95, y + 9, plane="xz"))
+_pt = pl(poutre(-7.5)) | cut(tr(creux(-7.5) | add(creux(-7.5) | mirror(x)))) if lod == 0 else pl(poutre(-7.5))
+poutres = pl(extrude2d(_pou, -8, 8, plane="xz")) if lod == 2 else union([_pt, _pt | move(0, 15, 0)])
+nervures = tr(union([extrude2d([(-12.3, 5.0), (-12.3, 4.8), (-8.9, 3.6), (8.9, 3.6), (12.3, 4.8), (12.3, 5.0)], x - .25, x + .25, plane="yz") for x in ([-45 + 6 * i for i in range(16)] if lod == 0 else [-36, -12, 12, 36])]))
+_arc = extrude2d([(-38.6, 4.9), (38.6, 4.9), (19, 11.9), (-19, 11.9)], 12.0, 12.8, plane="xz") | cut(extrude2d([(-38, 4), (38, 4), (18.7, 10.9), (-18.7, 10.9)], 11, 14, plane="xz"))
+arcs = st(_arc)
+def fl(o, x0, x1) = extrude2d(o, x0, x1, plane="yz")
+_profil = [(-11.95, 5.5), (-11.0, 5.5), (-11.0, 6.14), (-11.22, 6.2), (-11.36, 6.92), (-11.3, 7.02), (-11.4, 7.1), (-11.85, 7.1), (-11.95, 7.0)]
+pan = st(fl(_profil, .03, 6.87)) | cut(tr(fl([(-10.6, 6.3), (-11.35, 6.3), (-11.47, 6.8), (-10.6, 6.8)], .5, 6.4))) if lod == 0 else st(fl([(-11.95, 5.5), (-11.3, 5.5), (-11.3, 7.1), (-11.95, 7.1)], 0, 6.9))
+borne = st(loft([(5.5, [(46.1, -12.5), (47.9, -12.5), (47.9, -11.1), (46.1, -11.1)]), (8.6, [(46.6, -12.4), (47.9, -12.4), (47.9, -11.3), (46.6, -11.3)])])) | cut(tr(pr(46, 48, -11.45, -10, 6.4, 8.2) | cut(pr(40, 46.95, -20, 0, 0, 20)) | cut(pr(47.35, 50, -20, 0, 0, 20))))

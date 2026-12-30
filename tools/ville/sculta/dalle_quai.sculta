@@ -1,0 +1,19 @@
+# The walk along the edge of the void (at -y): a full block whose flank is drawn back under a planed lip, ribs that come out of it as they
+# climb, bays between some of them; and one length of its parapet, a thick folded plate with a sunk panel on the walk.
+def pr(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0, at=((x0 + x1) / 2, (y0 + y1) / 2, 0))
+def pl(m) = m | mat("PLATES", color=(.3,.3,.3))
+def st(m) = m | mat("STONE", color=(.6,.6,.6))
+def tr(m) = m | mat("TRIM", color=(.1,.1,.1))
+def fl(o, x0, x1) = extrude2d(o, x0, x1, plane="yz")
+_flanc = tr(pr(-25, 25, -25, -18, 0, 85.6)) | mat("PIERS", color=(.35,.35,.35))
+_levre = st(fl([(-25, 85.5), (-18, 85.5), (-18, 86.4), (-19.2, 87.2), (-19.99, 87.8), (-19.99, 89.2), (-19.75, 89.6), (-25, 89.6)], -25, 25))
+_plein = pl(pr(-19.99, 19.99, -19.99, 19.99, 0, 92)) | cut(pr(-50, 50, -50, 50, 89.6, 95) | mat("WATER", color=(0,0,0)))
+_baies = tr(union([pr(x - 1.75, x + 1.75, -19, -16.6, 78.2, 83.4) for x in [-12.5, -7.5, 7.5]]))
+masse = _plein | cut(_flanc) | cut(_levre) | cut(_baies) if lod == 0 else (_plein | cut(_flanc) if lod == 1 else pl(pr(-19.99, 19.99, -18.6, 19.99, 0, 89.6)))
+def nerf(x, w, z0) = fl([(-17.5, z0), (-18, z0), (-19.7, z0 + 9), (-19.7, 86), (-19.2, 87.3), (-17.5, 87.3)], x - w / 2, x + w / 2)
+nerfs = st(union([nerf(-20 + 5 * i + (.46 if i == 0 else (-.46 if i == 8 else 0)), .7, 58 if i % 2 else 50) for i in range(9)])) if lod == 0 else st(union([nerf(-15 + 10 * i, .9, 54) for i in range(4)]))
+# (y grows toward the walk: outer face, coping, inner face leaning in, a foot.)
+_profil = [(-19.96, 89.5), (-18.9, 89.5), (-18.9, 90.14), (-19.16, 90.2), (-19.3, 90.92), (-19.26, 91.02), (-19.46, 91.1), (-19.86, 91.1), (-19.96, 91.0)]
+_pan = tr(fl([(-18.5, 90.3), (-19.29, 90.3), (-19.41, 90.8), (-18.5, 90.8)], .45, 4.55))
+_bout = st(fl(_profil, .03, 4.97))
+pan = (_bout | cut(_pan)) if lod == 0 else st(fl([(-19.96, 89.5), (-19.25, 89.5), (-19.25, 91.1), (-19.96, 91.1)], 0, 40))

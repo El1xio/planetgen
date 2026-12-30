@@ -57,6 +57,21 @@ const PALACE: u8 = 61;
 const ARENA: u8 = 62;
 const PARK2: u8 = 63;
 const STARPORT: u8 = 88;
+/// The slab at the feet of the towers of affairs (`slab`): great tiles, a plain one and one with a basin, a small one, the walk
+/// along its edge. Then what is set on it.
+const TILE: u8 = 115;
+const TILE_LOW: u8 = 116;
+const TILE_SMALL: u8 = 117;
+const QUAY: u8 = 118;
+const FOOTBRIDGE: u8 = 119;
+const PODIUMS: [u8; 2] = [120, 121];
+const SHOPS: [u8; 3] = [122, 123, 124];
+const MONUMENTS: [u8; 4] = [125, 126, 127, 128];
+const BENCH: u8 = 129;
+const KIOSK: u8 = 130;
+const STATION: u8 = 131;
+/// Share of the centres of affairs that have one, of those not laid out in rings (these never do): half of all.
+const SLABS: f32 = 0.56;
 /// Those that hover beside the towers: with cut corners, two in one, a small hexagon, a great disc, a long rectangle, a
 /// small round one.
 pub(super) const PLATES: [u8; 6] = [89, 90, 91, 92, 93, 94];
@@ -240,6 +255,10 @@ fn core(t: &Temper, n: Number) -> bool {
     let own = |x: f32| 1 + i32::from(x >= 0.5);
     let (k, m) = (k.rem_euclid(WARD), m.rem_euclid(WARD));
     !forge(t, n) && any < t.cores[0] && m == own(j) && (k == own(i) || two < t.cores[1] && k == 3 - own(i))
+}
+/// Whether the towers of a centre of affairs stand on a slab one walks on, in place of blocks and the void between them.
+fn slabbed(t: &Temper, n: Number) -> bool {
+    t.style.has_slab() && core(t, n) && throw(t, n, 47)[0] < SLABS
 }
 fn meant(upto: &[f32; 8], x: f32) -> Trade {
     TRADES[upto.iter().position(|&u| x < u).unwrap_or(8)]
@@ -915,6 +934,8 @@ struct Maker {
     steps: Vec<Built>,
     /// What hovers beside the towers.
     plates: Vec<Built>,
+    /// What is set on the slab of a centre of affairs.
+    wares: Vec<Built>,
     /// Streets inside the districts wide enough for a stream: from, to.
     streets: Vec<(Vec2, Vec2)>,
     /// Of a ringed quarter: its hub, rings and spokes (Layout).
@@ -1360,6 +1381,208 @@ impl Maker {
             return;
         }
         self.superblock(lot, way, [x0, y0, x1, y1], zone, round);
+    }
+
+    /// The lots of a centre of affairs that stand on a slab: all of it but those a round place cuts into.
+    fn slab_lots(&self, lots: &[Lot]) -> Vec<Lot> {
+        if self.web.is_some() || !slabbed(&self.t, self.n) {
+            return Vec::new();
+        }
+        let whole = |l: &Lot| {
+            self.central(plot(&self.avenues, l.middle()))
+                && l.area() > 60_000.0
+                && self.rounds.iter().all(|r| l.side(&Square::new(r.c, r.r * 2.0, Vec2::X)) == Side::Out)
+        };
+        lots.iter().filter(|l| whole(l)).cloned().collect()
+    }
+
+    /// Clears a lot for its slab, before its towers: the slab is all one square, those of the city go. (Their number
+    /// in the cells stays: they are only set out of the way.)
+    fn clear(&mut self, lot: &Lot) {
+        for b in self.great.iter_mut().filter(|b| b.kind == PLAZA && lot.inside(b.s.c, 0.0)) {
+            b.s = Square { c: Vec2::splat(1e6), half: 0.0, way: Vec2::X };
+        }
+        self.low.retain(|(c, _)| !lot.inside(*c, 0.0));
+        self.steps.retain(|b| !lot.inside(b.s.c, 0.0));
+    }
+
+    /// Lays the slab of a lot whose towers stand, the crust from `first` on: its blocks go, a floor takes their place from
+    /// edge to edge, level with the deck; a walk along the void; a podium with doors round the foot of each tower; and in
+    /// what is left monuments far apart, shops, places to sit. `lots`: all that have one (footbridges go from each to the
+    /// next, over the avenues); `stands`: where people land, kept clear.
+    fn slab(&mut self, lot: &Lot, lots: &[Lot], first: usize, zone: usize, stands: &[Vec2]) {
+        const TILE_WIDE: f32 = 80.0;
+        const WALK: f32 = 40.0;
+        let zone = zone as u16;
+        let d = &mut dice(&self.t, self.n, 20_000 + plot(&self.avenues, lot.middle()) as u64);
+        let own = self.crust.split_off(first);
+        self.crust.extend(own.into_iter().filter(|b| !is_block(b.kind) && b.kind != PLAZA && b.s.half > 26.0 && stands.iter().all(|p| b.s.away(*p) > 45.0)));
+        // (Round a landmark the void stays, with a walk of its own along it.)
+        let moats: Vec<Square> = self.great.iter().filter(|b| matches!(b.kind, STARPORT | SHELL | ASSEMBLY | NAVE | PALACE | ARENA)).map(|b| Square { half: b.s.half + 12.0, ..b.s }).filter(|s| lot.side(s) != Side::Out).collect();
+        let towers: Vec<Square> = self.great.iter().filter(|b| !moats.iter().any(|m| m.c == b.s.c)).chain(&self.crust[first..]).map(|b| b.s).filter(|s| s.half > 0.0 && lot.side(s) != Side::Out).collect();
+
+        // Where footbridges land on each edge, the middle of the avenue between; laid from one side alone.
+        let edges: Vec<(Vec2, Vec2)> = (0..lot.corners.len()).map(|k| (lot.corners[k], lot.corners[(k + 1) % lot.corners.len()])).collect();
+        let mut mouths: Vec<Square> = Vec::new();
+        for (e, &(a, b)) in edges.iter().enumerate() {
+            let (long, way) = (a.distance(b), (b - a).normalize_or(Vec2::X));
+            let out = -way.perp();
+            if long < 60.0 {
+                continue;
+            }
+            let across = self.avenues.iter().find(|v| v.n.dot(out).abs() > 0.9999 && ((v.n.dot(a) - v.d).abs() - v.half).abs() < 0.5).map(|v| 2.0 * v.half);
+            let mut stops: Vec<(f32, f32)> = Vec::new();
+            if let Some(gap) = across {
+                // (Both sides must find the same places: they go by the line of the avenue, not by the corner of a lot.)
+                let line = if way.x + way.y > 0.0 { way } else { -way };
+                let wide = gap + 6.0;
+                let (lo, hi) = (line.dot(a).min(line.dot(b)), line.dot(a).max(line.dot(b)));
+                for k in (lo / 230.0).ceil() as i32..=(hi / 230.0).floor() as i32 {
+                    let at = k as f32 * 230.0;
+                    let p = a + line * (at - line.dot(a));
+                    if at - lo < 50.0 || hi - at < 50.0 || !lots.iter().any(|l| l.inside(p + out * (gap + 25.0), 20.0)) || moats.iter().any(|m| m.meets(&Square::new(p + out * gap * 0.5, gap + 90.0, way), 0.0)) {
+                        continue;
+                    }
+                    stops.push((p.distance(a), wide * 0.27));
+                    mouths.push(Square::new(p - out * 20.0, 40.0, way));
+                    if out.x + out.y > 0.0 {
+                        self.wares.push(Built { s: Square::new(p + out * gap * 0.5, wide, out), tall: natural(FOOTBRIDGE)[1], lift: DECK - 6.0, kind: FOOTBRIDGE, seed: d.next() as u32, zone, rim: 0.0 });
+                    }
+                }
+            }
+            // The walk along it, open where they land. (Those of two edges meet at a corner, one a little higher.)
+            stops.sort_by(|x, y| x.0.total_cmp(&y.0));
+            stops.push((long, 0.0));
+            let high = DECK + 0.2 + 0.1 * (e % 5) as f32;
+            let mut from = 0.0;
+            for (at, open) in stops {
+                let room = at - open * 0.5 - from;
+                let n = (room / WALK).round().max(1.0);
+                let wide = room / n;
+                for k in 0..n as usize {
+                    let s = Square { c: a + way * (from + wide * (k as f32 + 0.5)) - out * wide * 0.5, half: wide * 0.5, way: -out.perp() };
+                    // (Over a sharp corner it would stand out into the void.)
+                    if wide > 6.0 && !moats.iter().any(|m| m.meets(&s, 0.0)) && lot.edges().all(|(n, q)| n.dot(s.c) + s.span(n) < q + 0.6) {
+                        self.crust.push(Built { s, tall: high, lift: 0.0, kind: QUAY, seed: d.next() as u32, zone, rim: 0.0 });
+                    }
+                }
+                if open > 0.0 {
+                    self.crust.push(Built { s: Square { c: a + way * at - out * WALK * 0.5, half: WALK * 0.5, way }, tall: DECK + 0.1, lift: 0.0, kind: TILE_SMALL, seed: d.next() as u32, zone, rim: 0.0 });
+                }
+                from = at + open * 0.5;
+            }
+        }
+
+        for m in &moats {
+            let n = (m.half * 2.0 / WALK).round() as usize + 1;
+            let wide = m.half * 2.0 / (n - 1) as f32;
+            for q in 0..4 {
+                // (Each side goes on past its corner, a hair higher than the next.)
+                let out = turned(m.way, q);
+                for k in 0..n {
+                    let s = Square { c: m.c + out * (m.half + wide * 0.5) + out.perp() * (wide * (k as f32 + 0.5) - m.half), half: wide * 0.5, way: out.perp() };
+                    if lot.side(&s) == Side::In {
+                        self.crust.push(Built { s, tall: DECK + 0.7 + 0.1 * (q % 2) as f32, lift: 0.0, kind: QUAY, seed: d.next() as u32, zone, rim: 0.0 });
+                    }
+                }
+            }
+        }
+
+        // The podiums: as wide as the next one leaves room for.
+        let mut feet: Vec<Square> = Vec::new();
+        for (k, s) in towers.iter().enumerate() {
+            let wider = |by: f32| Square { half: s.half + by, ..*s };
+            let fits = |by: &f32| lot.side(&wider(by + 2.0)) == Side::In && towers.iter().enumerate().all(|(o, t)| o == k || !t.meets(&wider(*by), 3.0)) && feet.iter().chain(&mouths).all(|f| !f.meets(&wider(*by), 2.0));
+            let Some(by) = [s.half * 0.24, 11.0, 7.0].into_iter().map(|b| b.clamp(7.0, 22.0)).find(|b| fits(b)) else {
+                feet.push(*s);
+                continue;
+            };
+            let foot = wider(by);
+            let kind = PODIUMS[usize::from(foot.half > 68.0)];
+            self.wares.push(Built { s: Square { way: turned(s.way, d.below(4)), ..foot }, tall: natural(kind)[1] * d.range(0.9, 1.1), lift: DECK, kind, seed: d.next() as u32, zone, rim: 0.0 });
+            feet.push(foot);
+        }
+
+        // The middles of the great tiles, square to the avenues.
+        let ((x0, x1), (y0, y1)) = (lot.along(Vec2::X), lot.along(Vec2::Y));
+        let mut cells: Vec<Vec2> = Vec::new();
+        for j in 0..((y1 - y0) / TILE_WIDE).ceil() as i32 {
+            for i in 0..((x1 - x0) / TILE_WIDE).ceil() as i32 {
+                cells.push(vec2(x0, y0) + (vec2(i as f32, j as f32) + 0.5) * TILE_WIDE);
+            }
+        }
+        // What is set on them.
+        let mut taken: Vec<(Square, u8)> = Vec::new();
+        let free = |s: &Square, taken: &[(Square, u8)]| {
+            lot.side(&Square { half: s.half + 9.0, ..*s }) == Side::In
+                && feet.iter().chain(&mouths).all(|f| !f.meets(s, 7.0))
+                && moats.iter().all(|m| !m.meets(s, 12.0))
+                && stands.iter().all(|p| s.away(*p) > 24.0)
+                && taken.iter().all(|t| !t.0.meets(s, 6.0))
+        };
+        let mut order: Vec<Vec2> = cells.iter().flat_map(|c| [*c, *c + TILE_WIDE * 0.5]).collect();
+        for k in (1..order.len()).rev() {
+            order.swap(k, d.below(k + 1));
+        }
+        let turn = d.below(MONUMENTS.len());
+        let mut many = 0;
+        for c in order {
+            let kind = MONUMENTS[(turn + many) % MONUMENTS.len()];
+            let size = d.range(0.95, 1.25);
+            let s = Square::new(c, natural(kind)[0] * size, turned(Vec2::X, d.below(4)));
+            if taken.iter().all(|t| t.0.c.distance(c) > 340.0) && free(&s, &taken) {
+                taken.push((s, kind));
+                many += 1;
+            }
+        }
+        // Here and there a basin, or steps down, in the floor itself: a tile of it, nothing on it.
+        for &c in &cells {
+            let s = Square::new(c, TILE_WIDE, turned(Vec2::X, d.below(4)));
+            if d.chance(0.16) && free(&s, &taken) {
+                taken.push((s, TILE_LOW));
+            }
+        }
+        // Then shops wherever a street of them fits, and in what they leave places to sit, coffee, ways down.
+        let mut spots: Vec<Vec2> = cells.iter().flat_map(|c| (0..4).map(|k| *c + vec2((k & 1) as f32, (k >> 1) as f32) * 40.0)).collect();
+        for k in (1..spots.len()).rev() {
+            spots.swap(k, d.below(k + 1));
+        }
+        for &c in &spots {
+            let kind = SHOPS[d.below(SHOPS.len())];
+            let s = Square::new(c, natural(kind)[0], turned(Vec2::X, d.below(4)));
+            if d.chance(0.8) && free(&s, &taken) {
+                taken.push((s, kind));
+            }
+        }
+        for &c in &spots {
+            for k in 0..4 {
+                let c = c + vec2((k & 1) as f32, (k >> 1) as f32) * 20.0;
+                let kind = d.pick(&[(BENCH, 0.62), (KIOSK, 0.30), (STATION, 0.05), (0, 0.03)]);
+                let way = turned(Vec2::X, d.below(4));
+                if kind > 0 && free(&Square::new(c, natural(kind)[0], way), &taken) {
+                    taken.push((Square::new(c, natural(kind)[0], way), kind));
+                }
+            }
+        }
+
+        // The floor itself: small tiles where the edge cuts the great ones, the walk covers what these leave.
+        for c in cells {
+            let low = taken.iter().find(|t| t.1 == TILE_LOW && t.0.c == c);
+            let whole = Square::new(c, TILE_WIDE + 0.04, low.map_or(turned(Vec2::X, d.below(4)), |t| t.0.way));
+            let kind = if low.is_some() { TILE_LOW } else { TILE };
+            let mut rest = vec![(whole, kind)];
+            while let Some((s, kind)) = rest.pop() {
+                let side = lot.side(&s);
+                match if side == Side::In && moats.iter().any(|m| m.meets(&s, 0.0)) { Side::Cut } else { side } {
+                    Side::In => self.crust.push(Built { s, tall: DECK, lift: 0.0, kind, seed: d.next() as u32, zone, rim: 0.0 }),
+                    Side::Cut if s.half > 15.0 => rest.extend((0..4).map(|k| (Square { c: s.c + vec2(if k & 1 == 0 { -0.5 } else { 0.5 }, if k & 2 == 0 { -0.5 } else { 0.5 }) * s.half, half: s.half * 0.5, way: s.way }, TILE_SMALL))),
+                    _ => {}
+                }
+            }
+        }
+        // (Each of a steel of its own.)
+        let own_seed = |c: Vec2| Dice(((c.x as i64 as u64) << 32) ^ c.y as i64 as u64).next() as u32;
+        self.wares.extend(taken.into_iter().filter(|t| t.1 != TILE_LOW).map(|(s, kind)| Built { s, tall: natural(kind)[1] * s.half * 2.0 / natural(kind)[0], lift: DECK, kind, seed: own_seed(s.c), zone, rim: 0.0 }));
     }
 
     /// Opens a great cleft in the middle of a large piece of ground, now and then.
@@ -2031,7 +2254,7 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
         part(land.at - other, half);
     }
     let layout = d.unit();
-    let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], plates: vec![], streets: vec![], web: None, hearts: vec![], summit: None, core: core(t, n) };
+    let mut m = Maker { t: *t, n, d, ground, avenues: vec![], rounds: vec![], zones: vec![], great: vec![], crust: vec![], cells: vec![Vec::new(); CELLS * CELLS], low: vec![], lanes: vec![], sights: vec![], clefts: vec![], steps: vec![], plates: vec![], wares: vec![], streets: vec![], web: None, hearts: vec![], summit: None, core: core(t, n) };
     let mut places = Vec::new();
     let mut marks: Vec<(Vec2, f32)> = Vec::new();
     let ringed = layout < t.rings;
@@ -2507,9 +2730,23 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             m.bend(&whole, hub, s.r[0], s.r[1], s.a[0], s.a[1], zone, None);
         }
     } else {
+        let slabs = m.slab_lots(&lots);
+        for l in &slabs {
+            m.clear(l);
+        }
+        let stands: Vec<Vec2> = places.iter().map(|p| p.stand).collect();
         for l in &lots {
             let c = l.middle();
             let zone = m.zone(plot(&m.avenues, c));
+            if slabs.iter().any(|s| s.inside(c, 0.0)) {
+                // (Square to its avenues, without streets or clefts of its own.)
+                let (first, streets, clefts) = (m.crust.len(), m.streets.len(), m.clefts.len());
+                m.fill(l, Vec2::X, zone, None);
+                m.streets.truncate(streets);
+                m.clefts.truncate(clefts);
+                m.slab(l, &slabs, first, zone, &stands);
+                continue;
+            }
             // Along an avenue; some districts were there before it, at a slant.
             let mut way = Vec2::X;
             if comb {
@@ -2538,6 +2775,7 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             }
         }
     }
+    m.great.retain(|b| b.s.half > 0.0);
     m.vary();
     m.bridges();
 
@@ -2595,7 +2833,7 @@ pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     if t.giants {
         let table = giants(t);
         for b in m.great.iter_mut().chain(&mut m.crust) {
-            if b.lift == 0.0 && !matches!(b.kind, PLAZA | STARPORT | BRIDGE | POWER | STACKS) && !crate::flora_city::is_small(b.kind as usize) && wall(&table, radius, (at + (x * b.s.c.x as f64 + z * b.s.c.y as f64) / radius).normalize()) {
+            if b.lift == 0.0 && !matches!(b.kind, PLAZA | STARPORT | BRIDGE | POWER | STACKS | TILE..=QUAY) && !crate::flora_city::is_small(b.kind as usize) && wall(&table, radius, (at + (x * b.s.c.x as f64 + z * b.s.c.y as f64) / radius).normalize()) {
                 b.tall = (b.tall + 1.3 * b.tall.min(500.0)).min(b.tall.max(2500.0));
             }
         }
@@ -2668,6 +2906,8 @@ fn pack(mut m: Maker, at: DVec3, x: DVec3, z: DVec3, places: Vec<Place>) -> Quar
     put(&m.steps, 3000.0, 2_000);
     m.plates.sort_by_key(|b| (b.zone, cell(b.s.c, 3000.0)));
     put(&m.plates, 3000.0, 9_600);
+    m.wares.sort_by_key(|b| (b.zone, cell(b.s.c, 700.0)));
+    put(&m.wares, 900.0, 18_000);
     // What stands on the squares.
     for b in &squares {
         batches.push(Batch { at: [b.s.c.x, b.s.c.y, b.s.half * 1.5, DECK + 30.0], what: [b.seed, 0, 2, 900], tone: [b.s.half * 2.0, b.s.way.to_angle(), b.tall, 0.0], lane: [0.0; 4] });
@@ -2769,6 +3009,67 @@ mod tests {
             // One lands on a square.
             for p in &q.places {
                 assert!(q.round(p.stand, 0.0).any(|b| b.2 == PLAZA) && !q.round(p.stand, 0.5).any(|b| b.2 != PLAZA && b.1 > DECK), "{p:?}");
+            }
+        }
+    }
+
+    /// Half of the centres of affairs of the steel worlds stand on a slab, and no other world has one. It is whole: from any place
+    /// on it, away from its edge, there is floor under one's feet; nothing on it stands in a tower or in another thing, and one gets
+    /// from lot to lot. With AT=code (and NEAR): where they are, for a look at them.
+    #[test]
+    fn slabs_hold() {
+        let at = std::env::var("AT").ok();
+        let [la, lo] = std::env::var("NEAR").map_or([12.0, 18.4], |s| [0, 1].map(|k| s.split(',').nth(k).unwrap().parse::<f64>().unwrap())).map(f64::to_radians);
+        for code in at.as_deref().map_or(vec!["ECA-00000001", "ECV-00000001", "ECT-00000001"], |c| vec![c]) {
+            let p = Preset::from_code(code).unwrap();
+            let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+            let all: Vec<Number> = near(&t, r, DVec3::new(la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()), 220_000.0).into_iter().map(|n| n.1).filter(|n| core(&t, *n)).collect();
+            let (mut with, mut looked) = (0, 0);
+            for n in &all {
+                let l = lay_out(&t, r, *n);
+                if !slabbed(&t, *n) || l.ringed {
+                    continue;
+                }
+                with += 1;
+                if looked == 6 {
+                    continue;
+                }
+                looked += 1;
+                let q = plan(&t, r, *n);
+                let all: Vec<(Square, f32, u8)> = q.batches.iter().filter(|b| b.what[2] == 0).flat_map(|b| {
+                    let o = vec2(b.at[0], b.at[1]);
+                    q.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().map(move |s| (Square { c: o + vec2(s[0] as i16 as f32, (s[0] >> 16) as i16 as f32) * 0.1, half: (s[1] & 0xffff) as f32 * 0.05, way: Vec2::from_angle((s[2] & 0xffff) as f32 * std::f32::consts::TAU / 65536.0) }, (s[1] >> 16) as f32 * 0.1, (s[3] >> 24) as u8))
+                }).collect();
+                let floor: Vec<_> = all.iter().filter(|b| crate::flora_city::is_slab(b.2 as usize)).collect();
+                let wares: Vec<_> = all.iter().filter(|b| crate::flora_city::is_ware(b.2 as usize)).collect();
+                let towers: Vec<_> = all.iter().filter(|b| !is_block(b.2) && b.2 != PLAZA && !crate::flora_city::is_small(b.2 as usize)).collect();
+                let slabs = l.m.slab_lots(&l.lots);
+                for (k, lot) in slabs.iter().enumerate() {
+                    let mut d = dice(&t, *n, 900 + k as u64);
+                    let ((x0, x1), (y0, y1)) = (lot.along(Vec2::X), lot.along(Vec2::Y));
+                    for p in (0..400).map(|_| vec2(d.range(x0, x1), d.range(y0, y1))).filter(|p| lot.inside(*p, 30.0) && !l.m.great.iter().any(|b| b.kind != PLAZA && b.s.away(*p) < 13.0)) {
+                        assert!(floor.iter().any(|b| b.0.away(p) <= 0.0), "{code}: a hole at {p}");
+                    }
+                }
+                for (k, b) in wares.iter().enumerate() {
+                    assert!(PODIUMS.contains(&b.2) || b.2 == FOOTBRIDGE || !towers.iter().any(|o| o.0.meets(&b.0, 0.0)), "{code}: {} in a tower", b.2);
+                    // (A footbridge is far narrower than its square: its landings are kept clear.)
+                    assert!(b.2 == FOOTBRIDGE || !wares[..k].iter().any(|o| o.2 != FOOTBRIDGE && o.0.meets(&b.0, -0.2)), "{code}: {} in another", b.2);
+                }
+                let count = |k: u8| all.iter().filter(|b| b.2 == k).count();
+                let deg = |p: Vec2| { let d = q.dir(p, r); format!("{:.5},{:.5}", d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees()) };
+                println!("{code}: {} lots, {} of them on a slab, of each kind {:?}, {} sites", l.lots.iter().filter(|o| l.m.central(plot(&l.m.avenues, o.middle()))).count(), slabs.len(), (TILE..=STATION).map(count).collect::<Vec<_>>(), q.sites.len());
+                for kind in MONUMENTS.into_iter().chain(SHOPS).chain([FOOTBRIDGE, QUAY]) {
+                    if let Some(b) = all.iter().filter(|b| b.2 == kind).min_by(|a, b| a.0.c.length().total_cmp(&b.0.c.length())) {
+                        println!("  {kind} {code}@{}", deg(b.0.c));
+                    }
+                }
+            }
+            println!("{code}: {with} centres of {} on a slab", all.len());
+            if t.style.has_slab() {
+                assert!((0.35..0.65).contains(&(with as f32 / all.len() as f32)), "{code}: {with} of {}", all.len());
+            } else {
+                assert_eq!(with, 0);
             }
         }
     }

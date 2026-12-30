@@ -8,7 +8,7 @@ the height of its foot, which stays: all over it is brought down to the size sai
 BLOC, TOUR, REPERE, MASSIF = (16000, 2000, 220), (14000, 2000, 220), (26000, 3000, 300), (18000, 2400, 260)
 
 # Where the recipes of a style are looked for, in this order: recettes_<style><end>.py, for each of these ends.
-SUITES = ("", "_blocs", "_tours", "_quartiers", "_plus_blocs", "_plus_tours", "_nouvelles_tours", "_sculta", "_port", "_astroports", "_gradins")
+SUITES = ("", "_blocs", "_tours", "_quartiers", "_plus_blocs", "_plus_tours", "_nouvelles_tours", "_sculta", "_port", "_astroports", "_gradins", "_dalle_sols", "_dalle_lieux")
 
 SORTES = {
     "court": dict(numero=0, large=110, haut=90, toits=75, triangles=BLOC, fin=1.6, params={}),
@@ -133,8 +133,21 @@ SORTES = {
     "large10": dict(numero=106, large=300, haut=540, toits=None, croute=72, triangles=MASSIF, fin=3.0, params={}),
 }
 
+# The slab of the quarters of affairs (recettes_acier_dalle_sols.py, recettes_acier_dalle_lieux.py; `slab` in town/plan.rs), in steel
+# alone so far: a floor laid between the towers, level with the deck. (107 to 114 are kept for the starports in the shape of a star.)
+# First what goes down into the dark: its tiles, the walk along its edge (the void at -y). Then what is set on it, z = 0 the pavement: a
+# footbridge along x, the podiums round the feet of towers (narrow, wide), shops, places with a monument, small things.
+for _n, (_nom, _large, _haut, _tri, _fin) in enumerate((
+    ("dalle1", 80, 90, (3500, 500, 40), 0.9), ("dalle2", 80, 90, (3500, 500, 40), 0.9), ("dalle3", 40, 90, (1200, 200, 30), 0.7), ("quai", 40, 90, (2600, 320, 40), 0.6),
+    ("passerelle", 100, 12, (5000, 700, 70), 0.9), ("socle1", 90, 10, (9000, 1400, 140), 1.0), ("socle2", 200, 12, (14000, 2200, 220), 1.8),
+    ("boutiques1", 72, 14, (14000, 2000, 220), 0.7), ("boutiques2", 72, 14, (14000, 2000, 220), 0.7), ("boutiques3", 72, 18, (14000, 2000, 220), 0.7),
+    ("monument1", 90, 70, (9000, 1200, 160), 0.9), ("monument2", 90, 60, (9000, 1200, 160), 0.9), ("monument3", 90, 34, (9000, 1200, 160), 0.9), ("monument4", 80, 45, (9000, 1200, 160), 0.9),
+    ("mobilier", 36, 9, (3500, 400, 40), 0.4), ("kiosque", 34, 9, (4500, 600, 70), 0.4), ("bouche", 36, 10, (4500, 600, 70), 0.4),
+)):
+    SORTES[_nom] = dict(numero=115 + _n, large=_large, haut=_haut, toits=90 if _n < 4 else None, marche=True, **(dict(croute="air") if _nom == "passerelle" else {}), triangles=_tri, fin=_fin, params={})
+
 # Those that must go from the widest, at their foot, to the finest (silhouette.py): all towers.
-TOURS = [n for n, s in SORTES.items() if s["triangles"] in (TOUR, MASSIF) or n in ("nave", "tour_port")]
+TOURS = [n for n, s in SORTES.items() if s["numero"] < 107 and s["triangles"] in (TOUR, MASSIF) or n in ("nave", "tour_port")]
 
 # The files of a style, ville-<style>-<famille>.bin: one new building sends only its own again (flora_city.rs names them too).
 FAMILLES = ("blocs", "tours", "quartiers", "gradins", "port", "petits")
@@ -146,7 +159,7 @@ def famille(nom):
         return "gradins"
     if nom in ("port1", "port2", "spatioport", "tour_port"):
         return "port"
-    if nom in ("cuves", "parc", "parc2", "centrale", "cheminees", "campanile", "ruche", "palais", "arene"):
+    if nom in ("cuves", "parc", "parc2", "centrale", "cheminees", "campanile", "ruche", "palais", "arene") or s["numero"] >= 115:
         return "quartiers"
     if s["toits"]:
         return "blocs"

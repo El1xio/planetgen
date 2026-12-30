@@ -142,9 +142,37 @@ pub enum CityForm {
     Tower24,
     Mass9,
     Mass10,
+    // (Kept for the starports in the shape of a star: no style builds these yet.)
+    Star1,
+    Star2,
+    Star3,
+    Star4,
+    Star5,
+    Star6,
+    Star7,
+    Star8,
+    // The slab at the feet of the towers of affairs (town/plan.rs: `slab`): its tiles, the walk along its edge; then
+    // what is set on it: footbridges, podiums round the feet of towers, shops, monuments, small things.
+    Slab1,
+    Slab2,
+    Slab3,
+    Quay,
+    Footbridge,
+    Podium1,
+    Podium2,
+    Shops1,
+    Shops2,
+    Shops3,
+    Monument1,
+    Monument2,
+    Monument3,
+    Monument4,
+    Bench,
+    Kiosk,
+    Station,
 }
 
-pub const CITY_KINDS: usize = 107;
+pub const CITY_KINDS: usize = 132;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -156,6 +184,8 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Block13, Block14, Block15, Block16, Block17, Block18, Block19, Block20, Block21, Block22, Block23, Block24,
         Tower11, Tower12, Tower13, Tower14, Tower15, Tower16, Tower17, Tower18, Mass5, Mass6, Mass7, Mass8, Starport, Plate1, Plate2, Plate3, Plate4, Plate5, Plate6,
         Slope3, Slope4, Slope5, Slope6, Tower19, Tower20, Tower21, Tower22, Tower23, Tower24, Mass9, Mass10,
+        Star1, Star2, Star3, Star4, Star5, Star6, Star7, Star8,
+        Slab1, Slab2, Slab3, Quay, Footbridge, Podium1, Podium2, Shops1, Shops2, Shops3, Monument1, Monument2, Monument3, Monument4, Bench, Kiosk, Station,
     ]
 };
 
@@ -166,11 +196,19 @@ impl CityForm {
 /// (By number, as the plan and the lists have them; the same in ground_city_sow.wgsl.)
 /// Whether it is a megablock of the crust, or a square.
 pub fn is_block(kind: usize) -> bool {
-    matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63..=75 | 95..=98)
+    matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63..=75 | 95..=98) || is_slab(kind)
 }
-/// Whether it is small: ships, bridges, what hangs on walls or stands on the squares, the plates that hover.
+/// Whether it is small: ships, bridges, what hangs on walls or stands on the squares or the slab, the plates that hover.
 pub fn is_small(kind: usize) -> bool {
-    matches!(kind, 14..=19 | 22 | 23) || is_plate(kind)
+    matches!(kind, 14..=19 | 22 | 23) || is_plate(kind) || is_ware(kind)
+}
+/// Whether it is set on that floor: footbridges, podiums, shops, monuments (`is_ware` in ground_city_sow.wgsl).
+pub fn is_ware(kind: usize) -> bool {
+    matches!(kind, 119..=131)
+}
+/// Whether it is a piece of the floor between the towers of affairs, level with the deck.
+pub fn is_slab(kind: usize) -> bool {
+    matches!(kind, 115..=118)
 }
 /// Whether it hovers beside a tower, for ships to set down on.
 pub fn is_plate(kind: usize) -> bool {
@@ -196,6 +234,9 @@ fn elder(kind: usize) -> CityForm {
         46..=49 | 84..=87 | 105 | 106 => Cascade,
         88 => Assembly,
         95..=98 => Terrace,
+        107..=114 => Starport,
+        115..=118 => Plaza,
+        119..=131 => Steps,
         50..=63 => [Works, Works, Works, Terrace, Terrace, Terrace, Lantern, Cascade, Deco, Arch, Cascade, Assembly, Shell, Terrace][kind - 50],
         _ => CITY_FORMS[cousin(kind)],
     }
@@ -203,7 +244,12 @@ fn elder(kind: usize) -> CityForm {
 
 /// Whether a style builds a kind at all.
 pub fn is_built(kind: usize, style: Style) -> bool {
-    !matches!(kind, 64..=75 | 99..=106) || style.has_more()
+    match kind {
+        64..=75 | 99..=106 => style.has_more(),
+        107..=114 => false,
+        115..=131 => style.has_slab(),
+        _ => true,
+    }
 }
 
 /// How wide and tall each stands, metres (tools/ville/sortes.py).
@@ -289,6 +335,23 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Mass9 => natural(CityForm::Mass5),
         CityForm::Mass10 => natural(CityForm::Mass8),
         CityForm::Starport => [960.0, 300.0],
+        CityForm::Star1 | CityForm::Star2 | CityForm::Star3 | CityForm::Star4 | CityForm::Star5 | CityForm::Star6 | CityForm::Star7 | CityForm::Star8 => natural(CityForm::Starport),
+        CityForm::Slab1 | CityForm::Slab2 => [80.0, 90.0],
+        // (The void is at z = 0.5 of a quay.)
+        CityForm::Slab3 | CityForm::Quay => [40.0, 90.0],
+        // (Along x, its deck six metres up.)
+        CityForm::Footbridge => [100.0, 12.0],
+        CityForm::Podium1 => [90.0, 10.0],
+        CityForm::Podium2 => [200.0, 12.0],
+        CityForm::Shops1 | CityForm::Shops2 => [72.0, 14.0],
+        CityForm::Shops3 => [72.0, 18.0],
+        CityForm::Monument1 => [90.0, 70.0],
+        CityForm::Monument2 => [90.0, 60.0],
+        CityForm::Monument3 => [90.0, 34.0],
+        CityForm::Monument4 => [80.0, 45.0],
+        CityForm::Bench => [36.0, 9.0],
+        CityForm::Kiosk => [34.0, 9.0],
+        CityForm::Station => [36.0, 10.0],
         // (Its quay, at z = -0.5, looks at the tower.)
         CityForm::Plate1 => [54.0, 20.0],
         CityForm::Plate2 => [84.0, 20.0],
@@ -339,6 +402,11 @@ impl Style {
     /// Whether it has the megablocks 64 to 75 and the towers 99 to 106, besides what every style has.
     pub fn has_more(self) -> bool {
         matches!(self, Style::Panes | Style::Steel)
+    }
+
+    /// Whether half of its quarters of affairs stand on a slab one walks on.
+    pub fn has_slab(self) -> bool {
+        self == Style::Steel
     }
 
     /// What its files are called, after "ville-".
@@ -510,7 +578,7 @@ pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
 /// Whether what goes down under it must be as wide as itself: towers and landmarks. (Blocks have only their
 /// cornices over it; a starport has a hollow deck of its own.)
 fn stands_alone(kind: usize) -> bool {
-    !is_block(kind) && !is_small(kind) && kind != CityForm::Starport as usize
+    !is_block(kind) && !is_small(kind) && !matches!(kind, 88 | 107..=114)
 }
 
 /// How far up over its foot the body of a tower is looked at to know how wide it is, metres: past the roofs round it.
@@ -751,6 +819,15 @@ mod tests {
             92 => [6000, 800, 120],
             93 => [6000, 700, 60],
             94 => [4000, 600, 100],
+            115 | 116 => [3500, 500, 40],
+            117 => [1200, 200, 30],
+            118 => [2600, 320, 40],
+            119 => [5000, 700, 70],
+            120 => [9000, 1400, 140],
+            121 | 122..=124 => [14000, 2200, 220],
+            125..=128 => [9000, 1200, 160],
+            129 => [3500, 400, 40],
+            130 | 131 => [4500, 600, 70],
             _ => [1600, 230, 24],
         }
     }
@@ -777,7 +854,9 @@ mod tests {
         }
         for (style, kind, forms) in every() {
             // (People stand on these, at 1; what they bear is above.)
-            let top = if matches!(kind, CityForm::Plaza | CityForm::Steps) { 1.2 } else { 1.001 };
+            let top = if matches!(kind, CityForm::Plaza | CityForm::Steps) || kind as usize >= CityForm::Slab1 as usize { 1.2 } else { 1.001 };
+            // (These go to the very edge, or beyond: a floor meets the next one.)
+            let edged = is_small(kind as usize) || is_slab(kind as usize) || kind == CityForm::Plaza;
             for (lod, m) in forms.iter().enumerate() {
                 let what = format!("{style:?} {kind:?} {lod}");
                 assert!(!m.i.is_empty() && m.i.len() % 3 == 0, "{what}: nothing");
@@ -788,8 +867,8 @@ mod tests {
                     assert!(v.uv.iter().all(|x| x.is_finite() && x.abs() < 60.0), "{what}: uv {:?}", v.uv);
                     assert!((30.0..=43.0).contains(&v.part[0]) && (0.0..=1.0).contains(&v.part[1]), "{what}: part {:?}", v.part);
                     // (The packing would have flattened what leaves the box.)
-                    assert!(v.pos[0].abs() < 0.49998 || is_small(kind as usize) || kind == CityForm::Plaza, "{what}: out of its box {:?}", v.pos);
-                    assert!(v.pos[2].abs() < 0.49998 || is_small(kind as usize) || kind == CityForm::Plaza, "{what}: out of its box {:?}", v.pos);
+                    assert!(v.pos[0].abs() < 0.49998 || edged, "{what}: out of its box {:?}", v.pos);
+                    assert!(v.pos[2].abs() < 0.49998 || edged, "{what}: out of its box {:?}", v.pos);
                     assert!((-0.351..=top).contains(&v.pos[1]), "{what}: too high or low {:?}", v.pos);
                 }
                 // (But for those no wider than the grid their corners are packed on.)

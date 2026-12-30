@@ -1,0 +1,46 @@
+# Someone, thirty metres high, cut in flat planes: a long coat open on a robe, one hand laid on the chest, the other arm down, the
+# head a little raised. Looks towards -y; z = 0 under the feet.
+def oc(z, cx, cy, rx, ry, f=0.45) = (z, [(cx-f*rx, cy-ry), (cx+f*rx, cy-ry), (cx+rx, cy-0.35*ry), (cx+rx, cy+0.45*ry), (cx+f*rx, cy+ry), (cx-f*rx, cy+ry), (cx-rx, cy+0.45*ry), (cx-rx, cy-0.35*ry)])
+def limb(a, b, r0, r1, m=6, t=30, n=0) = loft([(0, regpoly2d(m if lod == 0 else 4, r0)), (sqrt((b[0]-a[0])*(b[0]-a[0]) + (b[1]-a[1])*(b[1]-a[1]) + (b[2]-a[2])*(b[2]-a[2])), regpoly2d(m if lod == 0 else 4, r1))])
+  | rot(0, 0, t)
+  | rot(0, acos((b[2]-a[2]) / sqrt((b[0]-a[0])*(b[0]-a[0]) + (b[1]-a[1])*(b[1]-a[1]) + (b[2]-a[2])*(b[2]-a[2]))) * 180 / pi, 0)
+  | rot(0, 0, atan2(b[1]-a[1], b[0]-a[0]) * 180 / pi)
+  | move(a[0], a[1], a[2])
+# The robe and the feet under it.
+_robe = loft([oc(0.6, 0.2, -0.5, 3.6, 2.6), oc(8, 0.1, -0.6, 2.7, 2.2), oc(15, 0, -0.4, 2.5, 1.9), oc(18.6, 0, -0.35, 2.1, 1.75), oc(22, 0, -0.35, 2.5, 2.0), oc(24.9, 0, 0.1, 1.6, 1.5)] if lod == 0 else [oc(0.6, 0.2, -0.5, 3.6, 2.6), oc(18.6, 0, -0.35, 2.1, 1.75), oc(24.9, 0, 0.1, 1.6, 1.5)])
+def foot(x, y) = loft([(0, [(x-.75, y-2.2), (x+.75, y-2.2), (x+.95, y+1.5), (x-.95, y+1.5)]), (1.3, [(x-.5, y-1.2), (x+.5, y-1.2), (x+.7, y+1.4), (x-.7, y+1.4)])])
+def pli(x, y, z1, a, w) = extrude2d([(-w, 0), (w, 0), (0, z1)], -2.2, 0.5, plane="xz") | rot(0, a, 0) | move(x, y, -0.2)
+robe = _robe
+  | mat("PLATES", color=(.36,.38,.4))
+  | cut(union([pli(-1.3, -2.6, 13, 3, .4), pli(0.35, -2.7, 15.5, 0, .5), pli(1.8, -2.6, 12, -4, .4)] if lod == 0 else [pli(0.35, -2.7, 15.5, 0, .5)][0:1]) | mat("MACHINE", color=(.25,.26,.28)))
+  | add(foot(-1.2, -2.6)) | add(foot(1.9, -3.3))
+# The coat: open in front from the waist down, its two edges thick; long folds down the back and the sides.
+_drap = loft([oc(0, 0, 0.6, 5.3, 4.3), oc(17.6, 0, 0.1, 3.05, 2.25), oc(23.7, 0, 0.1, 4.7, 2.1), oc(26.1, 0, 0.1, 1.55, 1.45)] if lod > 0 else [oc(0, 0, 0.6, 5.3, 4.3), oc(5, 0, 0.55, 4.7, 3.7), oc(11, 0, 0.35, 4.0, 3.0), oc(17.6, 0, 0.1, 3.05, 2.25), oc(21.8, 0, 0, 3.75, 2.5), oc(23.7, 0, 0.1, 4.7, 2.1), oc(25.2, 0, 0.15, 2.9, 1.6), oc(26.1, 0, 0.1, 1.55, 1.45)])
+_ouvert = extrude2d([(-2.7, -1), (3.4, -1), (0.75, 17.2), (1.3, 21), (0.9, 27), (-0.9, 27), (-1.0, 21), (-0.35, 17.2)], -9, -0.6, plane="xz")
+def fold(a, z1, w, d) = extrude2d([(-w, -1), (w, -1), (0, z1)], -d, 3, plane="xz") | rot(0, 0, a) | move(0, 0.5, 0)
+def out(a) = 1 / sqrt(cos(a*pi/180)*cos(a*pi/180)/(4.2*4.2) + sin(a*pi/180)*sin(a*pi/180)/(5.2*5.2))
+_plis = [extrude2d([(-w, -1), (w, -1), (0, z1)], -4, 0, plane="xz") | rot(-5.6, 0, 0) | rot(0, 0, a) | move(sin(a*pi/180) * (out(a) - d), 0.55 - cos(a*pi/180) * (out(a) - d), 0) for (a, z1, w, d) in ([(62, 13, .5, .7), (95, 15.5, .6, .8), (128, 13.5, .6, .7), (158, 16.5, .65, .9), (190, 14, .6, .8), (222, 16, .65, .8), (255, 14, .6, .8), (290, 12, .5, .7)] if lod == 0 else [(180, 16, .8, .9)])]
+manteau = _drap
+  | mat("STONE", color=(.6,.62,.64))
+  | cut(_ouvert | mat("PLATES", color=(.36,.38,.4)))
+  | cut(union(_plis) | mat("PLATES", color=(.36,.38,.4)))
+# The collar, raised, open at the front.
+_col = loft([oc(24.2, 0, 0.15, 2.7, 1.9), oc(27.0, 0, 0.35, 1.95, 1.75)]) | cut(loft([oc(24.0, 0, 0.1, 1.9, 1.4), oc(27.4, 0, 0.3, 1.55, 1.4)])) | cut(extrude2d([(-1.6, 27.6), (1.6, 27.6), (0, 23.4)], -5, 0, plane="xz"))
+col = _col | mat("HULL", color=(.7,.6,.4))
+# Arms: sleeves that widen to the wrist.
+_bras_d = [limb((-4.0, 0.2, 23.5), (-5.2, 0.3, 17.7), 1.35, 1.4), limb((-5.5, 0.5, 17.4), (-2.3, -2.5, 19.6), 1.4, 1.2)]
+_bras_g = [limb((4.0, 0.2, 23.5), (5.1, 0.7, 17.4), 1.35, 1.3), limb((5.05, 0.8, 17.9), (5.35, -1.0, 12.0), 1.3, 1.5)]
+bras = union(_bras_d + _bras_g) | mat("STONE", color=(.6,.62,.64))
+_main_d = union([limb((-2.7, -2.4, 19.5), (0.55, -2.55, 20.9), .85, .5, 5, 0), limb((-1.6, -2.6, 20.1), (-0.5, -2.75, 21.5), .34, .22, 4, 0)])
+_main_g = union([limb((5.3, -.95, 12.4), (5.4, -1.5, 9.5), .8, .5, 5, 0), limb((5.0, -1.3, 11.6), (4.5, -2.0, 10.2), .35, .22, 4, 0)])
+# The head: planes of a jaw, cheeks, a brow; the hair a cap drawn back.
+def h(z, w, yf, yb, f=.42) = (z, [(-f*w, yf), (f*w, yf), (w, yf + .42*(yb-yf)), (w*.92, yf + .75*(yb-yf)), (f*w, yb), (-f*w, yb), (-w*.92, yf + .75*(yb-yf)), (-w, yf + .42*(yb-yf))])
+_cou = loft([oc(24.5, 0, 0.1, 1.15, 1.1), oc(27.9, 0, 0.1, .85, .9)])
+_tete = loft([h(27.0, .62, -1.35, .2, .55), h(27.55, 1.0, -1.5, .9), h(28.5, 1.25, -1.45, 1.3), h(29.4, 1.33, -1.42, 1.5), h(30.3, 1.22, -1.2, 1.4), h(31.0, .72, -.55, .95)])
+_nez = loft([(28.08, [(-.16, -1.44), (.16, -1.44), (.2, -1.1), (-.2, -1.1)]), (28.5, [(-.23, -1.82), (.23, -1.82), (.32, -1.2), (-.32, -1.2)]), (29.55, [(-.12, -1.52), (.12, -1.52), (.17, -1.1), (-.17, -1.1)])])
+_oeil = [box(.62, .7, .36) | rot(-16, 0, 14 * s) | move(.55 * s, -1.62, 29.28) for s in [-1, 1]]
+_bouche = box(.62, .3, .05) | move(0, -1.6, 27.86)
+peau = _tete | add(_cou) | add(_nez) | cut(union(_oeil + [_bouche] if lod == 0 else [box(.1, .1, .1) | move(9, 9, 9)])) | add(_main_d) | add(_main_g) | mat("STONE", color=(.7,.72,.74))
+_chev = loft([h(27.7, .9, .7, 1.55), h(28.8, 1.42, .3, 1.95), h(29.8, 1.46, -.1, 1.95), h(30.75, 1.25, -1.0, 1.65), h(31.45, .72, -.6, 1.05)])
+  | add(ellipsoid(.8, .75, .8) | rot(0, 0, 0) | move(0, 2.1, 29.0) if lod == 9 else loft([oc(28.2, 0, 2.1, .5, .5), oc(29.0, 0, 2.3, .8, .75), oc(29.8, 0, 2.1, .5, .5)]))
+cheveux = _chev | mat("PLATES", color=(.3,.31,.33))

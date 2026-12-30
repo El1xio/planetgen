@@ -460,6 +460,9 @@ et des canyons sans fond sur 4 km de profondeur. Le plan de la ville se lit déj
 | Utopie | `ECF` : colosses clairs, toits-jardins, gorges éclairées |
 | Acier | `ECA` : tours aveugles de tôle grise, brume froide |
 
+**Une dalle à pied** relie les grandes tours dans environ un quartier d'affaires sur deux des villes d'acier : boutiques, places à
+monuments, bassins, bancs, et des passerelles par-dessus les avenues.
+
 **Des spatioports** de près d'un kilomètre de côté s'étendent au milieu des quartiers portuaires, un dessin par style : grandes
 dalles, portes de hangar fermées, terminal, lignes de lumière, et une tour de contrôle assortie, aussi posée à part parmi les pistes.
 

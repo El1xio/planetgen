@@ -39,6 +39,7 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 | `sculta_pieces.py`, `sculta/` | des masses taillées avec [sculta](https://github.com/wrong-nebula/sculta) : sources, formes déjà faites (il n'est pas nécessaire pour générer) et de quoi les habiller ; `sculta/faire.py` les refait |
 | `sans_vert.py` | retire des bâtiments ce qui pousse, sauf dans les parcs et le style utopie |
 | `recettes_<style>_gradins.py` | ses six immeubles d'habitation en gradins, faits de cellules |
+| `recettes_acier_dalle_sols.py`, `recettes_acier_dalle_lieux.py` | la dalle des quartiers d'affaires (acier seulement) : ses sols, puis ce qui y est posé ; formes de sculta `dalle_*`, `lieu_*` |
 | `recettes_<style>_port.py` | son spatioport et la tour de contrôle |
 | `silhouette.py` | la règle des tours : du plus large, en bas, au plus fin, en haut |
 | `grammaire.py` | les mots des recettes : façades, toits, édicules, morceaux de tours |
@@ -101,6 +102,15 @@ la Cité du futur et la Cité-jardin). Les arbres et pelouses d'une recette sont
 Un point au cœur de chaque quartier d'un monde :
 
     AT=ECT-00000001 NEAR=24,176 cargo test --release -p planetgen-render --lib -- plan::tests::trades --ignored --nocapture
+
+## La dalle des quartiers d'affaires
+
+Une fois sur deux, en acier, les tours d'un centre d'affaires sortent d'un grand sol où l'on marche, à la place des blocs et du vide (`slab` dans
+`town/plan.rs` ; `SLABS` : combien ; `Style::has_slab` : quels styles). Sortes 115 à 131 : carreaux (`dalle1` à `dalle3`) et promenade du bord (`quai`, le
+vide en -y), qui descendent dans le noir comme les blocs et ont leur dessus à 90 m ; puis ce qui est posé dessus, z = 0 au pavé :
+`passerelle` d'une dalle à l'autre (marchable à 6 m), `socle1` et `socle2` au pied des tours, `boutiques1` à `3`, `monument1` à `4`, `mobilier`, `kiosque`, `bouche`.
+Pour un autre style : ces dix-sept recettes, puis `has_slab`. Le test `slabs_hold` dit où en voir (`AT=ECA-00000001`).
+Les sortes 107 à 114 sont gardées pour les spatioports en étoile.
 
 ## Ajouter une sorte
 

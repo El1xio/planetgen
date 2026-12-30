@@ -1,0 +1,27 @@
+# The wide podium: F: its walls, T: its roof, C, B: how wide and how high the terraces at two of its corners are.
+F = 94
+T = 10.4
+C = 20
+B = 6.0
+def pr(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0, at=((x0 + x1) / 2, (y0 + y1) / 2, 0))
+def st(m) = m | mat("STONE", color=(.6,.6,.6))
+def tr(m) = m | mat("TRIM", color=(.1,.1,.1))
+def pl(m) = m | mat("PLATES", color=(.3,.3,.3))
+def sq(h, z0, z1) = box(2 * h, 2 * h, z1 - z0, z0=z0)
+def oc(h, c) = [(h, -h + c), (h, h - c), (h - c, h), (-h + c, h), (-h, h - c), (-h, -h + c), (-h + c, -h), (h - c, -h)]
+_haut = st(loft([(T - 1.15, oc(F + .1, 2)), (T - .75, oc(F + .6, 2)), (T + .75, oc(F + .6, 2)), (T + 1.1, oc(F + .25, 2))]))
+_creux = loft([(T - .35, oc(F - .15, 2)), (T + 3, oc(F - .15, 2))]) | mat("WATER", color=(0,0,0))
+_corps = pl(loft([(0, oc(F, 2)), (T - 1, oc(F, 2))])) | add(st(loft([(0, oc(F + .5, 2)), (.45, oc(F + .5, 2))]))) | add(_haut) | cut(_creux)
+_gorge = tr(sq(F + 9, T - 1.75, T - 1.15) | cut(sq(F - .45, 0, 99)))
+def baie(x0, x1, z0, z1, d) = pr(x0, x1, -F - 9, -F + d, z0, z1)
+def porche(x0, x1, z1) = st(baie(x0, x1, .45, z1, 5.4))
+_porches = union([porche(-26, 26, 8.0), porche(-62, -34, 7.0) | rot(0, 0, 90), porche(34, 62, 7.0) | rot(0, 0, 90), porche(-52, -8, 8.0) | rot(0, 0, 180), porche(-15, 15, 7.0) | rot(0, 0, 270)])
+_vitres = tr(union([baie(-78, -58, .8, 5.2, .9), baie(-52, -34, .8, 5.2, .9), baie(34, 52, .8, 5.2, .9), baie(58, 78, .8, 5.2, .9), baie(-24, -3, .8, 5.2, .9) | rot(0, 0, 90), baie(3, 24, .8, 5.2, .9) | rot(0, 0, 90), baie(4, 26, .8, 5.2, .9) | rot(0, 0, 180), baie(34, 56, .8, 5.2, .9) | rot(0, 0, 180), baie(-78, -60, .8, 5.2, .9) | rot(0, 0, 180), baie(-74, -50, .8, 5.2, .9) | rot(0, 0, 270), baie(-44, -24, .8, 5.2, .9) | rot(0, 0, 270), baie(24, 44, .8, 5.2, .9) | rot(0, 0, 270), baie(50, 74, .8, 5.2, .9) | rot(0, 0, 270)]))
+def coin(z) = pr(F - C, F + 9, F - C, F + 9, z, 99)
+_coins = st(union([coin(B) | rot(0, 0, 90), coin(B) | rot(0, 0, 270)]))
+_grand = pl(sq(F, 0, T)) | add(st(sq(F + .5, T - .9, T + .9))) | cut(sq(F - .6, T - .35, T + 9) | mat("WATER", color=(0,0,0)))
+socle = _corps | cut(_gorge) | cut(_porches) | cut(_vitres) | cut(_coins) if lod == 0 else (_grand | cut(_porches) | cut(_coins) if lod == 1 else (st(sq(F + .5, 0, T + .2)) | cut(_coins)))
+# (WATER: what its paving hides.) Its parapets round the two terraces.
+_tour = st(loft([(B - .3, oc(F + .45, 2)), (B + 1.1, oc(F + .4, 2))])) | cut(st(loft([(B - 1, oc(F - .05, 2)), (B + 3, oc(F - .05, 2))])))
+_mur = _tour | intersect(pr(F - C + .7, F + 9, F - C + .7, F + 9, 0, 99))
+murets = union([_mur | rot(0, 0, 90), _mur | rot(0, 0, 270)])

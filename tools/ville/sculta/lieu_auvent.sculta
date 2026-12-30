@@ -1,0 +1,8 @@
+# The roof over the mouth of the station: one thick sheet of steel that comes up behind the stairs and folds over them, hollowed
+# beneath in long coffers, its front edge planed to a blade.
+_profil = [(12.6, 0), (15.0, 0), (13.4, 8.2), (12.0, 9.6), (-13.0, 9.0), (-15.6, 8.35), (-15.6, 8.1), (9.6, 7.3), (11.2, 6.2)]
+_plan = [(-7.2, -15.7), (7.2, -15.7), (8.6, 15.1), (-8.6, 15.1)]
+toit = extrude2d(_profil, -9, 9, plane="yz")
+  | intersect(extrude2d(_plan, -1, 12))
+  | mat("STONE", color=(.6,.62,.64))
+  | cut(union([box(2.9, 17, 1.2) | rot(-1.8, 0, 0) | move(x, -2.4, 7.75) for x in [-5.1, -1.7, 1.7, 5.1]] if lod < 2 else [box(1, 1, 1) | move(50, 0, 0)]) | mat("PLATES", color=(.3,.3,.32)))

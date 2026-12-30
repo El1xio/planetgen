@@ -1,0 +1,10 @@
+# One great frame of the market hall, standing across x: two feet and two inner posts, straight-edged, planed at every knee.
+_corps = [(-29, 0), (29, 0), (30.5, 9.4), (26.5, 12.4), (-26.5, 12.4), (-30.5, 9.4)]
+_nef = [(-7.6, -1), (7.6, -1), (7.6, 9.2), (6.0, 11.0), (-6.0, 11.0), (-7.6, 9.2)]
+def bas(s) = [(s * 9.0, -1), (s * 27.4, -1), (s * 28.2, 8.4), (s * 25.6, 10.4), (s * 10.6, 10.4), (s * 9.0, 8.6)]
+def sens(p) = p if p[1][0] > 0 else [p[5 - i] for i in range(6)]
+cadre = extrude2d(_corps, -.55, .55, plane="xz")
+  | mat("STONE", color=(.6,.62,.64))
+  | cut(extrude2d(_nef, -2, 2, plane="xz") | mat("PLATES", color=(.36,.38,.4)))
+  | cut(extrude2d(sens(bas(1)), -2, 2, plane="xz") | mat("PLATES", color=(.36,.38,.4)))
+  | cut(extrude2d(sens(bas(-1)), -2, 2, plane="xz") | mat("PLATES", color=(.36,.38,.4)))

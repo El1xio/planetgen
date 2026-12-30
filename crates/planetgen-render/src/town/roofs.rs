@@ -7,7 +7,7 @@ use std::sync::Arc;
 use glam::{DVec3, Vec2, vec2};
 
 use super::plan::Quarter;
-use crate::flora_city::{CityMesh, is_block, is_small};
+use crate::flora_city::{CityMesh, is_block, is_slab, is_small};
 
 /// Cells a side of the heights of a building: two metres on a megablock.
 const N: usize = 55;
@@ -149,7 +149,7 @@ impl Rooftops {
     /// roofs, clear of what rises from them, near an edge where there is one.
     pub fn perches(&self, from: Vec2, near: f32, far: f32) -> Vec<Perch> {
         let mut out = Vec::new();
-        for h in self.houses.iter().filter(|h| is_block(h.kind as usize) && h.kind != PLAZA) {
+        for h in self.houses.iter().filter(|h| is_block(h.kind as usize) && !is_slab(h.kind as usize) && h.kind != PLAZA) {
             let away = h.c.distance(from);
             if away < near || away > far {
                 continue;

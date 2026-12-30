@@ -121,7 +121,7 @@ const HORIZON: usize = DISTANT + KINDS;
 const UNDERFOOT: usize = HORIZON + KINDS;
 const LISTS: usize = UNDERFOOT + flora::SMALL.len();
 /// Lists there is room for: those, or the ones of a city (town.rs). As in the shaders.
-const MOST_LISTS: usize = 428;
+const MOST_LISTS: usize = 528;
 const _: () = assert!(LISTS <= MOST_LISTS && town::LISTS <= MOST_LISTS);
 const ROOM_UNDERFOOT: [u32; flora::SMALL.len()] = [70_000, 14_000, 14_000, 20_000, 24_000];
 const ROOM_CAVES: u32 = 48;
@@ -1365,7 +1365,7 @@ impl Ground {
         let shows = |k: usize, list: usize| if town.is_some() {
             // (Speeders and what stands on the squares are too small for the wide maps.)
             let (kind, lod) = (list / town::LODS, list % town::LODS);
-            if crate::flora_city::is_small(kind) && !crate::flora_city::is_plate(kind) { lod == 0 && k < 2 || lod == 1 && k == 1 } else { lod < 3 || k == 3 }
+            if crate::flora_city::is_small(kind) && !crate::flora_city::is_plate(kind) && !crate::flora_city::is_ware(kind) { lod == 0 && k < 2 || lod == 1 && k == 1 } else { lod < 3 || k == 3 }
         } else if list >= UNDERFOOT { k == 0 && u.near[2] > 0 } else { list < HORIZON && match k {
             0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
             1 => cam.altitude > 600.0 || list < DISTANT,
@@ -1660,8 +1660,8 @@ fn source(parts: &[&str], variant: usize) -> String {
             ("    o.normal = pn[1];\n", "    // (Those that pass from one mesh to the next only throw their shadow from here.)\n    if (i.look.w > 900.0) { o.pos = vec4f(0.0, 0.0, 0.0, 0.0); }\n    o.normal = pn[1];\n"),
             ("        o.uv.y += o.model.y - built(i,", "        // (A sign has measures of its own: neon_sign in ground_city_neon.wgsl.)\n        if (abs(i.part.x - 42.0) < 0.5 && city_style() == 2) { o.uv = i.uv * 64.0; return o; }\n        o.uv.y += o.model.y - built(i,"),
             ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21 || kind > 23)"),
-            ("array<Args, 47>", "array<Args, 428>"),
-            ("array<vec4u, 47>", "array<vec4u, 428>"),
+            ("array<Args, 47>", "array<Args, 528>"),
+            ("array<vec4u, 47>", "array<vec4u, 528>"),
             ("bad += 700.0 * city_shut(q);", "bad += 9000.0 * built_at(q, 0.5);"),
             ("probe[3] = to.y;", "probe[3] = to.y;\n    city_sound(top);"),
         ] {
@@ -2368,7 +2368,7 @@ mod tests {
         let [land, trees, plants] = parts(city).map(|p| source(&p, city));
         assert!(land.contains("e - sunk(q)") && land.contains("town_sun(cs") && land.contains("@group(3) @binding(0) var<uniform> chart"));
         assert!(trees.contains("@invariant pos") && trees.contains("i.look.w > 900.0") && trees.contains("kind == 20 || kind == 21 || kind > 23)"));
-        assert!(plants.contains("array<vec4u, 428>") && plants.contains("array<Args, 428>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
+        assert!(plants.contains("array<vec4u, 528>") && plants.contains("array<Args, 528>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
     }
 
     #[test]

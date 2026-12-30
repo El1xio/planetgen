@@ -4,22 +4,24 @@
 
 struct Batch { at: vec4f, what: vec4u, tone: vec4f, lane: vec4f }
 struct Quarter { a: vec4f, b: vec4f, c: vec4f }
-struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 428>, giants: array<vec4f, 41> }
+struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 528>, giants: array<vec4f, 41> }
 fn giant_table(i: i32) -> vec4f { return P.giants[i]; }
 
 @group(3) @binding(0) var<storage, read> sites: array<vec4u>;
 @group(3) @binding(1) var<storage, read> batches: array<Batch>;
 @group(3) @binding(2) var<storage, read> seen: array<u32>;
 @group(3) @binding(3) var<uniform> P: Plan;
-@group(3) @binding(4) var<storage, read_write> fades: array<Args, 428>;
+@group(3) @binding(4) var<storage, read_write> fades: array<Args, 528>;
 
 const BATCHES: u32 = 7000u;
 
 // (As flora_city::is_block, without the squares, and is_small.)
-fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36) || (kind > 49 && kind < 56) || (kind > 62 && kind < 76) || (kind > 94 && kind < 99); }
+fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36) || (kind > 49 && kind < 56) || (kind > 62 && kind < 76) || (kind > 94 && kind < 99) || (kind > 114 && kind < 119); }
 // The homes in steps: so finely cut that a coarser mesh looks the same sooner.
 fn is_slope(kind: i32) -> bool { return kind == 53 || kind == 54 || (kind > 94 && kind < 99); }
-fn is_small(kind: i32) -> bool { return (kind > 13 && kind < 20) || kind == 22 || kind == 23 || is_plate(kind); }
+fn is_small(kind: i32) -> bool { return (kind > 13 && kind < 20) || kind == 22 || kind == 23 || is_plate(kind) || is_ware(kind); }
+// (What is set on the slab of the quarters of affairs: shops, monuments, podiums... `Ware` in town/plan.rs.)
+fn is_ware(kind: i32) -> bool { return kind > 118 && kind < 132; }
 // (The plates that hover beside the towers.)
 fn is_plate(kind: i32) -> bool { return kind > 88 && kind < 95; }
 
@@ -78,7 +80,7 @@ fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: ve
     // By how large it looks. (A little apart from one to the next: no line where they change.)
     let away = length(rel + vec3f(0.0, min(tall, max(-rel.y, 0.0)), 0.0));
     var part = max(wide, 0.35 * tall);
-    if (is_small(kind)) { part = max(size * select(2.2, 3.2, kind == 14), 4.0); }
+    if (is_small(kind) && !is_ware(kind)) { part = max(size * select(2.2, 3.2, kind == 14), 4.0); }
     let k = away * P.count.z / (part * (0.88 + 0.24 * r.x)) * select(1.0, 1.25, is_slope(kind));
     var lod = select(select(select(3u, 2u, k < 62.0), 1u, k < 18.0), 0u, k < 3.6);
     if (is_small(kind)) { lod = min(lod, 2u); }

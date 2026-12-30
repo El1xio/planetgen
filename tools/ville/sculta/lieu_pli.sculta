@@ -1,0 +1,7 @@
+# A small thing to look at: a square post of steel that turns by an eighth at each of its three joints and draws in, all in triangles.
+def sq(w, a) = [(w * cos((a + 90 * i) * pi / 180), w * sin((a + 90 * i) * pi / 180)) for i in range(4)]
+def tour(z0, z1, a, b, t) = loft([(z0, sq(a, t)), (z1, sq(b * 1.42, t))]) | intersect(loft([(z0, sq(a * 1.42, t + 45)), (z1, sq(b, t + 45))]))
+pli = tour(0, 2.2, 1.0, .62, 0)
+  | add(tour(2.19, 4.1, .64, .92, 45))
+  | add(tour(4.09, 6.3, .92, .34, 0))
+  | mat("HULL", color=(.7,.6,.4))
