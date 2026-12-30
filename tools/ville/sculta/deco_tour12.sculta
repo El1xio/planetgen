@@ -1,0 +1,61 @@
+# The black and gold: square masses and crosses of dark stone, each cross higher than the square it goes through, all of their
+# piers ending in points of bronze; at the head a bush of pinnacles. Dark strips are cut for the windows, one of bronze for the light.
+def bx(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0) | move((x0 + x1) / 2, (y0 + y1) / 2, 0)
+def sq(w) = [(-w/2,-w/2),(w/2,-w/2),(w/2,w/2),(-w/2,w/2)]
+def dark(m) = m | mat("MACHINE", color=(.13,.13,.13))
+def gold(m) = m | mat("TRIM", color=(.7,.5,.2), metallic=.8)
+def glass(m) = m | mat("WATER", color=(.02,.03,.04))
+def four(m) = union([m, m | rot(0,0,90), m | rot(0,0,180), m | rot(0,0,270)])
+def cross(a, h, z) = union([box(2*a, 2*h, z, z0=0), box(2*h, 2*a, z, z0=0)])
+def strip(x, w, h, z0, z1, d=2.6) = extrude2d([(x-w/2,z0),(x+w/2,z0),(x+w/2,z1+3),(x-w/2,z1+3)], -h-(0.5 if lod else 2), -h+d, plane="xz")
+# A pier's end: its shaft, a collar, a point with four flats and a waist.
+def shaft(x, y, w, z0, z1) = bx(x-w/2, x+w/2, y-w/2, y+w/2, z0, z1)
+def tip(x, y, w, z, t) = loft([(z-.5, sq(w*.86)), (z+t, sq(w*.06))] if lod else [(z-.5, sq(w*.84)), (z+t*.45, sq(w*.84)), (z+t, sq(w*.2))]) | move(x, y, 0)
+# At the great corners: three steps and a flat point.
+def step(x, y, w, z, t) = (tip(x, y, w, z, t) if lod else loft([(z-.5, sq(w*.86)), (z+t*.38, sq(w*.86)), (z+t*.4, sq(w*.54)), (z+t*.72, sq(w*.54)), (z+t, sq(w*.08))]) | move(x, y, 0))
+# A cut stone of bronze: square, on its corner or not, waisted.
+def di(w) = [(0,-w*.62),(w*.62,0),(0,w*.62),(-w*.62,0)]
+def shard(x, y, w, z0, z, t, a=0) = loft([(z0, di(w) if a else sq(w)), (z, di(w) if a else sq(w)), (z+t*.4, di(w*.72) if a else sq(w*.72)), (z+t, di(w*.05) if a else sq(w*.05))]) | move(x, y, 0)
+
+# (Half width of the square, its height, half width of the cross's arms, how far they reach, their height.)
+T = [(80, 176, 46, 88, 226), (60, 404, 36, 67, 446), (47, 474, 27, 53, 502), (34, 524, 19, 40, 546)]
+_a = extrude2d([(100,-72),(100,72),(86,72),(86,86),(72,86),(72,100),(-72,100),(-72,86),(-86,86),(-86,72),(-100,72),(-100,-72),(-86,-72),(-86,-86),(-72,-86),(-72,-100),(72,-100),(72,-86),(86,-86),(86,-72)], 0, 84)
+# (From afar: one outline of steps.)
+_low = loft([(0,sq(196)),(84,sq(196)),(84.1,sq(170)),(200,sq(170)),(200.1,sq(129)),(425,sq(129)),(425.1,sq(100)),(490,sq(100)),(490.1,sq(72)),(545,sq(72))])
+_body = _low if lod == 2 else union([_a] + [box(2*t[0], 2*t[0], t[1], z0=0) for t in T] + [cross(t[2], t[3], t[4]) for t in T] + [box(44, 44, 566, z0=0)])
+
+# The strips of one side: on the arms, on the corners.
+_g = [strip(s*x, w, 88, 84.5, 212) for s in [-1,1] for (x, w) in [(14.2,8),(25,7.8),(35.4,7.4)]] + [strip(s*x, w, 80, 84.5, 164) for s in [-1,1] for (x, w) in [(53,8.4),(64.6,8.4)]]
+_g2 = [strip(s*x, w, 67, 226.5, 430) for s in [-1,1] for (x, w) in [(13.4,7.4),(23.6,7.6)]] + [strip(s*x, w, 60, 176.5, 390) for s in [-1,1] for (x, w) in [(41,6.8),(49.4,6.4)]]
+_g3 = [strip(s*14, 8.4, 53, 446.5, 488) for s in [-1,1]] + [strip(s*33.4, 9, 47, 404.5, 460) for s in [-1,1]]
+_g4 = [strip(s*23.8, 6.6, 34, 474.5, 512) for s in [-1,1]] + [strip(s*11.2, 5.4, 40, 502.5, 534) for s in [-1,1]]
+_g5 = [strip(s*x, 7, 100, 12, 54) for s in [-1,1] for x in [34, 46, 58]]
+_h = [strip(x*s, 6, 88, 84.5, 205) for s in [-1,1] for x in [21, 35]] + [strip(s*59, 8, 80, 84.5, 160) for s in [-1,1]] + [strip(s*18.5, 7, 67, 226.5, 425) for s in [-1,1]] + [strip(s*46, 6, 60, 176.5, 385) for s in [-1,1]] + [strip(s*14.5, 6, 53, 446.5, 488) for s in [-1,1]]
+# The axis: a recess lined with bronze from the door to the crown.
+_f = [bx(-4.6, 4.6, -h-9, -h+5.5, z0, z1) for (h, z0, z1) in [(100,70,90),(88,84,232),(67,226.5,452),(53,446.5,508),(40,502.5,552)]]
+# The door: four straight frames, one in another.
+_d = [bx(-22, 22, -109, -97, -9, 48), bx(-17, 17, -109, -94, -9, 56), bx(-12, 12, -109, -91, -9, 64)]
+_d2 = bx(-8, 8, -109, -86, -9, 71)
+
+# What stands out. By the axis, of bronze from end to end:
+_x = [(s*7.2, -88, 4.6, 84, 238, 12) for s in [-1,1]] + [(s*7, -67, 4.4, 226, 460, 13) for s in [-1,1]] + [(s*6.8, -53, 4, 446, 514, 12) for s in [-1,1]] + [(s*6.4, -40, 3.6, 502, 556, 12) for s in [-1,1]]
+# at the corners of the arms, in steps; between the strips, small:
+_p = [(s*42, -85.2, 8.4, 84, 232, 15) for s in [-1,1]] + [(s*32, -64.4, 7.6, 190, 452, 15) for s in [-1,1]] + [(s*23.4, -50.8, 6.4, 420, 508, 14) for s in [-1,1]] + [(s*16.2, -38, 5.4, 480, 551, 13) for s in [-1,1]]
+_t = [(s*30.3, -87.4, 2.5, 84, 228, 8) for s in [-1,1]] + [(s*19.6, -87.4, 2.5, 84, 231, 9) for s in [-1,1]] + [(s*18.4, -66.5, 3, 226, 450, 9) for s in [-1,1]] + [(-59, -78.6, 4, 84, 179, 8), (-78.6, -59, 4, 84, 179, 8), (-45.7, -59, 3.6, 176, 408, 8), (-59, -45.7, 3.6, 176, 408, 8)]
+# (At the corners of the squares; one to a turn.)
+_c = [(-75.6, -75.6, 9.6, 84, 184, 18), (-56.2, -56.2, 8.6, 176, 413, 18), (-43.6, -43.6, 7.4, 404, 483, 16), (-30.8, -30.8, 6.6, 474, 533, 15)]
+_b = [(-93, -79, 9, 0, 88, 11), (-79, -93, 9, 0, 88, 11), (-79.5, -79.5, 10, 0, 98, 15)]
+# The bush: (.., from, to, how long its point is, on its corner).
+_u = [(0, -16.5, 10, 540, 582, 33, 1), (-12.5, -12.5, 9, 540, 570, 31, 0), (0, -27, 7.6, 540, 556, 25, 1), (-23.5, -23.5, 8, 520, 549, 25, 0), (-12.5, -26, 6, 540, 548, 21, 1), (-26, -12.5, 6, 540, 548, 21, 1)]
+_v = _u[0:3] if lod == 1 else _u
+_s = (_p[4:8] + _c if lod == 1 else _p + _c + _b)
+_all = _s + (_x[2:8] if lod == 1 else _t)
+masse = dark(_body) if lod else (dark(_body) | cut(four(glass(union(_g + _g2 + _g3 + _g4 + _g5)))) | cut(four(gold(union(_f + _d)))) | cut(four(glass(_d2))))
+# (From further off the strips are not cut: only their fronts are laid on.)
+# (Dark metal, not glass: from further off a wide pane would mirror the sky.)
+vitres = gold(four(union((_h if lod < 2 else [strip(s*18.5, 9, 66, 226.5, 425) for s in [-1,1]]))))
+# (Not made one with the mass: they go into it, and cost less so.)
+piles = dark(box(13, 13, 530, z0=0)) if lod == 2 else dark(four(union([shaft(q[0], q[1], q[2], q[3], q[4]) for q in (_s if lod == 1 else _all)])))
+pointes = gold(loft([(540, sq(50)), (637, sq(2))])) if lod == 2 else gold(four(union([step(q[0], q[1], q[2], q[4], q[5]) for q in _s] + ([] if lod == 1 else [tip(q[0], q[1], q[2], q[4], q[5]) for q in _t]))))
+cristal = gold(box(9, 9, 530, z0=0)) if lod == 2 else gold(union([shard(0, 0, 14, 540, 598, 40)] + [four(union([shard(q[0], q[1], q[2], q[3], q[4], q[5], q[6]) for q in _v]))]))
+axes = gold(box(9, 9, 530, z0=0)) if lod == 2 else gold(four(union([shaft(q[0], q[1], q[2], q[3], q[4]) for q in (_x[2:4] + _x[6:8] if lod == 1 else _x)] + [tip(q[0], q[1], q[2], q[4], q[5]) for q in ([] if lod == 1 else _x)])))

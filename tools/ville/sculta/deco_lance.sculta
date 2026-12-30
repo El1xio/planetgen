@@ -1,0 +1,28 @@
+# The needle with four buttresses: four thin wings cut in steps round a square core, ending two by two; a lance of bronze whose
+# flats meet in edges, with four plumes at its foot.
+def pr(a, b, z0, z1) = box(2 * a, 2 * b, z1 - z0, z0=z0)
+def croix(a, b, z0, z1) = pr(a, b, z0, z1) | add(pr(b, a, z0, z1))
+def st(m) = m | mat("STONE", color=(.6,.55,.5))
+def vi(m) = m | mat("WATER", color=(.1,.2,.2))
+def fe(m) = m | mat("BANDS", color=(.3,.3,.3))
+def br(m) = m | mat("TRIM", color=(.5,.35,.15))
+_r = [62, 52, 42, 32] if lod < 2 else [56]
+_h = [196, 372, 548, 724] if lod < 2 else [440]
+_b = [48, 64, 80, 96] if lod < 2 else [70]
+_n = len(_r)
+_ailes = union([pr(10, _r[i], 40, _h[i]) for i in range(_n)] + [pr(_r[i], 10, 40, _h[i] - _b[i]) for i in range(_n)])
+_coeur = pr(22, 22, 40, 696) | add(pr(26, 26, 40, 560)) if lod < 2 else pr(24, 24, 40, 696) 
+_pied = (croix(57, 52, 0, 57) | add(croix(45, 38, 0, 90)) | add(croix(63.4, 20, 0, 84))) if lod < 2 else pr(58, 58, 0, 70)
+def porte(a, d, h) = croix(a, 90, 0, h) | cut(pr(63.4 - d, 63.4 - d, -5, 200))
+_mass = (fe(_coeur) | add(st(_ailes))) | add(st(_pied))
+def bo2(a, b, r, z0, z1) = pr(a, b, z0, z1) | cut(pr(r - 6, r - 6, 0, 999))
+# A deep slot down the edge of each wing, step by step; its back is bronze.
+_fentes = br(union([bo2(3.3, 99, _r[i], (96 if i == 0 else _h[i - 1] + 1), _h[i] - 3) for i in range(_n)] + [bo2(99, 3.3, _r[i], (96 if i == 0 else _h[i - 1] - _b[i - 1] + 1), _h[i] - _b[i] - 3) for i in range(_n)]))
+masse = _mass | cut(_fentes) | cut(br(porte(11.5, 3, 70))) | cut(st(porte(8.4, 6, 64))) | cut(br(porte(5.4, 10, 58))) if lod == 0 else (_mass | cut(_fentes) | cut(br(porte(11.5, 6, 70))) if lod == 1 else _mass)
+# A star of eight points.
+def et(r, f) = [(r * cos(pi * i / 8) * (1 if i % 2 == 0 else f), r * sin(pi * i / 8) * (1 if i % 2 == 0 else f)) for i in range(16)]
+def sq4(r) = [(r, 0), (0, r), (-r, 0), (0, -r)]
+lance = loft([(700, et(20, .8)), (796, et(17.6, .8)), (798, et(14.6, .8)), (852, et(12.2, .8)), (854, et(9.4, .8)), (900, et(7.2, .8)), (902, et(5, .8)), (980, et(.12, .8))]) | br() if lod < 2 else loft([(690, sq4(20)), (850, sq4(12)), (980, sq4(.12))]) | br()
+# The plumes: thin blades that lean on the lance at its corners, each cut to a point.
+def plume(d, w, z0, z1, z2) = loft([(z0, rect2d(w, w)), (z1, rect2d(w, w)), (z2, rect2d(.1, .1))]) | move(d, d, 0)
+plumes = union([plume(q[0], q[1], q[2], q[3], q[4]) | rot(0, 0, 90 * j) for q in [(15.2, 5, 690, 800, 826), (11.6, 4, 760, 838, 860), (8.2, 3, 800, 874, 893)] for j in range(4)]) | br()

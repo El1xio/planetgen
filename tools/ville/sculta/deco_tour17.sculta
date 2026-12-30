@@ -1,0 +1,24 @@
+# La ziggourat : trois grands degres francs, et sur chaque face un eventail de rayons droits qui descendent d'un large temple de bronze.
+W = [102, 82, 61]
+Z = [78, 136, 184]
+C = [23, 19, 15]
+def dgr(i, a) = box(2*W[i]-2*a, 2*W[i]-2*a, Z[i]+by(0,0,11), z0=0)
+masse = union([dgr(i, by(5, 0, -2)) for i in range(3)]) | mat("MACHINE" if lod == 0 else "PIERS", color=(.3,.3,.3))
+# Un rayon : un coin de pierre qui s'elargit vers la rue, coupe aux degres. Foyer sous le temple.
+F = 226
+def ray(a, w) = extrude2d([(1.6, F), (-1.6, F), (sin(a)*330 - w*cos(a), F - cos(a)*330 - w*sin(a)), (sin(a)*330 + w*cos(a), F - cos(a)*330 + w*sin(a))], 40, 120, plane="yz")
+def cadre(i) = box(12, 2*(W[i]-C[i])+2, Z[i]-(0 if i == 0 else Z[i-1])+7, z0=(-1 if i == 0 else Z[i-1]-2), at=(W[i]-6, 0, 0))
+def eve(i, j, s) = ray(s*[.235,.49,.78,1.06][j], [15,17,20,23][j]) | intersect(cadre(i))
+_e = [eve(q//8, q//2%4, 1-2*(q%2)) for q in range(24) if lod == 0 or q//2%4 != 3]
+_f = union(_e) if lod < 2 else box(208, 26, 140, z0=0)
+rayons = (union([rot(_f, 0, 0, 90*i) for i in range(4)]) if lod < 2 else box(206, 24, 134, z0=0) | add(box(24, 206, 134, z0=0))) | mat("STONE", color=(.6,.55,.45))
+# Les angles : de grands massifs lisses, un seul ressaut en tete.
+def ang(i) = [box(C[i]+3, C[i]+3, Z[i]+7, z0=0, at=(W[i]-C[i]/2+1.5, W[i]-C[i]/2+1.5, 0)), box(C[i]*.6, C[i]*.6, Z[i]+14, z0=0, at=(W[i]-C[i]*.42, W[i]-C[i]*.42, 0))]
+angles = union([rot(union(ang(0) + ang(1) + ang(2)), 0, 0, 90*i) for i in range(4)]) | mat("STONE", color=(.6,.55,.45))
+# Le temple : un tiers de la facade ; socle, cella sombre, entablement et toit a degres francs, aux angles coupes.
+def co(w, c) = [(w-c,-w),(w,-w+c),(w,w-c),(w-c,w),(-w+c,w),(-w,w-c),(-w,-w+c),(-w+c,-w)]
+def dg(w, z0, z1) = extrude2d(co(w, w*.16), z0, z1) if lod < 2 else box(2*w, 2*w, z1-z0, z0=z0)
+def pyr(w, z0, z1) = loft([(z0, co(w, w*.16)), (z1, co(1.2, .3))])
+socle = dg(42, 170, 196) | mat("STONE", color=(.6,.55,.45))
+cella = dg(28, 190, 256) | mat("MACHINE", color=(.1,.1,.1))
+toit = (union([dg(39, 194, 203), dg(37, 249, 263), dg(29.5, 260, 274), dg(21.5, 270, 284), dg(13.5, 280, 292), pyr(8, 291, 299.4)]) if lod < 2 else union([dg(36, 194, 263), pyr(32, 262, 299)])) | mat("TRIM", color=(.7,.5,.2))

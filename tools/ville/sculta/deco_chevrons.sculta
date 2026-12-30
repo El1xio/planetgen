@@ -1,0 +1,41 @@
+# The spire of chevrons: a square shaft with stepped corners whose shoulders end one after the other, on a foot with a high porch
+# on each side, split on its four axes; seven gabled stages, each framed with a great chevron of bronze, and a faceted point.
+def pr(a, b, z0, z1) = box(2 * a, 2 * b, z1 - z0, z0=z0)
+def croix(a, b, z0, z1) = pr(a, b, z0, z1) | add(pr(b, a, z0, z1))
+def st(m) = m | mat("STONE", color=(.6,.55,.5))
+def vi(m) = m | mat("WATER", color=(.1,.2,.2))
+def fe(m) = m | mat("BANDS", color=(.3,.3,.3))
+def br(m) = m | mat("TRIM", color=(.5,.35,.15))
+_pied = (croix(77, 62, 0, 50) | add(croix(73, 57, 0, 78)) | add(croix(80, 25, 0, 96)) | add(croix(66, 51, 40, 112) if lod == 0 else pr(66, 66, 40, 104))) if lod < 2 else (pr(76, 76, 0, 58) | add(pr(62, 62, 40, 104)))
+# Four stages, each drawn in from the last and shorter; a, b: the face and how wide it is; c: the corners, which end lower.
+def etage(a, b, c, z1, zc) = croix(a, b, 60, z1) | add(pr(c, c, 60, zc))
+_fut = union([etage(59, 43, 54, 292, 270), etage(55, 40, 50.5, 452, 434), etage(51.5, 37, 47.5, 572, 556), etage(48, 34, 44.5, 652, 636), croix(47, 25, 60, 706), pr(40.4, 40.4, 500, 700)]) if lod == 0 else (union([croix(59, 48, 60, 288), croix(55, 45, 60, 448), croix(51.5, 42, 60, 568), croix(48, 39, 60, 650), pr(40.4, 40.4, 500, 700)]) if lod == 1 else union([pr(56, 56, 60, 300), pr(51, 51, 200, 500), pr(47, 47, 400, 645), pr(40.4, 40.4, 600, 700)]))
+_fente = union([croix(3.8, 80, 112, 292) | cut(pr(52, 52, 0, 900)), croix(3.8, 80, 288, 452) | cut(pr(48, 48, 0, 900)), croix(3.8, 80, 448, 572) | cut(pr(44.5, 44.5, 0, 900)), croix(3.8, 80, 568, 700) | cut(pr(41, 41, 0, 900))]) | br()
+def porte(a, d, h) = croix(a, 90, 0, h) | cut(pr(80 - d, 80 - d, -5, 200))
+_mass = st(_pied) | add(st(_fut) if lod < 2 else fe(_fut))
+masse = _mass | cut(_fente) | cut(st(porte(16, 3, 82))) | cut(br(porte(12.6, 6, 76))) | cut(st(porte(9.6, 9, 70))) | cut(br(porte(6.8, 13, 64))) if lod == 0 else (_mass | cut(_fente) | cut(br(porte(13, 8, 74))) if lod == 1 else _mass)
+# Half width, eaves; the peak is 1.75 widths higher.
+_w = [41, 33.5, 26.6, 20.2, 14.6, 9.8, 6.2]
+_e = [706, 746, 780, 809, 834, 856, 874]
+def pignon(w, e, z0) = [(-w, z0), (w, z0), (w, e), (0, e + 1.75 * w), (-w, e)]
+def corps(w, e) = extrude2d(pignon(w, e, e - 40), -w, w, plane="xz") | add(extrude2d(pignon(w, e, e - 40), -w, w, plane="yz")) | vi()
+def anneau(w, e, t, d) = extrude2d(pignon(w + .4, e, e - 30), -w - d, w + d, plane="xz") | cut(extrude2d(pignon(w - t * .5, e - t * .55, e - 50), -99, 99, plane="xz")) | cut(box(200, 2 * w - 1, 999)) | br()
+def cadre(w, e) = anneau(w, e, .45 * w ** .8, 1.4) | add(anneau(w, e, .45 * w ** .8, 1.4) | rot(0, 0, 90))
+corps0 = corps(_w[0], _e[0])
+corps1 = corps(_w[1], _e[1])
+corps2 = corps(_w[2], _e[2])
+corps3 = corps(_w[3], _e[3])
+corps4 = corps(_w[4], _e[4])
+corps5 = corps(_w[5], _e[5])
+corps6 = corps(_w[6], _e[6])
+cadre0 = cadre(_w[0], _e[0])
+cadre1 = cadre(_w[1], _e[1])
+cadre2 = cadre(_w[2], _e[2])
+cadre3 = cadre(_w[3], _e[3])
+cadre4 = cadre(_w[4], _e[4])
+cadre5 = cadre(_w[5], _e[5])
+cadre6 = cadre(_w[6], _e[6])
+def sq(r) = [(r, 0), (0, r), (-r, 0), (0, -r)]
+pointe = loft([(860, sq(5.6)), (902, sq(4.4)), (906, sq(2.9)), (940, sq(0.12))]) | br()
+def clou(x, z, r, h) = loft([(z - 24, sq(r)), (z, sq(r)), (z + h, sq(0.1))]) | move(x, x, 0)
+clous = union([clou(_w[i] - 1, _e[i] + 1, 3.4 - .35 * i, 20 - 2 * i) | rot(0, 0, 90 * j) for i in range(6) for j in range(4)]) | st()

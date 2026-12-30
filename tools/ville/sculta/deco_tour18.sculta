@@ -1,0 +1,20 @@
+# La fontaine : un fut clair a angles nus ; sur chaque axe, quatre grandes nappes en eventail, l'une devant l'autre.
+T = [272, 204, 134, 66]
+B = [198, 126, 54, 0]
+L = [22, 32, 43, 56]
+X = [62, 78, 95, 112]
+# Le bord d'une nappe : des redents, le plus haut sur l'axe.
+G = [(1,0),(1,.45),(.66,.45),(.66,.78),(.32,.78),(.32,1),(-.32,1),(-.32,.78),(-.66,.78),(-.66,.45),(-1,.45),(-1,0)]
+M = [(1,0),(1,.45),(.6,.9),(-.6,.9),(-1,.45),(-1,0)]
+def dent(w, h, zc) = [(w*x, zc + h*z) for (x, z) in (G if lod == 0 else M)]
+def bord(i) = [(-L[i], 0), (L[i], 0)] + dent(L[i], L[i]*1.05, T[i] - L[i]*1.05)
+def nap(i) = extrude2d(bord(i), 30, X[i], plane="yz")
+def red(w, c) = [(-w+c,-w),(w-c,-w),(w-c,-w+c),(w,-w+c),(w,w-c),(w-c,w-c),(w-c,w),(-w+c,w),(-w+c,w-c),(-w,w-c),(-w,-w+c),(-w+c,-w+c)]
+def sq(w) = [(-w,-w),(w,-w),(w,w),(-w,w)]
+def fu(w, z) = extrude2d(red(w, 7) if lod < 2 else sq(w - 1), 0, z)
+def st(m) = m | mat("STONE" if lod == 0 else "PIERS", color=(.6,.55,.45))
+_croix = [rot(union([nap(i) for i in range(4)]), 0, 0, 90*a) for a in range(4)] if lod < 2 else [box(2*X[i]-4, 1.7*L[i], T[i]-8, z0=0) for i in [1]] + [box(1.7*L[i], 2*X[i]-4, T[i]-8, z0=0) for i in [1]]
+masse = st(union([fu(57, 256), fu(50, 288), fu(43, 306), box(200, 200, 30, z0=0), box(172, 172, 46, z0=0)] + _croix)) if lod < 2 else st(union([sqb for sqb in [fu(56, 286), box(206, 206, 48, z0=0)]] + _croix))
+# La couronne : un noyau a degres et, sur chaque face, la derniere nappe, en bronze.
+_eve = extrude2d([(-24, 280), (24, 280)] + dent(24, 34, 308), 33, 41, plane="yz")
+couronne = (union([rot(_eve, 0, 0, 90*a) for a in range(4)] + [extrude2d(red(33, 6), 300, 327), extrude2d(red(24, 5), 320, 339), extrude2d(red(15, 3), 335, 349), loft([(348, sq(7)), (359.5, sq(.4))])]) if lod < 2 else union([box(76, 76, 28, z0=284), loft([(311, sq(32)), (356, sq(4))])])) | mat("TRIM", color=(.7,.5,.2))

@@ -1,0 +1,29 @@
+# The colossus: a cross-shaped mass split on its four axes, buttresses before each face and square shoulders on the diagonals that
+# fall away in steps, a foot with a great door on each side, and a crown of steps under a cap of eight flats.
+def pr(a, b, z0, z1) = box(2 * a, 2 * b, z1 - z0, z0=z0)
+def croix(a, b, z0, z1) = pr(a, b, z0, z1) | add(pr(b, a, z0, z1)) if a != b else pr(a, a, z0, z1)
+def st(m) = m | mat("STONE", color=(.6,.55,.5))
+def vi(m) = m | mat("WATER", color=(.1,.2,.2))
+def fe(m) = m | mat("BANDS", color=(.3,.3,.3))
+def br(m) = m | mat("TRIM", color=(.5,.35,.15))
+def ep(x, y, a, z1) = union([box(2 * a, 2 * a, z1, z0=0) | move(x, y, 0) | rot(0, 0, 90 * i) for i in range(4)])
+_haut = union([croix(70, 50, 0, 662), pr(60, 60, 0, 600)]) if lod < 2 else union([pr(68, 68, 0, 640), pr(50, 50, 600, 735), pr(34, 34, 700, 796)])
+_tete = union([pr(56, 56, 600, 718), pr(43, 43, 700, 762), pr(31, 31, 740, 796)])
+_avant = union([croix(86, 34, 0, 514), croix(101, 30, 0, 386), croix(115, 26, 0, 256)]) if lod < 2 else croix(94, 32, 0, 440)
+_ep = union([ep(76, 76, 27, 410), ep(76, 76, 20, 452), ep(100, 100, 22, 262), ep(100, 100, 16, 292), ep(62, 100, 17, 330), ep(100, 62, 17, 330)]) if lod < 2 else ep(80, 80, 27, 400)
+_pied = union([croix(128, 112, 0, 76), pr(124, 124, 0, 90), croix(132, 48, 0, 114), croix(132, 38, 0, 146)]) if lod < 2 else pr(126, 126, 0, 86)
+# The cleft: as deep as each buttress is thick.
+_fente = union([croix(4, 160, 520, 660) | cut(pr(58, 58, 0, 999)), croix(4, 160, 392, 530) | cut(pr(74, 74, 0, 999)), croix(4, 160, 262, 400) | cut(pr(89, 89, 0, 999)), croix(4, 160, 150, 270) | cut(pr(103, 103, 0, 999))])
+def porte(a, d, h) = croix(a, 160, -5, h) | cut(pr(132 - d, 132 - d, -9, 300))
+_mass = st(_haut) | add(st(_tete)) | add(st(_avant)) | add(st(_ep)) | add(st(_pied))
+masse = _mass | cut(br(_fente)) | cut(br(porte(25, 4, 122))) | cut(st(porte(20, 8, 116))) | cut(br(porte(15, 15, 110))) | cut(st(porte(10, 22, 104))) if lod == 0 else (_mass | cut(br(_fente)) | cut(br(porte(20, 12, 116))) if lod == 1 else st(_haut) | add(st(_avant)) | add(st(_ep)) | add(st(_pied)))
+def oc(a, c) = [(a - c, -a), (a, -a + c), (a, a - c), (a - c, a), (-a + c, a), (-a, a - c), (-a, -a + c), (-a + c, -a)]
+coiffe = loft([(780, oc(25, 7)), (822, oc(23, 6.6)), (823, oc(18, 5.2)), (850, oc(16.2, 4.8)), (851, oc(11.6, 3.4)), (871, oc(10, 3)), (872, oc(6.4, 1.9)), (900, oc(.3, .1))]) | br()
+# Before each side of it a sun: straight blades from one point, the middle one the longest, out of a base in steps.
+_n = by(7, 3, 3)
+def rai(a, l, w) = extrude2d([(-.9, 8), (.9, 8), (w * .5, l * .62), (0, l), (-w * .5, l * .62)], -28.5, -23, plane="xz") | rot(0, a, 0)
+soleils = union([rai(-52 + 104 * i / (_n - 1), 66 - 37 * abs(2 * i / (_n - 1) - 1), 9.4 - 2.6 * abs(2 * i / (_n - 1) - 1)) | move(0, 0, 797) | rot(0, 0, 90 * j) for j in range(4) for i in range(_n)]) | br()
+socles = union([extrude2d([(-14, 0), (14, 0), (14, 6), (9, 6), (9, 10), (-9, 10), (-9, 6), (-14, 6)], -29.6, -22, plane="xz") | move(0, 0, 795) | rot(0, 0, 90 * j) for j in range(4)]) | br()
+# (In the middle and from afar the cap is one with the mass: it must never be left out.)
+_loin = loft([(785, rect2d(48, 48)), (835, rect2d(42, 42)), (900, rect2d(.4, .4))]) | br()
+masse = masse if lod == 0 else (masse | add(_loin))

@@ -1,0 +1,30 @@
+# The twins: two equal shafts on one foot, a lower body between them that ends in steps under a sun of straight blades, shoulders
+# outside and in front; two sister crowns drawn in stage by stage to a faceted cap.
+def bo(cx, cy, a, b, z0, z1) = box(2 * a, 2 * b, z1 - z0, z0=z0) | move(cx, cy, 0)
+def st(m) = m | mat("STONE", color=(.6,.55,.5))
+def vi(m) = m | mat("WATER", color=(.1,.2,.2))
+def fe(m) = m | mat("BANDS", color=(.3,.3,.3))
+def br(m) = m | mat("TRIM", color=(.5,.35,.15))
+_x = 49
+# The shafts, and the lower shoulders in front, behind and outside.
+def fut(s) = union([bo(s * _x, 0, 26, 28, 50, 540 if lod < 2 else 576)] + ([bo(s * (_x + 6.5), 0, 26, 22, 50, 336), bo(s * (_x + 12.5), 0, 26, 16, 50, 222), bo(s * (_x + 4), 0, 16, 34, 50, 236)] if lod < 2 else [bo(s * (_x + 6), 0, 26, 24, 40, 300)]))
+def tete(s) = union([bo(s * _x, 0, 17, 19, 560, 622), bo(s * _x, 0, 12.5, 14.5, 600, 652)]) if lod < 2 else bo(s * _x, 0, 15, 17, 560, 646)
+_lien = union([bo(0, 0, 24, 24, 50, 356), bo(0, 0, 17, 21, 50, 376), bo(0, 0, 11, 18, 50, 392)]) if lod < 2 else bo(0, 0, 24, 24, 50, 376)
+_pied = union([bo(0, 0, 88.6, 46, 0, 62), bo(0, 0, 78, 54, 0, 78), bo(0, 0, 26, 60, 0, 112), bo(0, 0, 33, 56, 0, 96)]) if lod < 2 else bo(0, 0, 84, 52, 0, 80)
+def porte(a, d, h) = bo(0, 0, a, 90, -5, h) | cut(bo(0, 0, 99, 60 - d, -9, 300))
+_futs = union([fut(-1), fut(1)])
+_mass = (st(_futs) if lod < 2 else fe(_futs)) | add(vi(union([bo(s * _x, 0, 21.5, 23.5, 530, 584) for s in [-1, 1]]))) | add(br(union([tete(-1), tete(1)]))) | add(st(_lien)) | add(st(_pied))
+_panneau = br(bo(0, 0, 14, 30, 112, 340) | cut(bo(0, 0, 99, 16, 0, 900)))
+masse = _mass | cut(br(porte(17, 3, 92))) | cut(st(porte(13.6, 6, 86))) | cut(br(porte(10.2, 9, 80))) | cut(st(porte(7.4, 13, 74))) | cut(_panneau) if lod == 0 else (_mass | cut(br(porte(15, 8, 88))) | cut(_panneau) if lod == 1 else _mass)
+# The caps: eight flats, two slopes.
+def oc(a, b, c) = [(a - c, -b), (a, -b + c), (a, b - c), (a - c, b), (-a + c, b), (-a, b - c), (-a, -b + c), (-a + c, -b)]
+def coiffe(s) = loft([(640, oc(9.5, 12, 3)), (668, oc(8, 10, 3)), (669, oc(6, 8, 2.4)), (684, oc(4.4, 5.6, 1.8)), (700, oc(.1, .5, .04))]) | move(s * _x, 0, 0) | br()
+coiffes = union([coiffe(-1), coiffe(1)])
+# The sun between them: straight blades from one point, the middle one the longest, each cut to a point.
+_n = by(9, 7, 5)
+def rai(a, l, w) = extrude2d([(-.7, 9), (.7, 9), (w * .5, l * .62), (0, l), (-w * .5, l * .62)], -13, 13, plane="xz") | rot(0, a, 0)
+soleil = union([rai(-80 + 160 * i / (_n - 1), 76 - 53 * abs(2 * i / (_n - 1) - 1) ** .85, 10) | move(0, 0, 388) for i in range(_n)]) | br()
+moyeu = extrude2d([(-13, 0), (13, 0), (10.5, 9), (4.5, 12.5), (-4.5, 12.5), (-10.5, 9)], -17, 17, plane="xz") | move(0, 0, 390) | br()
+# (From afar the caps are one with the mass: they must never be left out.)
+def pyr(s) = loft([(645, rect2d(20, 24)), (700, rect2d(.2, .2))]) | move(s * _x, 0, 0) | br()
+masse = masse | add(union([pyr(-1), pyr(1)])) if lod == 2 else masse

@@ -1,0 +1,19 @@
+# La paquebot : cinq ponts aux angles pleins et ronds, l'un sur l'autre, contre une haute lame a redents.
+X = [143, 130, 103, 77, 54]
+Y = [138, 116, 95, 75, 57]
+Z = [54, 182, 264, 316, 346]
+ns = by(7, 3, 1)
+g = by(0, 2, 2)
+def co(hx, hy, r, sx, sy, a0) = [(sx*(hx-r) + r*cos((a0+90*i/ns)*pi/180), sy*(hy-r) + r*sin((a0+90*i/ns)*pi/180)) for i in range(ns+1)]
+def ro(hx, hy, r) = co(hx, hy, r, 1, 1, 0) + co(hx, hy, r, -1, 1, 90) + co(hx, hy, r, -1, -1, 180) + co(hx, hy, r, 1, -1, 270)
+def pont(i) = extrude2d(ro(X[i]+g, Y[i]+g, .6*Y[i]), 0, Z[i])
+masse = union([pont(i) for i in range(5)] if lod < 2 else [pont(1), pont(2), pont(3), pont(4), box(270, 264, 54, z0=0)]) | mat("MACHINE" if lod == 0 else "PIERS", color=(.3,.3,.3))
+# La lame : une ame sombre entre deux joues de pierre, un aileron de bronze qui les depasse.
+A = [146, 126, 108, 92, 76, 58, 40]
+B = [70, 196, 300, 392, 446, 484, 506]
+def pr(n, dy, dz) = [(A[0]-dy, 0)] + [(A[q//2]-dy, B[q//2 if q%2 == 0 else q//2]+dz) if q%2 == 0 else (A[q//2+1]-dy, B[q//2]+dz) for q in range(2*n-1)]
+def pro(n, dy, dz) = pr(n, dy, dz) + [(-y, z) for (y, z) in [pr(n, dy, dz)[2*n-1-i] for i in range(2*n)]]
+def tr(n, dy, dz, x0, x1) = extrude2d(pro(n, dy, dz), x0, x1, plane="yz")
+ame = tr(7, 5, -4, -13, 13) | mat("MACHINE", color=(.15,.15,.15))
+joues = (union([tr(6, 1.5, 0, 12, 21), tr(6, 1.5, 0, -21, -12)]) if lod < 2 else union([box(42, 284, 70, z0=0), box(42, 236, 196, z0=0), box(42, 186, 392, z0=0), box(42, 124, 484, z0=0)])) | mat("STONE", color=(.6,.55,.45))
+aileron = (union([tr(7, -2, 10, -3, 3), box(12, 62, 60, z0=450), box(9, 44, 74, z0=450), box(4, 26, 88, z0=450)]) if lod < 2 else box(14, 60, 80, z0=445)) | mat("TRIM", color=(.7,.5,.2))

@@ -1,0 +1,55 @@
+# The lantern: a shaft of pale stone whose corners step in, and set in its top, between four stepped pylons, a tall head of metal with
+# eight sides, all upright blades, drawn in twice under a cap of eight flats.
+def bx(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0) | move((x0 + x1) / 2, (y0 + y1) / 2, 0)
+def sq(w) = [(-w/2,-w/2),(w/2,-w/2),(w/2,w/2),(-w/2,w/2)]
+def oct(a) = [(a / cos(pi/8) * cos(pi/8 + pi/4*i), a / cos(pi/8) * sin(pi/8 + pi/4*i)) for i in range(8)]
+def stone(m) = m | mat("STONE", color=(.7,.64,.54))
+def gold(m) = m | mat("TRIM", color=(.7,.5,.2), metallic=.8)
+def glass(m) = m | mat("WATER", color=(.02,.03,.04))
+def dark(m) = m | mat("MACHINE", color=(.13,.13,.13))
+def four(m) = union([m | rot(0,0,a) for a in [0, 90, 180, 270]])
+def eight(m) = union([m | rot(0,0,45*i) for i in range(8)])
+# A square whose corners step in twice, c metres in all.
+def mass(h, z, c) = union([box(2*h, 2*(h-c), z, z0=0), box(2*(h-c), 2*h, z, z0=0), box(2*(h-c/3), 2*(h-c*2/3), z, z0=0), box(2*(h-c*2/3), 2*(h-c/3), z, z0=0)])
+def cross(a, h, z) = union([box(2*a, 2*h, z, z0=0), box(2*h, 2*a, z, z0=0)])
+def strip(x, w, h, z0, z1, d=2.8) = bx(x - w/2, x + w/2, -h - (0.5 if lod else 2), -h + d, z0, z1)
+
+_body = loft([(0,sq(134)),(78,sq(134)),(78.1,sq(112)),(158,sq(112)),(158.1,sq(80)),(338,sq(80))]) if lod == 2 else union([mass(69, 78, 18), cross(31, 73, 92), mass(55, 140, 15), cross(27, 59, 176), mass(42, 338, 13.5), cross(23, 44.6, 330)])
+_w = [strip(s*16.4, 7, 44.6, 178, 316) for s in [-1,1]] + [strip(s*31.6, 4.6, 42, 142, 300) for s in [-1,1]] + [strip(s*x, 7, 59, 94, 162) for s in [-1,1] for x in [12.4, 21]] + [strip(s*36.4, 5, 55, 80, 126) for s in [-1,1]] + [strip(s*x, 5.4, 69, 10, 64) for s in [-1,1] for x in [36.6, 46]]
+# The axis, and the door at its foot.
+_f = [bx(-4.6, 4.6, -h - 9, -h + 5.5, z0, z1) for (h, z0, z1) in [(73, 58, 98), (59, 92, 182), (44.6, 176.5, 336)]]
+_d = [bx(-20, 20, -80, -70, -9, 44), bx(-14.5, 14.5, -80, -66.5, -9, 52), bx(-9, 9, -80, -62.5, -9, 60)]
+masse = stone(_body) if lod else (stone(_body) | cut(four(glass(union(_w)))) | cut(four(gold(union(_f)))) | cut(four(stone(_d[0]))) | cut(four(gold(_d[1]))) | cut(four(glass(_d[2]))))
+# (Dark metal, not glass: from further off a wide pane would mirror the sky.)
+vitres = dark(four(union([strip(s*16.4, 7 if lod == 1 else 9, 44.6 if lod == 1 else 40, 178, 316) for s in [-1,1]] + ([] if lod == 2 else [strip(s*31.6, 4.6, 42, 142, 300) for s in [-1,1]] + [strip(s*16.7, 14, 59, 94, 162) for s in [-1,1]]))))
+
+# Piers: two by the axis, past the roof; one in the angle of each step of the corners; at the corners of the bays.
+def shaft(x, y, w, z0, z1) = bx(x-w/2, x+w/2, y-w/2, y+w/2, z0, z1)
+def step(x, y, w, z, t) = loft([(z-.5, sq(w*.86)), (z+t, sq(w*.3))] if lod else [(z-.5, sq(w*.86)), (z+t*.38, sq(w*.86)), (z+t*.4, sq(w*.54)), (z+t*.72, sq(w*.54)), (z+t, sq(w*.12))]) | move(x, y, 0)
+_p = [(s*8.6, -44.4, 6, 176, 344, 9) for s in [-1,1]] + [(s*8, -58.6, 5.6, 92, 186, 8) for s in [-1,1]] + [(-51, -51, 8, 78, 150, 12), (-64.6, -64.6, 8, 0, 88, 12)]
+_n = [(s*22.6, -44, 4.6, 176, 338, 7) for s in [-1,1]] + [(s*26, -58, 5, 92, 182, 7) for s in [-1,1]] + [(s*28.6, -71, 5.4, 0, 98, 8) for s in [-1,1]] + [(s*9, -71.6, 5.4, 60, 101, 8) for s in [-1,1]]
+_all = _p if lod else _p + _n
+def ridge(x, y, w, z0, z1, t) = loft([(z0, sq(w)), (z1, sq(w)), (z1+.1, sq(w*.7)), (z1+t*.7, sq(w*.7)), (z1+t, [(-w*.35,-w*.05),(w*.35,-w*.05),(w*.35,w*.05),(-w*.35,w*.05)])]) | move(x, y, 0)
+piles = stone(four(union([shaft(q[0], q[1], q[2], q[3], q[4]) for q in _p] + ([] if lod else [ridge(q[0], q[1], q[2], q[3], q[4], q[5]) for q in _n])))) if lod < 2 else stone(box(1,1,1,z0=1))
+pointes = gold(four(union([step(q[0], q[1], q[2], q[4], q[5]) for q in _p]))) if lod < 2 else gold(box(1,1,1,z0=1))
+# The four pylons: the corners of the shaft go on, in three steps.
+_y = [bx(-41.6, -29, -33, -25, 330, 352), bx(-33, -25, -41.6, -29, 330, 352), bx(-37.4, -25, -37.4, -25, 330, 362), bx(-33.6, -24, -33.6, -24, 330, 372)]
+pylones = stone(four(union(_y if lod == 0 else [_y[2]]))) if lod < 2 else stone(box(1,1,1,z0=1))
+coiffes = gold(four(union([bx(-32, -25, -32, -25, 370, 376)] + ([] if lod else [bx(-30.4, -26, -30.4, -26, 375, 381), bx(-36, -34.6, -36, -27, 361, 364), bx(-34.6, -27, -36, -34.6, 361, 364)])))) if lod < 2 else gold(box(1,1,1,z0=1))
+
+# The head.
+# (Of bronze, and set well behind the blades: what sees little of the sky is lit gold by night, without a lamp.)
+tete = gold(union([extrude2d(oct(30), 320, 404), extrude2d(oct(22.5), 400, 436), extrude2d(oct(14), 430, 456)])) if lod == 0 else gold(loft([(330, oct(34)), (406, oct(34)), (406.1, oct(26)), (438, oct(26)), (438.1, oct(17)), (456, oct(17))])) if lod == 1 else gold(loft([(330, oct(35)), (408, oct(35)), (408.1, oct(26)), (440, oct(26))]))
+# A blade that stands off a side, its top cut back in two steps: (along it, width, face, how far out, from, to).
+def lam(x, w, a, o, z0, z1) = extrude2d([(-a - o, z0), (-a + 5, z0), (-a + 5, z1), (-a - o*.3, z1), (-a - o*.3, z1 - 5), (-a - o, z1 - 9)], x - w/2, x + w/2, plane="yz")
+def lb(x, w, a, o, z0, z1) = extrude2d([(-a - o, z0), (-a + 1, z0), (-a + 1, z1), (-a - o, z1 - 7)], x - w/2, x + w/2, plane="yz")
+_k = [lam(s*x, 1.5, 34, 2.6, 338, z) for s in [-1,1] for (x, z) in [(2.4, 420), (7.2, 415)]] + [lam(s*x, 1.4, 26, 2.2, 404, z) for s in [-1,1] for (x, z) in [(2.3, 449), (6.4, 445)]] + [lam(s*2.2, 1.3, 17, 1.8, 436, 463) for s in [-1,1]]
+# And one down each of the eight edges, heavier and higher.
+_a = [lam(0, 3.4, 34/cos(pi/8) - 1.4, 4, 338, 412), lam(0, 3, 26/cos(pi/8) - 1.2, 3.4, 404, 443), lam(0, 2.6, 17/cos(pi/8) - 1, 2.8, 436, 461)]
+_a1 = [lb(0, 5, 34/cos(pi/8) - 1.4, 3.6, 338, 412), lb(0, 4, 26/cos(pi/8) - 1.2, 3, 404, 443)]
+lames = gold(eight(union(_k))) if lod == 0 else gold(box(1,1,1,z0=1))
+# The edges are of the stone of the shaft, and beside them the sides are closed with dark panels.
+aretes = stone(eight(union(_a)) | rot(0,0,22.5)) if lod == 0 else stone(eight(union(_a1)) | rot(0,0,22.5)) if lod == 1 else stone(box(1,1,1,z0=1))
+def pan(x0, x1, a, z0, z1) = bx(x0, x1, -a, -a + 5, z0, z1)
+panneaux = dark(eight(union([pan(7.6, 12.6, 33.4, 336, 405), pan(-12.6, -7.6, 33.4, 336, 405), pan(6.6, 9.4, 25.4, 402, 437), pan(-9.4, -6.6, 25.4, 402, 437)]))) if lod == 0 else dark(eight(union([pan(-9.6, 9.6, 34.5, 340, 402), pan(-7, 7, 26.5, 408, 435)]))) if lod == 1 else dark(box(1,1,1,z0=1))
+coiffe = gold(loft([(452, oct(14.4)), (460, oct(14)), (460.1, oct(10.6)), (466, oct(10.2)), (466.1, oct(6.8)), (471, oct(6.4)), (479.5, oct(.6))] if lod < 2 else [(438, sq(36)), (479, sq(2))]))

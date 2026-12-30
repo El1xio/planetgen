@@ -1,0 +1,26 @@
+# L'hotel de ville : un corps central a gradins, deux ailes et deux avant-corps en escalier, une couronne octogonale.
+g = by(0, 3.5, 3.5)
+def bx(x0, x1, w, z) = union([box(x1-x0, 2*(w+g), z, z0=0, at=((x0+x1)/2+g*.5, 0, 0)), box(x1-x0, 2*(w+g), z, z0=0, at=(-(x0+x1)/2-g*.5, 0, 0))])
+def by_(x0, x1, w, z) = bx(x0, x1, w, z) | rot(0, 0, 90)
+def sq(w, z) = box(2*(w+g), 2*(w+g), z, z0=0)
+def oct(a, z0, z1) = extrude2d([(a/cos(pi/8)*cos(pi/8+i*pi/4), a/cos(pi/8)*sin(pi/8+i*pi/4)) for i in range(8)], z0, z1)
+_ailes = [bx(60, 104, 60, 182), bx(100, 128, 52, 146), bx(120, 148, 44, 108)]
+_avant = [by_(60, 98, 52, 150), by_(94, 124, 44, 116), by_(118, 148, 36, 84)]
+_st = "STONE" if lod == 0 else "PIERS"
+_corps = [sq(72, 226), sq(62, 250) | mat(_st, color=(.6,.55,.45)), oct(by(50, 60, 57), 240, by(309, 319, 319))]
+_pied = [box(300, 190, 56, z0=0), box(190, 300, 56, z0=0), box(262, 262, 44, z0=0)]
+_pied = [m | mat(_st, color=(.6,.55,.45)) for m in _pied]
+_loin = [box(290,290,50,z0=0), box(298,108,106,z0=0), box(222,112,176,z0=0), box(100,252,118,z0=0), sq(68,243), oct(56,200,316)]
+_m = "MACHINE" if lod == 0 else "PIERS"
+masse = union([m | mat(_m, color=(.3,.3,.3)) for m in _ailes + _avant] + _corps[1:2] + [m | mat(_m, color=(.3,.3,.3)) for m in _corps[0:1] + _corps[2:3]] + _pied) if lod < 2 else union(_loin) | mat("PIERS", color=(.3,.3,.3))
+# Les angles pleins du corps : des pylones a gradins.
+def py(w, c, z) = box(w, w, z, z0=40, at=(c, c, 0))
+pylones = union([rot(union([py(20, 66, 200), py(15, 65, 216), py(10, 64, 226), py(12, 55, 238), py(7, 54, 248)] if lod == 0 else [py(18, 66, 222)]), 0, 0, 90*i) for i in range(4)]) | mat("STONE", color=(.6,.55,.45))
+# La couronne : la frise, puis cinq gradins de bronze et une pointe a facettes.
+frise = oct(52.5, 292, 310) | mat("TRIM", color=(.6,.55,.45))
+def tip(a0, z0, a1, z1) = loft([(z0, _o(a0)), (z1, _o(a1))])
+def _o(a) = [(a/cos(pi/8)*cos(pi/8+i*pi/4), a/cos(pi/8)*sin(pi/8+i*pi/4)) for i in range(8)]
+# Un degre : un mur droit, une arete abattue, et huit aretiers qui depassent.
+def dg(a, z0, z1) = loft([(z0, _o(a)), (z1-2, _o(a)), (z1, _o(a-2.6))])
+def art(a, z0, z1) = [box(5, 3.4, z1-z0, z0=z0) | move(a/cos(pi/8)-1, 0, 0) | rot(0, 0, 22.5+45*i) for i in range(8)]
+toit = (union([dg(46, 306, 328), dg(34.5, 322, 347), dg(23, 340, 364), tip(14, 360, .4, 379.4)] + art(46, 306, 331) + art(34.5, 324, 350) + art(23, 342, 366)) if lod < 2 else tip(48, 306, 1, 379)) | mat("TRIM", color=(.7,.5,.2))

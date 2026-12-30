@@ -1,0 +1,65 @@
+# The gate: a door of straight frames, one in another, more than a hundred metres high, in shoulders that climb like stairs; and over it a
+# fall of bronze blades, narrow at the roof, wider at every step on its way down to the lintel. The same before and behind.
+def bx(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0) | move((x0 + x1) / 2, (y0 + y1) / 2, 0)
+def re(w, d) = [(-w/2,-d/2),(w/2,-d/2),(w/2,d/2),(-w/2,d/2)]
+def sq(w) = re(w, w)
+def stone(m) = m | mat("STONE", color=(.7,.64,.54))
+def gold(m) = m | mat("TRIM", color=(.7,.5,.2), metallic=.8)
+def glass(m) = m | mat("WATER", color=(.02,.03,.04))
+def dark(m) = m | mat("MACHINE", color=(.13,.13,.13))
+def two(m) = union([m, m | rot(0,0,180)])
+def turned(m) = m | rot(0,0,90)
+# A mass whose corners step in.
+def mass(w, d, z, c) = box(w, d, z, z0=0) if lod else union([box(w, d - 2*c, z, z0=0), box(w - 2*c, d, z, z0=0), box(w - c, d - c, z, z0=0)])
+def strip(x, w, h, z0, z1, d=2.8) = bx(x - w/2, x + w/2, -h - (0.5 if lod else 2), -h + d, z0, z1)
+
+M = [(132,112,84,8), (120,104,112,7), (108,96,136,6), (96,86,158,6), (84,72,318,6), (70,60,344,5), (57,50,365,5), (43,41,382,4)]
+_body = loft([(0,re(130,112)),(84,re(130,112)),(84.1,re(112,100)),(136,re(112,100)),(136.1,re(84,74)),(320,re(84,74)),(320.1,re(66,58)),(362,re(66,58)),(362.1,re(42,40)),(388,re(42,40))]) if lod == 2 else union([mass(q[0], q[1], q[2], q[3]) for q in M] + [box(82, 118, 146, z0=0), box(68, 116, 154, z0=0), box(52, 114, 162, z0=0), box(28, 30, 394, z0=0)])
+# The frames of the door, from the widest in.
+_o = [bx(-31, 31, -70, -53.5, -9, 132), bx(-26, 26, -70, -48, -9, 125), bx(-21, 21, -70, -42.5, -9, 118), bx(-16, 16, -70, -37, -9, 111)]
+# The bed of the fall, at each level of the front: (its face, from, to, half width).
+_l = [(36, 157, 220, 22.6), (36, 157, 276, 15.6), (36, 157, 313, 8.7), (30, 319, 340, 8.7), (25, 345, 361, 8.7), (20.5, 366, 379, 8.7)]
+_bed = [bx(-q[3], q[3], -q[0] - 9, -q[0] + 6.5, q[1], q[2]) for q in _l]
+# Windows: beside the fall; on the flanks, three and two; low down.
+_w = [strip(s*30.4, 6, 36, 159, 300) for s in [-1,1]] + [strip(s*15, 5, 30, 320, 339) for s in [-1,1]] + [strip(s*22.6, 5, 30, 320, 339) for s in [-1,1]] + [strip(s*15, 5, 25, 346, 361) for s in [-1,1]] + [strip(s*47, 6, 52, 14, 70) for s in [-1,1]]
+_w2 = [strip(y, 7.4, 42, 159, 304) for y in [-9.6, 0, 9.6]] + [strip(s*21.6, 5.4, 42, 159, 290) for s in [-1,1]] + [strip(y, 5.4, 35, 320, 339) for y in [-15.6, -7.8, 0, 7.8, 15.6]] + [strip(y, 5, 28.5, 346, 361) for y in [-7.8, 0, 7.8]] + [strip(y, 4, 21.5, 367, 379) for y in [-4, 4]] + [strip(s*y, 5, 66, 12, 66) for s in [-1,1] for y in [11.6, 43]]
+_flank = bx(-6, 6, -75, -61, -9, 60)
+masse = stone(_body) if lod == 2 else (stone(_body) | cut(two(stone(_o[0]))) | cut(two(gold(_o[1]))) | cut(two(stone(_o[2]))) | cut(two(glass(_o[3])))) if lod else (stone(_body) | cut(two(stone(_o[0]))) | cut(two(gold(_o[1]))) | cut(two(stone(_o[2]))) | cut(two(glass(_o[3]))) | cut(two(gold(union(_bed)))) | cut(two(glass(union(_w)))) | cut(turned(two(glass(union(_w2))))) | cut(turned(two(gold(_flank)))))
+# (Dark metal, not glass: from further off a wide pane would mirror the sky.)
+vitres = dark(union([two(strip(s*29.8, 6.4, 37 if lod == 2 else 36, 159, 312)) for s in [-1,1]] + [turned(two(union([strip(y, 7.4 if lod == 1 else 6, 42 if lod == 1 else 42.4, 159, 306) for y in ([-9.6, 0, 9.6] if lod == 1 else [-8, 8])])))])) if lod else glass(box(1,1,1,z0=1))
+lits = gold(union([two(bx(-q[3], q[3], -q[0] - 1.4, -q[0] + 1, q[1], q[2])) for q in ([_l[1], _l[3]] if lod == 2 else _l)]))
+
+# The blades: (x, width, how far out, top, bottom over the door).
+B = [(0, 2.8, 4.6, 419, 119), (7, 2.6, 4, 411, 123), (14, 2.6, 3.4, 318, 127), (21, 2.6, 2.8, 258, 131)]
+# (The fronts: their face, from, to.)
+F = [(36, 150, 318), (30, 314, 344), (25, 340, 365), (20.5, 361, 382)]
+def blade(x, w, h, o, z0, z1) = extrude2d([(-h - o, z0), (-h + 7, z0), (-h + 7, z1), (-h - o*.35, z1), (-h - o*.35, z1 - 3), (-h - o*.7, z1 - 3), (-h - o*.7, z1 - 7), (-h - o, z1 - 7)] if lod == 0 else [(-h - o, z0), (-h + 2, z0), (-h + 2, z1), (-h - o, z1 - 6)], x - w/2, x + w/2, plane="yz")
+_b = [B[0], B[1], B[3]] if lod else B
+_w3 = 2 if lod else 1
+lames = gold(union([box(32, 77, 270, z0=0), box(16, 77, 316, z0=0), box(16, 60, 368, z0=0)])) if lod == 2 else gold(two(union([blade(s*q[0], q[1]*_w3, f[0], q[2], f[1], min(f[2] + 9 - q[0]*.3, q[3])) for q in _b for f in F for s in ([1] if q[0] == 0 else [-1,1]) if q[3] > f[1] + 12])))
+_hang = [blade(s*q[0], q[1], 59, q[2]*.7, q[4], (170 if q[0] < 6 else 163 if q[0] < 20 else 155)) for q in B for s in ([1] if q[0] == 0 else [-1,1])]
+# Where the two falls rise from: blades from front to back, in steps.
+def crete(x, w, h, z) = extrude2d([(-h, 372), (h, 372), (h, z - 14), (h - 3, z - 14), (h - 3, z - 7), (h - 6.5, z - 7), (h - 6.5, z), (-h + 6.5, z), (-h + 6.5, z - 7), (-h + 3, z - 7), (-h + 3, z - 14), (-h, z - 14)], x - w/2, x + w/2, plane="yz")
+source = gold(union([crete(0, 3, 17.5, 419.5)] + [crete(s*q[0], 2.6, q[1], q[2]) for s in [-1,1] for q in [(7, 16.8, 410), (13, 15.8, 400)]])) if lod == 0 else gold(union([crete(0, 4, 17.5, 419.5), crete(8, 6, 16.4, 407), crete(-8, 6, 16.4, 407)])) if lod == 1 else gold(loft([(386, re(30, 32)), (404, re(22, 26)), (404.1, re(6, 22)), (419, re(6, 22))]))
+# Ribs of stone between the windows of the head, each past its roof.
+def rib(x, h, w, z0, z1) = bx(x - w/2, x + w/2, -h - 1.3, -h + 3, z0, z1)
+_r = [rib(s*x, 30, 2.6, 314, z) for s in [-1,1] for (x, z) in [(11, 352), (18.8, 349), (26.8, 346)]] + [rib(s*x, 25, 2.6, 340, z) for s in [-1,1] for (x, z) in [(11, 372), (19, 369)]] + [rib(s*10.4, 20.5, 2.6, 361, 388) for s in [-1,1]]
+_r2 = [rib(s*x, 35, 2.4, 314, z) for s in [-1,1] for (x, z) in [(3.9, 353), (11.7, 350), (19.4, 347)]] + [rib(s*x, 28.5, 2.4, 340, z) for s in [-1,1] for (x, z) in [(3.9, 374), (11.7, 371)]] + [rib(0, 21.5, 2.6, 361, 390), rib(7.6, 21.5, 2.6, 361, 387), rib(-7.6, 21.5, 2.6, 361, 387)]
+# Buttresses that climb the shoulders in steps.
+_e = [(69,0),(69,96),(61,96),(61,132),(53,132),(53,168),(40,168),(40,0)]
+_but = union([extrude2d(_e, s*28 - 5, s*28 + 5, plane="xz") for s in [-1,1]])
+nervures = stone(union([two(union(_r)), turned(two(union(_r2))), two(_but)])) if lod == 0 else stone(two(_but))
+# Between them, thinner, blades of stone.
+_v = [(3.5, 36, 157, 322), (3.5, 30, 319, 348), (3.5, 25, 345, 369), (3.5, 20.5, 366, 386), (10.5, 36, 157, 284), (17.5, 36, 157, 228)]
+filets = stone(two(union([bx(s*q[0] - .65, s*q[0] + .65, -q[1] - 1, -q[1] + 7, q[2], q[3]) for q in _v for s in [-1,1]]))) if lod == 0 else stone(two(union([bx(s*3.6 - .8, s*3.6 + .8, -37.8, -35, 157, 322) for s in [-1,1]])))
+rideau = gold(two(union(_hang))) if lod == 0 else gold(two(bx(-24, 24, -62, -58, 129, 152)))
+
+# Piers in the notches of the corners, and their heads.
+def step(x, y, w, z, t) = loft([(z-.5, sq(w*.86)), (z+t, sq(w*.3))] if lod else [(z-.5, sq(w*.86)), (z+t*.38, sq(w*.86)), (z+t*.4, sq(w*.54)), (z+t*.72, sq(w*.54)), (z+t, sq(w*.12))]) | move(x, y, 0)
+def shaft(x, y, w, z0, z1) = bx(x-w/2, x+w/2, y-w/2, y+w/2, z0, z1)
+P = [(q[0]/2 - q[3]*.62, q[1]/2 - q[3]*.62, q[3]*1.1, 0 if i == 0 else M[i-1][2] - 2, q[2] + 5, q[3]*1.5) for (i, q) in [(0,M[0]),(1,M[1]),(2,M[2]),(3,M[3]),(4,M[4]),(5,M[5]),(6,M[6]),(7,M[7])]]
+_q = [P[0], P[2], P[4], P[5]] if lod else [P[0], P[2], P[4], P[5], P[6], P[7]]
+_g = [(38.6, 56.4, 5.4, 0, 152, 9)]
+piles = stone(union([shaft(s*q[0], t*q[1], q[2], q[3], q[4]) for q in (_q if lod else _q + _g) for s in [-1,1] for t in [-1,1]])) if lod < 2 else stone(box(1,1,1,z0=1))
+_cap = [bx(a, b, y - 4, y + 4, z - 1, z + 2.6) for (a, b, z) in [(62, 68, 96), (54, 60, 132), (44, 52, 168)] for y in [-28, 28]] + [bx(a, b, y - 2, y + 2, z + 1, z + 5.4) for (a, b, z) in [(62, 66, 96), (54, 58, 132), (44, 50, 168)] for y in [-28, 28]]
+pointes = gold(union([step(s*q[0], t*q[1], q[2], q[4], q[5]) for q in (_q if lod else _q + _g) for s in [-1,1] for t in [-1,1]] + ([] if lod else [two(union(_cap))]))) if lod < 2 else gold(box(1,1,1,z0=1))
