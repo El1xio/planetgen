@@ -63,6 +63,9 @@ struct Targets {
     size: [u32; 2],
     now: wgpu::TextureView,
     past: [wgpu::TextureView; 2],
+    /// Beside each, for a city, what `KEPT` keeps (else a single pixel).
+    kept: [wgpu::TextureView; 2],
+    city: bool,
 }
 
 #[derive(Default)]
@@ -143,18 +146,50 @@ fn settle_city() -> String {
         // (Of a dark sky a hundredth is much.)
         ("mean - dev * 2.6 - 0.015", "mean - dev * 2.6 - min(0.015, 0.002 + 0.10 * mean.x)"),
         ("mean + dev * 2.6 + 0.015", "mean + dev * 2.6 + min(0.015, 0.002 + 0.10 * mean.x)"),
-        // (Once the view rests, a line of light thinner than a pixel, seen in some frames and missed in others,
-        // is no longer taken for gone at each miss: it would flicker. While it moves by less than a pixel, far off,
-        // for a few frames only, or what comes out from behind a tower would trail.)
-        ("let was = back(clamp(into(sharp(uv, size)), a, b));", "let kept = into(sharp(uv, size));\n    let was = back(mix(clamp(kept, a, b), kept, select(max(2.0 * S.fore.w, 0.8 * smoothstep(1.5, 0.3, length(uv * size - pos.xy)) * smoothstep(100.0, 250.0, d)), 0.0, sky || flies || left > 0.0)));"),
         ("select(max(lo, mean - dev)", "select(max(lo - 0.25 * dev, mean - dev)"),
         ("select(min(up_, mean + dev)", "select(min(up_ + 0.25 * dev, mean + dev)"),
+        // Lines thinner than a pixel (grooves of the roofs, ledges) are seen in one frame out of a few: told by this
+        // frame alone what the past may be, they would be forgotten and found again, and blink. Once the view rests, the
+        // past is no longer told anything. While it moves slowly, the darkest and the lightest seen there are kept too,
+        // and fade towards those of now (`kept`: they, how far, 1: known).
+        ("    let was = back(clamp(into(sharp(uv, size)), a, b));\n    // (Fresher where it moves by a good part of a pixel.)\n    let moved = length((uv - pos.xy / size) * size);\n", KEPT),
     ] {
         debug_assert!(text.contains(a));
         text = text.replace(a, b);
     }
-    text
+    let entry = "@fragment\nfn fs_settle(@builtin(position) pos: vec4f) -> @location(0) vec4f {";
+    debug_assert!(text.contains(entry));
+    text.replace(entry, KEEPS)
 }
+
+/// The entry of the settling of a city, which keeps two pictures.
+const KEEPS: &str = "@group(0) @binding(6) var known: texture_2d<f32>;
+var<private> kept: vec4f = vec4f(0.0);
+struct Settled { @location(0) picture: vec4f, @location(1) kept: vec4f }
+@fragment
+fn fs_settle(@builtin(position) pos: vec4f) -> Settled {
+    let picture = settled(pos);
+    return Settled(picture, kept);
+}
+fn settled(pos: vec4f) -> vec4f {";
+const KEPT: &str = "    // (Fresher where it moves by a good part of a pixel.)
+    let moved = length((uv - pos.xy / size) * size);
+    var least = a;
+    var most = b;
+    kept = vec4f(a.x, b.x, d * 0.001, f32(!sky && !flies));
+    let old = textureLoad(known, clamp(vec2i(uv * size), vec2i(0), hi), 0);
+    // (What comes out from behind something else has nothing to do with what was there.)
+    if (old.w > 0.5 && !flies && !sky && abs(old.z - kept.z) < 0.1 * kept.z) {
+        let fades = mix(0.05, 0.15, smoothstep(0.0, 8.0, moved));
+        kept = vec4f(min(a.x, mix(old.x, a.x, fades)), max(b.x, mix(old.y, b.x, fades)), kept.z, 1.0);
+        // (Not at speed: the past, often moved, would draw a rim round what stands before something else.)
+        let slow = smoothstep(1.5, 0.3, moved);
+        least -= slow * (a.x - kept.x) * vec3f(1.0, 0.5, 0.5);
+        most += slow * (kept.y - b.x) * vec3f(1.0, 0.5, 0.5);
+    }
+    let all = into(sharp(uv, size));
+    let was = back(mix(clamp(all, least, most), all, select(2.0 * S.fore.w, 0.0, sky || flies || left > 0.0)));
+";
 
 /// Evenly spread points, -0.5 to 0.5.
 fn halton(mut k: u32, base: u32) -> f32 {
@@ -202,18 +237,18 @@ impl Finish {
         });
         let settle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("settle"),
-            entries: &[entry(0, uniform), entry(1, tex(false, D2)), entry(2, tex(true, D2)), entry(3, tex(false, D2)), entry(4, sampler), entry(5, tex(false, D2))],
+            entries: &[entry(0, uniform), entry(1, tex(false, D2)), entry(2, tex(true, D2)), entry(3, tex(false, D2)), entry(4, sampler), entry(5, tex(false, D2)), entry(6, tex(false, D2))],
         });
         let text = wild_text();
         let module = |label, text: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) });
-        let make = |name: &str, text: &str, module: &wgpu::ShaderModule, layouts: &[Option<&wgpu::BindGroupLayout>], vs: &str, fs: &str, format: wgpu::TextureFormat| {
+        let make = |name: &str, text: &str, module: &wgpu::ShaderModule, layouts: &[Option<&wgpu::BindGroupLayout>], vs: &str, fs: &str, formats: &[Option<wgpu::ColorTargetState>]| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(name), bind_group_layouts: layouts, ..Default::default() });
             with_cache(device, name, text, |cache| {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(name),
                     layout: Some(&layout),
                     vertex: wgpu::VertexState { module, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
-                    fragment: Some(wgpu::FragmentState { module, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(format.into())] }),
+                    fragment: Some(wgpu::FragmentState { module, entry_point: Some(fs), compilation_options: Default::default(), targets: formats }),
                     primitive: Default::default(),
                     depth_stencil: None,
                     multisample: Default::default(),
@@ -227,12 +262,15 @@ impl Finish {
         let calm_m = module("settle city", &calm);
         let on = format!("low-show-{output:?}").to_lowercase();
         let buffer = |label, size| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let one = [Some(PICTURE.into())];
+        let two = [Some(PICTURE.into()), Some(PICTURE.into())];
+        let shown = [Some(output.into())];
         Pipes {
-            composite: make("low-composite", &text, &low_m, &[Some(layout0), Some(&layout)], "vs_low", "fs_low", PICTURE),
-            settle: make("low-settle", SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_settle", PICTURE),
-            settle_city: make("low-settle-city", &calm, &calm_m, &[Some(&settle_layout)], "vs_settle", "fs_settle", PICTURE),
-            show_city: make(&format!("{on}-city"), &calm, &calm_m, &[Some(&settle_layout)], "vs_settle", "fs_show", output),
-            show: make(&on, SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_show", output),
+            composite: make("low-composite", &text, &low_m, &[Some(layout0), Some(&layout)], "vs_low", "fs_low", &one),
+            settle: make("low-settle", SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_settle", &one),
+            settle_city: make("low-settle-city", &calm, &calm_m, &[Some(&settle_layout)], "vs_settle", "fs_settle", &two),
+            show_city: make(&format!("{on}-city"), &calm, &calm_m, &[Some(&settle_layout)], "vs_settle", "fs_show", &shown),
+            show: make(&on, SETTLE, &settle_m, &[Some(&settle_layout)], "vs_settle", "fs_show", &shown),
             low: buffer("low picture", 32),
             settle_u: buffer("settle", 128),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { label: Some("settle"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
@@ -246,11 +284,11 @@ impl Finish {
         self.pipes.get_or_init(|| Self::compile(device, layout0, output));
     }
 
-    fn targets(&mut self, device: &wgpu::Device, size: [u32; 2]) {
-        if self.targets.as_ref().is_some_and(|t| t.size == size) {
+    fn targets(&mut self, device: &wgpu::Device, size: [u32; 2], city: bool) {
+        if self.targets.as_ref().is_some_and(|t| t.size == size && t.city == city) {
             return;
         }
-        let tex = |label| {
+        let tex = |label, size: [u32; 2]| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -264,7 +302,7 @@ impl Finish {
                 })
                 .create_view(&Default::default())
         };
-        self.targets = Some(Targets { size, now: tex("low picture"), past: [tex("low picture before"), tex("low picture settled")] });
+        self.targets = Some(Targets { size, now: tex("low picture", size), past: [tex("low picture before", size), tex("low picture settled", size)], kept: [(); 2].map(|_| tex("low picture kept", if city { size } else { [1; 2] })), city });
         self.reset();
     }
 
@@ -278,7 +316,7 @@ impl Finish {
         } else {
             self.wild.prepare(device);
         }
-        self.targets(device, size);
+        self.targets(device, size, town.is_some());
         let jitter = self.jitter();
         let pipes = self.pipes.get().expect("compiled");
         let t = self.targets.as_ref().expect("targets");
@@ -326,10 +364,11 @@ impl Finish {
             let entries: Vec<_> = r.iter().enumerate().map(|(k, r)| wgpu::BindGroupEntry { binding: k as u32, resource: r.clone() }).collect();
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("low picture"), layout, entries: &entries })
         };
-        let (was, into) = (&t.past[self.tick as usize % 2], &t.past[(self.tick as usize + 1) % 2]);
+        let [a, b] = [self.tick as usize % 2, (self.tick as usize + 1) % 2];
+        let (was, into) = (&t.past[a], &t.past[b]);
         let smooth = wgpu::BindingResource::Sampler(&pipes.sampler);
-        let settle_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth.clone(), view(&t.now)]);
-        let show_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth, view(into)]);
+        let settle_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth.clone(), view(&t.now), view(&t.kept[a])]);
+        let show_bg = bind(&pipes.settle_layout, &[pipes.settle_u.as_entire_binding(), view(&t.now), view(was), view(hdr), smooth, view(into), view(&t.kept[a])]);
         // (The city worlds have more to it.)
         if let Some(town) = &town {
             self.city.draw(device, queue, encoder, &t.now, size, planet_bg, hdr, &looks.puffs, &looks.sampler, &pipes.low, &sees, jitter, self.tick, town);
@@ -339,10 +378,11 @@ impl Finish {
             let [open, deep] = self.wild.draw(device, queue, encoder, size, &sees, jitter, self.tick, depth);
             bind(&pipes.layout, &[view(hdr), view(&looks.puffs), wgpu::BindingResource::Sampler(&looks.sampler), pipes.low.as_entire_binding(), view(open), view(deep), view(mist.unwrap_or(hdr))])
         });
-        let mut pass = |label, to: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline, groups: &[&wgpu::BindGroup]| {
+        let mut pass = |label, to: &[&wgpu::TextureView], pipeline: &wgpu::RenderPipeline, groups: &[&wgpu::BindGroup]| {
+            let to: Vec<_> = to.iter().map(|view| Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })).collect();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                color_attachments: &to,
                 timestamp_writes: crate::clock::drawn(label), ..Default::default()
             });
             pass.set_pipeline(pipeline);
@@ -352,10 +392,14 @@ impl Finish {
             pass.draw(0..3, 0..1);
         };
         if let Some(low_bg) = &low_bg {
-            pass("low picture", &t.now, &pipes.composite, &[planet_bg, low_bg]);
+            pass("low picture", &[&t.now], &pipes.composite, &[planet_bg, low_bg]);
         }
-        pass("settle", into, if town.is_some() { &pipes.settle_city } else { &pipes.settle }, &[&settle_bg]);
-        pass("show", target, if town.is_some() { &pipes.show_city } else { &pipes.show }, &[&show_bg]);
+        if town.is_some() {
+            pass("settle", &[into, &t.kept[b]], &pipes.settle_city, &[&settle_bg]);
+        } else {
+            pass("settle", &[into], &pipes.settle, &[&settle_bg]);
+        }
+        pass("show", &[target], if town.is_some() { &pipes.show_city } else { &pipes.show }, &[&show_bg]);
         self.before = Some((sees, frame.to_vec()));
         self.tick = self.tick.wrapping_add(1);
     }
