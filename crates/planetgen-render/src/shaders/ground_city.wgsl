@@ -112,7 +112,7 @@ fn lower_lights() -> f32 { return u.city.w * u.sun.w * mix(0.75, 1.0, smoothstep
 // The glow that wells up from the lowest quarters (city_tint.wgsl): of the mist, and of the walls it lights.
 fn eye_of_day() -> f32 { return smoothstep(-0.10, 0.20, G.sun.y); }
 fn welling() -> f32 { return mix(WELL_NIGHT, WELL_DAY, eye_of_day()); }
-fn wall_welling(deep: f32) -> f32 { return 4.5 * welling() * smoothstep(60.0, 800.0, deep) * exp(-deep / 2600.0); }
+fn wall_welling(deep: f32) -> f32 { return 4.5 * welling() * smoothstep(20.0, 500.0, deep) * exp(-deep / 2600.0); }
 fn well_hue(deep: f32) -> vec3f { return well_of(city_style(), deep); }
 // (The same in the mist seen from kilometres away, at its simplest: its mean on the way down.)
 fn afar_welling(deep: f32) -> f32 { return 0.6 * welling() * smoothstep(150.0, 1400.0, deep) * exp(-deep / 3200.0); }

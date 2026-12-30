@@ -139,8 +139,8 @@ fn ember_of(style: i32, deep: f32) -> vec3f {
 
 // The glow that wells up from the lowest quarters: the same lamps day and night, but an eye used to
 // the day needs far more of it to see any. Shown from the ground (ground_city.wgsl) and from orbit (planet_city.wgsl).
-const WELL_DAY: f32 = 0.085;
-const WELL_NIGHT: f32 = 0.0075;
+const WELL_DAY: f32 = 0.400;
+const WELL_NIGHT: f32 = 0.040;
 // Its colour: the ember of the town, and the gold of furnaces under the steel.
 fn well_of(style: i32, deep: f32) -> vec3f {
     if (style == 9) { return mix(vec3f(0.62, 0.36, 0.17), vec3f(1.0, 0.43, 0.14), smoothstep(150.0, 1100.0, deep)); }
