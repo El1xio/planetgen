@@ -61,6 +61,16 @@ fn colours(@builtin(global_invocation_id) id: vec3u) {
     textureStore(out_a, id.xy, vec4f(sum / 16.0, 1.0));
 }
 
+// Smaller and smaller: a thin tube of light is not hit by one pixel and missed by the next.
+@compute @workgroup_size(8, 8)
+fn melt(@builtin(global_invocation_id) id: vec3u) {
+    if (any(id.xy >= textureDimensions(out_a))) { return; }
+    let hi = textureDimensions(source) - 1u;
+    var sum = vec3f(0.0);
+    for (var k = 0u; k < 4u; k++) { sum += textureLoad(source, min(id.xy * 2u + vec2u(k & 1u, k >> 1u), hi), 0).rgb; }
+    textureStore(out_a, id.xy, vec4f(sum * 0.25, 1.0));
+}
+
 // ---------------------------------------------------------------- places and facings
 
 // Place of the point of the picture `px` (pixels) at distance ahead z: right, up, ahead, metres.
@@ -74,24 +84,35 @@ fn deep_at(p: vec2i, k: i32) -> f32 {
     return textureLoad(deep, clamp(p, vec2i(0), hi), k).r;
 }
 
+// Of the four pixels of the whole picture that one of its half stands for, the one its distance is from (`shrink`);
+// and the middle of that one, in pixels of the half. (Taken for the middle of the four, a flat floor is all bumps.)
+fn whole(p: vec2i) -> vec2i { return min(p * 2 + (vec2i(p.x + p.y, p.y) & vec2i(1)), vec2i(textureDimensions(depth_tex)) - 1); }
+fn middle(p: vec2i) -> vec2f { return (vec2f(whole(p)) + 0.5) * 0.5; }
+
+// 1/z, out of the whole picture.
+fn near_at(q: vec2i) -> f32 {
+    return textureLoad(depth_tex, clamp(q, vec2i(0), vec2i(textureDimensions(depth_tex)) - 1), 0) / C.lens.z;
+}
+
 // The slope of 1/z along one way, from the side that goes on the straightest (on a plane it is even).
-fn slope(p: vec2i, way: vec2i, w0: f32) -> f32 {
-    let a1 = 1.0 / deep_at(p - way, 0);
-    let a2 = 1.0 / deep_at(p - way * 2, 0);
-    let b1 = 1.0 / deep_at(p + way, 0);
-    let b2 = 1.0 / deep_at(p + way * 2, 0);
+fn slope(q: vec2i, way: vec2i, w0: f32) -> f32 {
+    let a1 = near_at(q - way);
+    let a2 = near_at(q - way * 2);
+    let b1 = near_at(q + way);
+    let b2 = near_at(q + way * 2);
     let ea = abs(2.0 * a1 - a2 - w0);
     let eb = abs(2.0 * b1 - b2 - w0);
     return select(b1 - w0, w0 - a1, ea < eb);
 }
 
-fn facing_at(p: vec2i, z: f32) -> vec3f {
-    let w0 = 1.0 / z;
-    let g = vec2f(slope(p, vec2i(1, 0), w0), slope(p, vec2i(0, 1), w0));
-    // The plane 1/z = a x + b y + c, in the tangents of the view.
-    let at = place(vec2f(p) + 0.5, 1.0);
-    let a = g.x * C.size.x * 0.5 / C.lens.x;
-    let b = -g.y * C.size.y * 0.5 / C.lens.y;
+fn facing_at(p: vec2i) -> vec3f {
+    let q = whole(p);
+    let w0 = near_at(q);
+    let g = vec2f(slope(q, vec2i(1, 0), w0), slope(q, vec2i(0, 1), w0));
+    // The plane 1/z = a x + b y + c, in the tangents of the view. (Two pixels to one of the half.)
+    let at = place(middle(p), 1.0);
+    let a = g.x * C.size.x / C.lens.x;
+    let b = -g.y * C.size.y / C.lens.y;
     let c = w0 - a * at.x - b * at.y;
     let n = -vec3f(a, b, c) / max(length(vec3f(a, b, c)), 1e-20);
     return n * sign(-dot(n, at) + 1e-9);
@@ -114,6 +135,12 @@ fn angle(x: f32, y: f32) -> f32 {
     return select(PI - r, r, c >= 0.0) * select(-1.0, 1.0, x >= 0.0);
 }
 
+// The colours round `p`, over `wide` of their pixels.
+fn colour_at(p: vec2i, wide: f32) -> vec3f {
+    let m = clamp(i32(round(log2(max(wide, 1.0)))), 0, i32(textureNumLevels(source)) - 1);
+    return textureLoad(source, clamp(p >> vec2u(u32(m)), vec2i(0), vec2i(textureDimensions(source, m)) - 1), m).rgb;
+}
+
 @compute @workgroup_size(8, 8)
 fn hide(@builtin(global_invocation_id) id: vec3u) {
     if (any(id.xy >= vec2u(C.size.xy))) { return; }
@@ -124,8 +151,8 @@ fn hide(@builtin(global_invocation_id) id: vec3u) {
         textureStore(out_b, p, vec4f(0.0, 0.0, 0.0, 1.0));
         return;
     }
-    let n = facing_at(p, z);
-    let at = place(vec2f(p) + 0.5, z);
+    let n = facing_at(p);
+    let at = place(middle(p), z);
     let v = -normalize(at);
     // (Off the surface by a hair, or it would hide itself.)
     let P = at + n * z * 0.0006 + v * z * 0.0004;
@@ -175,8 +202,8 @@ fn hide(@builtin(global_invocation_id) id: vec3u) {
                 taken |= bits;
                 if (d < 5.0) { taken_near |= bits; }
                 if (new_ > 0u) {
-                    // (They are a quarter of the picture, and this works on half of it.)
-                    let c = textureLoad(source, clamp(vec2i(to) / 2, vec2i(0), vec2i(textureDimensions(source)) - 1), 0).rgb;
+                    // (They are a quarter of the picture, and this works on half of it; as wide as the way to the next.)
+                    let c = colour_at(vec2i(to) / 2, (far - 1.4) * 1.25 * f * sqrt(f) / f32(STEPS));
                     lit += len * c * f32(new_) / 32.0;
                 }
             }
@@ -200,7 +227,7 @@ fn calm(@builtin(global_invocation_id) id: vec3u) {
     var sum = textureLoad(source, p, 0);
     if (z >= SKY) { textureStore(out_a, p, sum); return; }
     let n = textureLoad(facing, p, 0).xyz;
-    let at = place(vec2f(p) + 0.5, z);
+    let at = place(middle(p), z);
     let hi = vec2i(C.size.xy) - 1;
     var w = 1.0;
     let foot = z * C.lens.y * 2.0 * C.size.w;
@@ -212,10 +239,41 @@ fn calm(@builtin(global_invocation_id) id: vec3u) {
         let zq = deep_at(q, 0);
         if (zq >= SKY) { continue; }
         // On the same plane, facing the same way.
-        let off = abs(dot(place(vec2f(q) + 0.5, zq) - at, n)) / (foot * 2.0 + z * 0.0005);
+        let off = abs(dot(place(middle(q), zq) - at, n)) / (foot * 2.0 + z * 0.0005);
         let k = exp(-off * off) * max(dot(textureLoad(facing, q, 0).xyz, n), 0.0);
         sum += textureLoad(source, q, 0) * k;
         w += k;
     }
     textureStore(out_a, p, sum / w);
 }
+
+// What the walls send one another once more, wider and wider: next to a neon a few pixels are not enough to
+// even it out, and what is left crawls over the walls like scales. (Hollows stay as sharp as they were.)
+fn spread(p: vec2i, wide: i32) {
+    if (any(p >= vec2i(C.size.xy))) { return; }
+    let z = deep_at(p, 0);
+    let own = textureLoad(source, p, 0);
+    if (z >= SKY) { textureStore(out_a, p, own); return; }
+    let n = textureLoad(facing, p, 0).xyz;
+    let at = place(middle(p), z);
+    let hi = vec2i(C.size.xy) - 1;
+    let foot = z * C.lens.y * 2.0 * C.size.w;
+    var sum = vec3f(0.0);
+    var w = 0.0;
+    for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
+        let q = p + vec2i(x, y) * wide;
+        if (any(q < vec2i(0)) || any(q > hi)) { continue; }
+        let zq = deep_at(q, 0);
+        if (zq >= SKY) { continue; }
+        let off = abs(dot(place(middle(q), zq) - at, n)) / (foot * 2.0 + z * 0.0005);
+        let same = max(dot(textureLoad(facing, q, 0).xyz, n), 0.0);
+        let k = exp(-off * off - 0.35 * f32(x * x + y * y)) * same * same;
+        sum += textureLoad(source, q, 0).rgb * k;
+        w += k;
+    } }
+    textureStore(out_a, p, vec4f(select(own.rgb, sum / max(w, 1e-6), w > 1e-6), own.a));
+}
+@compute @workgroup_size(8, 8)
+fn spread_near(@builtin(global_invocation_id) id: vec3u) { spread(vec2i(id.xy), 3); }
+@compute @workgroup_size(8, 8)
+fn spread_wide(@builtin(global_invocation_id) id: vec3u) { spread(vec2i(id.xy), 7); }

@@ -547,6 +547,14 @@ fn four_of(px: vec2i, z: f32) -> Four {
     return o;
 }
 
+// The colours of the picture round its pixel `q`, smaller and smaller (low_occlusion.wgsl: colours, melt).
+@group(1) @binding(11) var tints: texture_2d<f32>;
+fn tint_at(q: vec2f, lod: f32) -> vec3f {
+    let uv = q * C.size.zw;
+    let k = floor(lod);
+    return mix(textureSampleLevel(tints, soft, uv, k).rgb, textureSampleLevel(tints, soft, uv, k + 1.0).rgb, lod - k);
+}
+
 // What the wet floors mirror, looked for in the picture itself: from a floor's pixel the way goes on over the
 // picture, by the distances, until it runs into something. (What the picture does not show, the ground has
 // put there already: city_seen.)
@@ -566,7 +574,9 @@ fn in_the_wet(px: vec2i, at: vec3f, n: vec3f, under: vec3f) -> vec3f {
     let grain = fract(52.9829189 * fract(dot(vec2f(px), vec2f(0.06711056, 0.00583715))) + low_u.jitter.z * 0.61803399);
     let other = fract(dot(vec2f(px), vec2f(0.7548777, 0.5698403)) + low_u.jitter.z * 0.7548777);
     let stir = (vec2f(wet_noise(p * 4.0, 131072.0), wet_noise(p.zxy * 4.0 + 9.0, 131072.0)) - 0.5) * 0.008 * smoothstep(0.3, 0.05, fp);
-    let break_ = (vec2f(grain, other) - 0.5) * mix(0.085, 0.004, pool);
+    // (By looking at it blurred, below: thrown about pixel by pixel, a neon falls to sparks.)
+    let rough = mix(0.085, 0.004, pool);
+    let break_ = (vec2f(grain, other) - 0.5) * rough * pool;
     let side = normalize(cross(up, v) + 1e-6);
     let m = normalize(up + side * (stir.x + break_.x * 0.5) + cross(side, up) * (stir.y + break_.y));
     var d = reflect(v, m);
@@ -615,7 +625,11 @@ fn in_the_wet(px: vec2i, at: vec3f, n: vec3f, under: vec3f) -> vec3f {
     let hit = textureLoad(hdr_tex, vec2i(q), 0);
     let rim = min(min(q.x, size.x - q.x) / (0.06 * size.x), min(q.y, size.y - q.y) / (0.05 * size.y));
     let sure = fade * clamp(rim, 0.0, 1.0) * step(1e-6, abs(hit.a));
-    return mix(under, under * (1.0 - 0.75 * f) + min(hit.rgb, vec3f(40.0)) * f, sure);
+    // (The tints are a quarter of the picture.)
+    let blur = log2(max(length(q - a) * rough * 2.0, 1e-3) * 0.25);
+    let soft_hit = tint_at(q, clamp(blur, 0.0, f32(textureNumLevels(tints)) - 1.0));
+    let seen_ = mix(min(hit.rgb, vec3f(40.0)), soft_hit, smoothstep(-2.0, 0.0, blur));
+    return mix(under, under * (1.0 - 0.75 * f) + seen_ * f, sure);
 }
 
 // No edge is as sharp as its mesh: corners that stand out are planed and worn, and catch the light of both

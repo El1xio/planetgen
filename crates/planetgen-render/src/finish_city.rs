@@ -61,8 +61,10 @@ struct Pipes {
     deepen: wgpu::ComputePipeline,
     shrink: wgpu::ComputePipeline,
     colours: wgpu::ComputePipeline,
+    melt: wgpu::ComputePipeline,
     hide: wgpu::ComputePipeline,
     calm: wgpu::ComputePipeline,
+    spread: [wgpu::ComputePipeline; 2],
     first: wgpu::ComputePipeline,
     down: wgpu::ComputePipeline,
     up: wgpu::ComputePipeline,
@@ -89,6 +91,8 @@ struct Targets {
     veil: [wgpu::TextureView; 2],
     deeps: Vec<wgpu::TextureView>,
     colours: wgpu::TextureView,
+    /// Each of its sizes.
+    tints: Vec<wgpu::TextureView>,
     raw: wgpu::TextureView,
     facing: wgpu::TextureView,
     hidden: wgpu::TextureView,
@@ -143,7 +147,7 @@ impl City {
         let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
         let hollow_layout = layout("city hollows", At::COMPUTE, &[uniform, depth, tex(false, D2), tex(false, D2), tex(false, D2), out(wgpu::TextureFormat::R32Float), out(PICTURE), out(PICTURE)]);
         let bloom_layout = layout("city glare", At::COMPUTE, &[tex(true, D2), tex(true, D2), sampler, out(PICTURE)]);
-        let city_layout = layout("city picture", At::VERTEX_FRAGMENT, &[tex(false, D2), tex(true, D3), sampler, uniform, uniform, tex(false, D2), tex(false, D2), tex(false, D2), tex(false, D2), tex(false, D2), tex(false, D2)]);
+        let city_layout = layout("city picture", At::VERTEX_FRAGMENT, &[tex(false, D2), tex(true, D3), sampler, uniform, uniform, tex(false, D2), tex(false, D2), tex(false, D2), tex(false, D2), tex(false, D2), tex(false, D2), tex(true, D2)]);
         let scene_layout = layout("city exposure", At::FRAGMENT, &[tex(false, D2), tex(true, D2), sampler]);
 
         let module = |label, text: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) });
@@ -177,6 +181,8 @@ impl City {
             colours: hollow("city-colours", "colours"),
             hide: hollow("city-hide", "hide"),
             calm: hollow("city-calm", "calm"),
+            melt: hollow("city-melt", "melt"),
+            spread: [hollow("city-spread-near", "spread_near"), hollow("city-spread-wide", "spread_wide")],
             first: bloom("city-glare-first", "first"),
             down: bloom("city-glare-down", "down"),
             up: bloom("city-glare-up", "up"),
@@ -237,6 +243,8 @@ impl City {
         let most = |[w, h]: [u32; 2]| 32 - w.min(h).max(1).leading_zeros();
         let half = [size[0].div_ceil(2), size[1].div_ceil(2)];
         let deep = tex("city distances", size, DEEP.min(most(size)).max(2), wgpu::TextureFormat::R32Float, made);
+        let quarter = [size[0].div_ceil(4), size[1].div_ceil(4)];
+        let colours = tex("city colours", quarter, DEEP.min(most(quarter)), PICTURE, made);
         let glows = GLOWS.min(most(half));
         let (down, up) = (tex("city glare", half, glows, PICTURE, made), tex("city glare spread", half, glows, PICTURE, made));
         let small = |label, format| whole(&tex(label, [1, 1], 1, format, made));
@@ -246,7 +254,8 @@ impl City {
             deep: whole(&deep),
             deep_half: deep.create_view(&wgpu::TextureViewDescriptor { base_mip_level: 1, ..Default::default() }),
             veil: ["what comes through", "light of the air"].map(|label| whole(&tex(label, half, 1, PICTURE, wgpu::TextureUsages::RENDER_ATTACHMENT))),
-            colours: whole(&tex("city colours", [size[0].div_ceil(4), size[1].div_ceil(4)], 1, PICTURE, made)),
+            colours: whole(&colours),
+            tints: each(&colours),
             raw: whole(&tex("city hollows", half, 1, PICTURE, made)),
             facing: whole(&tex("city facings", half, 1, PICTURE, made)),
             hidden: whole(&tex("city hollows calmed", half, 1, PICTURE, made)),
@@ -313,12 +322,17 @@ impl City {
             for k in 1..t.deeps.len() {
                 run(&p.shrink, &p.uniform, [&t.none, &t.deeps[k - 1], &t.none, &t.deeps[k], &t.none_a, &t.none_b], on((size[0] >> k).max(1), (size[1] >> k).max(1)));
             }
-            run(&p.colours, &p.uniform, [&t.none, hdr, &t.none, &t.none_deep, &t.colours, &t.none_b], on(size[0].div_ceil(4), size[1].div_ceil(4)));
+            run(&p.colours, &p.uniform, [&t.none, hdr, &t.none, &t.none_deep, &t.tints[0], &t.none_b], on(size[0].div_ceil(4), size[1].div_ceil(4)));
+            for k in 1..t.tints.len() {
+                run(&p.melt, &p.uniform, [&t.none, &t.tints[k - 1], &t.none, &t.none_deep, &t.tints[k], &t.none_b], on((size[0].div_ceil(4) >> k).max(1), (size[1].div_ceil(4) >> k).max(1)));
+            }
             let halved = on(half[0], half[1]);
             run(&p.hide, &p.uniform_half, [&t.deep_half, &t.colours, &t.none, &t.none_deep, &t.raw, &t.facing], halved);
             run(&p.calm, &p.uniform_half, [&t.deep_half, &t.raw, &t.facing, &t.none_deep, &t.hidden, &t.none_b], halved);
+            run(&p.spread[0], &p.uniform_half, [&t.deep_half, &t.hidden, &t.facing, &t.none_deep, &t.raw, &t.none_b], halved);
+            run(&p.spread[1], &p.uniform_half, [&t.deep_half, &t.raw, &t.facing, &t.none_deep, &t.hidden, &t.none_b], halved);
         }
-        let picture = |veil: [&wgpu::TextureView; 2]| bind(device, &p.city_layout, &[view(hdr), view(puffs), wgpu::BindingResource::Sampler(soft), low.as_entire_binding(), p.uniform.as_entire_binding(), view(&t.hidden), view(&t.facing), view(&t.deep), view(town.over.map_or(&t.none, |o| o.0)), view(veil[0]), view(veil[1])]);
+        let picture = |veil: [&wgpu::TextureView; 2]| bind(device, &p.city_layout, &[view(hdr), view(puffs), wgpu::BindingResource::Sampler(soft), low.as_entire_binding(), p.uniform.as_entire_binding(), view(&t.hidden), view(&t.facing), view(&t.deep), view(town.over.map_or(&t.none, |o| o.0)), view(veil[0]), view(veil[1]), view(&t.colours)]);
         let (veil_bg, city_bg) = (picture([&t.none; 2]), picture([&t.veil[0], &t.veil[1]]));
         let draw = |label, to: &[&wgpu::TextureView], encoder: &mut wgpu::CommandEncoder, pipe: &wgpu::RenderPipeline, group: &wgpu::BindGroup, more: Option<&wgpu::BindGroup>| {
             let on: Vec<_> = to.iter().map(|&view| Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })).collect();

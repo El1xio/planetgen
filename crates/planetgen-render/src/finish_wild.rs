@@ -22,7 +22,7 @@ fn hollows_text() -> String {
         ("const STEPS: i32 = 11;", "const STEPS: i32 = 8;"),
         // (Leaves and blades are thin, trunks are not.)
         ("let thick = 0.25 + 0.55 * d;", "let thick = 0.06 + 0.60 * d;"),
-        ("let c = textureLoad(source, clamp(vec2i(to) / 2, vec2i(0), vec2i(textureDimensions(source)) - 1), 0).rgb;", "let c = vec3f(0.0);"),
+        ("let c = colour_at(vec2i(to) / 2, (far - 1.4) * 1.25 * f * sqrt(f) / f32(STEPS));", "let c = vec3f(0.0);"),
     ] {
         debug_assert!(text.contains(a), "{a}");
         text = text.replace(a, b);
