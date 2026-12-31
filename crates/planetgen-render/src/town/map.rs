@@ -71,7 +71,8 @@ fn roofs_mean(p: &Preset) -> [f32; 3] {
             rock.map(|c| 0.122 * (0.55 + 0.45 * c / g.max(1e-3)))
         }
         Style::Shells => [0.2246, 0.2293, 0.1854],
-        Style::Steel => [0.0843, 0.0946, 0.1082],
+        // (`steel_roof`, city_taste.wgsl.)
+        Style::Steel(_) => rock.map(|c| 1.139 * c),
         Style::Cleft => {
             // (Of the means of its numbers, near enough.)
             let c = [0, 1, 2].map(|k| { let a = rock[k] + (beach[k] - rock[k]) * 0.23; (a + (trop[k] - a) * 0.053) * 0.99 });
@@ -82,7 +83,7 @@ fn roofs_mean(p: &Preset) -> [f32; 3] {
             [0, 1, 2].map(|k| (c[k] + (g * [1.06, 1.0, 0.90][k] - c[k]) * t) * [0.72, 0.73, 0.74][k])
         }
     };
-    let green = if Style::of(p) as u32 > 6 { 0.0 } else { 0.50 * c.greenery };
+    let green = if Style::of(p).number() > 6 { 0.0 } else { 0.50 * c.greenery };
     [0, 1, 2].map(|k| bare[k] + ([0.062, 0.078, 0.032][k] - bare[k]) * green)
 }
 
@@ -113,7 +114,7 @@ fn numbers(p: &Preset, radius: f64) -> ChartU {
     let (dice, plan, trades) = plan::numbers(&Temper::of(p), radius);
     ChartU {
         more: [(HALF[1] / HALF[0]) as f32, (2.0 * HALF[0] / SIDE as f64) as f32, radius as f32, if c.oceans >= 0.999 { 1.0 } else if c.coverage < 0.999 { -1.0 } else { 0.0 }],
-        rock: four(main, Style::of(p) as u32 as f32),
+        rock: four(main, Style::of(p).number() as f32),
         beach: four(dark, c.greenery),
         trop: four(c.accent.linear(), 0.0),
         mean: four(mean, covered(p)),

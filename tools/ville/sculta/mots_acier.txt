@@ -1,0 +1,18 @@
+# ---- mots communs (mètres ; z = 0 le pied ; la façade regarde -y) ----
+def bo(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0, at=((x0 + x1) / 2, (y0 + y1) / 2, 0))
+def pans(w, d, c, x=0, y=0) = [(x - w/2 + c, y - d/2), (x + w/2 - c, y - d/2), (x + w/2, y - d/2 + c), (x + w/2, y + d/2 - c), (x + w/2 - c, y + d/2), (x - w/2 + c, y + d/2), (x - w/2, y + d/2 - c), (x - w/2, y - d/2 + c)]
+def fut(w, d, c, z0, z1, x=0, y=0) = extrude2d(pans(w, d, c, x, y), z0, z1)
+def effile(w0, d0, w1, d1, c, z0, z1, x=0, y=0) = loft([(z0, pans(w0, d0, c, x, y)), (z1, pans(w1, d1, c, x, y))])
+def pierre(m) = m | mat("STONE", color=(.5,.5,.5))
+def montants(m) = m | mat("PIERS", color=(.5,.5,.5))
+def plaques(m) = m | mat("PLATES", color=(.5,.5,.5))
+def fentes(m) = m | mat("BANDS", color=(.4,.4,.4))
+def toit(m) = m | mat("ROOF", color=(.6,.6,.6))
+def lames(m) = m | mat("SHELL", color=(.5,.5,.5))
+def sombre(m) = m | mat("TRIM", color=(.1,.1,.1))
+def lumiere(m) = m | mat("FROIDE", color=(.8,.95,1))
+def chaude(m) = m | mat("CHAUDE", color=(1,.8,.5))
+def rouge(m) = m | mat("ROUGE", color=(1,.1,.05))
+# La tête creuse : ce qu'on retire d'un fût dont le sommet est à z ; e : l'épaisseur du parapet.
+def creux(w, d, c, z, prof=8, e=1.6, x=0, y=0) = toit(fut(w - 2*e, d - 2*e, max(c - .6*e, .3), z - prof, z + 40, x, y))
+def antenne(x, y, z, h) = sombre(union([cyl(.6, h * .45, segs=8, z0=z - .5, at=(x, y, 0)), cyl(.34, h * .8, segs=8, z0=z - .5, at=(x, y, 0)), cyl(.16, h, segs=6, z0=z - .5, at=(x, y, 0))]))

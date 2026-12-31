@@ -3264,7 +3264,7 @@
     "density": 0.85,
     "greenery": 0.0,
     "lights": 0.75,
-    "color": "#474d55",
+    "color": "#4d5257",
     "color2": "#1b1f24",
     "accent": "#5b636b",
     "light_warm": "#ffe6c4",
@@ -3274,6 +3274,70 @@
    },
    "clouds": {
     "coverage": 0.3
+   }
+  }
+ },
+ {
+  "prefix": "ACM",
+  "name": "Cité d'acier : Monolithes",
+  "family": "Mondes artificiels",
+  "base": "ECA",
+  "of": "ECA",
+  "patch": {
+   "city": {
+    "color": "#444950",
+    "color2": "#15181d",
+    "accent": "#4c525c",
+    "light_cool": "#a8d4ff"
+   }
+  }
+ },
+ {
+  "prefix": "ACA",
+  "name": "Cité d'acier : Articulées",
+  "family": "Mondes artificiels",
+  "base": "ECA",
+  "of": "ECA",
+  "patch": {
+   "city": {
+    "color": "#505357",
+    "color2": "#1d2024",
+    "accent": "#5f646a",
+    "light_cool": "#c8e2ff"
+   }
+  }
+ },
+ {
+  "prefix": "ACB",
+  "name": "Cité d'acier : Bastions",
+  "family": "Mondes artificiels",
+  "base": "ECA",
+  "of": "ECA",
+  "patch": {
+   "city": {
+    "color": "#515e5f",
+    "color2": "#18211f",
+    "accent": "#5a7472",
+    "light_cool": "#3ffbe4",
+    "light_warm": "#d8fff2",
+    "light_monument": "#8cfff0"
+   }
+  }
+ },
+ {
+  "prefix": "ACF",
+  "name": "Cité d'acier : Falaises",
+  "family": "Mondes artificiels",
+  "base": "ECA",
+  "of": "ECA",
+  "patch": {
+   "city": {
+    "color": "#645f58",
+    "color2": "#26221d",
+    "accent": "#7a7062",
+    "light_cool": "#ffb066",
+    "light_warm": "#ffd29a",
+    "light_monument": "#ffe2b8"
    }
   }
  }

@@ -197,7 +197,7 @@ fn measured(m: &mut CityMesh, all: &[Stall]) {
 
 /// The windows of all the meshes of a building measured, those of the nearest dressed.
 pub fn fit(forms: &mut [CityMesh; 3], form: CityForm, style: Style) {
-    if !matches!(style, Style::Racks | Style::Panes | Style::Steel) {
+    if !matches!(style, Style::Racks | Style::Panes | Style::Steel(_)) {
         return;
     }
     let mut near: Vec<(Vec3, Vec3, Option<f32>)> = Vec::new();
@@ -1797,7 +1797,7 @@ mod tests {
     #[test]
     fn fronts() {
         let look = std::env::var("LOOK").ok();
-        for style in [Style::Racks, Style::Panes, Style::Steel] {
+        for style in [Style::Racks, Style::Panes, Style::Steel(crate::flora_city::Make::Kept)] {
             let (mut shops, mut most, mut bytes, mut spent, mut coarse) = (0, 0, 0, 0.0, [0, 0]);
             for form in CITY_FORMS.into_iter().filter(|k| is_built(*k as usize, style)) {
                 let mut f = meshes(form, style);

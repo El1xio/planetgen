@@ -1,0 +1,34 @@
+# mots des falaises : v un volume droit posé, dal une dalle, gri une trame, cad une cour, arc une bande courbe, fen un rang de fenêtres
+def v(x0, x1, y0, y1, z0, z1, c=1.6) = fut(x1 - x0, y1 - y0, c, z0, z1, (x0 + x1) / 2, (y0 + y1) / 2)
+def dal(x0, x1, y0, y1, z, h) = bo(x0, x1, y0, y1, z - .6, z + h)
+def gri(x0, x1, y0, y1, z, h, nx, ny, g=1.4) = [bo(x0 + i * (x1 - x0 + g) / nx, x0 + (i + 1) * (x1 - x0 + g) / nx - g, y0 + j * (y1 - y0 + g) / ny, y0 + (j + 1) * (y1 - y0 + g) / ny - g, z - .6, z + h) for i in range(nx) for j in range(ny)]
+def cad(x0, x1, y0, y1, z, h, e) = bo(x0, x1, y0, y1, z - .6, z + h) | cut(bo(x0 + e, x1 - e, y0 + e, y1 - e, z + .8, z + h + 9))
+def arc(cx, cy, rx0, ry0, rx1, ry1, a0, a1, z0, z1, n=36) = extrude2d([(cx + rx1 * cos((a0 + (a1 - a0) * k / n) * pi / 180), cy + ry1 * sin((a0 + (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)] + [(cx + rx0 * cos((a1 - (a1 - a0) * k / n) * pi / 180), cy + ry0 * sin((a1 - (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)], z0, z1)
+def tra(x0, x1, y0, y1, z, h, nx, ny, g=2, e=1.6) = gri(x0, x1, y0, y1, z, h, nx, ny, g) + gri(x0 + e, x1 - e, y0 + e, y1 - e, z, h + 1.8, nx, ny, g + 2 * e)
+def vou(cx, cy, r0, r1, a0, a1, n, g, z, h) = [arc(cx, cy, r0, r0, r1, r1, a0 + (a1 - a0 + g) * i / n, a0 + (a1 - a0 + g) * (i + 1) / n - g, z - .6, z + h, 6) for i in range(n)]
+def fen(x, y, z, n, p=4) = [bo(x + p * i + 1.3 * (i * i % 3), x + p * i + 1.3 * (i * i % 3) + 1.2, y - .2, y + 1, z, z + 1) for i in range(n)]
+def fec(x, y, z, n, p=4) = [bo(x - .2, x + 1, y, y + 1.2, z - p * i - 1.3 * (i * i % 3), z - p * i - 1.3 * (i * i % 3) + 1) for i in range(n)]
+def ailes(x0, x1, y, z0, z1) = pierre(union([bo(x0 + .9 + 3 * i, x0 + 2.1 + 3 * i, y + .35, y + 3.3, z0 - .3, z1 + .3) for i in range((x1 - x0) // 3)]))
+# pxz, pyz : un profil vu de face, de côté ; sx, sy : une bande posée sur une pente ; ais : un mur en biais ; niche : la saignée d'un rang de nervures
+def pxz(p, y0, y1) = extrude2d(p, y0, y1, plane="xz")
+def pyz(p, x0, x1) = extrude2d(p, x0, x1, plane="yz")
+def ep(a, b, c, d) = sqrt(1 + ((d - b) / (c - a)) * ((d - b) / (c - a)))
+def sx(xa, za, xb, zb, h, y0, y1) = pxz([(xa, za - 1.2 * ep(xa, za, xb, zb)), (xb, zb - 1.2 * ep(xa, za, xb, zb)), (xb, zb + h * ep(xa, za, xb, zb)), (xa, za + h * ep(xa, za, xb, zb))], y0, y1)
+def sy(ya, za, yb, zb, h, x0, x1) = pyz([(ya, za - 1.2 * ep(ya, za, yb, zb)), (yb, zb - 1.2 * ep(ya, za, yb, zb)), (yb, zb + h * ep(ya, za, yb, zb)), (ya, za + h * ep(ya, za, yb, zb))], x0, x1)
+def lg(a, b, c, d) = sqrt((c - a) * (c - a) + (d - b) * (d - b))
+def ais(a, b, c, d, e, z0, z1, o=0) = extrude2d([(a - (o - e/2) * (d - b) / lg(a,b,c,d), b + (o - e/2) * (c - a) / lg(a,b,c,d)), (c - (o - e/2) * (d - b) / lg(a,b,c,d), d + (o - e/2) * (c - a) / lg(a,b,c,d)), (c - (o + e/2) * (d - b) / lg(a,b,c,d), d + (o + e/2) * (c - a) / lg(a,b,c,d)), (a - (o + e/2) * (d - b) / lg(a,b,c,d), b + (o + e/2) * (c - a) / lg(a,b,c,d))], z0, z1)
+def niche(x0, x1, y, z0, z1) = sombre(bo(x0, x1, y - 9, y + 3, z0, z1))
+
+def ex(y0, y1, z) = pxz([(-64, 0), (-19, 0), (-19, z), (-27, z), (-64, 30)], y0, y1)
+def ey(x0, x1, z) = pyz([(-64, 0), (-21, 0), (-21, z), (-28, z), (-64, 30)], x0, x1)
+ailerons = pierre(union([v(-14, 14, 20, 50, 0, 520), v(20, 56, -10, 14, 0, 330)]))
+# 50 x 52 : Sculta prend un carré parfait à pans coupés pour un cylindre et le tourne
+corps = pierre(v(-22, 28, -24, 28, 0, 720)) | cut(toit(v(-19, 25, -20.4, 25, 712, 850))) | cut(niche(-13, 20, -24, 640, 660))
+nervures = ailes(-13, 20, -24, 640, 660)
+etais = pierre(union([ex(-21, -6, 560), ex(8, 23, 400), ey(-17, -2, 330), ey(11, 26, 480)]))
+socle = pierre(v(-58, 58, -58, 54, 0, 38))
+pav = toit(union(gri(-54, -22, -54, -24, 38, 3, 3, 1, 2.4) + gri(30, 54, -54, -14, 38, 3, 1, 4, 2.4) + gri(-54, -30, 25, 50, 38, 3, 1, 3, 2.4) + gri(20, 54, 20, 50, 38, 5, 3, 1, 2.4)))
+tetes = toit(union([dal(-11, 11, 28, 47, 520, 3), dal(30, 53, -7, 11, 330, 3)] + gri(-14, 20, -16, 4, 712, 11, 5, 1, 2.6) + [dal(-14, 20, 8, 18, 712, 4)]))
+l = chaude(bo(4, 5.2, -24.4, -23, 380, 480))
+f = lumiere(union(fen(-6, -24, 590, 3) + fec(-22, 0, 610, 4)))
+a = antenne(3, 13, 712, 90)

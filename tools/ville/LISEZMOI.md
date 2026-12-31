@@ -116,6 +116,18 @@ Une partie du sol est 2,0 à 2,8 m plus haut ou plus bas (`levels` ; `UNEVEN` : 
 Pour un autre style : ces vingt recettes, puis `has_slab`. Le test `slabs_hold` dit où en voir (`AT=ECA-00000001`).
 Les sortes 107 à 114 sont gardées pour les spatioports en étoile.
 
+## Les cinq villes d'acier
+
+Le type « Cité d'acier » en ouvre cinq : la conservatrice (`ECA`, style « acier ») et quatre autres, avec leurs blocs et leurs tours à elles :
+monolithes (`ACM`), articulées (`ACA`), bastions (`ACB`), falaises (`ACF`). Dans le programme ce sont des `Style::Steel(Make)` ; pour les shaders, un seul style, le 9.
+Ce qu'elles n'ont pas (ports, places, dalle, vaisseaux, usines) vient de la conservatrice (`borrows`, `makes`) ; `stands_in` met leurs blocs à la place des gradins.
+Leur gris est la couleur de leur planète (`color` dans `catalogue.json`), leur lumière froide `light_cool` : aucune couleur à elles dans les shaders.
+
+Un bâtiment y est une forme de sculta d'un seul tenant, déjà à la taille de sa sorte : `sculta/<style>/<nom>-0.obj`. La source `.sculta` à côté est celle de la planche,
+à sa taille d'origine ; `sculta/mots_acier.txt` se met devant. `batir` (`recettes_acier_da.py`) la pose et en tire seul les versions de loin ; `garder` y laisse
+aussi les pièces sombres, là où la silhouette en dépend. Ces tours-là peuvent se pincer et se rouvrir : la règle des tours ne leur est pas appliquée (choisi sur planches le 31 décembre 2026).
+
+
 ## Ajouter une sorte
 
 Une ligne dans `sortes.py`, une fonction du même nom dans `recettes.py` :

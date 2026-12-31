@@ -123,12 +123,32 @@ fn row(ui: &mut egui::Ui, icons: &Icons, prefix: Option<&str>, name: &str) -> eg
     ui.add(egui::Button::new((icons.image(prefix, ICON), name)).min_size(egui::vec2(190.0, 0.0)))
 }
 
+/// A type and those the menu lists under it (`Archetype::of`), with their names there.
+fn makes(a: &'static Archetype) -> Vec<(&'static Archetype, &'static str)> {
+    let under = ARCHETYPES.iter().filter(|k| k.of == Some(a.prefix)).map(|k| (k, k.name.split(" : ").last().unwrap_or(k.name)));
+    std::iter::once((a, "Conservatrice")).chain(under).collect()
+}
+
 /// The menu of every type of planet, moon and star: the one picked, if any.
 pub fn type_menu(ui: &mut egui::Ui, icons: &Icons) -> Option<&'static Archetype> {
     let mut pick = None;
-    let all: Vec<&'static Archetype> = ARCHETYPES.iter().collect();
+    let all: Vec<&'static Archetype> = ARCHETYPES.iter().filter(|a| a.of.is_none()).collect();
     ui.menu_button("Créer une planète par type…", |ui| {
         families(ui, icons, &all, |a| a, |ui, a| {
+            let kinds = makes(a);
+            if kinds.len() > 1 {
+                // (An arrow at its right, and the menu of its kinds beside it.)
+                ui.menu_button((icons.image(Some(a.prefix), ICON), a.name), |ui| {
+                    for (kind, name) in kinds {
+                        let what = crate::variants::variant_text(kind.prefix).unwrap_or_default();
+                        if row(ui, icons, Some(kind.prefix), name).on_hover_text(what).clicked() {
+                            pick = Some(kind);
+                            ui.close();
+                        }
+                    }
+                });
+                return;
+            }
             let mut button = row(ui, icons, Some(a.prefix), a.name);
             if reworked(a.prefix) {
                 glow(ui, button.rect, ICON);
@@ -226,6 +246,14 @@ mod tests {
     fn every_type_is_in_the_menu_once() {
         for a in ARCHETYPES.iter() {
             assert_eq!(GROUPS.iter().flat_map(|g| g.iter()).filter(|f| **f == a.family).count(), 1, "{} ({})", a.family, a.prefix);
+        }
+    }
+
+    #[test]
+    fn what_is_under_a_type_can_be_picked_there() {
+        for a in ARCHETYPES.iter().filter(|a| a.of.is_some()) {
+            let over = Archetype::by_prefix(a.of.unwrap()).unwrap();
+            assert!(over.of.is_none() && over.family == a.family && makes(over).iter().any(|k| k.0.prefix == a.prefix), "{}", a.prefix);
         }
     }
 

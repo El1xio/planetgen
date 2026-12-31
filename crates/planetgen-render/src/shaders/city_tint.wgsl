@@ -130,6 +130,14 @@ fn may_snow(d: vec3f) -> bool {
     return textureSampleLevel(sim_a, lin, d, 2, 0.0).x < 0.30;
 }
 
+// The cold light of a town of steel is that of its planet: `was` is the hue it has under the first.
+fn chilled(was: vec3f) -> vec3f {
+    let own = u.city2.rgb / vec3f(0.456, 0.716, 1.0);
+    let hue = was * own * dot(was, vec3f(0.30, 0.55, 0.15)) / max(dot(was * own, vec3f(0.30, 0.55, 0.15)), 1e-3);
+    // (Never quite as deep as its lamps: the depths would glow like lava.)
+    return mix(vec3f(dot(hue, vec3f(0.30, 0.55, 0.15))), hue, select(0.55, 1.0, all(abs(own - 1.0) < vec3f(0.03))));
+}
+
 // What lights the depths: the ember of the lower city, redder and redder.
 fn ember_of(style: i32, deep: f32) -> vec3f {
     // (Rose, then violet, under the racks.)
@@ -137,7 +145,7 @@ fn ember_of(style: i32, deep: f32) -> vec3f {
     // (Ice blue, then deep blue, under the glass; blue-green, then gold, under the shells.)
     if (style == 7) { return mix(vec3f(0.20, 0.46, 0.66), vec3f(0.12, 0.26, 0.62), smoothstep(120.0, 1300.0, deep)); }
     if (style == 8) { return mix(vec3f(0.16, 0.56, 0.62), vec3f(0.90, 0.46, 0.16), smoothstep(150.0, 1000.0, deep)); }
-    if (style == 9) { return mix(vec3f(0.42, 0.52, 0.60), vec3f(0.26, 0.50, 0.58), smoothstep(200.0, 1500.0, deep)); }
+    if (style == 9) { return chilled(mix(vec3f(0.42, 0.52, 0.60), vec3f(0.26, 0.50, 0.58), smoothstep(200.0, 1500.0, deep))); }
     // (Paler and cooler under the ice.)
     let warm = mix(mix(u.city.rgb, vec3f(1.0, 0.52, 0.20), 0.55), u.city2.rgb, 0.55 * frost_world());
     return mix(warm, warm * vec3f(1.0, 0.62, 0.42), smoothstep(200.0, 2600.0, deep));
@@ -149,7 +157,7 @@ const WELL_DAY: f32 = 0.400;
 const WELL_NIGHT: f32 = 0.040;
 // Its colour: the ember of the town; under the steel a cold white that turns to blue-green.
 fn well_of(style: i32, deep: f32) -> vec3f {
-    if (style == 9) { return mix(vec3f(0.32, 0.42, 0.50), vec3f(0.24, 0.52, 0.60), smoothstep(150.0, 1100.0, deep)); }
+    if (style == 9) { return chilled(mix(vec3f(0.32, 0.42, 0.50), vec3f(0.24, 0.52, 0.60), smoothstep(150.0, 1100.0, deep))); }
     return ember_of(style, deep);
 }
 
@@ -164,7 +172,7 @@ const TOWN_POOL: f32 = 0.075;
 fn projector_of(s: i32, cool: bool) -> vec3f {
     if (s == 7) { return select(vec3f(0.72, 0.88, 1.0), vec3f(0.34, 0.74, 0.90), cool); }
     if (s == 8) { return select(vec3f(1.0, 0.84, 0.60), vec3f(0.62, 0.90, 1.0), cool); }
-    if (s == 9) { return select(vec3f(0.82, 0.92, 1.0), vec3f(0.40, 0.86, 0.92), cool); }
+    if (s == 9) { return chilled(select(vec3f(0.82, 0.92, 1.0), vec3f(0.40, 0.86, 0.92), cool)); }
     if (s == 3) { return select(vec3f(1.0, 0.60, 0.30), vec3f(0.80, 0.93, 1.0), cool); }
     return select(vec3f(1.0, 0.68, 0.38), vec3f(0.92, 0.94, 0.96), cool);
 }

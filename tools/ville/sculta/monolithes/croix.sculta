@@ -1,0 +1,32 @@
+# mots de la DA 1
+def oct(x0, x1, y0, y1, c) = pans(x1 - x0, y1 - y0, c, (x0 + x1) / 2, (y0 + y1) / 2)
+def rect(x0, x1, y0, y1) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+def fuseau(a, b, z0, z1) = loft([(z0, a), (z1, b)])
+def pli(a, m, b, z0, z1, z2) = loft([(z0, a), (z1, m), (z2, b)])
+# n barres identiques, au pas p, le long de x, y ou z
+def nx(n, x, p, e, y0, y1, z0, z1) = union([bo(x + i*p, x + i*p + e, y0, y1, z0, z1) for i in range(n)])
+def ny(n, y, p, e, x0, x1, z0, z1) = union([bo(x0, x1, y + i*p, y + i*p + e, z0, z1) for i in range(n)])
+def nz(n, z, p, e, x0, x1, y0, y1) = union([bo(x0, x1, y0, y1, z + i*p, z + i*p + e) for i in range(n)])
+def trappe(x, y, w, d, z, h=1.8) = plaques(fut(w, d, 1, z - .5, z + h, x, y)) | cut(sombre(fut(w - 2, d - 2, .6, z + h - .7, z + h + 5, x, y)))
+def coffre(x, y, w, d, z, h) = pierre(fut(w, d, 1.8, z - .5, z + h, x, y)) | cut(toit(fut(w - 2, d - 2, 1.2, z + h - 1, z + h + 9, x, y))) | cut(sombre(bo(x - w/2 - 1, x + w/2 + 1, y - d/2 - 1, y - d/2 + .8, z + h - 3.4, z + h - 2.2)))
+def feu(x, y, z) = rouge(box(1.3, 1.3, 1.3, z0=z, at=(x, y, 0)))
+# mots de la deuxieme serie
+def pave(x, y, a, w, d, z0, z1) = box(w, d, z1 - z0, z0=z0) | rot(0, 0, a) | move(x, y, 0)
+def prof(p, y0, y1) = extrude2d(p, y0, y1, plane="xz")
+def flanc(p, x0, x1) = extrude2d(p, x0, x1, plane="yz")
+# objets de toit
+def grille(x0, x1, y0, y1, z, n) = union([plaques(bo(x0, x1, y0, y1, z - .5, z + 2.2)) | cut(sombre(bo(x0 + 1.4, x1 - 1.4, y0 + 1.4, y1 - 1.4, z + .4, z + 9))), plaques(union([bo(x0 + .7, x1 - .7, y0 + (y1 - y0)*(i + .5)/n - .7, y0 + (y1 - y0)*(i + .5)/n + .7, z + .6, z + 1.9) for i in range(n)]))])
+def cheminee(x, y, w, d, z, h) = pierre(effile(w, d, w*.8, d*.8, 1.5, z - .5, z + h, x, y)) | cut(sombre(fut(w*.8 - 2.4, d*.8 - 2.4, .8, z + h - 4, z + h + 9, x, y)))
+def mat4(x, y, z, h) = sombre(effile(3.4, 3.4, 1, 1, .4, z - .5, z + h, x, y))
+def voile(x0, x1, y0, y1, z, h) = pierre(flanc([(y0, z - .5), (y1, z - .5), (y1, z + h), (y0 + (y1 - y0)*.55, z + h)], x0, x1))
+
+def quart(x, y, h) = pierre(fut(49, 49, 7, 0, h, x, y))
+ame = montants(fut(101, 101, 5, 0, 56))
+q1 = quart(-30.4, -30.4, 78) | cut(toit(fut(43, 43, 5, 75, 99, -30.4, -30.4)))
+q2 = quart(-30.4, 30.4, 84) | cut(toit(fut(43, 43, 5, 78, 120, -30.4, 30.4)))
+q3 = quart(30.4, 30.4, 92) | cut(sombre(bo(27, 34, 0, 60, 82, 120)))
+q4 = quart(30.4, -30.4, 84) | cut(toit(fut(43, 43, 5, 78, 120, 30.4, -30.4))) | cut(sombre(bo(22, 28, -70, -52, 10, 99)))
+gr = grille(-42, -20, 20, 42, 78, 6)
+c = coffre(32, -28, 18, 24, 78, 8)
+trait = lumiere(bo(-.8, .8, -46, 48, 55.5, 57.2))
+m = mat4(44, 44, 92, 26)

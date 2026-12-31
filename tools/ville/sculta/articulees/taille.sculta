@@ -1,0 +1,32 @@
+# ---- mots des « articulées » ----
+def prof(p, a, b) = extrude2d(p, a, b, plane="xz")
+def flanc(p, a, b) = extrude2d(p, a, b, plane="yz")
+def corps(s) = loft([(q[0], pans(q[1], q[2], q[3], q[4], q[5])) for q in s])
+def gauche(m) = m | rot(0, 0, -90)
+def hx(x, z, w, h) = [(x - w/2, z), (x - w/2 + h*.55, z - h/2), (x + w/2 - h*.55, z - h/2), (x + w/2, z), (x + w/2 - h*.55, z + h/2), (x - w/2 + h*.55, z + h/2)]
+# colonne sur une face y = f : plaques hexagonales (h) au pas p, fentes entre elles, quelques troncons allumes
+def hexas(x, w, f, z0, n, p, h) = pierre(union([prof(hx(x, z0 + p/2 + i*p, w, h), f - 1.3, f + 1) for i in range(n)]))
+def rainures(x0, x1, f, z0, n, p) = sombre(union([bo(x0, x1, f - 9, f + 2.6, z0 + i*p - .6, z0 + i*p + .6) for i in range(n)]))
+def feux(x0, x1, f, z0, n, p, g) = lumiere(union([bo(x0 + (x1 - x0)*(k%8)/8 + .3, x0 + (x1 - x0)*(k%8 + 1)/8 - .3, f + 1.6, f + 2.9, z0 + (k//8)*p - .42, z0 + (k//8)*p + .42) for k in range(n*8) if ((k//8)*(k//8)*7 + (k//8)*3 + g)%7 < 2 and (k*k*3 + k*5 + g)%7 < 4]))
+# edicule : un appentis taille vers la facade, une fente sombre, un dessus creux, une dalle basse
+def edicule(x, y, w, d, z, h) = union([pierre(flanc([(y - d/2, z - .4), (y + d/2, z - .4), (y + d/2, z + h), (y - d/2 + h*.7, z + h), (y - d/2, z + h*.35)], x - w/2, x + w/2)) | cut(sombre(bo(x - w*.32, x + w*.32, y - d, y + d*.36, z + h*.62, z + h*.62 + 1))) | cut(toit(bo(x - w/2 + 1.3, x + w/2 - 1.3, y - d/2 + h*.7 + 1.3, y + d/2 - 1.3, z + h - 1.1, z + h + 3))), pierre(bo(x - w/2 - 1.5, x + w/2 + 1.5, y - d/2 - 1.8, y + d/2 + 1.2, z - .5, z + 1.1))])
+def trappe(x, y, z) = sombre(bo(x - 2, x + 2, y - 1.4, y + 1.4, z - .3, z + .7))
+def niche(x0, x1, f, z0, z1, p) = pierre(flanc([(f - 20, z0 - 20 - p), (f, z0), (f + p, z0 + p*1.6), (f + p, z1 - p*.5), (f, z1), (f - 20, z1 + 5)], x0, x1))
+
+corps1 = pierre(corps([(0, 86, 78, 7, 0, 6), (250, 86, 78, 7, 0, 6), (345, 36, 44, 6, 0, 8), (365, 36, 44, 6, 0, 8), (450, 82, 72, 7, 0, 6), (640, 82, 72, 7, 0, 6)])) | cut(creux(82, 72, 7, 640, 8, 1.8, 0, 6))
+noyau = pierre(fut(27, 96, 4, 0, 668, 4, 0)) | cut(rainures(-5, 13, -48, 92, 11, 16)) | cut(rainures(-5, 13, -48, 432, 12, 16)) | cut(sombre(bo(3.2, 4.8, -52, -45, 268, 416))) | cut(creux(27, 96, 4, 668, 6, 1.7, 4, 0))
+hb = hexas(4, 17.4, -48, 92, 10, 16, 12)
+hh = hexas(4, 17.4, -48, 432, 11, 16, 12)
+fb = feux(-5, 13, -48, 92, 11, 16, 2)
+fh = feux(-5, 13, -48, 432, 12, 16, 0)
+_l = [(-55, 0), (-30, 0), (-16, 336), (-20, 346), (-29, 334), (-55, 226)]
+_h = [(-20, 366), (-20, 640), (-46, 616), (-46, 412)]
+lb = pierre(union([prof(_l, y, y + 7) for y in [-28, -9, 10, 29]]))
+lh = pierre(union([prof(_h, y, y + 7) for y in [-28, -9, 10, 29]]))
+rb = lb | mirror(x)
+rh = lh | mirror(x)
+ed = edicule(4, -24, 15, 22, 662, 12)
+ed2 = edicule(4, 14, 12, 16, 662, 7)
+tr = trappe(4, 28, 662)
+a1 = antenne(9, 38, 662, 60)
+a2 = antenne(-1, 38, 662, 38)

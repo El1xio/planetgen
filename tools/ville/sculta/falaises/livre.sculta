@@ -1,0 +1,30 @@
+# mots des falaises : v un volume droit posé, dal une dalle, gri une trame, cad une cour, arc une bande courbe, fen un rang de fenêtres
+def v(x0, x1, y0, y1, z0, z1, c=1.6) = fut(x1 - x0, y1 - y0, c, z0, z1, (x0 + x1) / 2, (y0 + y1) / 2)
+def dal(x0, x1, y0, y1, z, h) = bo(x0, x1, y0, y1, z - .6, z + h)
+def gri(x0, x1, y0, y1, z, h, nx, ny, g=1.4) = [bo(x0 + i * (x1 - x0 + g) / nx, x0 + (i + 1) * (x1 - x0 + g) / nx - g, y0 + j * (y1 - y0 + g) / ny, y0 + (j + 1) * (y1 - y0 + g) / ny - g, z - .6, z + h) for i in range(nx) for j in range(ny)]
+def cad(x0, x1, y0, y1, z, h, e) = bo(x0, x1, y0, y1, z - .6, z + h) | cut(bo(x0 + e, x1 - e, y0 + e, y1 - e, z + .8, z + h + 9))
+def arc(cx, cy, rx0, ry0, rx1, ry1, a0, a1, z0, z1, n=36) = extrude2d([(cx + rx1 * cos((a0 + (a1 - a0) * k / n) * pi / 180), cy + ry1 * sin((a0 + (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)] + [(cx + rx0 * cos((a1 - (a1 - a0) * k / n) * pi / 180), cy + ry0 * sin((a1 - (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)], z0, z1)
+def tra(x0, x1, y0, y1, z, h, nx, ny, g=2, e=1.6) = gri(x0, x1, y0, y1, z, h, nx, ny, g) + gri(x0 + e, x1 - e, y0 + e, y1 - e, z, h + 1.8, nx, ny, g + 2 * e)
+def vou(cx, cy, r0, r1, a0, a1, n, g, z, h) = [arc(cx, cy, r0, r0, r1, r1, a0 + (a1 - a0 + g) * i / n, a0 + (a1 - a0 + g) * (i + 1) / n - g, z - .6, z + h, 6) for i in range(n)]
+def fen(x, y, z, n, p=4) = [bo(x + p * i + 1.3 * (i * i % 3), x + p * i + 1.3 * (i * i % 3) + 1.2, y - .2, y + 1, z, z + 1) for i in range(n)]
+def fec(x, y, z, n, p=4) = [bo(x - .2, x + 1, y, y + 1.2, z - p * i - 1.3 * (i * i % 3), z - p * i - 1.3 * (i * i % 3) + 1) for i in range(n)]
+def ailes(x0, x1, y, z0, z1) = pierre(union([bo(x0 + .9 + 3 * i, x0 + 2.1 + 3 * i, y + .35, y + 3.3, z0 - .3, z1 + .3) for i in range((x1 - x0) // 3)]))
+# pxz, pyz : un profil vu de face, de côté ; sx, sy : une bande posée sur une pente ; ais : un mur en biais ; niche : la saignée d'un rang de nervures
+def pxz(p, y0, y1) = extrude2d(p, y0, y1, plane="xz")
+def pyz(p, x0, x1) = extrude2d(p, x0, x1, plane="yz")
+def ep(a, b, c, d) = sqrt(1 + ((d - b) / (c - a)) * ((d - b) / (c - a)))
+def sx(xa, za, xb, zb, h, y0, y1) = pxz([(xa, za - 1.2 * ep(xa, za, xb, zb)), (xb, zb - 1.2 * ep(xa, za, xb, zb)), (xb, zb + h * ep(xa, za, xb, zb)), (xa, za + h * ep(xa, za, xb, zb))], y0, y1)
+def sy(ya, za, yb, zb, h, x0, x1) = pyz([(ya, za - 1.2 * ep(ya, za, yb, zb)), (yb, zb - 1.2 * ep(ya, za, yb, zb)), (yb, zb + h * ep(ya, za, yb, zb)), (ya, za + h * ep(ya, za, yb, zb))], x0, x1)
+def lg(a, b, c, d) = sqrt((c - a) * (c - a) + (d - b) * (d - b))
+def ais(a, b, c, d, e, z0, z1, o=0) = extrude2d([(a - (o - e/2) * (d - b) / lg(a,b,c,d), b + (o - e/2) * (c - a) / lg(a,b,c,d)), (c - (o - e/2) * (d - b) / lg(a,b,c,d), d + (o - e/2) * (c - a) / lg(a,b,c,d)), (c - (o + e/2) * (d - b) / lg(a,b,c,d), d + (o + e/2) * (c - a) / lg(a,b,c,d)), (a - (o + e/2) * (d - b) / lg(a,b,c,d), b + (o + e/2) * (c - a) / lg(a,b,c,d))], z0, z1)
+def niche(x0, x1, y, z0, z1) = sombre(bo(x0, x1, y - 9, y + 3, z0, z1))
+
+corps = pierre(union([ais(8, 46, -56, -34, 25, 0, 190), ais(-8, 46, 58, -36, 26, 0, 560), v(-16, 16, 26, 60, 0, 630)]))
+terrasse = pierre(extrude2d([(-46, -44), (46, -44), (0, 26)], 0, 84)) | cut(niche(-24, 24, -44, 56, 70))
+nervures = ailes(-24, 24, -44, 56, 70)
+sol = toit(union(gri(-50, 50, -41.5, 24, 84, 3, 1, 6, 2.4)) | intersect(extrude2d([(-36, -41.5), (36, -41.5), (0, 14)], 70, 100)))
+rives = toit(union([ais(-6, 28.5, -52.5, -29.6, 6, 189.4, 193, o) for o in [-8, 0, 8]] + [ais(18, 15, 54.6, -30.4, 20, 559.4, 564), ais(20, 12.2, 52.6, -28, 13, 559.4, 567)]))
+pivot = toit(union([cad(-13, 13, 29, 57, 630, 10, 3.4)]))
+l = chaude(ais(13, 3, 32, -29, 1.2, 88, 89.6, 0))
+f = lumiere(union(fec(-16, 42, 560, 4) + fen(-34, -44, 40, 3) + fen(14, -44, 34, 3)))
+a = antenne(0, 43, 631, 66)

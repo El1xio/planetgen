@@ -1,0 +1,45 @@
+# ---- mots de la DA 3 (bastions) : contours pleins, lèvres, gravures qui suivent la courbe ----
+def R(w, d, r, x=0, y=0) = rect2d(w, d, r=r, at=(x, y), segs=4)
+def B(w, d, f, c=4, x=0, y=0, n=12) = [(x - w/2 + w*i/n, y - d/2 - f*(1 - (2*i/n - 1)*(2*i/n - 1))) for i in range(n + 1)] + [(x + w/2, y + d/2 - c), (x + w/2 - c, y + d/2), (x - w/2 + c, y + d/2), (x - w/2, y + d/2 - c)]
+def ex(c, z0, z1) = extrude2d(c, z0, z1)
+def ret(c, z, p=5, e=2) = toit(ex(offset2d(c, 0 - e), z - p, z + 60))
+def pont(c, z, p=5, e=5, h=1.6) = toit(ex(offset2d(c, 0 - e), z - p - .5, z - p + h))
+def levre(c, z, o=2.5, e=3) = pierre(ex(offset2d(c, o), z - e, z)) | cut(toit(ex(offset2d(c, o - 1.6), z - 1.1, z + 9)))
+def peau(c, prof, z0, z1) = ex(offset2d(c, 0 - prof), z0 - 5, z1 + 5)
+# Une gravure de façade (p : contour x,z), partout de la même profondeur, sur l'avant seulement.
+def grav(c, p, prof, z0, z1, y1=0) = bo(-300, 300, -300, y1, z0, z1) | intersect(extrude2d(p, -300, 300, plane="xz")) | cut(peau(c, prof, z0, z1))
+def rc(x0, x1, z0, z1) = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+def eqd(x0, z0, x1, z1, t=1.4, k=7) = [(x0, z0), (x0 + t, z0), (x0 + t, z1 - k - t*.4), (x0 + k + t*.4, z1 - t), (x1, z1 - t), (x1, z1), (x0 + k, z1), (x0, z1 - k)]
+def eqg(x0, z0, x1, z1, t=1.4, k=7) = [(x0, z0), (x0, z1 - k), (x0 - k, z1), (x1, z1), (x1, z1 - t), (x0 - k - t*.4, z1 - t), (x0 - t, z1 - k - t*.4), (x0 - t, z0)]
+def borne(x, y, z, h=9, l=6) = plaques(union([bo(x - l, x + l, y - l*.7, y + l*.7, z - .4, z + 1.8), effile(l*.9, l*.9, l*.45, l*.45, .4, z + 1.5, z + h, x, y)]))
+def trappe(x, y, z, a=5, b=3.5) = sombre(bo(x - a - .5, x + a + .5, y - b - .5, y + b + .5, z - .3, z + .5)) | add(toit(bo(x - a, x + a, y - b, y + b, z - .2, z + 1.1)))
+# Une ligne de lumière au fond d'une gravure, entre les profondeurs d0 et d1 ; et un contour tourné (degrés) puis posé.
+def lum(c, p, d0, d1, z0, z1, y1=0) = lumiere(bo(-300, 300, -300, y1, z0, z1) | intersect(extrude2d(p, -300, 300, plane="xz")) | intersect(peau(c, d0, z0, z1)) | cut(peau(c, d1, z0, z1)))
+def tourne(c, a, x=0, y=0) = [(x + u*cos(a*pi/180) - v*sin(a*pi/180), y + u*sin(a*pi/180) + v*cos(a*pi/180)) for (u, v) in c]
+def ech(c, k, x=0, y=0) = [(x + u*k, y + v*k) for (u, v) in c]
+def talus(c, k, z0, z1, x=0, y=0) = loft([(z0, c), (z1, ech(c, k, x, y))])
+
+# ---- seconde série ----
+def au(p, x0, x1) = extrude2d(p + [(x1, 1600), (x0, 1600)], -400, 400, plane="xz")
+# Toit taillé selon une ligne x,z (de gauche à droite), avec son parapet : e d'épaisseur, d de creux.
+def cr(c, p, x0, x1, d=6, e=2.4) = toit(union([au(p, x0, x1), au([(x, z - d) for (x, z) in p], x0, x1) | intersect(ex(offset2d(c, 0 - e), 0, 1500))]))
+def abri(x, y, z, l=14, w=8, h=8) = plaques(loft([(z - .4, rc(x - l/2, x + l/2, y - w/2, y + w/2)), (z + h, rc(x - l/2 + h*.7, x + l/2, y - w/2 + 1, y + w/2))]))
+def nef(x, y, z, l=30, w=8, h=5) = plaques(union([bo(x - l/2, x + l/2, y - w/2, y + w/2, z - .4, z + h*.5), loft([(z + h*.4, rc(x - l/2 + 1, x + l/2 - 1, y - w/2 + 1, y + w/2 - 1)), (z + h, rc(x - l/2 + 4, x + l/2 - 4, y - .8, y + .8))])]))
+def fosse(x0, x1, y0, y1, z, d=4) = lames(bo(x0, x1, y0, y1, z - d, z + 60))
+def aileron(x, y, z, l=16, h=16) = pierre(extrude2d([(x - l/2, z - .5), (x + l/2, z - .5), (x + l/2, z + h), (x - l/2 + h*.45, z + h)], y - 1.1, y + 1.1, plane="xz"))
+def cadre(x, y, z, l=16, h=10) = sombre(union([bo(x - l/2, x - l/2 + 2, y - 1, y + 1, z - .5, z + h), bo(x + l/2 - 2, x + l/2, y - 1, y + 1, z - .5, z + h), bo(x - l/2, x + l/2, y - 1.3, y + 1.3, z + h - 2, z + h + .4)]))
+def grille(x0, x1, y0, y1, z, h=1.8) = lames(bo(x0, x1, y0, y1, z - .4, z + h))
+def dos(x, y, z0, z1) = sombre(union([bo(x - 5, x - 3, y - 2, y + 30, z0, z1), bo(x + 3, x + 5, y - 2, y + 30, z0, z1)]))
+def rig(p) = sombre(union([bo(a, b, c, d, z, z + 9) for (a, b, c, d, z) in p]))
+
+_o = R(104, 98, 34)
+_i = offset2d(_o, -8)
+coque = pierre(ex(_o, 0, 700)) | cut(toit(ex(_i, 20, 800))) | cut(toit(au([(-60, 540), (60, 210)], -60, 60))) | cut(sombre(bo(12, 24, -90, -30, 30, 800))) | cut(sombre(grav(_o, eqg(-6, 70, -70, 300, 1.8), 2, 70, 310)))
+_n = R(68, 62, 21)
+noyau = lames(ex(_n, 0, 640)) | cut(ret(_n, 640, 9, 2.6))
+bague = sombre(ex(offset2d(_n, -2), 636, 640.1) | cut(ex(offset2d(_n, -2.7), 600, 700)))
+l = lumiere(bo(17, 18.6, -33.5, -31.6, 34, 260))
+pt = pont(_n, 640, 9, 9)
+ai = aileron(4, 4, 632, 26, 26)
+t = trappe(-16, -12, 632.6)
+a1 = antenne(14, 16, 630, 66)

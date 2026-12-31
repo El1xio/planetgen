@@ -1,0 +1,21 @@
+# mots des falaises : v un volume droit posé, dal une dalle, gri une trame, cad une cour, arc une bande courbe, fen un rang de fenêtres
+def v(x0, x1, y0, y1, z0, z1, c=1.6) = fut(x1 - x0, y1 - y0, c, z0, z1, (x0 + x1) / 2, (y0 + y1) / 2)
+def dal(x0, x1, y0, y1, z, h) = bo(x0, x1, y0, y1, z - .6, z + h)
+def gri(x0, x1, y0, y1, z, h, nx, ny, g=1.4) = [bo(x0 + i * (x1 - x0 + g) / nx, x0 + (i + 1) * (x1 - x0 + g) / nx - g, y0 + j * (y1 - y0 + g) / ny, y0 + (j + 1) * (y1 - y0 + g) / ny - g, z - .6, z + h) for i in range(nx) for j in range(ny)]
+def cad(x0, x1, y0, y1, z, h, e) = bo(x0, x1, y0, y1, z - .6, z + h) | cut(bo(x0 + e, x1 - e, y0 + e, y1 - e, z + .8, z + h + 9))
+def arc(cx, cy, rx0, ry0, rx1, ry1, a0, a1, z0, z1, n=36) = extrude2d([(cx + rx1 * cos((a0 + (a1 - a0) * k / n) * pi / 180), cy + ry1 * sin((a0 + (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)] + [(cx + rx0 * cos((a1 - (a1 - a0) * k / n) * pi / 180), cy + ry0 * sin((a1 - (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)], z0, z1)
+def tra(x0, x1, y0, y1, z, h, nx, ny, g=2, e=1.6) = gri(x0, x1, y0, y1, z, h, nx, ny, g) + gri(x0 + e, x1 - e, y0 + e, y1 - e, z, h + 1.8, nx, ny, g + 2 * e)
+def vou(cx, cy, r0, r1, a0, a1, n, g, z, h) = [arc(cx, cy, r0, r0, r1, r1, a0 + (a1 - a0 + g) * i / n, a0 + (a1 - a0 + g) * (i + 1) / n - g, z - .6, z + h, 6) for i in range(n)]
+def fen(x, y, z, n, p=4) = [bo(x + p * i + 1.3 * (i * i % 3), x + p * i + 1.3 * (i * i % 3) + 1.2, y - .2, y + 1, z, z + 1) for i in range(n)]
+def fec(x, y, z, n, p=4) = [bo(x - .2, x + 1, y, y + 1.2, z - p * i - 1.3 * (i * i % 3), z - p * i - 1.3 * (i * i % 3) + 1) for i in range(n)]
+def ailes(x0, x1, y, z0, z1) = pierre(union([bo(x0 + .9 + 3 * i, x0 + 2.1 + 3 * i, y + .35, y + 3.3, z0 - .3, z1 + .3) for i in range((x1 - x0) // 3)]))
+
+def pente(d, y0, y1) = extrude2d([(-66, 300 + d), (-66, 295), (60, 295), (60, 520 + d), (34, 520 + d)], y0, y1, plane="xz")
+corps = pierre(union([bo(-66, 60, -50, 50, 0, 296), pente(0, -50, 50), v(20, 70, -62, 20, 0, 390), v(-30, 0, -58, 10, 0, 330)]))
+def nap(d, y0, y1) = extrude2d([(-65, 299), (33, 514), (59, 514), (59, 520 + d), (34, 520 + d), (-65, 302.2 + d)], y0, y1, plane="xz")
+nappe = toit(union([nap(5, -47, -40), nap(5, -36, -8), nap(5, 6, 14), nap(5, 18, 26), nap(5, 30, 38), nap(5, 42, 47)]))
+bloc = pierre(union([nap(12, -30, -20) | intersect(bo(-10, 80, -60, 60, 0, 700))]))
+rigole = chaude(extrude2d([(-62, 312), (-62, 300), (-30, 370), (-30, 383)], -1.6, -.4, plane="xz"))
+tetes = toit(union(gri(23, 67, -59, -52, 390, 2.6, 4, 1) + gri(-27, -3, -55.5, -51.5, 330, 2.6, 2, 1)))
+f = lumiere(union(fen(-54, -50, 236, 3) + fen(40, -62, 300, 3) + fec(-66, 10, 180, 4)))
+a = antenne(50, 34, 520, 58)

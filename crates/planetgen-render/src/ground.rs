@@ -1179,7 +1179,7 @@ impl Ground {
                 let m = glam::DMat3::from_cols(line(t1, r), line(t2, r), line(anchor, 1.0)).transpose().inverse();
                 let row = |i: usize, w: f32| { let v = m.row(i); [v.x as f32, v.y as f32, v.z as f32, w] };
                 let c = &p.city;
-                [row(1, c.greenery), row(2, if c.oceans >= 0.999 { 1.0 } else if c.coverage < 0.999 { -1.0 } else { 0.0 }), row(0, c.density.clamp(0.0, 1.0) + 4.0 * Style::of(p) as u32 as f32)]
+                [row(1, c.greenery), row(2, if c.oceans >= 0.999 { 1.0 } else if c.coverage < 0.999 { -1.0 } else { 0.0 }), row(0, c.density.clamp(0.0, 1.0) + 4.0 * Style::of(p).number() as f32)]
             },
         }
     }

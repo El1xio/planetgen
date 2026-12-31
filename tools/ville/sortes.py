@@ -146,8 +146,15 @@ for _s in ("faille", "beton"):
     SORTES["plaza"][_s] = dict(ronds=True)
 
 
+# The four other towns of steel: their towers narrow and widen as their boards had it (the user chose them so), and they are
+# simpler than the others.
+ACIERS = ("monolithes", "articulees", "bastions", "falaises")
+
+
 def de(nom, style):
     """A kind as a style makes it."""
+    if style in ACIERS:
+        return SORTES[nom] | dict(triangles=(9000, 2600, 900))
     return {c: v for c, v in SORTES[nom].items() if c not in ("faille", "beton")} | SORTES[nom].get(style, {})
 
 

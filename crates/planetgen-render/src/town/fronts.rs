@@ -799,7 +799,7 @@ pub fn fit(m: &mut CityMesh, kind: CityForm, style: Style, dressed: usize) {
                 Style::Yards => mason.yards(),
                 Style::Panes => mason.panes(),
                 Style::Shells => mason.shells(),
-                Style::Steel => mason.steel(),
+                Style::Steel(_) => mason.steel(),
             }
             if m.i.len() / 3 - from <= most {
                 break;
@@ -839,7 +839,8 @@ mod tests {
                 }
             }
             println!("{style:?}: {most} at most, {sum} in all, {many} dressed, {} MB, {took:.0} ms on one thread", bytes >> 20);
-            assert!(many > 30);
+            // (On steel no more than a plinth and a slit in the street: few triangles.)
+            assert!(if matches!(style, Style::Steel(_)) { sum > 0 } else { many > 30 }, "{style:?}");
         }
     }
 }

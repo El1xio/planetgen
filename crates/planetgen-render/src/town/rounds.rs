@@ -71,7 +71,7 @@ fn moulding(style: Style) -> &'static Moulding {
         Style::Panes => &const { Moulding { at: &[at(1.0, 0.0), at(1.0, 0.90), at(0.90, 1.0), at(0.0, 1.0)], soft: false } },
         Style::Shells => &const { Moulding { at: &[at(1.0, 0.0), at(0.966, 0.259), at(0.866, 0.5), at(0.707, 0.707), at(0.5, 0.866), at(0.259, 0.966), at(0.0, 1.0)], soft: true } },
         // A plate a hair behind the other.
-        Style::Steel => &const { Moulding { at: &[at(1.0, 0.0), at(1.0, 0.46), at(0.84, 0.48), at(0.82, 0.98), at(0.0, 1.0)], soft: false } },
+        Style::Steel(_) => &const { Moulding { at: &[at(1.0, 0.0), at(1.0, 0.46), at(0.84, 0.48), at(0.82, 0.98), at(0.0, 1.0)], soft: false } },
     }
 }
 

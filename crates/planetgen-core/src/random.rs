@@ -59,6 +59,7 @@ pub static ARCHETYPES: std::sync::LazyLock<Vec<Archetype>> = std::sync::LazyLock
             family,
             kind: prefix,
             curated: false,
+            of: None,
             json: json.to_string(),
         })
         .collect();
@@ -81,7 +82,8 @@ pub static ARCHETYPES: std::sync::LazyLock<Vec<Archetype>> = std::sync::LazyLock
             obj.insert("name".into(), serde_json::Value::String(name.to_string()));
         }
         let kind = parent.kind;
-        out.push(Archetype { prefix, name, family, kind, curated: true, json: value.to_string() });
+        let of = e.get("of").map(|_| text("of"));
+        out.push(Archetype { prefix, name, family, kind, curated: true, of, json: value.to_string() });
     }
     out
 });
@@ -108,6 +110,8 @@ pub struct Archetype {
     pub kind: &'static str,
     /// Catalogue entries: their colours are their identity, random palettes leave them alone.
     pub curated: bool,
+    /// The type under which the menu lists it, in a menu of its own at its side.
+    pub of: Option<&'static str>,
     json: String,
 }
 
@@ -1111,7 +1115,7 @@ mod tests {
     #[test]
     fn new_types_leave_bare_seeds_alone() {
         assert!(ARCHETYPES.len() >= DRAWN);
-        assert!(ARCHETYPES[DRAWN..].iter().all(|a| matches!(a.prefix, "PRV" | "ECV" | "ECF" | "ECA")));
+        assert!(ARCHETYPES[DRAWN..].iter().all(|a| matches!(a.prefix, "PRV" | "ECV" | "ECF" | "ECA" | "ACM" | "ACA" | "ACB" | "ACF")));
     }
 
     #[test]

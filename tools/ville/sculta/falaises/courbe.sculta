@@ -1,0 +1,21 @@
+# mots des falaises : v un volume droit posé, dal une dalle, gri une trame, cad une cour, arc une bande courbe, fen un rang de fenêtres
+def v(x0, x1, y0, y1, z0, z1, c=1.6) = fut(x1 - x0, y1 - y0, c, z0, z1, (x0 + x1) / 2, (y0 + y1) / 2)
+def dal(x0, x1, y0, y1, z, h) = bo(x0, x1, y0, y1, z - .6, z + h)
+def gri(x0, x1, y0, y1, z, h, nx, ny, g=1.4) = [bo(x0 + i * (x1 - x0 + g) / nx, x0 + (i + 1) * (x1 - x0 + g) / nx - g, y0 + j * (y1 - y0 + g) / ny, y0 + (j + 1) * (y1 - y0 + g) / ny - g, z - .6, z + h) for i in range(nx) for j in range(ny)]
+def cad(x0, x1, y0, y1, z, h, e) = bo(x0, x1, y0, y1, z - .6, z + h) | cut(bo(x0 + e, x1 - e, y0 + e, y1 - e, z + .8, z + h + 9))
+def arc(cx, cy, rx0, ry0, rx1, ry1, a0, a1, z0, z1, n=36) = extrude2d([(cx + rx1 * cos((a0 + (a1 - a0) * k / n) * pi / 180), cy + ry1 * sin((a0 + (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)] + [(cx + rx0 * cos((a1 - (a1 - a0) * k / n) * pi / 180), cy + ry0 * sin((a1 - (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)], z0, z1)
+def tra(x0, x1, y0, y1, z, h, nx, ny, g=2, e=1.6) = gri(x0, x1, y0, y1, z, h, nx, ny, g) + gri(x0 + e, x1 - e, y0 + e, y1 - e, z, h + 1.8, nx, ny, g + 2 * e)
+def vou(cx, cy, r0, r1, a0, a1, n, g, z, h) = [arc(cx, cy, r0, r0, r1, r1, a0 + (a1 - a0 + g) * i / n, a0 + (a1 - a0 + g) * (i + 1) / n - g, z - .6, z + h, 6) for i in range(n)]
+def fen(x, y, z, n, p=4) = [bo(x + p * i + 1.3 * (i * i % 3), x + p * i + 1.3 * (i * i % 3) + 1.2, y - .2, y + 1, z, z + 1) for i in range(n)]
+def fec(x, y, z, n, p=4) = [bo(x - .2, x + 1, y, y + 1.2, z - p * i - 1.3 * (i * i % 3), z - p * i - 1.3 * (i * i % 3) + 1) for i in range(n)]
+def ailes(x0, x1, y, z0, z1) = pierre(union([bo(x0 + .9 + 3 * i, x0 + 2.1 + 3 * i, y + .35, y + 3.3, z0 - .3, z1 + .3) for i in range((x1 - x0) // 3)]))
+
+_boite = bo(-72, 72, -72, 72, 0, 200)
+corps = pierre(union([v(-76, 76, -76, 76, 0, 92), v(60, 86, -44, -8, 0, 82), v(56, 90, 14, 46, 0, 92), v(20, 58, 60, 86, 0, 82)])) | cut(pierre(arc(-90, -90, 1, 1, 104, 104, -10, 100, 22, 200)))
+grad = pierre(arc(-90, -90, 84, 84, 105, 105, 3, 87, 20, 66) | intersect(bo(-75.5, 75.5, -75.5, 75.5, 0, 200)))
+pav = toit(union([arc(-90, -90, 109, 109, 118, 118, 0, 90, 91, 101)] + [arc(-90, -90, 122, 122, 125, 125, 0, 90, 91, 95)] + vou(-90, -90, 129, 150, 0, 90, 9, .8, 92, 4) + [arc(-90, -90, 154, 154, 163, 163, 0, 90, 91, 101)] + [arc(-90, -90, 167, 167, 170, 170, 0, 90, 91, 95)] + vou(-90, -90, 174, 194, 0, 90, 9, .8, 92, 4)) | intersect(_boite))
+bords = toit(union([dal(77, 83.5, -41.5, -10.5, 82, 1.8), dal(77, 87.5, 16.5, 43.5, 92, 1.8), dal(22.5, 55.5, 77, 83.5, 82, 1.8)]))
+gradin = toit(union(vou(-90, -90, 87, 101, 10, 80, 7, 1.4, 66, 2.5)))
+sol = toit(union([arc(-90, -90, 44, 44, 50, 50, 22, 68, 21, 25), arc(-90, -90, 60, 60, 66, 66, 16, 74, 21, 25)]))
+l = chaude(arc(-90, -90, 83.6, 83.6, 84.2, 84.2, 28, 62, 23, 24.2))
+f = lumiere(union(fen(30, -76, 60, 4) + fec(-76, 30, 58, 4) + fen(44, -76, 34, 3)))

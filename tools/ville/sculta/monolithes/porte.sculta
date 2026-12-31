@@ -1,0 +1,25 @@
+# mots de la DA 1
+def oct(x0, x1, y0, y1, c) = pans(x1 - x0, y1 - y0, c, (x0 + x1) / 2, (y0 + y1) / 2)
+def rect(x0, x1, y0, y1) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+def fuseau(a, b, z0, z1) = loft([(z0, a), (z1, b)])
+def pli(a, m, b, z0, z1, z2) = loft([(z0, a), (z1, m), (z2, b)])
+# n barres identiques, au pas p, le long de x, y ou z
+def nx(n, x, p, e, y0, y1, z0, z1) = union([bo(x + i*p, x + i*p + e, y0, y1, z0, z1) for i in range(n)])
+def ny(n, y, p, e, x0, x1, z0, z1) = union([bo(x0, x1, y + i*p, y + i*p + e, z0, z1) for i in range(n)])
+def nz(n, z, p, e, x0, x1, y0, y1) = union([bo(x0, x1, y0, y1, z + i*p, z + i*p + e) for i in range(n)])
+def trappe(x, y, w, d, z, h=1.8) = plaques(fut(w, d, 1, z - .5, z + h, x, y)) | cut(sombre(fut(w - 2, d - 2, .6, z + h - .7, z + h + 5, x, y)))
+def coffre(x, y, w, d, z, h) = pierre(fut(w, d, 1.8, z - .5, z + h, x, y)) | cut(toit(fut(w - 2, d - 2, 1.2, z + h - 1, z + h + 9, x, y))) | cut(sombre(bo(x - w/2 - 1, x + w/2 + 1, y - d/2 - 1, y - d/2 + .8, z + h - 3.4, z + h - 2.2)))
+def feu(x, y, z) = rouge(box(1.3, 1.3, 1.3, z0=z, at=(x, y, 0)))
+
+_o = fuseau(rect(-24, 40, -90, 90), rect(-14, 30, -91, 91), -5, 214)
+_r = fuseau(rect(-35, 51, -90, -44), rect(-24, 40, -91, -36), -7, 226)
+corps = pierre(fuseau(oct(-140, 140, -60, 60, 16), oct(-98, 98, -36, 36, 11), 0, 360)) | cut(union([pierre(_r), montants(_o)])) | cut(toit(extrude2d(oct(-20, 92, -30, 30, 7), 346, 600))) | cut(sombre(fuseau(rect(86, 96, -90, -54), rect(72, 80, -90, -32), 34, 336))) | cut(sombre(bo(3, 13, -90, -34, 250, 500)))
+haut = pierre(fuseau(oct(-91, -27, -37, 37, 9), oct(-86, -30, -33, 33, 9), 330, 440)) | cut(toit(extrude2d(oct(-81.5, -34.5, -28.5, 28.5, 6), 426, 600))) | cut(sombre(bo(-62, -54, -90, -30, 350, 600)))
+fente = sombre(fuseau(rect(-96, -86, -57, -40), rect(-80, -72, -36.9, -20), 34, 326))
+trait = lumiere(fuseau(rect(38.6, 41, -33, -31), rect(28.8, 31.2, -33, -31), 4, 208))
+ed = coffre(56, 6, 38, 30, 346, 9)
+tr = trappe(6, 8, 26, 30, 346)
+eh = coffre(-66, 6, 20, 30, 426, 8)
+a1 = antenne(-46, 12, 426, 90)
+a2 = antenne(-41, 12, 426, 64)
+f = feu(-46, 12, 515)

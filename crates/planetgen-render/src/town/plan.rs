@@ -215,7 +215,7 @@ impl Temper {
             // To come: a low town under a few colossi.
             "ECF" => Temper { trades: [0.12, 0.11, 0.21, 0.09, 0.08, 0.09, 0.08, 0.20, 0.08], towers: 0.85, lone: 0.004, spire: 180.0, garden: 0.42, marks: 1.3, squares: 2.2, rings: 0.34, crust: 0.90, ..usual },
             // Of steel: broad low decks, blind towers standing far apart or in dark knots.
-            "ECA" => Temper { trades: [0.11, 0.21, 0.17, 0.25, 0.10, 0.05, 0.07, 0.01, 0.05], towers: 1.6, lone: 0.050, spire: 400.0, garden: 0.03, marks: 0.5, squares: 0.9, rings: 0.12, crust: 0.88, ..usual },
+            "ECA" | "ACM" | "ACA" | "ACB" | "ACF" => Temper { trades: [0.11, 0.21, 0.17, 0.25, 0.10, 0.05, 0.07, 0.01, 0.05], towers: 1.6, lone: 0.050, spire: 400.0, garden: 0.03, marks: 0.5, squares: 0.9, rings: 0.12, crust: 0.88, ..usual },
             _ => usual,
         };
         // Quarters of gardens, parks, for those worlds alone that ask for green (`city.greenery`): hardly any do.
@@ -245,7 +245,7 @@ impl Temper {
     }
     /// How many of `MASSES` its style has.
     fn masses(&self) -> usize {
-        if self.style.has_more() { 10 } else { 8 }
+        if self.style.has_more() { 10 } else if self.style.borrows() { 4 } else { 8 }
     }
     /// Up to where a throw means each trade but the last (`plan_thrown` in city_plan.wgsl).
     fn upto(&self) -> [f32; 8] {

@@ -1,0 +1,30 @@
+# mots de la DA 1
+def oct(x0, x1, y0, y1, c) = pans(x1 - x0, y1 - y0, c, (x0 + x1) / 2, (y0 + y1) / 2)
+def rect(x0, x1, y0, y1) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+def fuseau(a, b, z0, z1) = loft([(z0, a), (z1, b)])
+def pli(a, m, b, z0, z1, z2) = loft([(z0, a), (z1, m), (z2, b)])
+# n barres identiques, au pas p, le long de x, y ou z
+def nx(n, x, p, e, y0, y1, z0, z1) = union([bo(x + i*p, x + i*p + e, y0, y1, z0, z1) for i in range(n)])
+def ny(n, y, p, e, x0, x1, z0, z1) = union([bo(x0, x1, y + i*p, y + i*p + e, z0, z1) for i in range(n)])
+def nz(n, z, p, e, x0, x1, y0, y1) = union([bo(x0, x1, y0, y1, z + i*p, z + i*p + e) for i in range(n)])
+def trappe(x, y, w, d, z, h=1.8) = plaques(fut(w, d, 1, z - .5, z + h, x, y)) | cut(sombre(fut(w - 2, d - 2, .6, z + h - .7, z + h + 5, x, y)))
+def coffre(x, y, w, d, z, h) = pierre(fut(w, d, 1.8, z - .5, z + h, x, y)) | cut(toit(fut(w - 2, d - 2, 1.2, z + h - 1, z + h + 9, x, y))) | cut(sombre(bo(x - w/2 - 1, x + w/2 + 1, y - d/2 - 1, y - d/2 + .8, z + h - 3.4, z + h - 2.2)))
+def feu(x, y, z) = rouge(box(1.3, 1.3, 1.3, z0=z, at=(x, y, 0)))
+# mots de la deuxieme serie
+def pave(x, y, a, w, d, z0, z1) = box(w, d, z1 - z0, z0=z0) | rot(0, 0, a) | move(x, y, 0)
+def prof(p, y0, y1) = extrude2d(p, y0, y1, plane="xz")
+def flanc(p, x0, x1) = extrude2d(p, x0, x1, plane="yz")
+# objets de toit
+def grille(x0, x1, y0, y1, z, n) = union([plaques(bo(x0, x1, y0, y1, z - .5, z + 2.2)) | cut(sombre(bo(x0 + 1.4, x1 - 1.4, y0 + 1.4, y1 - 1.4, z + .4, z + 9))), plaques(union([bo(x0 + .7, x1 - .7, y0 + (y1 - y0)*(i + .5)/n - .7, y0 + (y1 - y0)*(i + .5)/n + .7, z + .6, z + 1.9) for i in range(n)]))])
+def cheminee(x, y, w, d, z, h) = pierre(effile(w, d, w*.8, d*.8, 1.5, z - .5, z + h, x, y)) | cut(sombre(fut(w*.8 - 2.4, d*.8 - 2.4, .8, z + h - 4, z + h + 9, x, y)))
+def mat4(x, y, z, h) = sombre(effile(3.4, 3.4, 1, 1, .4, z - .5, z + h, x, y))
+def voile(x0, x1, y0, y1, z, h) = pierre(flanc([(y0, z - .5), (y1, z - .5), (y1, z + h), (y0 + (y1 - y0)*.55, z + h)], x0, x1))
+
+_d = [(-55, 0), (55, 0), (55, 58), (28.6, 86), (28.5, 58), (.6, 86), (.5, 58), (-27.4, 86), (-27.5, 58), (-54.9, 86)]
+corps = pierre(prof(_d, -48, 48))
+j1 = pierre(prof([(-55.2, 0), (55.2, 0), (55.2, 62), (28, 90), (-55.2, 90)], -55, -47))
+j2 = pierre(prof([(-55.2, 0), (55.2, 0), (55.2, 62), (28, 90), (-55.2, 90)], 47, 55))
+verre = lames(union([bo(x - 1, x + 1, -46, 46, 61, 83) for x in [.5, 28.5]]))
+trait = lumiere(bo(-28.8, -27, -46, 46, 60, 61.6))
+baie = sombre(bo(-55.9, -50, -32, 32, 14, 40))
+nerf = lames(bo(-56.4, -52, -30.5, 30.5, 15.5, 38.5))

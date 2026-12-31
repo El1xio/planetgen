@@ -17,7 +17,7 @@ import recettes
 import sans_vert
 import silhouette
 from kit import ENGINE, LAMP, STOREYS, WATER, Mason
-from sortes import SUITES, TOURS, de
+from sortes import ACIERS, SUITES, TOURS, de
 from styles import STYLES
 
 
@@ -159,6 +159,9 @@ def lay(ob, solids, room, scale):
         v = [bm.verts.new(p) for p in s.v]
         for c, m, g, own in s.f:
             c = [i for i, j in zip(c, c[1:] + c[:1]) if i != j]
+            if bm.faces.get([v[i] for i in c]):
+                # (A fold of a mesh made simpler: twice the same triangle.)
+                continue
             f = bm.faces.new([v[i] for i in c])
             f.material_index, f[flag] = m - 30, g
             f.normal_update()
@@ -403,7 +406,7 @@ def main():
         t.append(time.time())
         made.append(a)
         check(ob, a, sort)
-        if job["style"] in ("neon", "verre", "utopie", "acier"):
+        if job["style"] in ("neon", "verre", "utopie", "acier", *ACIERS):
             signs(a, sort["large"])
         blobs.append(None)
         print("mesh", lod, "bare", bare, "of", most, "| s:", *(f"{b - a:.1f}" for a, b in zip(t, t[1:])), flush=True)
@@ -412,13 +415,22 @@ def main():
     for lod, a in enumerate(made):
         if "dessin" in sort:
             reduire(a, sort)
+        if job["style"] in ACIERS:
+            # (Made simpler, some come out of their box by a hand.)
+            a["p"][:, :2] = np.clip(a["p"][:, :2], .01 - sort["large"] / 2, sort["large"] / 2 - .01)
+            a["p"][:, 2] = np.minimum(a["p"][:, 2], sort["haut"])
+            # (And of what is left of a splinter, the normal is that of its face.)
+            q = a["p"].reshape(-1, 3, 3).astype(float)
+            f = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+            wrong = (a["n"].reshape(-1, 3, 3) * f[:, None]).sum(2).min(1) < 0
+            a["n"].reshape(-1, 3, 3)[wrong] = (f / np.maximum(np.linalg.norm(f, axis=1, keepdims=True), 1e-9))[wrong][:, None]
         blobs[lod], corners, tris = encode(a, lod, sort, style["numero"])
         counts.append(tris)
         print("mesh", lod, "triangles", tris, "corners", corners, flush=True)
     # The rule of all towers, whatever their style: widest at the foot, finest at the head; and as wide from afar.
     wide = [silhouette.largeurs(a["p"].tolist(), np.arange(len(a["p"])).reshape(-1, 3).tolist(), sort["haut"]) for a in made]
     print("  width by twentieth of the height:", *(round(x) for x in wide[0][1::3]), flush=True)
-    wrong = silhouette.reproches(job["nom"] in TOURS, wide) if job["nom"] in TOURS or sort["toits"] else []
+    wrong = silhouette.reproches(job["nom"] in TOURS and job["style"] not in ACIERS, wide) if job["nom"] in TOURS or sort["toits"] else []
     for r in wrong:
         print("REFUSED:", r, flush=True)
     if job.get("blend"):

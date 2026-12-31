@@ -27,7 +27,7 @@ fn own(style: Style) -> Option<&'static [u8]> {
         Style::Yards => Some(include_bytes!("assets/matieres-consortium.bin")),
         Style::Panes => Some(include_bytes!("assets/matieres-verre.bin")),
         Style::Shells => Some(include_bytes!("assets/matieres-utopie.bin")),
-        Style::Steel => Some(include_bytes!("assets/matieres-acier.bin")),
+        Style::Steel(_) => Some(include_bytes!("assets/matieres-acier.bin")),
     }
 }
 
@@ -122,7 +122,7 @@ fn shrunk(first: Vec<u8>) -> Vec<Vec<u8>> {
 impl CityLooks {
     /// (Only the racks, the panes and the steel have shop windows: `STALL` in tools/ville/recettes_neon.py.)
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, style: Style) -> CityLooks {
-        Self::from(device, queue, [DRAW, FINISH, SHRINK], cast_for(style), matches!(style, Style::Racks | Style::Panes | Style::Steel))
+        Self::from(device, queue, [DRAW, FINISH, SHRINK], cast_for(style), matches!(style, Style::Racks | Style::Panes | Style::Steel(_)))
     }
 
     fn from(device: &wgpu::Device, queue: &wgpu::Queue, [draw, finish, shrink]: [&str; 3], cast: Vec<(u32, [Vec<u8>; 3])>, shops: bool) -> CityLooks {

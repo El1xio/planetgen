@@ -2044,7 +2044,7 @@ impl Renderer {
                     weather: frame.wclock[0],
                     dust: if flora_city::Style::of(preset) == flora_city::Style::Yards { 1.0 } else { 0.0 },
                     neon: if flora_city::Style::of(preset) == flora_city::Style::Racks { 1.0 } else { 0.0 },
-                    style: flora_city::Style::of(preset) as u32 as f32,
+                    style: flora_city::Style::of(preset).number() as f32,
                     sphere: ground::radius(preset),
                     over: over.as_ref().map(|o| (o, orbit, ground::nearness(preset, cam))),
                     plumes: Some(&plumes),

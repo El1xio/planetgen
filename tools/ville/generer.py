@@ -17,7 +17,7 @@ import menage
 import paquets
 import sans_vert
 import silhouette
-from sortes import SORTES, SUITES, TOURS, de
+from sortes import ACIERS, SORTES, SUITES, TOURS, de
 
 RACINE = os.path.dirname(os.path.dirname(ICI))
 RESERVE = os.path.join(RACINE, "target", "ville")
@@ -131,7 +131,7 @@ def empreinte(nom, graine, style):
     # (Les formes taillées par sculta qu'elle lit, aux trois niveaux, et ce qui les pose : dans la recette même, forme("nom", ...).)
     formes = sorted({n.args[0].value for n in ast.walk(ast.parse(recette)) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "forme" and isinstance(n.args[0], ast.Constant)})
     if formes:
-        morceaux += [lire("sculta_pieces.py")] + [lire(os.path.join("sculta", f"{n}-{lod}.obj")) for n in formes for lod in range(3)]
+        morceaux += [lire("sculta_pieces.py")] + [lire(os.path.join("sculta", f"{n}-{lod}.obj")) for n in formes for lod in range(3) if os.path.exists(os.path.join(ICI, "sculta", f"{n}-{lod}.obj"))]
     return hashlib.sha256("\0".join(m.replace("\r\n", "\n") for m in morceaux).encode()).hexdigest()[:16]
 
 
@@ -140,6 +140,9 @@ def fichier(nom, graine, style):
 
 
 def a_une_recette(style, nom):
+    # (Ce qu'une des quatre autres villes d'acier n'a pas, le programme le prend à l'acier.)
+    if style in ACIERS:
+        return f"\ndef {nom}(" in lire(f"recettes_{style}.py")
     return any(isinstance(n, ast.FunctionDef) and n.name == nom for n in ast.parse(recettes_de(style, nom)).body)
 
 
@@ -152,7 +155,7 @@ def verifier():
         for nom, s in SORTES.items():
             if nom not in TOURS or (s["numero"], 0) not in faits:
                 continue
-            for r in silhouette.reproches(True, [silhouette.profil(paquets.desserrer(faits[s["numero"], l]), s["large"], s["haut"]) for l in range(3)]):
+            for r in silhouette.reproches(style not in ACIERS, [silhouette.profil(paquets.desserrer(faits[s["numero"], l]), s["large"], s["haut"]) for l in range(3)]):
                 print(f"{style} {nom} : {r}")
                 mal += 1
     print("Tout est en ordre." if not mal else f"{mal} reproches.")

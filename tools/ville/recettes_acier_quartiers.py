@@ -1142,7 +1142,7 @@ def cooler_(k, x, y, z, R, h, r, which=AMBER):
 def centrale(k, p, s):
     """Where the current is made: two cooling towers of plates, the drum of a reactor held in blades of steel, a long hall for
     what turns, mains as thick as houses between them; one stack over it all."""
-    r, t = random.Random(s * 23 + 137), 230.0
+    r, t = random.Random(s * 23 + 160), 230.0
     o, z = soft(0, 0, 233, 233, 18, 1), 40
     if k.far:
         with k.heap("body"):

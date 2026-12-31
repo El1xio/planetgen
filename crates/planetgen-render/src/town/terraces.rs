@@ -86,7 +86,7 @@ fn chosen(style: Style, kind: CityForm) -> &'static [Thing] {
         Style::Shells if homes => &[Table, Seat, Skylight],
         Style::Shells => &[Seat, Skylight, Table, Fans, Lift],
         // (Bare decks: a stairhead, a mast.)
-        Style::Steel => &[Lift, Mast],
+        Style::Steel(_) => &[Lift, Mast],
     }
 }
 
@@ -517,7 +517,7 @@ impl Bench<'_, '_> {
 
     /// A table and its two seats.
     fn table(&mut self, style: Style) {
-        let top = if matches!(style, Style::Racks | Style::Yards | Style::Steel) { TRIM } else { STONE };
+        let top = if matches!(style, Style::Racks | Style::Yards | Style::Steel(_)) { TRIM } else { STONE };
         self.block([0.0, 0.70, 0.0], [1.9, 0.07, 0.80], top, true);
         for x in [-0.62, 0.62] {
             self.block([x, 0.0, 0.0], [0.10, 0.71, 0.52], TRIM, false);
@@ -724,7 +724,7 @@ pub(super) fn fit(m: &mut CityMesh, kind: CityForm, style: Style) -> Vec<(Thing,
     }
 
     // Slabs to walk on along the edges, inside the rail; plates where all is metal.
-    let plates = matches!(style, Style::Racks | Style::Yards | Style::Steel);
+    let plates = matches!(style, Style::Racks | Style::Yards | Style::Steel(_));
     for (l, _) in &edges {
         let roof = &roofs[l.roof as usize];
         let (a, b) = (l.p[0], l.p[1]);

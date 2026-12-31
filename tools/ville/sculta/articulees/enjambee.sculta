@@ -1,0 +1,37 @@
+# ---- mots des « articulées » ----
+def prof(p, a, b) = extrude2d(p, a, b, plane="xz")
+def flanc(p, a, b) = extrude2d(p, a, b, plane="yz")
+def corps(s) = loft([(q[0], pans(q[1], q[2], q[3], q[4], q[5])) for q in s])
+def gauche(m) = m | rot(0, 0, -90)
+def hx(x, z, w, h) = [(x - w/2, z), (x - w/2 + h*.55, z - h/2), (x + w/2 - h*.55, z - h/2), (x + w/2, z), (x + w/2 - h*.55, z + h/2), (x - w/2 + h*.55, z + h/2)]
+# colonne sur une face y = f : plaques hexagonales (h) au pas p, fentes entre elles, quelques troncons allumes
+def hexas(x, w, f, z0, n, p, h) = pierre(union([prof(hx(x, z0 + p/2 + i*p, w, h), f - 1.3, f + 1) for i in range(n)]))
+def rainures(x0, x1, f, z0, n, p) = sombre(union([bo(x0, x1, f - 9, f + 2.6, z0 + i*p - .6, z0 + i*p + .6) for i in range(n)]))
+def feux(x0, x1, f, z0, n, p, g) = lumiere(union([bo(x0 + (x1 - x0)*(k%8)/8 + .3, x0 + (x1 - x0)*(k%8 + 1)/8 - .3, f + 1.6, f + 2.9, z0 + (k//8)*p - .42, z0 + (k//8)*p + .42) for k in range(n*8) if ((k//8)*(k//8)*7 + (k//8)*3 + g)%7 < 2 and (k*k*3 + k*5 + g)%7 < 4]))
+# edicule : un appentis taille vers la facade, une fente sombre, un dessus creux, une dalle basse
+def edicule(x, y, w, d, z, h) = union([pierre(flanc([(y - d/2, z - .4), (y + d/2, z - .4), (y + d/2, z + h), (y - d/2 + h*.7, z + h), (y - d/2, z + h*.35)], x - w/2, x + w/2)) | cut(sombre(bo(x - w*.32, x + w*.32, y - d, y + d*.36, z + h*.62, z + h*.62 + 1))) | cut(toit(bo(x - w/2 + 1.3, x + w/2 - 1.3, y - d/2 + h*.7 + 1.3, y + d/2 - 1.3, z + h - 1.1, z + h + 3))), pierre(bo(x - w/2 - 1.5, x + w/2 + 1.5, y - d/2 - 1.8, y + d/2 + 1.2, z - .5, z + 1.1))])
+def trappe(x, y, z) = sombre(bo(x - 2, x + 2, y - 1.4, y + 1.4, z - .3, z + .7))
+def niche(x0, x1, f, z0, z1, p) = pierre(flanc([(f - 20, z0 - 20 - p), (f, z0), (f + p, z0 + p*1.6), (f + p, z1 - p*.5), (f, z1), (f - 20, z1 + 5)], x0, x1))
+
+# ---- mots des grands ensembles ----
+def pose(m, a, x, y) = m | rot(0, 0, a) | move(x, y, 0)
+def feuilles(p, y0, n, pas, e) = pierre(union([prof(p, y0 + i*pas, y0 + i*pas + e) for i in range(n)]))
+def ailettes(p, x0, n, pas, e) = pierre(union([flanc(p, x0 + i*pas, x0 + i*pas + e) for i in range(n)]))
+# quatre objets de toit : rigole en travers, dalle a pans sur joint creux, tremie rectangulaire, lame couchee
+def rigole(x, y, w, d, z, h) = pierre(prof([(x - w/2, z - .4), (x + w/2, z - .4), (x + w/2, z + h*.4), (x + w/2 - h*.6, z + h), (x - w/2 + h*.6, z + h), (x - w/2, z + h*.4)], y - d/2, y + d/2)) | cut(sombre(bo(x - 1.6, x + 1.6, y - d, y + d, z + h*.35, z + h + 3)))
+def dalle(x, y, w, d, z, h) = union([sombre(fut(w - 5, d - 5, 2, z - .4, z + 2.2, x, y)), pierre(fut(w, d, 3.4, z + 2, z + h, x, y)) | cut(toit(fut(w - 3.4, d - 3.4, 2.4, z + h - 1.4, z + h + 4, x, y))) | cut(sombre(bo(x - w*.3, x + w*.3, y - 1, y + 1, z + h - 2.6, z + h + 4)))])
+def tremie(x, y, w, d, z, h) = pierre(effile(w, d, w*.66, d*.66, 2, z - .4, z + h, x, y)) | cut(sombre(bo(x - w*.24, x + w*.24, y - d*.24, y + d*.24, z + h - 4, z + h + 4)))
+def couchee(x, y, d, z, h) = pierre(union([flanc([(y - d/2, z - .4), (y + d/2, z - .4), (y + d/2, z + h), (y - d/2 + h*1.2, z + h)], x + k - 1.5, x + k + 1.5) for k in [-4, 4]]))
+
+jg = pierre(prof([(-130, 0), (-70, 0), (-70, 46), (-6, 246), (-6, 326), (-34, 326), (-130, 76)], -42, 42)) | cut(sombre(bo(-140, -124, -1.6, 1.6, 12, 64)))
+jd = feuilles([(66, 0), (130, 0), (130, 96), (40, 326), (6, 326), (6, 246), (66, 66)], -42, 6, 15.6, 6)
+jc = montants(prof([(74, 0), (120, 0), (120, 92), (32, 318), (6, 318), (6, 252), (74, 66)], -38, 38))
+noeud = lames(fut(52, 56, 5, 240, 372))
+haut = pierre(prof([(-24, 350), (30, 350), (50, 372), (50, 728), (22, 756), (-22, 756), (-46, 716), (-46, 374)], -38, 38)) | cut(pierre(flanc([(-80, 330), (-20, 330), (-20, 349), (-38.1, 370), (-80, 370)], -80, 80))) | cut(rainures(-4, 44, -38, 420, 16, 17)) | cut(sombre(bo(-8.4, -7, -44, -34, 384, 770))) | cut(toit(bo(-20, 20, -34, 34, 748, 770)))
+h = hexas(20, 46, -38, 420, 15, 17, 13)
+f = feux(-4, 44, -38, 420, 16, 17, 1)
+dos = pierre(fut(38, 30, 5, 330, 812, 2, 46)) | cut(pierre(flanc([(26, 320), (70, 320), (70, 373), (26, 329)], -30, 30))) | cut(creux(38, 30, 5, 812, 6, 1.6, 2, 46))
+r1 = dalle(0, 6, 26, 34, 748, 9)
+r2 = rigole(0, -22, 26, 9, 748, 5)
+a1 = antenne(12, 48, 806, 70)
+a2 = antenne(-4, 48, 806, 42)

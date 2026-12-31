@@ -338,14 +338,15 @@ fn town_lit(uv: vec2f, high: f32, up_: f32, own: vec2f, f: vec2f, seen: f32) -> 
         let g = grain3(vec3f(c, own.x * 291.0));
         let to = uv - (c + 0.3 + 0.4 * g.xy) * 30.0;
         let pool = mix(step(g.z, 0.45) * exp(-dot(to, to) / 60.0), 0.094, smoothstep(5.0, 14.0, max(f.x, f.y)));
-        return out + hue * pool * TOWN_POOL * u.tune.z * town_share() * (0.3 + 0.7 * seen);
+        return out + hue * pool * select(1.0, 0.45, of_steel()) * TOWN_POOL * u.tune.z * town_share() * (0.3 + 0.7 * seen);
     }
     if (abs(up_) > 0.5) { return out; }
     // One house in two is lit up from tier to tier; the others at their foot alone.
     let tier = 52.0 + 40.0 * h.z;
     let whole = h.x < 0.50;
     let y = select(max(high - 82.0, 0.0), fract((high - 82.0) / tier) * tier, whole);
-    return out + hue * cones_at(uv.x, y, tier, whole, f) * TOWN_WASH * u.tune.z * town_share() * smoothstep(20.0, 82.0, high);
+    // (On the bare walls of steel, rows of cones would be all one sees: hardly a sheen.)
+    return out + hue * cones_at(uv.x, y, tier, whole, f) * select(1.0, 0.20, of_steel()) * TOWN_WASH * u.tune.z * town_share() * smoothstep(20.0, 82.0, high);
 }
 
 // A building kilometres off, a wall a few pixels wide, and there are tens of thousands of them: the
@@ -632,7 +633,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     // (Appliances: on upright walls, more on some houses than on others; the towns of glass and those to come hide theirs.)
     // (On those of steel nothing is: their walls are bare.)
     var hangs = select(select(0.12, 0.07, city_style() > 6), 0.0, ship || small || of_port || of_steel() || abs(N.y) > 0.25 || (id > 3 && id != 9)) * (0.35 + 1.3 * fract(own.x * 43.7)) * smoothstep(0.75, 0.40, fp);
-    if (roof && !ship && !small && !of_port && !grown) { hangs = select(select(0.20, 0.10, city_style() == 8), 0.03, of_steel()) * smoothstep(1.3, 0.8, fp); }
+    if (roof && !ship && !small && !of_port && !grown) { hangs = select(select(0.20, 0.10, city_style() == 8), 0.0, of_steel()) * smoothstep(1.3, 0.8, fp); }
     if (!wide_enough(i.part.x)) { hangs = 0.0; }
     var trim = Trim(vec2f(0.0), vec2f(0.0), vec2f(0.0));
     if (!ship && !small && !of_port && !laid && abs(N.y) < 0.25 && !to_come() && !of_steel()) {
@@ -957,10 +958,10 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
             alb *= 1.0 + told * (0.34 * (slab.x - 0.5) + 0.20 * (bay.x - 0.5) - 0.22 * step(0.93, slab.y));
             rough = clamp(rough + 0.18 * told * (slab.z - 0.5), 0.05, 1.0);
             if (of_steel()) {
-                // One plate in twenty was changed since, higher than wide: a shade paler or darker, sharp-edged.
+                // One plate in sixty was changed since, higher than wide: a shade paler or darker, sharp-edged.
                 let c = vec2f(floor(uv.x / 6.0), floor(uv.y / 14.0 + fract(floor(uv.x / 6.0) * 0.37)));
                 let p = grain3(vec3f(c, own.x * 83.0));
-                alb *= 1.0 + step(0.95, p.x) * select(-0.20, 0.24, p.y > 0.5) * smoothstep(5.0, 2.0, fp);
+                alb *= 1.0 + step(0.984, p.x) * select(-0.13, 0.14, p.y > 0.5) * smoothstep(5.0, 2.0, fp);
             }
         }
         // Dirt where the light hardly comes, soot down in the canyons, tops bleached by the sun.

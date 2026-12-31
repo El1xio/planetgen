@@ -16,6 +16,8 @@ const SHELL_HUES: array<vec3f, 8> = array<vec3f, 8>(vec3f(0.06, 0.82, 0.95), vec
 
 fn town_hue(which: i32, own: vec2f) -> vec3f {
     if (to_come()) { return SHELL_HUES[which & 7]; }
+    // (The lines of the towns of steel: the cold light of their planet.)
+    if (of_steel() && which == 10) { return u.city2.rgb; }
     if (which >= 10) { return PANE_HUES[array<i32, 8>(0, 1, 3, 0, 6, 5, 8, 1)[(which + i32(own.x * 64.0)) & 7]]; }
     return PANE_HUES[min(which, 8)];
 }
@@ -52,10 +54,10 @@ fn panes_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
 
 // Of the towns of steel: bare walls of one cold charcoal, the frames and the plant a shade darker.
 fn steel_made(id: i32, own: vec2f) -> Made {
-    let plate = steel_grey(own);
+    let plate = steel_grey(own, G.rock.rgb);
     var alb = plate;
     switch (id) {
-        case 4: { alb = steel_roof(own); }
+        case 4: { alb = steel_roof(own, G.rock.rgb); }
         case 5: { alb = mix(plate, vec3f(0.135, 0.140, 0.146), 0.6) * 0.85; }
         case 6: { alb = plate * 0.92; }
         case 7: { alb = plate * 0.72; }
@@ -126,7 +128,7 @@ fn town_window(h: f32) -> vec3f {
         if (h < 0.82) { return vec3f(0.80, 0.94, 1.0); }
         return u.city2.rgb;
     }
-    if (of_steel()) { return select(select(vec3f(0.84, 0.94, 1.0), vec3f(1.0, 0.86, 0.66), h > 0.74), vec3f(1.0, 0.56, 0.22), h > 0.95); }
+    if (of_steel()) { return select(select(mix(vec3f(0.84, 0.94, 1.0), u.city2.rgb, 0.7), vec3f(1.0, 0.86, 0.66), h > 0.74), vec3f(1.0, 0.56, 0.22), h > 0.95); }
     if (h < 0.34) { return vec3f(0.80, 0.92, 1.0); }
     if (h < 0.60) { return vec3f(1.0, 0.90, 0.74); }
     if (h < 0.95) { return vec3f(1.0, 0.70, 0.40); }

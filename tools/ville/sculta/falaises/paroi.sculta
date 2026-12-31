@@ -1,0 +1,24 @@
+# mots des falaises : v un volume droit posé, dal une dalle, gri une trame, cad une cour, arc une bande courbe, fen un rang de fenêtres
+def v(x0, x1, y0, y1, z0, z1, c=1.6) = fut(x1 - x0, y1 - y0, c, z0, z1, (x0 + x1) / 2, (y0 + y1) / 2)
+def dal(x0, x1, y0, y1, z, h) = bo(x0, x1, y0, y1, z - .6, z + h)
+def gri(x0, x1, y0, y1, z, h, nx, ny, g=1.4) = [bo(x0 + i * (x1 - x0 + g) / nx, x0 + (i + 1) * (x1 - x0 + g) / nx - g, y0 + j * (y1 - y0 + g) / ny, y0 + (j + 1) * (y1 - y0 + g) / ny - g, z - .6, z + h) for i in range(nx) for j in range(ny)]
+def cad(x0, x1, y0, y1, z, h, e) = bo(x0, x1, y0, y1, z - .6, z + h) | cut(bo(x0 + e, x1 - e, y0 + e, y1 - e, z + .8, z + h + 9))
+def arc(cx, cy, rx0, ry0, rx1, ry1, a0, a1, z0, z1, n=36) = extrude2d([(cx + rx1 * cos((a0 + (a1 - a0) * k / n) * pi / 180), cy + ry1 * sin((a0 + (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)] + [(cx + rx0 * cos((a1 - (a1 - a0) * k / n) * pi / 180), cy + ry0 * sin((a1 - (a1 - a0) * k / n) * pi / 180)) for k in range(n + 1)], z0, z1)
+def tra(x0, x1, y0, y1, z, h, nx, ny, g=2, e=1.6) = gri(x0, x1, y0, y1, z, h, nx, ny, g) + gri(x0 + e, x1 - e, y0 + e, y1 - e, z, h + 1.8, nx, ny, g + 2 * e)
+def vou(cx, cy, r0, r1, a0, a1, n, g, z, h) = [arc(cx, cy, r0, r0, r1, r1, a0 + (a1 - a0 + g) * i / n, a0 + (a1 - a0 + g) * (i + 1) / n - g, z - .6, z + h, 6) for i in range(n)]
+def fen(x, y, z, n, p=4) = [bo(x + p * i + 1.3 * (i * i % 3), x + p * i + 1.3 * (i * i % 3) + 1.2, y - .2, y + 1, z, z + 1) for i in range(n)]
+def fec(x, y, z, n, p=4) = [bo(x - .2, x + 1, y, y + 1.2, z - p * i - 1.3 * (i * i % 3), z - p * i - 1.3 * (i * i % 3) + 1) for i in range(n)]
+def ailes(x0, x1, y, z0, z1) = pierre(union([bo(x0 + .9 + 3 * i, x0 + 2.1 + 3 * i, y + .35, y + 3.3, z0 - .3, z1 + .3) for i in range((x1 - x0) // 3)]))
+
+_haut = union([v(-72, 72, 8, 50, 0, 690), v(-66, -36, -4, 40, 0, 640)])
+_bas = union([v(-80, 80, -56, 40, 0, 330), v(-60, -20, -68, 0, 0, 290), v(16, 60, -68, 0, 0, 310), v(-92, 0, -40, -10, 0, 260)])
+corps = pierre(union([_haut, _bas])) | cut(toit(v(-69, 69, 11, 47, 682, 800))) | cut(sombre(bo(-21, -14, 0, 14, 350, 640)))
+etais = pierre(union([extrude2d([(-42, 325), (-28, 325), (12, 540), (12, 566)], 4 + 24 * i, 17 + 24 * i, plane="yz") for i in range(3)]))
+pav = toit(union(tra(-76, -28, -52, -8, 330, 4, 4, 3) + gri(-22, 0, -52, 2, 330, 4, 3, 1, 2) + gri(4, 76, -52, -46, 330, 4, 3, 1, 2)))
+pavh = toit(union(gri(-66, 66, 14, 24, 682, 4, 4, 1, 2.4) + gri(-66, 0, 28, 44, 682, 7, 6, 1, 2.4) + [cad(6, 66, 28, 44, 682, 10, 3)]))
+l = chaude(bo(-18.2, -16.8, 13, 13.9, 352, 430))
+f = lumiere(union(fen(-74, -56, 270, 3) + fen(28, -68, 180, 4) + fec(-72, 22, 520, 3) + fen(44, 8, 600, 3)))
+a1 = antenne(24, 36, 682, 80)
+a2 = antenne(32, 36, 682, 54)
+corps = corps | cut(sombre(bo(4, 67, -1, 11, 640, 654)))
+nervures = ailes(4, 67, 8, 640, 654)

@@ -53,6 +53,10 @@ fn brought_down(mut o: Mouth, kind: CityForm, [large, high, foot]: [f32; 3]) -> 
 /// The mouths of a building, from its recipe (tools/ville/recettes_<style>_quartiers.py: x, y, z, radius there).
 fn mouths(kind: CityForm, style: Style, m: &CityMesh) -> Vec<Mouth> {
     use Breath::*;
+    // (The other towns of steel build workshops of their own, without a vent.)
+    if style.borrows() && style.makes(kind as usize) {
+        return Vec::new();
+    }
     let some = |what: Breath, list: &[[f32; 4]]| -> Vec<Mouth> { list.iter().map(|&[x, y, z, wide]| Mouth { at: [x, z, -y], wide, what }).collect() };
     match kind as usize {
         // The power plants: their cooling towers, then their stacks.
@@ -64,7 +68,7 @@ fn mouths(kind: CityForm, style: Style, m: &CityMesh) -> Vec<Mouth> {
                 Style::Carried => (&[[58.0, 54.0, 214.0, 28.4], [-58.0, 62.0, 170.0, 24.2]], &[[94.0, -18.0, 206.0, 3.9]]),
                 Style::Shells => (&[[-56.0, -50.0, 226.0, 30.0], [58.0, -62.0, 172.0, 22.7], [-72.0, 60.0, 138.0, 19.0]], &[]),
                 Style::Panes => (&[[-60.0, -58.0, 227.0, 38.0], [-66.0, 47.0, 190.0, 31.9], [14.0, 72.0, 162.0, 25.8]], &[[4.0, 2.0, 206.0, 3.4]]),
-                Style::Steel => (&[[-64.0, -58.0, 192.0, 32.0], [-68.0, 54.0, 152.0, 25.8]], &[[100.0, -100.0, 223.0, 5.4]]),
+                Style::Steel(_) => (&[[-64.0, -58.0, 192.0, 32.0], [-68.0, 54.0, 152.0, 25.8]], &[[100.0, -100.0, 223.0, 5.4]]),
             };
             [some(Steam, towers), some(Smoke, stacks)].concat().into_iter().map(|o| brought_down(o, kind, [240.0, 230.0, 46.0])).collect()
         }
@@ -76,7 +80,7 @@ fn mouths(kind: CityForm, style: Style, m: &CityMesh) -> Vec<Mouth> {
             Style::Carried => &[[-9.0, 6.0, 408.0, 6.8], [13.0, 13.0, 338.0, 5.9], [8.0, -11.0, 286.0, 6.0], [-14.0, -13.0, 232.0, 5.2]],
             Style::Shells => &[[0.0, 2.0, 416.5, 6.7], [-17.0, -8.0, 354.5, 5.9], [16.0, -11.0, 304.5, 5.6], [-11.0, 20.0, 266.5, 5.5]],
             Style::Panes => &[[0.0, 0.0, 417.0, 6.6], [-23.0, -11.0, 352.0, 5.8], [20.5, -16.0, 296.0, 5.4], [20.0, 18.0, 238.0, 5.2]],
-            Style::Steel => &[[0.0, 1.0, 411.0, 5.6], [15.5, 9.0, 366.0, 5.0], [-15.5, 10.0, 322.0, 5.0], [9.0, -16.0, 278.0, 4.8]],
+            Style::Steel(_) => &[[0.0, 1.0, 411.0, 5.6], [15.5, 9.0, 366.0, 5.0], [-15.5, 10.0, 322.0, 5.0], [9.0, -16.0, 278.0, 4.8]],
         }).into_iter().map(|o| brought_down(o, kind, [110.0, 420.0, 46.0])).collect(),
         // The refineries: their flare.
         52 => {
@@ -87,7 +91,7 @@ fn mouths(kind: CityForm, style: Style, m: &CityMesh) -> Vec<Mouth> {
                 Style::Carried => [47.4, -11.0, 76.4],
                 Style::Shells => [44.0, 44.0, 74.0],
                 Style::Panes => [44.0, -44.0, 76.0],
-                Style::Steel => [48.0, 6.5, 74.0],
+                Style::Steel(_) => [48.0, 6.5, 74.0],
             };
             [some(Soot, &[[x, y, z + 5.0, 1.6]]), some(Flame, &[[x, y, z, 1.3]])].concat()
         }
@@ -238,7 +242,7 @@ mod tests {
     fn they_come_out_of_something() {
         let mut lost = Vec::new();
         for style in Style::ALL {
-            for kind in [2, 30, 52, 57, 58] {
+            for kind in [2, 30, 52, 57, 58].into_iter().filter(|&k| !(style.borrows() && (style.makes(k) || !crate::flora_city::is_built(k, style)))) {
                 let form = CITY_FORMS[kind];
                 let m = &meshes(form, style)[0];
                 let [wide, tall] = natural(form);

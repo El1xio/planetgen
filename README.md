@@ -462,6 +462,7 @@ et des canyons sans fond sur 4 km de profondeur. Le plan de la ville se lit déj
 | Verre | `ECV` : ville basse et régulière d'une seule teinte, rares forêts de gratte-ciel de verre, brume bleue |
 | Utopie | `ECF` : colosses clairs, toits-jardins, gorges éclairées |
 | Acier | `ECA` : tours aveugles de tôle grise, brume froide |
+| Acier, autres villes | `ACM` monolithes, `ACA` articulées, `ACB` bastions, `ACF` falaises : au menu, sous « Cité d'acier » |
 
 **Une dalle à pied** relie les grandes tours dans environ un quartier d'affaires sur deux des villes d'acier : boutiques, places à
 monuments, bassins, bancs, et des passerelles par-dessus les avenues.

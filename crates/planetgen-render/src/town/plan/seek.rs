@@ -109,7 +109,7 @@ impl Seeker {
             ("Beffroi", &[BELFRY]),
             ("Centrale électrique", &[POWER]),
             ("Cheminées d'usine", &[STACKS]),
-            (if style == Style::Steel { "Étrave" } else { "Ruche d'habitation" }, &[HIVE]),
+            (if style == Style::Steel(crate::flora_city::Make::Kept) { "Étrave" } else { "Ruche d'habitation" }, &[HIVE]),
         ] {
             // (Where the roofs all stop at one height there is no hive.)
             let there = !(kinds == [HIVE] && t.roofline.is_finite());

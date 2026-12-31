@@ -1,0 +1,39 @@
+# ---- mots de la DA 3 (bastions) : contours pleins, lèvres, gravures qui suivent la courbe ----
+def R(w, d, r, x=0, y=0) = rect2d(w, d, r=r, at=(x, y), segs=4)
+def B(w, d, f, c=4, x=0, y=0, n=12) = [(x - w/2 + w*i/n, y - d/2 - f*(1 - (2*i/n - 1)*(2*i/n - 1))) for i in range(n + 1)] + [(x + w/2, y + d/2 - c), (x + w/2 - c, y + d/2), (x - w/2 + c, y + d/2), (x - w/2, y + d/2 - c)]
+def ex(c, z0, z1) = extrude2d(c, z0, z1)
+def ret(c, z, p=5, e=2) = toit(ex(offset2d(c, 0 - e), z - p, z + 60))
+def pont(c, z, p=5, e=5, h=1.6) = toit(ex(offset2d(c, 0 - e), z - p - .5, z - p + h))
+def levre(c, z, o=2.5, e=3) = pierre(ex(offset2d(c, o), z - e, z)) | cut(toit(ex(offset2d(c, o - 1.6), z - 1.1, z + 9)))
+def peau(c, prof, z0, z1) = ex(offset2d(c, 0 - prof), z0 - 5, z1 + 5)
+# Une gravure de façade (p : contour x,z), partout de la même profondeur, sur l'avant seulement.
+def grav(c, p, prof, z0, z1, y1=0) = bo(-300, 300, -300, y1, z0, z1) | intersect(extrude2d(p, -300, 300, plane="xz")) | cut(peau(c, prof, z0, z1))
+def rc(x0, x1, z0, z1) = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+def eqd(x0, z0, x1, z1, t=1.4, k=7) = [(x0, z0), (x0 + t, z0), (x0 + t, z1 - k - t*.4), (x0 + k + t*.4, z1 - t), (x1, z1 - t), (x1, z1), (x0 + k, z1), (x0, z1 - k)]
+def eqg(x0, z0, x1, z1, t=1.4, k=7) = [(x0, z0), (x0, z1 - k), (x0 - k, z1), (x1, z1), (x1, z1 - t), (x0 - k - t*.4, z1 - t), (x0 - t, z1 - k - t*.4), (x0 - t, z0)]
+def borne(x, y, z, h=9, l=6) = plaques(union([bo(x - l, x + l, y - l*.7, y + l*.7, z - .4, z + 1.8), effile(l*.9, l*.9, l*.45, l*.45, .4, z + 1.5, z + h, x, y)]))
+def trappe(x, y, z, a=5, b=3.5) = sombre(bo(x - a - .5, x + a + .5, y - b - .5, y + b + .5, z - .3, z + .5)) | add(toit(bo(x - a, x + a, y - b, y + b, z - .2, z + 1.1)))
+# Une ligne de lumière au fond d'une gravure, entre les profondeurs d0 et d1 ; et un contour tourné (degrés) puis posé.
+def lum(c, p, d0, d1, z0, z1, y1=0) = lumiere(bo(-300, 300, -300, y1, z0, z1) | intersect(extrude2d(p, -300, 300, plane="xz")) | intersect(peau(c, d0, z0, z1)) | cut(peau(c, d1, z0, z1)))
+def tourne(c, a, x=0, y=0) = [(x + u*cos(a*pi/180) - v*sin(a*pi/180), y + u*sin(a*pi/180) + v*cos(a*pi/180)) for (u, v) in c]
+def ech(c, k, x=0, y=0) = [(x + u*k, y + v*k) for (u, v) in c]
+def talus(c, k, z0, z1, x=0, y=0) = loft([(z0, c), (z1, ech(c, k, x, y))])
+def F(p) = fillet2d(p, r=6, segs=7)
+_a = F([(-58, -26, 12), (-24, -58, 50), (34, -58, 50), (58, -22, 40), (58, 57, 8), (-58, 57, 8)])
+_b = F([(-57, 6, 5), (-34, -34, 26), (8, -36, 60), (46, 8, 50), (46, 51, 8), (-57, 51, 8)])
+_c = F([(-22, 26, 10), (4, -10, 34), (42, -12, 30), (55, 10, 14), (55, 48, 8), (-22, 48, 8)])
+a = plaques(ex(_a, 0, 30)) | cut(fentes(grav(_a, rc(-30, 34, 10, 22), 1.4, 9, 23)))
+la = levre(_a, 33.5, 2.2, 3.6)
+b = pierre(ex(_b, 26, 66)) | cut(sombre(grav(_b, eqd(-24, 20, 60, 55, 1.4), 1.6, 20, 60)))
+lb = levre(_b, 69.5, 2.4, 3.6)
+c = montants(ex(_c, 60, 102)) | cut(ret(_c, 102, 5))
+pc = pont(_c, 102, 5, 6) | cut(sombre(bo(20, 21.4, -60, 60, 90, 110)))
+l = lumiere(ex(offset2d(_b, .7), 32.2, 33.2) | intersect(bo(-30, 40, -60, 0, 30, 40)))
+b1 = borne(-36, 2, 68.3, 13, 7)
+r1 = sombre(bo(-56, -22, 24, 25.2, 68, 68.8))
+r2 = sombre(bo(-56, -22, 28, 29.2, 68, 68.8))
+b2 = borne(36, 14, 97.4, 9, 6)
+t = trappe(4, -20, 68.3)
+t2 = trappe(4, 34, 97.6)
+a1 = antenne(-44, 40, 68.4, 40)
+a2 = antenne(-39, 42, 68.4, 24)
