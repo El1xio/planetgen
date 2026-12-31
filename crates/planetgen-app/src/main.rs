@@ -236,6 +236,8 @@ fn main() -> eframe::Result<()> {
             d.required_features |= planetgen_core::pipelines::cache_features(adapter);
             // (The ground view reads a few textures more than the usual sixteen.)
             d.memory_hints = eframe::wgpu::MemoryHints::MemoryUsage;
+            // (The buildings of a city in one buffer: more than the usual 256 MB. As in Gpu::headless.)
+            d.required_limits.max_buffer_size = adapter.limits().max_buffer_size.clamp(256 << 20, 1 << 30);
             d.required_limits.max_sampled_textures_per_shader_stage = adapter.limits().max_sampled_textures_per_shader_stage.clamp(16, 32);
             d
         });
