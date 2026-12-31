@@ -72,8 +72,8 @@ struct Args {
     rotation: f32,
     #[arg(long, default_value_t = 1.0)]
     exposure: f32,
-    /// La nuit : lumière ambiante, ambiance des villes, projecteurs des villes (par défaut 0.4,0.2,0.3).
-    #[arg(long, value_delimiter = ',', num_args = 1..=3)]
+    /// La nuit : lumière ambiante, ambiance des villes (par défaut 0.4,0.2).
+    #[arg(long, value_delimiter = ',', num_args = 1..=2)]
     lumieres: Vec<f32>,
     /// Override the preset's seed.
     #[arg(long)]
@@ -254,7 +254,7 @@ fn main() -> anyhow::Result<()> {
         lights: {
             let usual = planetgen_render::Lights::default();
             let k = |i: usize, usual: f32| args.lumieres.get(i).copied().unwrap_or(usual).max(0.0);
-            planetgen_render::Lights { around: k(0, usual.around), towns: k(1, usual.towns), beams: k(2, usual.beams) }
+            planetgen_render::Lights { around: k(0, usual.around), towns: k(1, usual.towns) }
         },
         time: args.anim,
         rotation: args.rotation.to_radians(),

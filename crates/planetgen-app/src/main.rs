@@ -157,8 +157,8 @@ struct Args {
     /// L'écran de chargement, rendu à ce point (0 à 1), avec --screenshot.
     #[arg(long = "chargement")]
     loading: Option<f32>,
-    /// A,B,C : la lumière réglée à la main (lights.rs), sa fenêtre ouverte.
-    #[arg(long = "lumieres", value_parser = |s: &str| list(s, ',').map(|[around, towns, beams]| planetgen_render::Lights { around, towns, beams }))]
+    /// A,B : la lumière réglée à la main (lights.rs), sa fenêtre ouverte.
+    #[arg(long = "lumieres", value_parser = |s: &str| list(s, ',').map(|[around, towns]| planetgen_render::Lights { around, towns }))]
     lights: Option<planetgen_render::Lights>,
     /// Plante exprès, pour essayer les rapports (voir `crash::test`).
     #[arg(long)]
@@ -2860,12 +2860,12 @@ mod tests {
     fn options_are_read_or_refused() {
         Args::command().debug_assert();
         let read = |line: &str| Args::try_parse_from(std::iter::once("app").chain(line.split(' ')));
-        let a = read("--code TER-0000002A --mode planete --lieu -12.5,30,1.8,90 --gestes Z:60,-:20,.:5 --clics 1,2:3,4 --cap -0.95 --onglet 1:0:0.5 --touches ZD:3 --size 1600x1000 --lumieres 1,2,0.5 --eclipse").unwrap_or_else(|e| panic!("{e}"));
+        let a = read("--code TER-0000002A --mode planete --lieu -12.5,30,1.8,90 --gestes Z:60,-:20,.:5 --clics 1,2:3,4 --cap -0.95 --onglet 1:0:0.5 --touches ZD:3 --size 1600x1000 --lumieres 1,0.5 --eclipse").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(a.code.unwrap().code, "TER-0000002A");
         assert_eq!((a.place, a.yaw, a.size), (Some([-12.5, 30.0, 1.8, 90.0]), Some(-0.95), Some([1600.0, 1000.0])));
         assert_eq!((a.moves, a.clicks), (vec![('Z', 60), ('-', 20), ('.', 5)], vec![[1.0, 2.0], [3.0, 4.0]]));
         assert_eq!((a.tab, a.keys), (Some((1, Some((0, 0.5)))), Some(("ZD".into(), 3.0))));
-        assert!(a.eclipse && !a.bare && a.lights.is_some_and(|l| l.beams == 0.5));
+        assert!(a.eclipse && !a.bare && a.lights.is_some_and(|l| l.towns == 0.5));
         for wrong in ["--code XYZ-1", "--system SYS-", "--mode planette", "--sceenshot a.png", "--size 1600", "--clics 1,2:3", "--calque 99", "--zoom 3:2", "--frames dix", "--select"] {
             assert!(read(wrong).is_err(), "{wrong}");
         }

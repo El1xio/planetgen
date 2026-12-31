@@ -48,7 +48,7 @@ struct Frame {
     more_dir: array<vec4f, 2>, // the other stars of the system, as star_dir, star_color, star_view
     more_color: array<vec4f, 2>,
     more_view: array<vec4f, 2>,
-    tune: vec4f,         // set by hand for every world (View::lights), 1 as made: by night, light from all round; of the towns; their projectors
+    tune: vec4f,         // set by hand for every world (View::lights), 1 as made: by night, light from all round; of the towns
 }
 
 // The light from all round set by hand, where the sun stands that high (sine): days stay as made.

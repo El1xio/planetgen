@@ -187,14 +187,12 @@ pub struct Lights {
     pub around: f32,
     /// What the towns send back to themselves by night, on top of that.
     pub towns: f32,
-    /// Their projectors, on the walls and the roofs.
-    pub beams: f32,
 }
 
 impl Default for Lights {
     fn default() -> Self {
         // (Chosen by eye on a city by night: as first made, nights were too bright.)
-        Lights { around: 0.4, towns: 0.2, beams: 0.3 }
+        Lights { around: 0.4, towns: 0.2 }
     }
 }
 
@@ -783,7 +781,7 @@ impl Frame {
             more_dir: view.companions.map(|s| star_slots(s)[0]),
             more_color: view.companions.map(|s| star_slots(s)[1]),
             more_view: view.companions.map(|s| star_slots(s)[2]),
-            tune: [view.lights.around, view.lights.towns, view.lights.beams, 0.0],
+            tune: [view.lights.around, view.lights.towns, 0.0, 0.0],
         }
     }
 }

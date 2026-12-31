@@ -17,11 +17,11 @@ fn read(text: &str) -> Lights {
     let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
     let usual = Lights::default();
     let k = |name: &str, usual: f32| v[name].as_f64().map_or(usual, |x| (x as f32).clamp(0.0, MOST));
-    Lights { around: k("ambiante", usual.around), towns: k("villes_la_nuit", usual.towns), beams: k("projecteurs", usual.beams) }
+    Lights { around: k("ambiante", usual.around), towns: k("villes_la_nuit", usual.towns) }
 }
 
 fn write(l: Lights) -> String {
-    format!("{{\n  \"ambiante\": {},\n  \"villes_la_nuit\": {},\n  \"projecteurs\": {}\n}}\n", l.around, l.towns, l.beams)
+    format!("{{\n  \"ambiante\": {},\n  \"villes_la_nuit\": {}\n}}\n", l.around, l.towns)
 }
 
 pub fn load() -> Lights {
@@ -42,7 +42,6 @@ impl super::App {
                 ui.small("Toutes les planètes ; le jour ne change pas");
                 ui.separator();
                 super::slider_with(ui, &mut l.towns, 0.0..=MOST, "Ambiance des villes, la nuit", true);
-                super::slider_with(ui, &mut l.beams, 0.0..=MOST, "Projecteurs des villes", true);
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.add_enabled(*l != Lights::default(), egui::Button::new("Remettre par défaut")).clicked() {
@@ -68,7 +67,7 @@ mod tests {
 
     #[test]
     fn what_is_kept_comes_back() {
-        let l = Lights { around: 1.75, towns: 0.0, beams: 3.2 };
+        let l = Lights { around: 1.75, towns: 0.0 };
         assert_eq!(read(&write(l)), l);
         assert_eq!(read("rien"), Lights::default());
         assert_eq!(read("{\"ambiante\": 99}"), Lights { around: MOST, ..Default::default() });
