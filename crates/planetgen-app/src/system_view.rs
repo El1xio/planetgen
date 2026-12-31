@@ -352,7 +352,7 @@ impl Thumbs {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+            view_formats: &[crate::SHOWN_FORMAT],
         });
         let tv = tex.create_view(&Default::default());
         let mut enc = rs.device.create_command_encoder(&Default::default());
@@ -361,10 +361,10 @@ impl Thumbs {
         let mut er = rs.renderer.write();
         let id = match self.lit.remove(&b.id).and_then(|o| o.levels.into_iter().next()) {
             Some((_, id, _)) => {
-                er.update_egui_texture_from_wgpu_texture(&rs.device, &tv, wgpu::FilterMode::Linear, id);
+                er.update_egui_texture_from_wgpu_texture(&rs.device, &crate::shown(&tex), wgpu::FilterMode::Linear, id);
                 id
             }
-            None => er.register_native_texture(&rs.device, &tv, wgpu::FilterMode::Linear),
+            None => er.register_native_texture(&rs.device, &crate::shown(&tex), wgpu::FilterMode::Linear),
         };
         self.lit.insert(b.id, Thumb { key, levels: vec![(LIT_LEVEL, id, tex)], fill });
     }
@@ -405,13 +405,13 @@ impl Thumbs {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+            view_formats: &[crate::SHOWN_FORMAT],
         });
         let tv = tex.create_view(&Default::default());
         let mut enc = rs.device.create_command_encoder(&Default::default());
         self.renderer.render(&rs.device, &rs.queue, &mut enc, &tv, HI_LEVEL, HI_LEVEL, p, &view);
         rs.queue.submit([enc.finish()]);
-        let id = rs.renderer.write().register_native_texture(&rs.device, &tv, wgpu::FilterMode::Linear);
+        let id = rs.renderer.write().register_native_texture(&rs.device, &crate::shown(&tex), wgpu::FilterMode::Linear);
         if let Some(t) = self.map.get_mut(&b.id) {
             t.levels.insert(0, (HI_LEVEL, id, tex));
         }
@@ -441,7 +441,7 @@ impl Thumbs {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
+                view_formats: &[crate::SHOWN_FORMAT],
             });
             let tv = tex.create_view(&Default::default());
             let mut enc = rs.device.create_command_encoder(&Default::default());
@@ -450,10 +450,10 @@ impl Thumbs {
             let mut er = rs.renderer.write();
             let id = match old.as_ref().and_then(|o| o.levels.get(k)) {
                 Some((_, id, _)) => {
-                    er.update_egui_texture_from_wgpu_texture(&rs.device, &tv, wgpu::FilterMode::Linear, *id);
+                    er.update_egui_texture_from_wgpu_texture(&rs.device, &crate::shown(&tex), wgpu::FilterMode::Linear, *id);
                     *id
                 }
-                None => er.register_native_texture(&rs.device, &tv, wgpu::FilterMode::Linear),
+                None => er.register_native_texture(&rs.device, &crate::shown(&tex), wgpu::FilterMode::Linear),
             };
             levels.push((size, id, tex));
         }

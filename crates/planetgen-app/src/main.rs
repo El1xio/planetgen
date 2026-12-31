@@ -37,6 +37,12 @@ const PREPARE_BELOW: f32 = 2.5;
 /// Turn of the camera on itself with the right button, radians per point.
 const LOOK_SPEED: f32 = 0.002;
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// The same pictures as egui is to read them: it takes what it finds for colours as the screen has them, not for amounts of
+/// light. (Read as `OUTPUT_FORMAT` they came out far too dark.)
+const SHOWN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+fn shown(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor { format: Some(SHOWN_FORMAT), ..Default::default() })
+}
 /// Texels per cube face while a slider is being dragged.
 const PREVIEW_RESOLUTION: u32 = 512;
 
@@ -1576,16 +1582,16 @@ impl App {
             dimension: wgpu::TextureDimension::D2,
             format: OUTPUT_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+            view_formats: &[SHOWN_FORMAT],
         });
         let view = texture.create_view(&Default::default());
         let mut egui_renderer = rs.renderer.write();
         let id = match slot.take() {
             Some(old) => {
-                egui_renderer.update_egui_texture_from_wgpu_texture(&rs.device, &view, wgpu::FilterMode::Linear, old.id);
+                egui_renderer.update_egui_texture_from_wgpu_texture(&rs.device, &shown(&texture), wgpu::FilterMode::Linear, old.id);
                 old.id
             }
-            None => egui_renderer.register_native_texture(&rs.device, &view, wgpu::FilterMode::Linear),
+            None => egui_renderer.register_native_texture(&rs.device, &shown(&texture), wgpu::FilterMode::Linear),
         };
         *slot = Some(Viewport { size, _texture: texture, view, id });
     }
