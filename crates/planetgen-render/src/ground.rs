@@ -1670,7 +1670,7 @@ fn source(parts: &[&str], variant: usize) -> String {
         text = text.replace("\r\n", "\n");
         let mut found = 0;
         for (a, b) in [
-            ("o.rel = place(q, e) - G.eye.xyz;", "o.rel = place(q, e - sunk(q)) - G.eye.xyz;"),
+            ("o.rel = place(q, e) - G.eye.xyz;", "o.rel = place(q, e - select(0.0, sunk(q), e > 0.5)) - G.eye.xyz;"),
             ("if (G.near_c.w > 0.5) {", "if (G.near_c.w > 0.5 && G.lot_b.w < 0.5) {"),
             ("@group(CHART)", "@group(3)"),
             ("let sun_in = cs * mix(1.0, relief_shade(place(q, big.x + 4.0), fp), near) * tree_shade(p, up_l);", "let sun_in = town_sun(cs, q, p, up_l, big.x, fp, near);"),
@@ -1835,11 +1835,11 @@ impl Arrays {
             v4(x, t.spec.half_tan),
             v4(y, planetgen_core::facts(p).km_per_height * 1000.0),
             v4(base, p.liquid.level),
-            [datum(p) as f32, layer as f32, strength, 0.0],
+            [datum(p) as f32, layer as f32, strength, f32::from(u8::from(p.is_city_world()))],
         ];
         let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("raised patch"), contents: bytemuck::cast_slice(&raise), usage: wgpu::BufferUsages::UNIFORM });
         let array = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let (raw, material, out) = (array(&t.height), array(&t.material), array(&self.tex[3]));
+        let (raw, material, surface, out) = (array(&t.height), array(&t.material), array(&t.surface), array(&self.tex[3]));
         // One pass over a grid `n` texels a side: what it reads and writes, by binding.
         let run = |enc: &mut wgpu::CommandEncoder, pipe: &wgpu::ComputePipeline, n: u32, step: Option<[f32; 4]>, own: Vec<(u32, &wgpu::TextureView)>, more: &[(u32, &wgpu::Buffer)]| {
             let step = step.map(|s| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("raised patch"), contents: bytemuck::cast_slice(&s), usage: wgpu::BufferUsages::UNIFORM }));
@@ -1913,7 +1913,7 @@ impl Arrays {
             run(&mut enc, &pipes.waters[1], side, None, vec![(9, &laid)], &[(15, &sum)]);
             let (worn, half) = carve(&mut enc, &steps[steps.len().min(1)..], laid, half, side);
             let nothing = grid(1);
-            run(&mut enc, &pipes.raise, self.size, Some([half, 1.0, half, texel]), vec![(1, &raw), (2, &material), (5, &out), (8, &worn), (11, &nothing)], &[(16, &beds)]);
+            run(&mut enc, &pipes.raise, self.size, Some([half, 1.0, half, texel]), vec![(1, &raw), (2, &material), (21, &surface), (5, &out), (8, &worn), (11, &nothing)], &[(16, &beds)]);
             // Water in the fields, at every size.
             use wgpu::TextureViewDimension::{D2, D2Array};
             if have_beds(squares) {
@@ -1939,7 +1939,7 @@ impl Arrays {
                 }
                 None => (grid(1), t.spec.half_tan),
             };
-            run(&mut enc, &pipes.raise, self.size, Some([half, 0.0, lie_half, texel]), vec![(1, &raw), (2, &material), (5, &out), (8, &worn), (11, &lie)], &[(16, &beds)]);
+            run(&mut enc, &pipes.raise, self.size, Some([half, 0.0, lie_half, texel]), vec![(1, &raw), (2, &material), (21, &surface), (5, &out), (8, &worn), (11, &lie)], &[(16, &beds)]);
         }
         let soaked = soaked.filter(|_| waters.is_some_and(|w| have_beds(w.1)));
         let [albedo, material] = soaked.as_ref().map_or([&t.albedo, &t.material], |s| [&s[0], &s[1]]);
@@ -2391,7 +2391,7 @@ mod tests {
     fn a_city_has_its_own_lines() {
         let city = BIOTAS.len() + 2 - TROPICAL as usize;
         let [land, trees, plants] = parts(city).map(|p| source(&p, city));
-        assert!(land.contains("e - sunk(q)") && land.contains("town_sun(cs") && land.contains("@group(3) @binding(0) var<uniform> chart"));
+        assert!(land.contains("sunk(q), e > 0.5") && land.contains("town_sun(cs") && land.contains("@group(3) @binding(0) var<uniform> chart"));
         assert!(trees.contains("@invariant pos") && trees.contains("i.look.w > 900.0") && trees.contains("kind == 20 || kind == 21 || kind > 23)"));
         assert!(plants.contains(&format!("const SPEEDERS: u32 = {}u;", town::SPEEDERS)));
         assert!(plants.contains("array<vec4u, 690>") && plants.contains("array<Args, 690>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));

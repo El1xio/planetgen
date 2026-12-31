@@ -2168,7 +2168,8 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
                 pv = 1.0;
             } else if (oc > 0.0) {
                 let lim = oc * oc * 0.6;
-                pv = 1.0 - smoothstep(lim - 0.012, lim + 0.004, depth + jit);
+                // (All or nothing, as at any coast: a town half faded into the water would show its streets under it.)
+                pv = step(depth + jit, lim - 0.004);
             }
             // Some districts keep their sea as a reservoir, walled in by the city.
             if (ct.district.y < 0.05 + 0.04 * oc && depth > 0.02) { pv = 0.0; }
@@ -2199,7 +2200,8 @@ fn materials_at(id: vec3u, n: u32) -> Mat {
                 glow += front * (0.1 + 0.6 * lamps) * built;
                 warm = mix(warm, 0.85, front * 0.6);
             }
-            if (e < 0.0) { elev = 0.0; }
+            // (A few metres up where a sea is built over: so the ground view tells it from water and pack ice.)
+            if (e < 0.0) { elev = select(0.0, 0.0005, built > 0.5 && !total_city()); }
         }
         if (e < 0.0 && built < 1.0) {
             // Ships and buoys along the sea lanes, faint dotted lines over the open water.

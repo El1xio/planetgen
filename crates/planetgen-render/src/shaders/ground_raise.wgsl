@@ -15,12 +15,13 @@ struct Raise {
     t1: vec4f,     // its axes; half-size (tangent)
     t2: vec4f,     // metres per unit of height
     base: vec4f,   // the centre on the noise lattice, metres; raw height of the sea
-    more: vec4f,   // altitude 0 above that level (units of height), layer, how much of the ridges, strength
+    more: vec4f,   // altitude 0 above that level (units of height), layer, how much of the ridges, 1 on a world of cities
 }
 
 @group(0) @binding(0) var<uniform> K: Raise;
 @group(0) @binding(1) var raw_tex: texture_2d_array<f32>;
 @group(0) @binding(2) var ground_tex: texture_2d_array<f32>;   // the patch's material: water in red
+@group(0) @binding(21) var surface_in: texture_2d_array<f32>;  // the patch's altitude in w, as seen from orbit
 @group(0) @binding(3) var whole_tex: texture_cube<f32>;        // the planet: altitude in w
 @group(0) @binding(4) var smp: sampler;
 @group(0) @binding(5) var out_tex: texture_storage_2d_array<rg32float, write>;
@@ -286,8 +287,11 @@ fn water_near(uv: vec2f, texel: f32) -> f32 {
 fn raise(@builtin(global_invocation_id) id: vec3u) {
     let size = textureDimensions(raw_tex).x;
     if (id.x >= size || id.y >= size) { return; }
-    let raw = textureLoad(raw_tex, id.xy, 0, 0).r;
+    var raw = textureLoad(raw_tex, id.xy, 0, 0).r;
     let layer = i32(K.more.y);
+    // A sea the city is built over (generate.wgsl) is land here too, not its bottom.
+    let built = textureLoad(surface_in, id.xy, 0, 0).w;
+    if (K.more.w > 0.5 && K.more.x == 0.0 && raw < K.base.w && built > 0.0) { raw = K.base.w + built; }
     let R = K.c.w;
     let uv = (vec2f(id.xy) + 0.5) / f32(size);
     let t = (uv * 2.0 - 1.0) * K.t1.w;
