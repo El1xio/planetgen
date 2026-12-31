@@ -235,6 +235,27 @@ fn height_over(p: vec3f, size: f32) -> f32 {
     return h * u.planet.y;
 }
 
+// How much each colour of the land stands out from what is around it, a few pixels wide: more of
+// it, and the ground reads crisp. Not along the shores, where it would draw a line. `a`: as read.
+fn stands_out(d: vec3f, a: vec3f, footprint: f32) -> vec3f {
+    let tc = 1.5708 / f32(textureDimensions(albedo_tex).x);
+    let lod = max(log2(footprint / tc), 0.0) + 2.6;
+    var c = textureSampleLevel(albedo_tex, lin, d, lod).rgb;
+    var sea = textureSampleLevel(material_tex, lin, d, lod).r;
+    if (u.patch_t1.w > 0.5) {
+        let pu = patch_uv(d);
+        if (pu.z > 0.0) {
+            let tp = 2.0 * u.patch_c.w / f32(textureDimensions(patch_albedo).x);
+            let lp = max(log2(footprint / tp), 0.0) + 2.6;
+            c = mix(c, textureSampleLevel(patch_albedo, lin, pu.xy, 0, lp).rgb, pu.z);
+            sea = mix(sea, textureSampleLevel(patch_material, lin, pu.xy, 0, lp).r, pu.z);
+        }
+    }
+    let more = clamp((a - c) / max(c, vec3f(0.02)), vec3f(-0.40), vec3f(0.40));
+    // (Lighter and darker more than of another hue: no confetti.)
+    return 1.0 + 0.60 * mix(vec3f(dot(more, vec3f(0.30, 0.55, 0.15))), more, 0.35) * smoothstep(0.12, 0.0, sea);
+}
+
 // How open to the sky the point is (x), how much of the sun reaches it past the relief (y), and
 // how rugged the land is around it (z). `lp`: the sun, planet-fixed.
 fn relief_shade(d: vec3f, footprint: f32, lp: vec3f) -> vec3f {
@@ -374,6 +395,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
     let t1 = normalize(cross(up, d));
     let t2 = cross(d, t1);
 
+    var grain = 0.0;
     if (detail_on > 0.001 && !built) {
         let eps = 0.5 / pixel_freq;
         if (liquid < 0.5 && land_oct > 0.0) {
@@ -387,6 +409,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
             let grad = vec2f(hx - h0, hy - h0) / eps * u.detail.y * detail_on * select(some, 1.0, u.city.w > 0.0);
             n = normalize(n - t1 * grad.x - t2 * grad.y);
             albedo *= 1.0 + 0.15 * h0 * detail_on;
+            grain = h0 * detail_on;
         } else if (liquid >= 0.5 && wave_oct > 0.0) {
             let h0 = wave_height(d, wave_oct);
             let hx = wave_height(normalize(d + t1 * eps), wave_oct);
@@ -408,6 +431,35 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
         let tide = snoise(q * vec3f(2.3, 3.4, 2.3) + w) * 0.6 + snoise(q * vec3f(7.1, 10.3, 7.1) + w * 3.0) * 0.4;
         let deep = 1.0 - smoothstep(0.05, 0.22, dot(albedo, vec3f(0.30, 0.55, 0.15)));
         albedo *= mix(1.0, mix(0.9, 0.72, deep) * (1.0 + 0.16 * tide), liquid * (1.0 - cover.y));
+    }
+
+    if (wild && liquid < 0.5) {
+        albedo *= mix(stands_out(d, a.rgb, footprint), vec3f(1.0), max(cover.x, liquid));
+        // Minerals: what stands up is washed and pale, dust and iron lie in the hollows; on ice
+        // the hollows are blue.
+        let lo = min(albedo.r, min(albedo.g, albedo.b));
+        let icy = smoothstep(0.38, 0.62, lo);
+        let g = clamp(grain, -0.8, 0.8);
+        albedo *= mix(vec3f(1.0) + g * vec3f(0.16, 0.21, 0.27), vec3f(1.0) + min(g, 0.25) * vec3f(0.34, 0.17, 0.06), icy);
+    }
+
+    // Seas of lava carry a skin of plates, which drift: the melt shows between them where it is hot,
+    // rough and dark basalt where it has set.
+    var skin = 0.0;
+    if (molten && liquid > 0.02) {
+        let w0 = snoise(d * 31.0 + u.seed.zxy);
+        let bent = d + 0.0032 * vec3f(snoise(d * 90.0), snoise(d * 90.0 + vec3f(7.3)), snoise(d * 90.0 + vec3f(3.1)));
+        var size = 48.0;
+        for (var i = 0; i < 4; i++) {
+            let k = smoothstep(0.30, 0.10, footprint * size);
+            if (k <= 0.0) { break; }
+            let f = vor(bent * size + u.seed.xyz + vec3f(sim_hours() * 0.004 * f32(i + 1)));
+            skin += k * (0.42 - 0.09 * f32(i)) * (smoothstep(0.02, 0.30, f.y - f.x) - 0.5 + 0.5 * (0.45 - f.x));
+            size *= 2.7;
+        }
+        let cold = 1.0 - smoothstep(0.05, 0.35, m.g);
+        albedo *= mix(1.0, clamp(1.0 + 0.55 * skin + 0.22 * w0, 0.35, 1.6), liquid * cold);
+        skin *= liquid;
     }
 
     // Normals of the flattened ellipsoid: (x, y / b, z) for a point (x, b y, z).
@@ -563,7 +615,7 @@ fn fs_main(in: VOut) -> @location(0) vec4f {
             let fingers = snoise(q) * 0.6 + snoise(q * 2.3 + vec3f(4.1)) * 0.3 + snoise(q * 5.1) * 0.1;
             flow = er.x * smoothstep(-0.25, 0.35, fingers + er.x * 0.6 - 0.3);
         }
-        let heat = clamp(m.g * (1.0 + 0.25 * churn) + flow, 0.0, 1.0);
+        let heat = clamp(m.g * (1.0 + 0.25 * churn) * (1.0 - 0.62 * smoothstep(-0.15, 0.40, skin)) + flow, 0.0, 1.0);
         let tk = mix(0.5, 1.0, heat) * u.thermal.x;
         col += blackbody(tk) * u.planet.z * pow(heat, 2.4) * 1.8;
         col += blackbody(u.thermal.x * 0.75) * u.planet.z * er.y * 0.25;

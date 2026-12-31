@@ -209,40 +209,29 @@ fn sheen(n: vec3f, v: vec3f, rough: f32, L: Light, sun: f32, open: f32) -> vec3f
 }
 
 // Bark at `at` metres round the trunk and up it. x: height, 0 at the bottom of the crevices, 1 on
-// the plates; yz: its slope that way; w: tone. The ridges of the wide patterns (looks.wgsl, tile
-// 8), drawn out along the wood: long plates, small ones in them, fibres down to the millimetre.
-// (Askew: the noise is woven on rows, which would run round the trunk as belts.)
-fn plates(p: vec2f, dx: vec2f, dy: vec2f, k: vec2f) -> f32 {
-    return 1.0 - textureSampleGrad(looks, soft, (p + vec2f(0.0, 1.9 * p.x)) * k, 8, (dx + vec2f(0.0, 1.9 * dx.x)) * k, (dy + vec2f(0.0, 1.9 * dy.x)) * k).g;
-}
+// the plates; yz: its slope that way; w: tone. Its tile (looks.wgsl, 7) at two sizes: long plates,
+// then the scales and fibres on them.
 fn bark(at: vec2f, dx: vec2f, dy: vec2f, fp: f32, tint: f32) -> vec4f {
-    let wide = vec2f(1.0 / 0.52, 1.0 / 2.7);
-    let fine = vec2f(1.0 / 0.19, 1.0 / 0.80);
+    let wide = vec2f(1.0 / 1.10, 1.0 / 2.10);
+    let fine = vec2f(1.0 / 0.41, 1.0 / 0.67);
     // (Pushed this way and that, or the tile would show from one trunk to the next.)
     let bent = textureSampleLevel(looks, soft, at * vec2f(0.21, 0.13) + tint * 3.7, 8, 3.0);
     let p = at + vec2f(0.16, 0.60) * (bent.ra - 0.5) + tint * vec2f(7.3, 11.9);
-    let a = plates(p, dx, dy, wide);
-    let show = smoothstep(0.045, 0.010, fp);
-    var h = vec3f(a);
-    let e = max(0.0022, fp);
-    if (fp < 0.09) {
-        h.y = plates(p + vec2f(e, 0.0), dx, dy, wide);
-        h.z = plates(p + vec2f(0.0, e * 3.0), dx, dy, wide);
-    }
-    var o = smoothstep(vec3f(0.12), vec3f(0.58), h) * (0.55 + 0.45 * h) * 1.25;
-    // (The small plates take their share from afar too.)
-    let far_o = o * 0.84;
-    var tone = bent.r;
-    if (show <= 0.0) { o = far_o; }
+    let a = textureSampleGrad(looks, soft, p * wide, 7, dx * wide, dy * wide);
+    var high = smoothstep(0.02, 0.62, a.g);
+    var tone = bent.r + 2.8 * (a.r - 0.41);
+    // (The tile tells its slope per 1/64 of a side.)
+    var lean = (a.ba - 0.5) * wide;
+    let show = smoothstep(0.030, 0.006, fp);
     if (show > 0.0) {
-        let q = p + 0.31;
-        let b = vec3f(plates(q, dx, dy, fine), plates(q + vec2f(e, 0.0), dx, dy, fine), plates(q + vec2f(0.0, e * 3.0), dx, dy, fine));
-        // (Down in the crevices the small plates are lost.)
-        o = mix(far_o, o * (0.55 + 0.55 * b), show);
-        tone += (b.x - 0.5) * 0.5 * show;
+        let b = textureSampleGrad(looks, soft, p * fine + 0.31, 7, dx * fine, dy * fine);
+        // (Down in the crevices the small ones are lost.)
+        let on = show * (0.25 + 0.75 * high);
+        high *= 1.0 + 0.55 * on * (b.g - 0.39);
+        tone += 2.4 * on * (b.r - 0.41);
+        lean += 0.22 * on * (b.ba - 0.5) * fine;
     }
-    let lean = vec2f(o.y - o.x, (o.z - o.x) / 3.0) / e * 0.016 * smoothstep(0.09, 0.03, fp);
-    return vec4f(clamp(o.x, 0.0, 1.0), clamp(lean, vec2f(-1.6), vec2f(1.6)), tone);
+    return vec4f(clamp(0.10 + 0.90 * high, 0.0, 1.0), clamp(lean * 128.0 * 0.034 * smoothstep(0.09, 0.03, fp), vec2f(-1.6), vec2f(1.6)), tone);
 }
 
 @fragment
@@ -565,7 +554,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
         let damp = smoothstep(0.35, 0.8, i.tone.w) * smoothstep(0.35, 0.75, side_ + 0.55 * smoothstep(3.0, 0.0, i.model.y) - 0.25 + 0.55 * blot + 0.2 * (b.w - 0.5)) * smoothstep(5.0, 1.0, i.model.y);
         alb = mix(alb, underfoot(8, 0.0, i.tone) * (0.35 + 0.45 * b.x), damp * 0.70 * on);
         rough_ = mix(rough_, 1.2, damp);
-        let crust = smoothstep(0.30, 0.42, blot * 0.9 + 0.35 * (b.w - 0.5) + 0.10 * side_) * b.x * (1.0 - damp);
+        let crust = smoothstep(0.22, 0.62, blot * 0.9 + 0.40 * (b.w - 0.5) + 0.10 * side_) * b.x * (0.55 + 0.75 * b.w) * (1.0 - damp);
         alb = mix(alb, mix(grey * 1.5, vec3f(0.17, 0.185, 0.14), 0.5), crust * 0.36 * on);
     }
     if (!up_close() && part > 1.5 && part < 2.5 && dist < 200.0) {

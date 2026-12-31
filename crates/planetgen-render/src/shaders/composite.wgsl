@@ -570,9 +570,9 @@ fn deck_relief(p: vec3f, l: vec3f, fp: f32) {
     // Sharper than the fields, colour evened over a few pixels: no confetti of odd hues.
     let l0 = luma3(c0);
     let l2 = max(luma3(c2), 1e-3);
-    let sharp = clamp(1.0 + 0.40 * (l0 - l2) / l2, 0.8, 1.2);
+    let sharp = clamp(1.0 + 0.75 * (l0 - l2) / l2, 0.72, 1.32);
     let hue = mix(c0 / max(l0, 1e-3), c5 / max(luma3(c5), 1e-3), 0.55);
-    deck_alb = max(hue, vec3f(0.0)) * l0 * sharp * (1.0 + 0.15 * threads) * mix(0.90, 1.08, puff);
+    deck_alb = max(hue, vec3f(0.0)) * l0 * sharp * (1.0 + 0.28 * threads) * mix(0.90, 1.08, puff);
 }
 
 // Returns rgb in-scattered light and, in w, the transmittance through the volume.

@@ -32,6 +32,11 @@ retourne (`moved` dans `ground_city_tones.wgsl`, mêmes mesures dans `CELL`) : r
 peut donc toucher n'importe quelle autre : ce qui passe de l'une à l'autre y est à la même hauteur dans toutes, le reste
 ne quitte pas sa case. Les piliers montent tout droit : leurs cases ne changent que d'étage, au pied des étages que dit `FEET`.
 
+## L'âge
+
+Dans `patine.py`, l'eau part des saillies (`drips`), plus forte à leurs bouts, et s'arrête au rebord suivant ; elle s'efface au pied et aux bords d'une case (`framed`), pour que deux cases se touchent sans coupure.
+Chaque pièce a son ton et son poli (`lots`). `CARE` dit combien de saleté garde chaque style : verre et utopie sont lavés, néon et consortium non. Les joints ne coulent presque pas : sinon un mur de planches se couvre de taches.
+
 ## Le grain
 
 `grains` : pierre, béton et métal vus à un pas, 2 m de côté, calculés sans modelage. Ils s'ajoutent aux autres quand on

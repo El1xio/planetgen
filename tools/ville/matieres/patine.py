@@ -43,18 +43,45 @@ def slab(field, part, turn):
     return field[(b + oy) % N, (a + ox) % N]
 
 
-def rain(h, side, seed, deep):
-    """How much of the water off the ledges above has run over each place: threads of every length."""
+def framed(m, end, sides):
+    """1 inside the cases, 0 along their edges: a case meets any other, no stain may stop short there."""
+    side, case = m["side"], m["case"]
+    if not case:
+        return np.ones((N, N), np.float32)
+    y, x = (np.mgrid[0:N, 0:N] + 0.5) * side / N
+    # (The piers may begin again at the foot of any storey.)
+    wide, tall = case[0], 4.0 if m["nom"] == "piliers" else case[1]
+    x, y = x % wide, y % tall
+    return (step(0.0, sides, np.minimum(x, wide - x)) * step(0.0, end, y)).astype(np.float32)
+
+
+def drips(m, lip, seed, long):
+    """What runs down from the lips, thread by thread: it starts at a lip, more at its ends, thins out as it
+    falls, and stops on the next ledge. `lip`: how much leaves each place. Rows from the bottom."""
+    h, side = m["h"], m["side"]
     px = side / N
-    broad = noise(seed + 1, side, 3.0, 0.25, 0.6, (1.0, 20.0))
-    thin = noise(seed + 2, side, 0.6, 0.05, 0.2, (1.0, 45.0))
-    fall = 0.35 + 1.3 * np.exp(0.55 * broad + 0.35 * thin)
-    run = np.zeros((N, N), np.float32)
-    for i in range(1, int(7.0 / px)):
-        lip = step(0.02, deep, np.roll(h, -i, 0) - h)
-        run = np.maximum(run, lip * np.exp(-i * px / fall))
-    threads = step(-0.9, 1.1, 0.75 * thin + 0.65 * broad)
-    return run, run * threads, step(0.9, 2.2, thin - 0.4 * broad) * run
+    far = max(int(0.10 / px), 2)
+    ends = np.abs(np.roll(lip, far, 1) - np.roll(lip, -far, 1))
+    least = max(0.05, 2.5 * px)
+    much = 0.12 + 0.70 * step(-0.2, 1.6, noise(seed, side, 1.3, least, 0.1) + 0.45 * noise(seed + 1, side, 5.0, 1.0, 0.5))
+    # (Here and there a broad one, where a gutter gave way.)
+    much += 0.75 * step(1.1, 2.0, noise(seed + 3, side, 3.0, 0.22, 0.3))
+    out_of = lip * np.clip(much + 0.45 * ends, 0.0, 1.0)
+    falls = np.exp(-px / (long * np.exp(0.75 * noise(seed + 2, side, 1.0, 0.10, 0.2))))
+    caught = 1.0 - 0.65 * step(0.06, 0.18, h - np.roll(h, -1, 0))
+    tall = 0 if not m["case"] else round((4.0 if m["nom"] == "piliers" else m["case"][1]) / px)
+    out = np.zeros((N, N), np.float32)
+    w, keeps = np.zeros(N, np.float32), np.ones(N, np.float32)
+    # (Twice round: what leaves by the foot comes in at the top.)
+    for i in range(2 * N - 1, -1, -1):
+        y = i % N
+        if tall and (y + 1) % tall == 0:
+            w[:] = 0.0
+        w = (0.94 * w + 0.03 * (np.roll(w, 1) + np.roll(w, -1))) * keeps * caught[y]
+        new = out_of[y] > w
+        w, keeps = np.where(new, out_of[y], w), np.where(new, falls[y], keeps)
+        out[y] = w
+    return out * framed(m, 0.9, 0.12)
 
 
 def rooms(own, lit):
@@ -91,7 +118,7 @@ def age(job):
     edge, broad_edge = 1.0 - f("edge_soft", 0), 1.0 - f("edge_soft", 1)
     # (The program multiplies it by the shade of the whole building: a wall of deep parts must not go black.)
     light = light ** 0.62
-    m = dict(side=side, seed=seed, kind=kind, part=part, turn=turn, h=h, shut=shut, far=far, edge=edge, wide=broad_edge,
+    m = dict(nom=job["nom"], case=job.get("case"), care=CARE.get(job.get("dessins", ""), 1.0), side=side, seed=seed, kind=kind, part=part, turn=turn, h=h, shut=shut, far=far, edge=edge, wide=broad_edge,
              tone=f("look_soft", 0), rough=f("stuff_soft", 2), metal=f("stuff_soft", 0), glass=f("stuff_soft", 1), slope=slopes(g, h, side), light=light, own=rooms(own, np.isin(kind, (GLASS, NEON))))
     globals()[job.get("vieillit", job["nom"])](m)
     bare = 1.0 - m["glass"]
@@ -125,6 +152,15 @@ def write(path, a):
 
 # ---------------------------------------------------------------- what time does to each
 
+# How much of its dirt each town keeps: some are washed.
+CARE = {"dessins_verre": 0.62, "dessins_utopie": 0.62, "dessins_acier": 0.80, "dessins_beton": 1.25, "dessins_neon": 1.45, "dessins_consortium": 1.35}
+
+
+def lots(m, k):
+    """A number of each part's own, -1 to 1."""
+    return 2.0 * np.modf(m["part"] * k)[0] - 1.0
+
+
 def of(m, *kinds):
     return np.isin(m["kind"], kinds).astype(np.float32)
 
@@ -136,36 +172,70 @@ def fine(m, amount, long=0.5, seed=0):
 
 
 def walls(m, soot=1.0, wet=1.0, wear=1.0, moss=0.0):
-    """What stone, concrete and metal outside go through: soot in the corners, rain off the ledges,
-    edges knocked bright, whole stretches darker than others."""
+    """What stone, concrete and metal outside go through: soot in the corners, rain that runs from the ledges,
+    edges chipped, no two pieces of one tone nor of one polish."""
     side, seed = m["side"], m["seed"]
+    soot, wet = soot * (0.5 + 0.5 * m["care"]), wet * m["care"]
     stone, metal, bare = of(m, STONE, CONCRETE, MORTAR), of(m, BRONZE, STEEL, DARK), 1.0 - m["glass"]
+    plate = of(m, STEEL, PAINT)
     cloud, blotch, chips = noise(seed + 10, side, 9.0, 0.15, 0.9), noise(seed + 11, side, 2.2, 0.06, 0.6), noise(seed + 12, side, 0.35, 0.045, 0.0)
     boards = slab(noise(seed + 13, side, 1.6, 0.05, 0.3, (14.0, 1.0)), m["part"], np.zeros_like(m["turn"]))
     bed = slab(noise(seed + 14, side, 2.5, 0.05, 0.7, (2.2, 1.0)), m["part"], np.zeros_like(m["turn"]))
+    # (Sheet keeps the way it was rolled.)
+    rolled = slab(noise(seed + 17, side, 1.2, 0.06, 0.3, (1.0, 9.0)), m["part"], np.zeros_like(m["turn"]))
     grain = noise(seed + 15, side, 0.12, 0.03, -0.5)
-    t = m["tone"] + stone * (0.036 * bed + 0.022 * boards + 0.014 * grain + 0.020 * cloud) + metal * (0.022 * blotch + 0.012 * grain)
+    t = m["tone"] + stone * (0.040 * bed + 0.022 * boards + 0.012 * grain + 0.020 * cloud) + metal * (0.008 * blotch + 0.020 * rolled + 0.008 * grain)
+    # Each piece cut, cast or rolled on a day of its own; one in fourteen was replaced since.
+    own = lots(m, 37.3)
+    since = (np.modf(m["part"] * 53.7)[0] < 0.07).astype(np.float32)
+    t += (0.095 * stone + 0.080 * plate + 0.035 * of(m, BRONZE, DARK)) * own + (0.060 * stone + 0.055 * plate) * since * np.sign(own)
     # Soot: where little air passes, more in some places than others.
-    dirt = soot * (0.95 * step(0.0, 0.85, 1.0 - m["shut"]) + 0.55 * step(0.15, 1.0, 1.0 - m["far"])) * (0.62 + 0.26 * blotch + 0.12 * cloud)
-    dirt += soot * 0.16 * step(0.2, 1.8, cloud + 0.5 * blotch)
+    ragged = noise(seed + 16, side, 1.1, 0.05, 0.4)
+    dirt = soot * (0.95 * step(0.02, 0.85, 1.0 - m["shut"]) + 0.55 * step(0.15, 1.0, 1.0 - m["far"])) * np.clip(0.62 + 0.20 * blotch + 0.12 * cloud + 0.16 * ragged, 0.1, 1.4)
+    dirt += soot * 0.13 * step(0.2, 1.8, cloud + 0.5 * blotch)
     dirt = np.clip(dirt, 0.0, 1.0)
-    run, threads, pale = rain(m["h"], side, seed + 20, 0.09)
-    # Threads on the open face too, faint, from ledges out of the picture.
-    veil, hair = noise(seed + 23, side, 2.4, 0.10, 0.5, (1.0, 24.0)), noise(seed + 24, side, 0.5, 0.04, 0.0, (1.0, 50.0))
-    face = 0.75 * step(-0.3, 2.0, veil + 0.35 * cloud + 0.30 * hair) + 0.14 * step(0.4, 1.8, hair)
-    threads = np.maximum(threads, face * step(0.25, 0.9, m["far"])) * wet
+    threads, pale, rust = (np.zeros((N, N), np.float32) for _ in range(3))
+    if wet > 0.0:
+        h = m["h"]
+        over = np.roll(h, -2, 0) - h
+        # (A joint lets out little: only what stands out of the wall sheds its water. Grooves are filled first.)
+        wide = max(int(0.16 / (side / N)), 2)
+        full = h
+        for i in range(1, wide + 1):
+            full = np.maximum(full, np.roll(h, -i, 0))
+        fill = full
+        for i in range(1, wide + 1):
+            fill = np.minimum(fill, np.roll(full, i, 0))
+        ledge = step(0.014, 0.085, np.roll(fill, -2, 0) - fill)
+        lip = np.maximum(ledge * (0.55 + 0.45 * ledge), 0.22 * step(0.014, 0.085, over))
+        threads = drips(m, lip, seed + 20, 1.9) * (0.80 + 0.20 * np.clip(noise(seed + 27, side, 0.5, 0.05, 0.0, (1.0, 40.0)), -2, 2))
+        pale = drips(m, lip, seed + 30, 0.9)
+        # What is bolted on weeps on the stone under it.
+        iron = np.roll(metal * bare, -2, 0) * (1.0 - metal) * step(0.004, 0.03, over)
+        rust = drips(m, iron, seed + 40, 0.8) * (stone + 0.6 * of(m, PAINT))
+        # The open face, faint: from ledges out of the picture.
+        veil, hair = noise(seed + 23, side, 2.4, 0.10, 0.5, (1.0, 24.0)), noise(seed + 24, side, 0.5, 0.05, 0.0, (1.0, 50.0))
+        face = 0.42 * step(-0.3, 2.0, veil + 0.35 * cloud + 0.30 * hair) + 0.06 * step(0.4, 1.8, hair)
+        threads = np.maximum(threads, face * step(0.25, 0.9, m["far"])) * wet
+        pale, rust = pale * wet, rust * wet
+    # Edges: knocked off here and there, hardly brighter for it.
     worn = wear * step(0.10, 0.42, m["edge"] + 0.20 * m["wide"]) * step(-0.2, 0.9, chips) * bare
+    lost = wear * step(0.06, 0.32, m["edge"] + 0.35 * m["wide"]) * step(0.9, 1.7, chips + 0.5 * ragged) * stone * bare
     t *= 1.0 - 0.60 * dirt * (1.0 - 0.55 * m["glass"])
-    t *= 1.0 - 0.60 * np.clip(threads, 0.0, 1.0) * bare
-    t += (0.13 * worn + 0.05 * pale * wet * stone) * bare
+    t *= 1.0 - 0.85 * np.clip(threads, 0.0, 1.0) * bare
+    t *= 1.0 - 0.30 * np.clip(rust, 0.0, 1.0) * bare
+    t += (0.07 * worn - 0.07 * lost + 0.10 * pale * (stone + 0.5 * plate) * (1.0 - np.clip(threads, 0.0, 1.0))) * bare
     if moss:
-        t *= 1.0 - moss * run * step(0.0, 1.5, blotch) * stone
+        t *= 1.0 - moss * np.clip(threads, 0.0, 1.0) * step(0.0, 1.5, blotch) * stone
     m["dirt"], m["threads"], m["worn"], m["cloud"], m["blotch"], m["grain"] = dirt, threads, worn, cloud, blotch, grain
-    print("rain %.3f run %.3f soot %.3f wear %.3f" % (threads.mean(), run.mean(), dirt.mean(), worn.mean()), flush=True)
+    print("rain %.3f pale %.3f rust %.3f soot %.3f wear %.3f" % (threads.mean(), pale.mean(), rust.mean(), dirt.mean(), worn.mean()), flush=True)
     m["tone"] = t
-    m["rough"] = m["rough"] + bare * (0.16 * dirt + 0.10 * threads - 0.14 * worn + 0.030 * blotch + 0.025 * chips) + m["glass"] * 0.05 * np.abs(blotch)
-    m["metal"] = np.clip(m["metal"] * (1.0 - 0.55 * dirt - 0.25 * threads) + 0.35 * worn * metal, 0.0, 1.0)
-    fine(m, bare * (0.050 * stone + 0.020 * metal + 0.012))
+    # A polish of its own to each piece: what makes a wall live when the light turns.
+    polish = 0.060 * stone * lots(m, 71.9) + 0.120 * (metal + of(m, PAINT)) * lots(m, 71.9)
+    m["rough"] = m["rough"] + bare * (polish + 0.16 * dirt + 0.13 * threads - 0.10 * worn + 0.06 * lost - 0.06 * pale + 0.15 * rust + 0.032 * blotch + 0.025 * chips + 0.030 * rolled * metal) + m["glass"] * 0.05 * np.abs(blotch)
+    # (A breath of metal lends the stone the brown of its bronze: rust.)
+    m["metal"] = np.clip(m["metal"] * (1.0 - 0.55 * dirt - 0.25 * threads) + 0.35 * worn * metal + 0.16 * rust * stone, 0.0, 1.0)
+    fine(m, bare * (0.050 * stone + 0.020 * metal + 0.012 + 0.09 * lost))
     # Plates are never quite flat.
     fine(m, bare * 0.022 * of(m, STEEL, PAINT, BRONZE), 1.6, 5)
 
@@ -178,7 +248,7 @@ def level(m, want=0.5, keep=1.0):
 
 def piliers(m):
     walls(m, 1.1, 1.7, 0.9)
-    level(m, 0.50, 1.15)
+    level(m, 0.50, 1.25)
     m["tone"] = np.where(m["glass"] > 0.5, 0.40, m["tone"])
 
 
@@ -231,19 +301,19 @@ def dalles(m):
 
 def pierre(m):
     walls(m, 1.0, 1.15, 0.8)
-    level(m, 0.50, 1.2)
+    level(m, 0.50, 1.32)
     m["tone"] = np.where(m["glass"] > 0.5, 0.40, m["tone"])
 
 
 def bandeaux(m):
     walls(m, 1.05, 1.25, 0.9)
-    level(m, 0.50, 1.15)
+    level(m, 0.50, 1.25)
     m["tone"] = np.where(m["glass"] > 0.5, 0.40, m["tone"])
 
 
 def plaques(m):
     walls(m, 1.2, 1.3, 1.0)
-    level(m, 0.50, 1.15)
+    level(m, 0.50, 1.25)
     m["tone"] = np.where(m["glass"] > 0.5, 0.40, m["tone"])
 
 
@@ -255,6 +325,7 @@ def coque(m):
 
 def equipements(m, wet=1.6):
     """Des appareils sur un mur nu : lui ne garde que leurs coulures, le programme les ajoute au sien."""
+    m["case"] = (4.0, 4.0)
     walls(m, 1.0, wet, 1.1)
     on = m["h"] > 0.012
     side, seed = m["side"], m["seed"]
@@ -278,15 +349,20 @@ def toits(m):
     flush = of(m, PAINT) * step(0.70, 0.76, m["tone"])
     m["tone"] = m["tone"] - flush * gone * 0.24
     walls(m, 1.25, 0.0, 0.9)
-    pool = noise(seed + 42, side, 5.0, 0.25, 1.0)
+    care = m["care"]
+    # (Edges eaten into: no round clouds.)
+    ragged = noise(seed + 45, side, 1.2, 0.06, 0.35)
+    pool = noise(seed + 42, side, 4.0, 0.12, 0.9) + 0.22 * ragged
     flat = step(0.80, 0.95, m["far"]) * of(m, CONCRETE, PAINT)
-    m["tone"] *= 1.0 + 0.07 * noise(seed + 44, side, 3.0, 0.08, 0.6) * flat
-    rim = np.exp(-((pool - 0.95) / 0.09) ** 2) + 0.65 * step(0.95, 1.35, pool)
-    m["tone"] *= 1.0 - 0.30 * rim * flat
-    m["rough"] -= 0.10 * step(0.95, 1.35, pool) * flat
-    smoke = step(0.5, 2.0, noise(seed + 43, side, 6.0, 0.4, 0.9))
-    m["tone"] *= 1.0 - 0.34 * smoke
-    level(m, 0.50, 1.15)
+    m["tone"] *= 1.0 + care * 0.05 * noise(seed + 44, side, 3.0, 0.08, 0.4) * flat
+    lies = step(0.95, 1.7, pool)
+    rim = np.exp(-((pool - 0.98) / 0.07) ** 2) * step(-0.6, 1.0, ragged)
+    m["tone"] *= 1.0 - care * (0.16 * rim + 0.13 * lies) * flat
+    m["rough"] -= 0.16 * lies * flat
+    # Soot from what smokes, drawn out by the wind.
+    smoke = step(0.3, 2.6, noise(seed + 43, side, 5.0, 0.10, 0.7, (2.2, 1.0)) + 0.25 * ragged)
+    m["tone"] *= 1.0 - 0.30 * care * smoke
+    level(m, 0.50, 1.25)
     m["tone"] = np.where(m["glass"] > 0.5, 0.42, m["tone"])
 
 
@@ -310,12 +386,15 @@ def crystals(seed, n):
     return f2 - f1, who
 
 
-def holes(seed, many, least, most, side):
+def holes(seed, many, least, most, side, where=None):
     """Pits of every size, many small ones, few large: depth 0 to 1, times their size in metres."""
     r = np.random.default_rng(seed)
     out = np.zeros((N, N), np.float32)
     px = side / N
     for x, y, u in r.random((many, 3)):
+        # (`where`: how likely, 0 to 1, a pit is there.)
+        if where is not None and r.random() > where[int(y * N), int(x * N)]:
+            continue
         w = least * (most / least) ** (u ** 2.2)
         k = int(w / px) + 2
         a = np.arange(-k, k + 1)
@@ -350,26 +429,30 @@ def grains(job):
     mica, quartz = step(0.86, 0.90, small + 0.03 * cloud), step(0.80, 0.86, big)
     pores = holes(seed + 5, 520, 0.0008, 0.0045, side)
     vein = np.clip(1.0 - np.abs(noise(seed + 6, side, 0.9, 0.02, 1.0)) / 0.018, 0.0, 1.0) * step(0.0, 1.0, cloud)
-    tone = 0.5 + 0.055 * (big - 0.5) + 0.085 * (small - 0.5) - 0.13 * mica + 0.055 * quartz + 0.020 * cloud - 0.35 * np.clip(pores / 0.003, 0, 1) + 0.09 * vein
+    tone = 0.5 + 0.085 * (big - 0.5) + 0.105 * (small - 0.5) - 0.15 * mica + 0.070 * quartz + 0.030 * cloud + 0.016 * wave - 0.35 * np.clip(pores / 0.003, 0, 1) + 0.09 * vein
     h = -0.45 * pores + 0.00006 * wave - 0.00010 * step(0.10, 0.0, e2) - 0.00012 * mica
-    out["pierre"] = (h, tone, 0.5 + 0.10 * (small - 0.5) + 0.04 * mica - 0.05 * quartz + 0.035 * wave + 0.4 * step(0.0, 0.002, pores), 1.0)
+    out["pierre"] = (h, tone, 0.5 + 0.12 * (small - 0.5) + 0.05 * mica - 0.10 * quartz + 0.045 * wave + 0.4 * step(0.0, 0.002, pores), 1.0)
     # Concrete: paste and sand, stones showing through, bubbles, a crack or two.
     sand, fine_ = noise(seed + 11, side, 0.02, 0.004, -0.3), noise(seed + 12, side, 0.3, 0.004, 0.2)
     lump, who = crystals(seed + 13, 74)
     bare = step(0.5, 1.5, noise(seed + 14, side, 0.6, 0.03, 0.5)) * step(0.10, 0.22, lump)
-    bubble = holes(seed + 15, 620, 0.0012, 0.0085, side)
+    # (Bubbles gather where the vibrator did not reach.)
+    poor = step(-0.6, 1.6, noise(seed + 19, side, 0.7, 0.08, 0.6))
+    bubble = holes(seed + 15, 1500, 0.0010, 0.0085, side, 0.06 + 0.94 * poor)
+    wood = noise(seed + 20, side, 0.10, 0.004, 0.0, (1.0, 16.0))
     crack = np.clip(1.0 - np.abs(noise(seed + 16, side, 1.1, 0.008, 0.9)) / 0.010, 0.0, 1.0) * step(0.9, 1.4, noise(seed + 17, side, 1.4, 0.3, 0.8))
     broad = noise(seed + 18, side, 1.2, 0.02, 0.7)
-    tone = 0.5 + 0.026 * sand + 0.030 * fine_ + 0.030 * broad + bare * 0.13 * (who - 0.5) - 0.30 * np.clip(bubble / 0.005, 0, 1) - 0.18 * crack
-    h = 0.00018 * sand + 0.00035 * fine_ - 0.75 * bubble + 0.0005 * bare * np.clip(lump, 0, 0.5) - 0.0012 * crack
-    out["beton"] = (h, tone, 0.5 + 0.03 * sand + 0.05 * bare * (who - 0.5) + 0.02 * broad, 1.0)
+    tone = 0.5 + 0.024 * sand + 0.032 * fine_ + 0.040 * broad + 0.014 * wood + bare * 0.13 * (who - 0.5) - 0.30 * np.clip(bubble / 0.005, 0, 1) - 0.18 * crack
+    h = 0.00016 * sand + 0.00035 * fine_ + 0.00007 * wood - 0.75 * bubble + 0.0005 * bare * np.clip(lump, 0, 0.5) - 0.0012 * crack
+    out["beton"] = (h, tone, 0.5 + 0.03 * sand + 0.05 * bare * (who - 0.5) + 0.05 * broad - 0.02 * wood, 1.0)
     # Metal: brushed one way, scratched every way, dented, pitted where the water stays.
     brush = noise(seed + 21, side, 0.05, 0.003, -0.2, (30.0, 1.0))
-    lines, dent = scratches(seed + 22, 520, side), noise(seed + 23, side, 0.5, 0.08, 1.0)
+    lines, dent = scratches(seed + 22, 700, side), noise(seed + 23, side, 0.5, 0.08, 1.0)
     smear, pits = noise(seed + 24, side, 0.8, 0.01, 0.5), holes(seed + 25, 420, 0.0007, 0.0030, side) * step(0.2, 1.4, noise(seed + 26, side, 0.7, 0.05, 0.5))
-    tone = 0.5 + 0.022 * brush + 0.028 * smear + 0.10 * lines - 0.28 * np.clip(pits / 0.002, 0, 1)
+    dull = noise(seed + 27, side, 0.18, 0.004, 0.2)
+    tone = 0.5 + 0.018 * brush + 0.026 * smear + 0.016 * dull + 0.11 * lines - 0.28 * np.clip(pits / 0.002, 0, 1)
     h = 0.000022 * brush - 0.00030 * lines + 0.0006 * dent - 0.5 * pits
-    out["metal"] = (h, tone, 0.5 + 0.045 * brush + 0.070 * smear - 0.10 * lines + 0.3 * step(0.0, 0.0015, pits), 1.0)
+    out["metal"] = (h, tone, 0.5 + 0.040 * brush + 0.095 * smear + 0.045 * dull - 0.12 * lines + 0.3 * step(0.0, 0.0015, pits), 1.0)
     for name, (h, tone, rough, strong) in out.items():
         # (What lies lower gets less light.)
         shut = np.clip((blur(h, 5.0) - h) / 0.0016, 0.0, 1.0)

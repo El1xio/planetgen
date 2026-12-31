@@ -867,6 +867,9 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     let steel = mix(dark, vec3f(0.36, 0.35, 0.33), 0.35);
     alb = mix(alb, select(steel, bronze, !on_it && (id == 0 || id == 2 || id == 5 || id == 3)), metal * select(0.75, 0.0, id == 7 || id == 10 || made.glazed > 0.5));
     alb *= clamp(0.36 + 1.28 * tone_, 0.0, 1.6) * max(1.0 + 2.2 * close.z * bare_, 0.1);
+    // (Dirt is brown, what the rain washed is cooler; the towns that are washed show less of it.)
+    let soiled = clamp(1.0 - 2.0 * tone_, -0.5, 0.8) * bare_ * select(0.30, 0.12, city_style() > 6);
+    if (!ship) { alb *= vec3f(1.0 + 0.55 * soiled, 1.0, 1.0 - soiled); }
     rough = clamp(rough + close.w * bare_ + 0.10 * f32(id == 5), 0.05, 1.0);
 
     if (below) {
@@ -929,9 +932,11 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         // Blotches and streaks in metres, over many tiles: what no repeated picture can have.
         let flip = select(vec2f(1.0, 0.16), vec2f(1.0), flat_ || id == 4 || id == 5);
         let w = i.uv * flip;
-        let g1 = textureSampleGrad(looks, soft, w / 61.0 + own, 8, uv_x * flip / 61.0, uv_y * flip / 61.0);
-        let g2 = textureSampleGrad(looks, soft, w.yx / 340.0 + own.yx, 8, uv_x.yx * flip.yx / 340.0, uv_y.yx * flip.yx / 340.0);
-        let stain = (g1.r - 0.5) * 0.9 + (g2.r - 0.5) * 1.1;
+        // (Out of the clouds of the stone, seen so large that its crystals are gone: the plates of the machinery showed as a plaid.)
+        let of_ = log2(max(max(length(uv_x * flip), length(uv_y * flip)), 1e-4) * 1024.0);
+        let g1 = textureSampleLevel(grain, soft, w / 61.0 + own, 0, max(of_ - 5.93, 3.0)).b;
+        let g2 = textureSampleLevel(grain, soft, w.yx / 340.0 + own.yx, 0, max(of_ - 8.41, 2.5)).b;
+        let stain = 3.5 * ((g1 - 0.5) * 0.9 + (g2 - 0.5) * 1.1);
         // (Those to come are looked after.)
         let kept = select(1.0, 0.55, city_style() > 7);
         alb *= clamp(1.0 + 0.55 * stain * kept, 0.55, 1.4);
