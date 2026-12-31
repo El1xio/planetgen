@@ -3340,5 +3340,23 @@
     "light_monument": "#ffe2b8"
    }
   }
+ },
+ {
+  "prefix": "ECP",
+  "name": "Écuménopolis plancher",
+  "family": "Mondes artificiels",
+  "base": "ECA",
+  "patch": {
+   "city": {
+    "color": "#4a4f56",
+    "color2": "#15181d",
+    "accent": "#545a64",
+    "light_cool": "#8cc4ff",
+    "oceans": 1.0
+   },
+   "liquid": {
+    "level": 1.0
+   }
+  }
  }
 ]

@@ -185,6 +185,15 @@ pub struct Town {
     pub fades: Vec<[u32; 4]>,
 }
 
+/// The first metres of a house on the floor have doors in them, which are as high as a door whatever its lot made of the rest:
+/// they are told in metres, a hundred to the unit under -1, and the rest from there up (`built` in ground_trees.wgsl).
+fn settled(q: &Vertex, tall: f32) -> Vertex {
+    const SETTLED: f32 = 9.0;
+    let up = q.pos[1] * tall;
+    let y = if q.pos[1] < 0.0 { q.pos[1] } else if up < SETTLED { -1.0 - up / 100.0 } else { (up - SETTLED) / (tall - SETTLED) };
+    Vertex { pos: [q.pos[0], y, q.pos[2]], ..*q }
+}
+
 impl Town {
     /// `most`: instances the buffer they share with the plants has room for.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, style: Style, most: u32) -> Town {
@@ -194,11 +203,13 @@ impl Town {
         let mut all: Vec<_> = flora_city::all(style).collect();
         // (No mesh for those it does not build: the plan has none of them.)
         let none = CityMesh::default();
-        let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
+        let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0])), style));
         let decks = std::sync::Arc::new(decks::Decks::new(|k| all[k].as_ref().map(|f| &f[0])));
         for (kind, forms) in all.iter().enumerate().filter_map(|(k, f)| f.as_ref().map(|f| (k, f))) {
             lamps.add(kind, &forms[0]);
-            mouths.add(kind, style, &forms[0]);
+            if !flora_city::is_raised(kind, style) {
+                mouths.add(kind, style, &forms[0]);
+            }
         }
         // (Those above look for flat roofs and tips, and the lamps for the first of equal corners: only then are the rounds made
         // round. One bumps into those; then come handrails and ladders, and what stands before the shops.)
@@ -207,13 +218,13 @@ impl Town {
             for _ in 0..8 {
                 s.spawn(|| loop {
                     let Some((forms, form)) = rough.lock().expect("a building").next() else { break };
-                    if let Some(f) = forms.as_mut().filter(|_| rounds::takes(form)) {
+                    if let Some(f) = forms.as_mut().filter(|_| rounds::takes(form) && !flora_city::is_raised(form as usize, style)) {
                         rounds::smooth(&mut f[0], form, style);
                     }
                 });
             }
         });
-        let solids = std::sync::Arc::new(walls::Solids::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
+        let solids = std::sync::Arc::new(walls::Solids::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0])), style));
         // (What these add goes to the end of the triangles, which `near` leaves out: `added` of them.)
         let mut added = vec![0; all.len()];
         let bare = std::sync::Mutex::new(all.iter_mut().zip(CITY_FORMS).zip(&mut added));
@@ -228,7 +239,8 @@ impl Town {
                             plots.lock().expect("plots").push((form as usize, own));
                         }
                         let mut from = f[0].i.len();
-                        if dress::takes(form) {
+                        // (The houses of the town on a floor have windows and doors of their own, at their own size.)
+                        if dress::takes(form) && !flora_city::is_raised(form as usize, style) {
                             dress::dress(&mut f[0], form, style);
                             let dressed = f[0].i.len();
                             terraces::fit(&mut f[0], form, style);
@@ -259,7 +271,10 @@ impl Town {
             parts.push((i.len() as u32, forms[0].i.len() as u32, v.len() as i32));
             for (lod, m) in forms.iter().chain(&far).enumerate() {
                 parts.push((i.len() as u32, (m.i.len() - if lod == 0 { added[kind] } else { 0 }) as u32, v.len() as i32));
-                v.extend(&m.v);
+                match plan::floored::sized(kind).filter(|_| flora_city::is_raised(kind, style)) {
+                    Some([_, tall]) => v.extend(m.v.iter().map(|q| settled(q, tall))),
+                    None => v.extend(&m.v),
+                }
                 i.extend(&m.i);
             }
             if far.is_none() {

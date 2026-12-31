@@ -72,6 +72,8 @@ fn roofs_mean(p: &Preset) -> [f32; 3] {
         }
         Style::Shells => [0.2246, 0.2293, 0.1854],
         // (`steel_roof`, city_taste.wgsl.)
+        // (`floored_grey`, city_taste.wgsl: the mean of its three greys, and the pavement between.)
+        Style::Steel(crate::flora_city::Make::Floored) => rock.map(|c| 0.98 * c),
         Style::Steel(_) => rock.map(|c| 1.139 * c),
         Style::Cleft => {
             // (Of the means of its numbers, near enough.)

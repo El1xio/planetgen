@@ -160,13 +160,13 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     if (stay <= 0.0 || (is_small(kind) && away > 9000.0)) { return; }
     if (is_plate(kind)) { stay = smoothstep(9000.0, 7800.0, away); }
     let wide = f32(s.y & 0xffffu) * 0.1 * select(1.0, stay, is_plate(kind));
-    let tall = f32(s.y >> 16u) * 0.1 * stay;
+    let tall = on_deck(kind) + (f32(s.y >> 16u) * 0.1 - on_deck(kind)) * stay;
     var lift = f32(bitcast<i32>(s.z) >> 16u) * 0.2;
     // (They ride the air: half a metre up and down, each in its own time; still for who comes close,
     // or stands there.)
     if (is_plate(kind)) { lift += 0.5 * smoothstep(60.0, 260.0, away) * sin(u.cam.w * (0.45 + 0.25 * r.z) + 40.0 * r.w); }
     // (Galleries far down show from close by alone.)
-    if (lift < 0.0 && away > 3500.0) { return; }
+    if (lift < 0.0 && away > 3500.0 && on_deck(kind) == 0.0) { return; }
     if (!may_show(place(q, P.foot.w + lift) - G.eye.xyz, max(tall, wide) + 400.0 + trail(kind))) { return; }
     let h = floor_at(q);
     if (h < 1.0 || built_at(q, r.x) < 0.5 || (lift == 0.0 && cleft_at(q, 60.0) > 0.45 + 0.1 * r.y) || (lift != 0.0 && cleft_at(q, 60.0) > 0.4)) { return; }

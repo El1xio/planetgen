@@ -202,6 +202,11 @@ impl CityForm {
 pub fn is_block(kind: usize) -> bool {
     matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63..=75 | 95..=98) || is_slab(kind)
 }
+/// Whether it is one of the houses of the town on a floor: they stand on the floor, not down in the streets (`on_deck` in
+/// ground_city.wgsl).
+pub fn is_raised(kind: usize, style: Style) -> bool {
+    style == Style::Steel(Make::Floored) && !is_small(kind) && !is_slab(kind)
+}
 /// Whether it is small: ships, bridges, what hangs on walls or stands on the squares or the slab, the plates that hover.
 pub fn is_small(kind: usize) -> bool {
     matches!(kind, 14..=19 | 22 | 23) || is_plate(kind) || is_ware(kind)
@@ -249,6 +254,7 @@ fn elder(kind: usize) -> CityForm {
 /// Whether a style builds a kind at all.
 pub fn is_built(kind: usize, style: Style) -> bool {
     match kind {
+        _ if style == Style::Steel(Make::Floored) => style.makes(kind) || is_small(kind) || kind == 118,
         24..=45 | 76..=87 if style.borrows() => style.makes(kind),
         64..=75 | 99..=106 => style.has_more(),
         107..=114 => false,
@@ -409,15 +415,18 @@ pub enum Make {
     Jointed,
     Bastions,
     Cliffs,
+    /// The monoliths again, at their true size and many of them small, on one floor (town/plan/floored.rs).
+    Floored,
 }
 
 impl Style {
-    pub const ALL: [Style; 11] = [
+    pub const ALL: [Style; 12] = [
         Style::Cleft, Style::Carried, Style::Racks, Style::Yards, Style::Panes, Style::Shells, Style::Steel(Make::Kept),
         Style::Steel(Make::Monoliths), Style::Steel(Make::Jointed), Style::Steel(Make::Bastions), Style::Steel(Make::Cliffs),
+        Style::Steel(Make::Floored),
     ];
 
-    /// To the shaders all the towns of steel are one.
+    /// To the shaders all the towns of steel are one, but for that on a floor.
     pub fn number(self) -> u32 {
         match self {
             Style::Cleft => 0,
@@ -426,12 +435,13 @@ impl Style {
             Style::Yards => 3,
             Style::Panes => 7,
             Style::Shells => 8,
+            Style::Steel(Make::Floored) => 10,
             Style::Steel(_) => 9,
         }
     }
     /// In the packs each has its own.
     fn pack(self) -> u32 {
-        self.number() + if let Style::Steel(m) = self { m as u32 } else { 0 }
+        if let Style::Steel(m) = self { 9 + m as u32 } else { self.number() }
     }
 
     /// That of a world, by its kind.
@@ -447,6 +457,7 @@ impl Style {
             "ACA" => Style::Steel(Make::Jointed),
             "ACB" => Style::Steel(Make::Bastions),
             "ACF" => Style::Steel(Make::Cliffs),
+            "ECP" => Style::Steel(Make::Floored),
             _ => Style::Cleft,
         }
     }
@@ -487,6 +498,7 @@ impl Style {
             Style::Steel(Make::Jointed) => "articulees",
             Style::Steel(Make::Bastions) => "bastions",
             Style::Steel(Make::Cliffs) => "falaises",
+            Style::Steel(Make::Floored) => "plancher",
         }
     }
 
@@ -531,6 +543,7 @@ impl Style {
             Style::Steel(Make::Jointed) => of!("articulees"),
             Style::Steel(Make::Bastions) => of!("bastions"),
             Style::Steel(Make::Cliffs) => of!("falaises"),
+            Style::Steel(Make::Floored) => of!("plancher"),
         }
     }
 }
@@ -644,6 +657,15 @@ fn loosened(stream: &[u8], corners: usize, indices: usize) -> (Vec<u8>, Vec<u32>
     (v, i.into_iter().map(|k| rank[k as usize]).collect())
 }
 
+/// Paints of the scenes in the streets of the town on a floor: the matter among those of the shops (`Of` in town/shops.rs) and its
+/// tint, for a sign of light numbered from 17 on in its packs (PEINTS in rue.py, that cut them, in the same order).
+const STREET_PAINTS: [(u8, u32); 47] = [
+    (0, 0), (0, 1), (0, 2), (0, 8), (0, 9), (0, 23), (0, 22), (0, 18), (0, 19), (0, 6), (0, 5), (2, 1),
+    (2, 2), (2, 8), (2, 9), (2, 23), (2, 5), (2, 0), (2, 11), (2, 22), (1, 8), (1, 9), (1, 2), (3, 0),
+    (4, 0), (5, 5), (5, 2), (5, 23), (13, 0), (14, 0), (15, 0), (15, 18), (15, 11), (15, 11), (15, 10), (15, 7),
+    (15, 3), (15, 6), (15, 20), (10, 0), (10, 1), (10, 2), (7, 29), (7, 25), (7, 27), (7, 5), (7, 6),
+];
+
 /// The meshes of a form: near, middle, far. Where a style has none, those of the old form it stands for,
 /// then those of the first style.
 pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
@@ -651,10 +673,18 @@ pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
     // (What the other towns of steel have not, they take from the first of them.)
     let first = if style.borrows() { Style::Steel(Make::Kept) } else { style };
     let forms = [0, 1, 2].map(|lod| [(kind, style), (stand, style), (kind, first), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind as u32, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in the packs: tools/ville/generer.py tout")));
-    let mut forms = if stands_alone(kind as usize) { footed(forms, natural(kind)[1]) } else { forms };
+    let mut forms = if stands_alone(kind as usize) && style != Style::Steel(Make::Floored) { footed(forms, natural(kind)[1]) } else { forms };
     // (Nothing is sown on the ports nor on small things.)
     for m in forms.iter_mut().filter(|_| !is_small(kind as usize) && kind != CityForm::Starport) {
         narrow(m, natural(kind));
+    }
+    if style == Style::Steel(Make::Floored) && is_ware(kind as usize) {
+        for v in forms.iter_mut().flat_map(|m| &mut m.v).filter(|v| v.part[0] == 42.0) {
+            if let Some((of, tint)) = ((v.part[1] * 85.0).round() as usize).checked_sub(17).and_then(|k| STREET_PAINTS.get(k)) {
+                // (Under the open sky: 48 of 63.)
+                v.part = [44.0 + *of as f32, (48 + (tint << 18)) as f32];
+            }
+        }
     }
     forms
 }
@@ -960,11 +990,14 @@ mod tests {
                 // (And the plinth some are given here.)
                 // (Those of the other towns of steel are cut in one piece, plain near and less plain from afar: ACIERS in sortes.py.)
                 let most = if style.borrows() { budget(kind)[lod].max([9000, 2600, 900][lod]) } else { budget(kind)[lod] };
+                // (The houses of the town on a floor have their ground floors in them: plancher_pied.py.)
+                let most = if is_raised(kind as usize, style) { most.max([22_000, 4_000, 1_400][lod]) } else if style == Style::Steel(Make::Floored) { most.max([11_000, 1_500, 100][lod]) } else { most };
                 assert!(m.i.len() / 3 <= most + if stands_alone(kind as usize) { 60 } else { 0 }, "{what}: {} triangles", m.i.len() / 3);
                 for v in &m.v {
                     assert!((len(v.normal) - 1.0).abs() < 1e-3, "{what}: normal {:?}", v.normal);
                     assert!(v.uv.iter().all(|x| x.is_finite() && x.abs() < 60.0), "{what}: uv {:?}", v.uv);
-                    assert!((30.0..=43.0).contains(&v.part[0]) && (0.0..=1.0).contains(&v.part[1]), "{what}: part {:?}", v.part);
+                    let painted = style == Style::Steel(Make::Floored) && is_ware(kind as usize) && v.part[0] >= 44.0;
+                    assert!(painted || (30.0..=43.0).contains(&v.part[0]) && (0.0..=1.0).contains(&v.part[1]), "{what}: part {:?}", v.part);
                     // (The packing would have flattened what leaves the box.)
                     assert!(v.pos[0].abs() < 0.49998 || edged, "{what}: out of its box {:?}", v.pos);
                     assert!(v.pos[2].abs() < 0.49998 || edged, "{what}: out of its box {:?}", v.pos);
@@ -982,7 +1015,7 @@ mod tests {
     /// No tower hangs over the void: seen from above, what goes down under it holds all of its body, near and far.
     #[test]
     fn towers_stand_on_their_foot() {
-        for (style, kind, forms) in every().filter(|f| stands_alone(f.1 as usize)) {
+        for (style, kind, forms) in every().filter(|f| stands_alone(f.1 as usize) && !is_raised(f.1 as usize, f.0)) {
             for (lod, m) in forms.iter().enumerate() {
                 let own = reach(&body(m, (BODY / natural(kind)[1]).min(1.0)));
                 let below = reach(&under(m));
@@ -1004,7 +1037,9 @@ mod tests {
             // (On a starport, by its size: three centimetres, and two of one matter do not show.)
             let vast = kind == CityForm::Starport;
             let fine = if vast { 0.03 } else { natural(kind)[0] * 1e-4 };
-            let matter = |k: usize| if vast { m.v[m.i[k * 3] as usize].part[0] } else { 0.0 };
+            // (Nor on a town's one floor, where a pavement folds over itself in a corner.)
+            let alike = vast || style == Style::Steel(Make::Floored);
+            let matter = |k: usize| if alike { m.v[m.i[k * 3] as usize].part[0] } else { 0.0 };
             for (k, (p, _)) in triangles(kind, m).into_iter().enumerate().filter(|(_, (p, _))| p.iter().any(|p| p[1] > 0.01)) {
                 let f = cross(sub(p[1], p[0]), sub(p[2], p[0]));
                 area += len(f);
@@ -1015,12 +1050,14 @@ mod tests {
                 for (i, (a, own)) in list.iter().enumerate() {
                     let c = [0, 1, 2].map(|k| (a[0][k] + a[1][k] + a[2][k]) / 3.0);
                     let inside = |t: &[V3; 3]| (0..3).all(|k| dot(cross(sub(t[(k + 1) % 3], t[k]), sub(c, t[k])), n) > 1e-5);
-                    if list.iter().enumerate().any(|(j, (b, other))| j != i && (!vast || own != other) && inside(b)) {
+                    if list.iter().enumerate().any(|(j, (b, other))| j != i && (!alike || own != other) && inside(b)) {
                         twice += len(cross(sub(a[1], a[0]), sub(a[2], a[0])));
                     }
                 }
             }
-            if twice >= area * 0.002 {
+            // (The small scenes of its streets are measured at the size of the older things whose kinds they took.)
+            let most = if style == Style::Steel(Make::Floored) && is_ware(kind as usize) { 0.004 } else { 0.002 };
+            if twice >= area * most {
                 wrong.push(format!("{style:?} {kind:?}: {:.2} %", 100.0 * twice / area));
             }
         }

@@ -12,7 +12,7 @@ use glam::{Affine3A, Vec2, Vec3, vec2, vec3};
 
 use super::dress::{Cut, Shape, Smith};
 use crate::flora::Vertex;
-use crate::flora_city::{CityForm, CityMesh, Style, is_ware, natural};
+use crate::flora_city::{CityForm, CityMesh, Make, Style, is_ware, natural};
 
 /// Measures to the unit of uv.
 const UNIT: f32 = 64.0;
@@ -93,8 +93,13 @@ struct Stall {
     floor: Option<f32>,
 }
 
+/// Its size in metres: the houses of the town on a floor have their own.
+fn box_of(form: CityForm, style: Style) -> [f32; 2] {
+    (style == Style::Steel(Make::Floored)).then(|| super::plan::floored::sized(form as usize)).flatten().unwrap_or_else(|| natural(form))
+}
+
 fn stalls(m: &CityMesh, s: &Shape, form: CityForm, style: Style) -> Vec<Stall> {
-    let [large, tall] = natural(form);
+    let [large, tall] = box_of(form, style);
     let code = |v: u32| {
         let part = m.v[v as usize].part;
         (part[0] == 42.0).then(|| (part[1] * 85.0).round() as u32).filter(|c| c / 17 == 4 && (style == Style::Racks || c % 17 < 8)).map(|c| c % 17)
@@ -208,7 +213,7 @@ pub fn fit(forms: &mut [CityMesh; 3], form: CityForm, style: Style) {
         if !m.v.iter().any(|v| v.part[0] == 42.0) {
             continue;
         }
-        let s = Shape::new(m, natural(form));
+        let s = Shape::new(m, box_of(form, style));
         let mut all = stalls(m, &s, form, style);
         // (The coarser meshes leave out the ground: what the nearest one says holds for them.)
         let middle = |a: &Stall| a.at + a.along * (a.size.x * 0.5) + Vec3::Y * (a.size.y * 0.5);
@@ -230,7 +235,7 @@ pub fn fit(forms: &mut [CityMesh; 3], form: CityForm, style: Style) {
         }
         measured(m, &all);
         if lod == 0 {
-            dress(m, &s, &all, form);
+            dress(m, &s, &all, form, style);
         }
     }
 }
@@ -1736,8 +1741,8 @@ impl Shop<'_, '_> {
     }
 }
 
-fn dress(m: &mut CityMesh, s: &Shape, all: &[Stall], form: CityForm) {
-    let size = natural(form);
+fn dress(m: &mut CityMesh, s: &Shape, all: &[Stall], form: CityForm, style: Style) {
+    let size = box_of(form, style);
     let most = if is_ware(form as usize) { MOST_WARE } else { MOST };
     let bare = m.i.len() / 3;
     let open: Vec<&Stall> = all.iter().filter(|a| a.floor.is_some() && a.size.x > 2.2 && a.size.y > 1.2).collect();

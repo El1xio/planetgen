@@ -149,7 +149,7 @@ fn vs_plume(i: PuffIn) -> PuffOut {
 
     // The air before it.
     let m = clamp(mix(1.0, u.atm2.x * u.atm.w / 0.92, 0.6), 0.5, 2.0);
-    let murk = select(select(1.0, 1.75, city_style() == 7), 2.1, city_style() == 9);
+    let murk = select(select(1.0, 1.75, city_style() == 7), 2.1, city_style() == 9 || floored());
     let sigma = (0.35 + 0.65 * sight.w) * m * murk / mix(9500.0, 14500.0, smoothstep(0.08, 0.40, G.sun.y));
     let tau = far * sigma * haze_between(sight.z, v.y + rise - 90.0);
     o.clear_ = exp(-vec3f(tau) - far * vec3f(0.6, 1.0, 1.9) / 90000.0 * max(u.atm2.y, 0.0));

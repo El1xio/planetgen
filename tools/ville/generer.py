@@ -126,6 +126,8 @@ def empreinte(nom, graine, style):
     ecrit = recettes_et_mots(lire("atelier.py"), "encode")
     mots = "\n".join(recettes_et_mots(lire("grammaire.py"), m) for m in sorted({m.id for m in ast.walk(ast.parse(recette)) if isinstance(m, ast.Name)}))
     morceaux = [lire("kit.py"), lire("finish.py"), mots, ecrit, recette, style, dit_du_style(style), json.dumps(de(nom, style), sort_keys=True), str(graine)]
+    if "peupler(" in recette:
+        morceaux.append(lire("plancher_pied.py"))
     if sans_vert.touche(style, nom, recette):
         morceaux.append(lire("sans_vert.py"))
     # (Les formes taillées par sculta qu'elle lit, aux trois niveaux, et ce qui les pose : dans la recette même, forme("nom", ...).)

@@ -24,11 +24,16 @@ struct PlantOut {
 
 // The metres of a building: at.w the larger of its height and its width, look.z one over the other.
 // Under its foot it goes on down into the dark, `deep` metres (the skirts of the meshes end at -0.35).
+const SETTLED: f32 = 9.0;
 fn built(i: PlantIn, deep: f32) -> vec3f {
     if (is_hung(i)) { return hung_front(i).at; }
     var v = i.pos * i.at.w * vec3f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0), min(i.look.z, 1.0));
     let kind = i32(floor(i.look.x / 10.0));
-    if (i.pos.y < 0.0 && (kind < 14 || kind > 19)) { v.y = i.pos.y / 0.35 * deep; }
+    // (On the floor, the first metres of a house keep their height however tall it is drawn: `settled` in town.rs.)
+    let tall_ = i.at.w * min(1.0 / max(i.look.z, 1e-3), 1.0) - on_deck(kind);
+    if (on_deck(kind) > 0.0 && i.pos.y < -0.9) { v.y = on_deck(kind) + min(-100.0 * (i.pos.y + 1.0), max(tall_, 0.0)); }
+    else if (i.pos.y < 0.0 && (kind < 14 || kind > 19)) { v.y = i.pos.y / 0.35 * deep; }
+    else if (on_deck(kind) > 0.0) { let low = clamp(tall_, 0.0, SETTLED); v.y = on_deck(kind) + low + i.pos.y * (tall_ - low); }
     if (is_thin(i)) { v += thickness(i, v); }
     else if (is_set(i)) { v += way_in(i, v); }
     else if (is_lump(i)) { v = drawn_in(i, v); }
@@ -223,6 +228,8 @@ fn vs_plant(i: PlantIn) -> PlantOut {
         let wall = i.part.x < 33.5 || abs(i.part.x - 39.0) < 0.5;
         o.uv = i.uv * vec2f(wide, select(wide, i.at.w * min(1.0 / max(i.look.z, 1e-3), 1.0), wall));
         // (As much further down the wall as the foot was drawn down.)
+        let under_ = on_deck(i32(floor(i.look.x / 10.0)));
+        if (under_ > 0.0 && wall) { o.uv.y -= i.uv.y * under_; }
         o.uv.y += o.model.y - built(i, i.at.w * min(1.0 / max(i.look.z, 1e-3), 1.0) * 0.35).y;
         if (is_hung(i)) { o.part.x = i.part.x - 300.0; o.uv = hung_front(i).uv; }
     }

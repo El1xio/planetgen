@@ -95,6 +95,14 @@ fn city_floor(h: f32) -> f32 { return select(h, max(h, 2.0 / G.up.w), G.lot_b.w 
 // How it is built (flora_city::Style): 0 the cleft, 1 carried (raw concrete), 3 the yards.
 fn city_style() -> i32 { return i32(G.lot_c.w * 0.25); }
 
+// The town on one floor (10; town/plan/floored.rs): its houses stand on it, not down in the streets.
+fn floored() -> bool { return city_style() == 10; }
+// How much of what the plan says a house is tall lies under its foot (flora_city::is_raised), metres.
+fn on_deck(kind: i32) -> f32 {
+    let house = kind < 14 || kind == 21 || (kind > 23 && kind < 88) || (kind > 94 && kind < 107);
+    return select(0.0, 90.0, house && floored());
+}
+
 // How high the town goes there, 0 to 1: a few hearts of towers in a sea of houses.
 fn heart(p: vec3f) -> f32 {
     let w = 0.75 * wave_at(p + 401.0, 4096.0).x + 0.45 * wave_at(p + 77.0, 1024.0).x + 0.6 * wave_at(p + 19.0, 16384.0).x;

@@ -6,7 +6,7 @@
 fn of_glass() -> bool { return city_style() == 7; }
 fn to_come() -> bool { return city_style() == 8; }
 // Style 9: blind towers of steel, a few hard lights.
-fn of_steel() -> bool { return city_style() == 9; }
+fn of_steel() -> bool { return city_style() == 9 || floored(); }
 
 // Of the towns of glass: ice, pale ice, warm white, a warmer one, then blues where others have red, magenta, green and
 // violet, white floodlight.
@@ -53,12 +53,12 @@ fn panes_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
 }
 
 // Of the towns of steel: bare walls of one cold charcoal, the frames and the plant a shade darker.
-fn steel_made(id: i32, own: vec2f) -> Made {
-    let plate = steel_grey(own, G.rock.rgb);
+fn steel_made(id: i32, own: vec2f, tone: vec3f) -> Made {
+    let plate = select(steel_grey(own, G.rock.rgb), greyed(floored_grey(own, tone.xy, G.rock.rgb)), floored());
     var alb = plate;
     switch (id) {
-        case 4: { alb = steel_roof(own, G.rock.rgb); }
-        case 5: { alb = mix(plate, vec3f(0.135, 0.140, 0.146), 0.6) * 0.85; }
+        case 4: { alb = select(steel_roof(own, G.rock.rgb), plate * 1.10, floored()); }
+        case 5: { alb = select(mix(plate, vec3f(0.135, 0.140, 0.146), 0.6) * 0.85, plate * 1.10, floored()); }
         case 6: { alb = plate * 0.92; }
         case 7: { alb = plate * 0.72; }
         case 8: { alb = plate * 0.86; }
@@ -66,6 +66,127 @@ fn steel_made(id: i32, own: vec2f) -> Made {
         default: {}
     }
     return Made(plate * 1.2, plate * 0.5, plate * 1.5, alb, 0.0);
+}
+
+// ---------------------------------------------------------------- the town on one floor (10)
+
+// Its sky, less blue than elsewhere: the light in the shade of so much grey steel is nearly grey.
+const SKY_GREY: f32 = 0.70;
+fn greyed(c: vec3f) -> vec3f { return select(c, mix(c, vec3f(dot(c, vec3f(0.30, 0.55, 0.15))), SKY_GREY), floored()); }
+
+// Its pavement: plates of dull steel, brushed one way or the other, of a metre and a quarter to five; `q`: metres on its tile,
+// `w`: planet-fixed metres, `fp`: metres a pixel covers. `lean`: how it tilts along x and z.
+struct Paving { tone: vec3f, lean: vec2f, rough: f32, ao: f32 }
+const JOINT: f32 = 0.006;
+fn steel_paving(q: vec2f, w: vec3f, q_x: vec2f, q_y: vec2f, fp: f32, own: vec2f) -> Paving {
+    // The plate: a square of 10 m cut in two, and again.
+    let cell = floor(q / 10.0);
+    var lo = cell * 10.0;
+    var size = vec2f(10.0);
+    var h = grain3(vec3f(cell + 200.0, own.x * 91.0 + own.y * 57.0));
+    let square = h;
+    for (var k = 0; k < 6; k++) {
+        if (max(size.x, size.y) < 1.3 || (k > 1 && h.x < 0.30)) { break; }
+        let across = select(size.x > size.y, h.y > 0.5, size.x == size.y);
+        let half_ = select(vec2f(size.x, size.y * 0.5), vec2f(size.x * 0.5, size.y), across);
+        let past = select(q.y >= lo.y + half_.y, q.x >= lo.x + half_.x, across);
+        if (past) { lo += select(vec2f(0.0, half_.y), vec2f(half_.x, 0.0), across); }
+        size = half_;
+        h = grain3(vec3f(lo + 200.0, own.x * 91.0 + own.y * 57.0 + f32(k) * 3.7));
+    }
+    let g = grain3(vec3f(lo * 1.7 + 90.0, h.x * 41.0));
+    let at = q - lo;
+    let e2 = min(at, size - at);
+    let edge = min(e2.x, e2.y);
+    let near_ = smoothstep(0.05, 0.012, fp);
+    let mid_ = smoothstep(0.40, 0.10, fp);
+    // Brushed: read from the grain of the metals, drawn out along the plate.
+    let turned_ = g.x > 0.5;
+    let b = select(q, q.yx, turned_);
+    let bx = select(q_x, q_x.yx, turned_);
+    let by = select(q_y, q_y.yx, turned_);
+    let fine = vec2f(0.045, 1.30);
+    let wide = vec2f(0.011, 0.21);
+    let brushed = textureSampleGrad(grain, soft, b * fine + g.yz, 1, bx * fine, by * fine).b - 0.5;
+    let drawn = textureSampleGrad(grain, soft, b * wide + g.zy, 1, bx * wide, by * wide).b - 0.5;
+    // Clouds of dirt, spots, the ways people take.
+    let cloud = noised(w / 8.0, 4096).x + 0.55 * noised(w / 2.0, 16384).x * smoothstep(2.0, 0.6, fp);
+    let spots = (noised(w * 2.0, 65536).x + 0.6 * noised(w * 8.0, 262144).x * smoothstep(0.10, 0.03, fp)) * mid_;
+    let worn = smoothstep(0.30, 0.0, abs(noised(w / 32.0, 1024).x + 0.12 * cloud));
+    let dirty = smoothstep(-0.15, 0.95, 0.80 * cloud + 0.55 * spots + 1.5 * drawn + 0.06) * (1.0 - 0.6 * worn);
+    // Scratches, long and thin, two ways aslant.
+    let s1 = vec2f(0.82 * q.x + 0.57 * q.y, 0.82 * q.y - 0.57 * q.x) * vec2f(0.55, 34.0);
+    let scratch = smoothstep(0.52, 0.66, noised(vec3f(s1, own.x * 19.0 + 3.0), 4096).x) * near_ * smoothstep(-0.1, 0.3, spots + worn - 0.4);
+    var tone = 1.0 + (0.17 * (g.y - 0.5) + 0.10 * (g.z - 0.5)) * mix(0.35, 1.0, mid_);
+    tone *= 1.0 + 0.95 * brushed + 0.75 * drawn;
+    tone *= 1.0 - 0.34 * dirty + 0.10 * worn - 0.10 * smoothstep(0.35, 0.55, spots);
+    tone += 0.16 * scratch;
+    // (Drops of something, dried.)
+    let c = floor(q / 0.7);
+    let d = grain3(vec3f(c + 700.0, own.y * 31.0 + 5.0));
+    let far_ = distance(q, (c + 0.25 + 0.5 * d.xy) * 0.7) + 0.045 * spots;
+    tone *= 1.0 - 0.22 * step(0.90, d.z) * smoothstep(0.03 + 0.05 * d.x + fp, 0.01 + 0.03 * d.x, far_) * near_;
+    var p: Paving;
+    p.rough = 0.62 + 0.20 * dirty - 0.10 * worn + 0.35 * brushed;
+    p.ao = 1.0;
+    p.lean = (g.yz - 0.5) * 0.014 + select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), turned_) * brushed * 0.22 * near_;
+    // One in fourteen is a tread plate, bars crossed two by two.
+    if (g.x > 0.43 && g.x < 0.50) {
+        let t = vec2f(q.x + q.y, q.x - q.y) / 0.085;
+        let n = floor(t);
+        let odd = (i32(n.x) + i32(n.y)) % 2 == 0;
+        let f = select((fract(t) - 0.5).yx, fract(t) - 0.5, odd) * vec2f(1.0, 3.4);
+        let bar = smoothstep(0.50, 0.38, length(f)) * smoothstep(0.022, 0.006, fp);
+        let up = f * vec2f(0.4, 1.0) * bar * 0.65;
+        let along = select(vec2f(up.y, up.x), up, odd);
+        p.lean += vec2f(along.x + along.y, along.x - along.y);
+        tone *= 0.88 + 0.22 * bar;
+    }
+    // A drain along one square in nine: bars over the dark.
+    var drain = 0.0;
+    if (square.z > 0.89) {
+        let along = select(q, q.yx, square.x > 0.5) - select(cell, cell.yx, square.x > 0.5) * 10.0;
+        let off = abs(along.y - 5.0);
+        drain = smoothstep(0.17 + fp, 0.17, off) * mid_;
+        let bar = mix(0.45, smoothstep(0.24, 0.32, abs(fract(along.x / 0.04) - 0.5)), smoothstep(0.012, 0.004, fp));
+        let rim = smoothstep(0.02, 0.0, abs(off - 0.155)) * near_;
+        tone = mix(tone, max(tone * 0.95 * bar, 0.10), drain * (1.0 - rim));
+        p.ao = mix(1.0, 0.35 + 0.65 * bar, drain * (1.0 - rim));
+    }
+    // The joints, dirt in them and along them; never thinner than a pixel, paler instead.
+    let half_ = max(JOINT, 0.5 * fp);
+    let joint = smoothstep(half_ * 1.5, half_ * 0.5, edge) * min(JOINT / half_ * 1.4, 1.0) * mid_ * (1.0 - drain);
+    let grimy = exp(-edge / 0.035) * near_ * (0.55 + 0.45 * smoothstep(-0.3, 0.4, spots)) * (1.0 - drain);
+    tone *= (1.0 - 0.82 * joint) * (1.0 - 0.34 * grimy);
+    p.ao *= 1.0 - 0.6 * joint;
+    // (Their edges are rounded a little.)
+    let away = select(vec2f(0.0, sign(at.y - 0.5 * size.y)), vec2f(sign(at.x - 0.5 * size.x), 0.0), e2.x < e2.y);
+    p.lean += away * smoothstep(0.020, 0.006, edge) * 0.22 * near_ * (1.0 - joint);
+    // Screwed down at the corners, some of them.
+    if (g.y > 0.45 && near_ > 0.0) {
+        let r = length(e2 - 0.075);
+        let head = smoothstep(0.013, 0.010, r);
+        tone *= 1.0 - 0.45 * smoothstep(0.019, 0.013, r) * (1.0 - head) * near_;
+    }
+    p.tone = max(tone, 0.04) * mix(vec3f(1.0), vec3f(1.05, 1.0, 0.92), clamp(0.55 * dirty + 0.4 * grimy, 0.0, 1.0));
+    return p;
+}
+
+// What the street leaves on the foot of a wall: `x` metres along it, `up` over the pavement. x: how dirty, y: how much of a run
+// of water is there.
+fn soiled_wall(x: f32, up: f32, own: vec2f, fp: f32) -> vec2f {
+    let a = noised(vec3f(x * 0.22, up * 0.12, own.x * 61.0), 1024).x;
+    let b = noised(vec3f(x * 1.7, up * 0.45, own.y * 47.0), 1024).x * smoothstep(0.9, 0.25, fp);
+    let c = noised(vec3f(x * 9.0, up * 1.6, own.x * 23.0), 4096).x * smoothstep(0.16, 0.04, fp);
+    // The splashes stop at an uneven line, the dirt goes on up in tongues.
+    let line = 0.42 + 0.30 * a + 0.22 * b + 0.10 * c;
+    let splash = smoothstep(line + 0.16, line - 0.22, up);
+    let tongues = smoothstep(3.6 + 1.8 * a, 0.0, up) * smoothstep(-0.45, 0.65, b + 0.5 * a + 0.3 * c);
+    let foot = exp(-max(up, 0.0) / 0.10);
+    // Rain runs down the whole wall, in thin lines that come in bundles.
+    let run = noised(vec3f(x * 2.6, up * 0.035, own.y * 83.0), 1024).x * smoothstep(0.6, 0.15, fp) + 0.5 * noised(vec3f(x * 11.0, up * 0.07, own.x * 37.0), 4096).x * smoothstep(0.14, 0.04, fp);
+    let where_ = smoothstep(0.0, 0.5, noised(vec3f(x * 0.16, up * 0.018, own.x * 29.0 + 7.0), 1024).x);
+    return vec2f(clamp(0.45 * splash + 0.42 * tongues + 0.45 * foot, 0.0, 0.92), where_ * smoothstep(0.05, 0.55, run));
 }
 
 // What coated glass sends back: the hue of the planet, lighter or darker by houses, one in eight silvered. (`f0` of a mirror.)
@@ -503,6 +624,13 @@ fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32,
         }
         let red = select(which == 9, which == 5, to_come());
         if (red) { return vec3f(1.0, 0.05, 0.03) * strong * (0.12 + 1.3 * smoothstep(0.55, 0.85, sin(u.cam.w * 2.0 + own.x * 40.0))); }
+        if (floored()) {
+            // (Windows: by day a pane that has the sky in it and a lamp behind, by night the lamp.)
+            let c = town_hue(which, own) + 0.08;
+            let nv = clamp(dot(N, v), 0.02, 1.0);
+            let pane_ = city_seen(reflect(-v, N), L, 0.15) * (0.10 + 0.90 * pow(1.0 - nv, 5.0));
+            return pane_ * eye_of_day() + mix(vec3f(dot(c, vec3f(0.3, 0.5, 0.2))), c, 0.45) * 0.016 * u.sun.w * eye_of_day() + c * 0.62 * night;
+        }
         // (Sheets of it laid on the decks of the steel towns: work light, not a signal.)
         return (town_hue(which, own) + 0.08) * strong * 0.95 * select(1.0, 0.30, of_steel() && N.y > 0.7);
     }

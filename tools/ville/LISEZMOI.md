@@ -128,6 +128,18 @@ Un bâtiment y est une forme de sculta d'un seul tenant, déjà à la taille de 
 aussi les pièces sombres, là où la silhouette en dépend. Ces tours-là peuvent se pincer et se rouvrir : la règle des tours ne leur est pas appliquée (choisi sur planches le 31 décembre 2026).
 
 
+## L'écuménopole au plancher (ECP)
+
+Un seul sol pour toute la ville (`Style::Steel(Make::Floored)`, style 10 des shaders, numéro 14 des paquets), dessiné par `town/plan/floored.rs` : cases de 20 m,
+avenues, tranchées, failles en gradins, vieilles rues, coeurs de tours. Sous les ouvertures, rien pour l'instant : le niveau -1 viendra plus tard.
+Les pièces (73 bâtiments, les passants et les scènes de rue) sont dans `sculta/plancher`, leurs tailles dans `plancher_tailles.py`, à répéter dans la table `HOUSES`. Leur z = 0 est au sol :
+le plan leur compte 90 m de plus, comme aux blocs des autres villes, et `on_deck` (shaders) et `is_raised` (`flora_city.rs`) les remettent sur le plancher.
+Leur pied (`plancher_pied.py`) est creusé dans leurs murs : trottoir, halls, locaux techniques, contreforts, et quelques devantures (`BOUTIQUES`, au plus `PETIT` mètres de haut,
+jamais sur les tours). Ses 9 premiers mètres gardent leur vraie hauteur même quand le plan étire la maison (`settled` dans `town.rs`) ; `shops.rs` habille les vitrines.
+Les scènes de rue (café, marchés, livraison, bornes, portique...) sont des formes `rue_*` ; `life` les sème, `STREET_PAINTS` (`flora_city.rs`) dit leurs couleurs.
+Le test `stands_on_its_floor` vérifie le plan et dit où voir une terrasse, des passants ou une porte.
+
+
 ## Ajouter une sorte
 
 Une ligne dans `sortes.py`, une fonction du même nom dans `recettes.py` :

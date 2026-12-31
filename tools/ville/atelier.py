@@ -370,7 +370,8 @@ def main():
     for ob in list(bpy.data.objects):
         bpy.data.objects.remove(ob)
     # Towers and landmarks stand in the crust too: blocks across the street hide their feet.
-    crust = sort["toits"] or sort.get("croute")
+    # (On the floor of a plancher, only what is next door hides it: `autour`.)
+    crust = sort.get("autour") or sort["toits"] or sort.get("croute")
     made, blobs, counts = [], [], []
     for lod in range(3):
         t = [time.time()]
@@ -401,6 +402,12 @@ def main():
         t.append(time.time())
         finish.shade(ob)
         a = finish.arrays(ob, finish.occlusion(ob, sort["large"], crust))
+        if "autour" in sort:
+            # (A pipe or a pane at one corner of a great face would darken all of it.)
+            q, s = a["p"].reshape(-1, 3, 3), a["ao"].reshape(-1, 3)
+            great = np.linalg.norm(q - np.roll(q, 1, 1), axis=2).max(1) > 5
+            s[great] = np.maximum(s[great], .8 * s[great].max(1, keepdims=True))
+            a["ao"] = s.ravel()
         if made:
             finish.match(a, made[0], lod == 2, sort["large"])
         t.append(time.time())

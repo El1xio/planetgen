@@ -563,7 +563,8 @@ fn in_the_wet(px: vec2i, at: vec3f, n: vec3f, under: vec3f) -> vec3f {
     let flat_ = smoothstep(0.965, 0.992, dot(n, up));
     let far_ = length(at);
     let fade = flat_ * smoothstep(900.0, 500.0, far_);
-    if (fade <= 0.0) { return under; }
+    // (The town on a floor is of dull steel, and dry.)
+    if (fade <= 0.0 || C.here.w > 9.5) { return under; }
     let rel = C.right.xyz * at.x + C.above.xyz * at.y + C.ahead.xyz * at.z;
     let zenith = C.right.xyz * up.x + C.above.xyz * up.y + C.ahead.xyz * up.z;
     let p = C.here.xyz + rel - zenith * dot(rel, zenith);

@@ -235,7 +235,7 @@ fn made_plain(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     if (city_style() == 3) { return yards_made(id, tone, own, quarter); }
     if (of_glass()) { return panes_made(id, tone, own, quarter); }
     if (to_come()) { return shells_made(id, tone, own, quarter); }
-    if (of_steel()) { return steel_made(id, own); }
+    if (of_steel()) { return steel_made(id, own, tone); }
     let c = city_stone(tone);
     let g = dot(c, vec3f(0.30, 0.55, 0.15));
     // Houses are not of one stone: pale ones, warm ones, plates of grey steel, a few nearly black. Each
@@ -353,7 +353,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     let shaft = select(sky_down(down, 5700.0), 1.0 / (1.0 + down * 0.010), flat_);
     let open = sky_part * a.g * shaft;
     let nl = dot(N, G.sun.xyz);
-    var col = alb * around(N, L) * open * 1.12;
+    var col = alb * greyed(around(N, L)) * open * 1.12;
     let lit = i.look.w * smoothstep(-100.0, 20.0, high);
     if (nl > 0.0 && lit > 0.0 && L.sun.r > 1e-5) {
         let s = lit * shade_in(3, i.at + N * 0.4, N).x;
@@ -362,7 +362,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         let hv = normalize(G.sun.xyz - rel / dist);
         col += L.sun * s * nl * 0.05 * pow(max(dot(N, hv), 0.0), 24.0) * (0.3 + 3.0 * a.a);
     }
-    if (of_steel() && id < 9) { col += city_seen(reflect(rel / dist, N), L, 0.45) * vec3f(0.060, 0.068, 0.078) * open; }
+    if (of_steel() && id < 9) { col += greyed(city_seen(reflect(rel / dist, N), L, 0.45)) * vec3f(0.060, 0.068, 0.078) * open * select(1.0, 0.45, floored() && flat_ && i.tone.y > 0.9); }
     if (of_glass() && a.a > 0.02) {
         let nv = clamp(-dot(N, rel) / dist, 0.02, 1.0);
         let coat = pane_coat(own);
@@ -403,7 +403,7 @@ fn metalwork_of(painted: bool, made: Made) -> vec3f {
     if (s == 2 || s == 3) { c = vec3f(0.080, 0.079, 0.078); }
     if (s == 7) { c = vec3f(0.200, 0.208, 0.215); }
     if (s == 8) { c = vec3f(0.205, 0.207, 0.206); }
-    if (s == 9) { c = vec3f(0.110, 0.116, 0.124); }
+    if (s == 9 || s == 10) { c = vec3f(0.110, 0.116, 0.124); }
     return select(c, mix(c * 1.35, made.stone, 0.40), painted);
 }
 
@@ -506,7 +506,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     }
 
     // (In the gardens the shells are what grows.)
-    let grown = (kind == 55 || kind == 63) && id == 6;
+    let grown = (kind == 55 || kind == 63) && id == 6 && !floored();
     if (grown) { id = 4; }
     if (max(length(uv_x), length(uv_y)) > 5.0 && !ship) { return house_afar(i, uv_x, uv_y, rel, dist, id, own, deep, small, grown); }
 
@@ -587,7 +587,9 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     // ------------------------------------------------ its depth (ground_city_relief.wgsl)
     let axes = axes_of(N, uv_x, uv_y, at_x, at_y);
     let sharp = sqrt(max(fu * fv, 1e-8));
-    let solid = select(0.0, smoothstep(0.42, 0.16, fp), !ship && !laid && OUT_TO[id] > 0.0);
+    // (The pavement of the town on a floor is drawn by itself: `steel_paving`.)
+    let paved = floored() && flat_ && i.tone.y > 0.9 && !ship;
+    let solid = select(0.0, smoothstep(0.42, 0.16, fp), !ship && !laid && OUT_TO[id] > 0.0 && !paved);
     let way = way_to(axes, N, v, 3.2) * solid;
     var lies = 0.0;
     var slid = vec2f(0.0);
@@ -944,6 +946,28 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     metal *= 1.0 - glass;
     rough = mix(rough, select(0.10, 0.06, ship), glass);
 
+    if (paved) {
+        let to_ = vec2f(cos(i.look.x), sin(i.look.x));
+        let q_x = vec2f(to_.x * at_x.x + to_.y * at_x.z, to_.x * at_x.z - to_.y * at_x.x);
+        let q_y = vec2f(to_.x * at_y.x + to_.y * at_y.z, to_.x * at_y.z - to_.y * at_y.x);
+        let p = steel_paving(i.model.xz + 10.0, lattice(locate(i.at).xy), q_x, q_y, max(length(q_x), length(q_y)), own);
+        alb = made.alb * p.tone * select(1.0, 0.70, id == 8);
+        rough = clamp(p.rough, 0.45, 0.95);
+        metal = 0.0;
+        a.g = p.ao;
+        n = normalize(N + vec3f(to_.x * p.lean.x - to_.y * p.lean.y, 0.0, to_.y * p.lean.x + to_.x * p.lean.y));
+    } else if (floored() && !ship && abs(N.y) < 0.35 && (!small || kind > 131) && fp < 1.2) {
+        let up = i.model.y - select(DECK_AT, 0.0, small);
+        let s = soiled_wall(i.uv.x, up, own, fp) * smoothstep(1.2, 0.6, fp) * (1.0 - 0.6 * glass);
+        alb *= mix(vec3f(1.0), vec3f(0.40, 0.37, 0.34), s.x) * (1.0 - 0.17 * s.y);
+        rough = mix(rough, 0.92, s.x);
+        // Brushed too, up and down, and scratched where hands and carts reach.
+        let k_ = vec2f(1.1, 0.05);
+        alb *= 1.0 + 0.55 * (textureSampleGrad(grain, soft, i.uv * k_ + own, 1, uv_x * k_, uv_y * k_).b - 0.5) * (1.0 - glass);
+        let cut_ = noised(vec3f(i.uv.x * 0.9 + up * 0.35, up * 31.0 - i.uv.x * 5.0, own.y * 13.0), 4096).x;
+        alb *= 1.0 + 0.22 * smoothstep(0.50, 0.66, cut_) * smoothstep(2.2, 0.8, up) * smoothstep(0.03, 0.008, fp) * (1.0 - glass);
+    }
+
     // Gardens on the roofs of the green worlds: beds between paths, shrubs in them.
     let up_ = smoothstep(0.80, 0.95, N.y);
     var ao_leaf = 1.0;
@@ -1025,7 +1049,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     let many = max(vec3f(open), ((open * (2.0404 * am - 0.3324) + (0.6417 - 4.7951 * am)) * open + (2.7552 * am + 0.6903)) * open);
     var col = base / PI * L.sun * nl * shade * mix(1.0, a.g * ao_leaf, 0.35);
     // (Of the sun on the walls high up, a little comes all the way down.)
-    let round = around(nn, L) + L.sun * max(G.sun.y, 0.0) * vec3f(0.60, 0.54, 0.45) * 0.05 * smoothstep(90.0, 40.0, high) * mix(1.0, shaft, step(high, 0.0));
+    let round = greyed(around(nn, L)) + L.sun * max(G.sun.y, 0.0) * vec3f(0.60, 0.54, 0.45) * 0.05 * smoothstep(90.0, 40.0, high) * mix(1.0, shaft, step(high, 0.0));
     col += (base + select(0.55, 0.16, id == 7) * alb * metal) * round * many;
 
     // Mirrors: sharp glass, dull metal, polished floors.
@@ -1033,7 +1057,8 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     var f0 = mix(vec3f(select(0.035, 0.05, id == 5)), alb, metal);
     f0 = mix(f0, select(vec3f(0.07, 0.075, 0.085), pane_coat(own), of_glass()), max(glass, panes));
     // (Bare steel, brushed and dull: the sky in it is hardly more than a sheen.)
-    if (of_steel() && !ship && id != 5 && id != 9 && id != 10) {
+    if (paved) { f0 = vec3f(0.045); }
+    else if (of_steel() && !ship && id != 5 && id != 9 && id != 10) {
         f0 = mix(f0, vec3f(0.075, 0.085, 0.098) * clamp(0.30 + 1.4 * tone_, 0.25, 1.6), (1.0 - glass) * (1.0 - snow));
         rough = clamp(rough * 0.90, 0.30, 0.70);
     }
@@ -1049,7 +1074,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     }
     let r = reflect(-v, facing);
     let shown = clamp(pow(nv + open, exp2(-16.0 * dull - 1.0)) - 1.0 + open, 0.0, 1.0);
-    col += city_seen(r, L, dull) * mirror_of(f0, dull, nv) * shown * select(1.0, 1.65, id == 7);
+    col += greyed(city_seen(r, L, dull)) * mirror_of(f0, dull, nv) * shown * select(1.0, 0.45, paved) * select(1.0, 1.65, id == 7);
     // (Dust takes most of the glare off a floor.)
     if (shade > 0.0) { col += L.sun * shade * glint_of(ns, v, G.sun.xyz, rough2, f0) * select(select(1.0, 0.42, of_steel()), 0.30, id == 5); }
     if (shade > 0.0 && id == 7) {
@@ -1070,6 +1095,11 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     }
 
     // ------------------------------------------------ the city's own light
+    if (floored() && night > 0.0 && !ship) {
+        // What the streets of the town on a floor throw about among their walls: no lamp's own,
+        // gone some storeys up.
+        col += alb * mix(vec3f(0.86, 0.93, 1.0), vec3f(1.0, 0.85, 0.66), 0.45) * night * 0.032 * exp(-max(high - 90.0, 0.0) / 9.0) * a.g * (0.35 + 0.65 * open);
+    }
     if (deep > 70.0 && !ship) {
         // Down there the lamps never go out. An ember glow wells up, some levels are lit from end to end, most
         // are dark; windows and slots of neon grow scarce, small and red.

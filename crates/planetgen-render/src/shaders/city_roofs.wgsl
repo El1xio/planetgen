@@ -14,6 +14,11 @@ fn tone_of(zone: vec2f, r: vec4f) -> vec3f {
     let c = mix(Q.rock.rgb, Q.beach.rgb, clamp(0.06 + 0.34 * zone.x * zone.x + 0.22 * r.x * r.x * r.x, 0.0, 1.0));
     return mix(c, Q.trop.rgb, 0.16 * zone.y * zone.y) * (0.84 + 0.30 * r.y);
 }
+// What lies between the houses, seen from above: the dark of the streets, or a pavement.
+fn between_houses() -> vec3f {
+    if (Q.rock.w > 9.5) { return Q.rock.rgb * 0.55; }
+    return dark() * 0.10;
+}
 fn dark() -> vec3f { return mix(Q.beach.rgb, vec3f(dot(Q.beach.rgb, vec3f(0.33))), 0.3); }
 
 // A roof as `made_of` (ground_city_tones.wgsl) has it, less what dirt and shade take of it.
@@ -42,6 +47,7 @@ fn roof_of(tone: vec3f, own: vec2f) -> vec3f {
 fn bare_roof(tone: vec3f, own: vec2f) -> vec3f {
     if (Q.rock.w > 0.5 && Q.rock.w < 1.5) { return carried_roof(own); }
     if (Q.rock.w > 1.5 && Q.rock.w < 2.5) { return racks_roof(own, tone.xy) * 0.95; }
+    if (Q.rock.w > 9.5) { return floored_grey(own, tone.xy, Q.rock.rgb) * 1.10; }
     if (Q.rock.w > 8.5) { return steel_roof(own, Q.rock.rgb); }
     if (Q.rock.w > 7.5) {
         return planted(shells_roof(own, tone.xy) * 0.95, own);

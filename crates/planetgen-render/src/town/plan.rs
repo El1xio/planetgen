@@ -6,6 +6,7 @@
 //!
 //! What it makes goes to the GPU as `sites`, sixty-four to a batch (ground_city_sow.wgsl draws them).
 
+pub(super) mod floored;
 pub mod seek;
 
 use glam::{DVec3, Vec2, vec2};
@@ -178,6 +179,8 @@ pub struct Temper {
     /// Nor are the works: they stand together, whole quarters side by side, a great way from the next. Chance that a ward
     /// has such a land of works (`forge`).
     forges: f32,
+    /// Whether it stands on one floor (`floored`): plain avenues, no trades, no giants.
+    floor: bool,
 }
 
 impl Temper {
@@ -201,6 +204,7 @@ impl Temper {
             trades: [0.12, 0.05 + 0.13 * c.density, 0.21, 0.15, 0.08, 0.04 + 0.05 * c.monuments, 0.12, 0.05 + 0.12 * c.greenery, 0.06],
             cores: [0.0; 2],
             forges: 0.0,
+            floor: false,
         };
         let mut t = match p.code.get(..3).unwrap_or("") {
             // The seat of a power: rings round its great halls.
@@ -234,6 +238,11 @@ impl Temper {
         t.trades[Trade::Port as usize] = 0.0;
         t.trades[Trade::Port as usize] = port / (1.0 - port) * t.trades.iter().sum::<f32>();
         t.green = c.greenery > 0.0;
+        if t.style == Style::Steel(crate::flora_city::Make::Floored) {
+            let mut trades = [0.0; 9];
+            trades[Trade::Mixed as usize] = 1.0;
+            t = Temper { floor: true, trades, cores: [0.0; 2], forges: 0.0, rings: 0.0, comb: 0.0, giants: false, ..t };
+        }
         t
     }
 }
@@ -875,6 +884,9 @@ pub fn giants(t: &Temper) -> [[f32; 4]; GIANTS] {
     const HUBS: usize = 8;
     let line = |v: DVec3, w: f64| [v.x as f32, v.y as f32, v.z as f32, w as f32];
     let mut out = [[0.0; 4]; GIANTS];
+    if t.floor {
+        return out;
+    }
     let first = throw(t, (7, 0, 0), 60)[0] as f64 * std::f64::consts::TAU;
     let hubs: [DVec3; HUBS] = std::array::from_fn(|i| {
         let ([up, round], [wide, _]) = (throw(t, (7, i as i32, 0), 61), throw(t, (7, i as i32, 0), 62));
@@ -2600,6 +2612,9 @@ pub fn sketch(t: &Temper, radius: f64, n: Number) -> Sketch {
 
 /// Plans a quarter.
 pub fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
+    if t.floor {
+        return floored::plan(t, radius, n);
+    }
     let l = lay_out(t, radius, n);
     let rim = l.rim();
     let sectors = if l.ringed { l.sectors() } else { Vec::new() };

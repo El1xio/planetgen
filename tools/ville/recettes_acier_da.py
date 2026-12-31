@@ -2,7 +2,8 @@
 bâtiments sont des formes de sculta d'un seul tenant, déjà à la taille de leur sorte, avec peu de pièces posées dessus."""
 import bpy
 import silhouette
-from kit import ENGINE, HULL, LAMP
+from kit import ENGINE, HULL, LAMP, ROOF, TRIM, UNDER
+from plancher_pied import pied
 from recettes_neon import TUBE, coded, laid
 from recettes_acier import RED, kept
 from recettes_verre import raw
@@ -98,3 +99,74 @@ def garder(k, q, t):
             for n, x in q.items():
                 if n != "masse" and not {m for _, m in x.f} & {ENGINE, LAMP, HULL}:
                     pose(k, x)
+
+
+def lueurs_de(k, x, part, plus):
+    """Des vitres et des étages allumés, deux triangles chacun : de plus loin il y en a moins, plus grandes, pour autant de lumière."""
+    code = {ENGINE: OWN, LAMP: WARM, HULL: RED}
+    f, v, coin, par = [], [], {}, []
+    for c, m in x.f:
+        # (Une vitre : deux triangles qui ont des coins en commun ; deux vitres n'en ont pas.)
+        q = next((coin[j] for j in c if j in coin), None)
+        if q is None:
+            q = []
+            par.append(q)
+        q.append((c, m))
+        coin.update({j: q for j in c})
+    for q in par[::part]:
+        m, pts = q[0][1], [x.v[j] for c, _ in q for j in c]
+        coins = [x.v[j] for j in {j for c, _ in q for j in c}]
+        mid = sum(coins, coins[0] * 0) / len(coins)
+        n = (pts[1] - pts[0]).cross(pts[2] - pts[0]).normalized()
+        e = (lambda q: (q.x * -n.y + q.y * n.x if abs(n.z) < .9 else q.x, q.z if abs(n.z) < .9 else q.y))
+        for t in (pts[i:i + 3] for i in range(0, len(pts), 3)):
+            t = [mid + (q - mid) * plus for q in t]
+            f.append(((len(v), len(v) + 1, len(v) + 2), ENGINE, 1, coded(TUBE * 17 + code.get(m, OWN), [e(q) for q in t])))
+            v += [tuple(q) for q in t]
+    if f:
+        raw(k, v, f)
+
+
+def peupler(k, q, t, most):
+    """Un bâtiment de l'écuménopole à plancher : sa masse, ses antennes, puis ses fenêtres (sculta les a rendues sans épaisseur)."""
+    pied_, *autres = corps(plus_simple(q["masse"], k.by(*most), t, k.by(1, .80, .66)))
+    masse(k, pied_, t)
+    if k.near:
+        # (Une maison en deux morceaux : chacun a son rez-de-chaussée creusé.)
+        for x in [x for x in autres if min(v.z for v in x.v) < .1]:
+            autres.remove(x)
+            masse(k, x, t)
+    pied(k, q["masse"], t, t > 190)
+    with laid(k), kept(k):
+        for x in autres:
+            pose(k, x, True)
+        for n, x in q.items():
+            if n == "masse":
+                continue
+            lit = {m for _, m in x.f} & {ENGINE, LAMP, HULL}
+            if lit:
+                if not (k.far and HULL in lit):
+                    lueurs_de(k, x, k.by(1, 2, 5), k.by(1, 1.4, 2))
+            elif not k.far:
+                pose(k, x)
+            else:
+                # (De loin, un mât n'est plus qu'une baguette : sans elle la tête paraît tronquée.)
+                for q_ in corps(x):
+                    a, b = ([f(v[i] for v in q_.v) for i in range(3)] for f in (min, max))
+                    if b[2] - a[2] > 8:
+                        k.box(a[0], b[0], a[1], b[1], a[2], b[2], TRIM)
+
+
+def poser_seul(k, q, t, sol):
+    """Une dalle du plancher, ou ce qui se pose dessus : sa forme est déjà taillée pour ce niveau."""
+    if sol:
+        masse(k, q["corps"], t)
+        return
+    pied, *autres = corps(q["corps"])
+    with k.heap("body"):
+        pose(k, pied, True)
+    with laid(k), kept(k):
+        for x in autres:
+            pose(k, x, True)
+        if "lueur" in q:
+            lueurs_de(k, q["lueur"], 1, 1)

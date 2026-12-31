@@ -1,0 +1,18 @@
+# mots des petits
+def nx(n, x, p, e, y0, y1, z0, z1) = union([bo(x + i*p, x + i*p + e, y0, y1, z0, z1) for i in range(n)])
+def ny(n, y, p, e, x0, x1, z0, z1) = union([bo(x0, x1, y + i*p, y + i*p + e, z0, z1) for i in range(n)])
+def xz(p, y0, y1) = extrude2d(p, y0, y1, plane="xz")
+def yz(p, x0, x1) = extrude2d(p, x0, x1, plane="yz")
+def trappe(x, y, w, d, z, h=1.6) = plaques(fut(w, d, 1, z - .5, z + h, x, y)) | cut(sombre(fut(w - 2, d - 2, .6, z + h - .7, z + h + 5, x, y)))
+def coffre(x, y, w, d, z, h) = pierre(fut(w, d, 1.2, z - .5, z + h, x, y)) | cut(toit(fut(w - 2, d - 2, .8, z + h - 1, z + h + 9, x, y))) | cut(sombre(bo(x - w/2 - 1, x + w/2 + 1, y - d/2 - 1, y - d/2 + .6, z + h - 2.6, z + h - 1.7)))
+
+a = pierre(fut(52, 28, 4, 0, 52)) | cut(pierre(xz([(-13, 22), (5, 22), (15, 40), (26, 42), (40, 42), (40, 99), (-18, 99), (-18, 52)], -40, 40))) | cut(sombre(bo(-11, -8.6, -40, 40, 18.6, 40))) | cut(toit(bo(-24, -19.8, -9, 9, 48, 99))) | cut(toit(bo(17, 24, -9, 9, 37.6, 99)))
+c = coffre(-1.5, 3, 9, 13, 22, 4.5)
+m = antenne(-22, 5, 48, 18)
+pt94 = fenf(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -13.81, 0)) for (x, z) in [(-12.80, 5.30), (3.20, 9.30), (19.20, 9.30), (-9.60, 17.30), (-8.00, 17.30), (-19.20, 21.30), (-19.20, 25.30), (-17.60, 25.30), (-16.00, 25.30), (-14.40, 25.30)]]))
+pt95 = fenc(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -13.81, 0)) for (x, z) in [(3.20, 13.30)]]))
+pt96 = fenf(gauche(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -25.81, 0)) for (x, z) in [(3.20, 9.30), (6.40, 9.30), (-6.40, 17.30), (3.20, 29.30), (-3.20, 33.30)]])))
+pt97 = fenc(gauche(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -25.81, 0)) for (x, z) in [(-4.80, 17.30), (6.40, 17.30), (-3.20, 21.30), (-1.60, 21.30), (0.00, 21.30), (-3.20, 25.30), (-1.60, 25.30), (6.40, 25.30)]])))
+pt98 = fenf(arriere(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -13.81, 0)) for (x, z) in [(-9.60, 9.30), (9.60, 9.30), (-16.00, 21.30)]])))
+pt99 = fenc(arriere(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -13.81, 0)) for (x, z) in [(16.00, 5.30), (17.60, 5.30), (16.00, 9.30), (12.80, 13.30), (19.20, 13.30)]])))
+

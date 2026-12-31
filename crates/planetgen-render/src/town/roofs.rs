@@ -7,7 +7,8 @@ use std::sync::Arc;
 use glam::{DVec3, Vec2, vec2};
 
 use super::plan::Quarter;
-use crate::flora_city::{CityMesh, is_block, is_slab, is_small};
+use super::DECK;
+use crate::flora_city::{CityMesh, Style, is_block, is_raised, is_slab, is_small};
 
 /// Cells a side of the heights of a building: two metres on a megablock.
 const N: usize = 55;
@@ -15,11 +16,18 @@ const N: usize = 55;
 const PLAZA: u8 = 20;
 
 /// Heights of a building seen from above, as parts of its own, by kind (none for the small ones).
-pub struct Tops(Vec<Vec<f32>>);
+pub struct Tops(Vec<Vec<f32>>, Style);
 
 impl Tops {
-    pub fn new<'a>(meshes: impl Iterator<Item = &'a CityMesh>) -> Tops {
-        Tops(meshes.enumerate().map(|(kind, m)| if is_small(kind) { Vec::new() } else { heights(m) }).collect())
+    /// How high such a part of a building is, one `tall` on the plan.
+    fn high(&self, kind: u8, part: f32, tall: f32) -> f32 {
+        if part > 0.0 && is_raised(kind as usize, self.1) { DECK + part * (tall - DECK) } else { part * tall }
+    }
+}
+
+impl Tops {
+    pub fn new<'a>(meshes: impl Iterator<Item = &'a CityMesh>, style: Style) -> Tops {
+        Tops(meshes.enumerate().map(|(kind, m)| if is_small(kind) { Vec::new() } else { heights(m) }).collect(), style)
     }
 }
 
@@ -113,7 +121,7 @@ impl Rooftops {
             return 0.0;
         }
         let cell = |x: f32| (((x + 0.5) * N as f32) as usize).min(N - 1);
-        self.tops.0[h.kind as usize].get(cell(q.y) * N + cell(q.x)).map_or(0.0, |t| t * h.tall)
+        self.tops.0[h.kind as usize].get(cell(q.y) * N + cell(q.x)).map_or(0.0, |t| self.tops.high(h.kind, *t, h.tall))
     }
 
     /// The height of what stands at a place, 0 in the streets.
@@ -156,7 +164,7 @@ impl Rooftops {
             }
             let cell = 2.0 * h.half / N as f32;
             let of = &self.tops.0[h.kind as usize];
-            let high = |x: i32, y: i32| if (0..N as i32).contains(&x) && (0..N as i32).contains(&y) { of[y as usize * N + x as usize] * h.tall } else { 0.0 };
+            let high = |x: i32, y: i32| if (0..N as i32).contains(&x) && (0..N as i32).contains(&y) { self.tops.high(h.kind, of[y as usize * N + x as usize], h.tall) } else { 0.0 };
             // (So many cells for a span of metres.)
             let cells = |m: f32| (m / cell).ceil() as i32;
             let (foot, room, brink) = (cells(2.0), cells(6.0), cells(9.0));
@@ -248,7 +256,7 @@ mod tests {
             let quarters: Vec<Quarter> = near(&t, r, dir, 9_000.0).into_iter().map(|n| plan(&t, r, n.1)).collect();
             let style = Style::of(&p);
             let meshes: Vec<CityMesh> = CITY_FORMS.map(|k| { let [a, _, _] = flora_city::meshes(k, style); a }).into();
-            let tops = Arc::new(Tops::new(meshes.iter()));
+            let tops = Arc::new(Tops::new(meshes.iter(), Style::of(&p)));
             let mut found = 0;
             for place in quarters[0].places.iter().take(6) {
                 let start = std::time::Instant::now();

@@ -5,6 +5,8 @@ flies, "mur": it hangs on a wall), whether people walk on it (marche: nothing th
 parameters of its recipe (a function of the same name in recettes.py). `dessin`: the size its recipe draws it at, and
 the height of its foot, which stays: all over it is brought down to the size said here (`reduire` in atelier.py)."""
 
+from plancher_tailles import TAILLES
+
 BLOC, TOUR, REPERE, MASSIF = (16000, 2000, 220), (14000, 2000, 220), (26000, 3000, 300), (18000, 2400, 260)
 
 # Where the recipes of a style are looked for, in this order: recettes_<style><end>.py, for each of these ends.
@@ -148,11 +150,14 @@ for _s in ("faille", "beton"):
 
 # The four other towns of steel: their towers narrow and widen as their boards had it (the user chose them so), and they are
 # simpler than the others.
-ACIERS = ("monolithes", "articulees", "bastions", "falaises")
+ACIERS = ("monolithes", "articulees", "bastions", "falaises", "plancher")
 
 
 def de(nom, style):
     """A kind as a style makes it."""
+    # (The town on a floor puts its own houses, at their true size, in the place of any kind: town/plan/floored.rs knows which.)
+    if style == "plancher":
+        return SORTES[nom] | TAILLES.get(nom, {}) | (dict(autour=7) if SORTES[nom]["numero"] < 107 else {})
     if style in ACIERS:
         return SORTES[nom] | dict(triangles=(9000, 2600, 900))
     return {c: v for c, v in SORTES[nom].items() if c not in ("faille", "beton")} | SORTES[nom].get(style, {})

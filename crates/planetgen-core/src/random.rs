@@ -1115,7 +1115,7 @@ mod tests {
     #[test]
     fn new_types_leave_bare_seeds_alone() {
         assert!(ARCHETYPES.len() >= DRAWN);
-        assert!(ARCHETYPES[DRAWN..].iter().all(|a| matches!(a.prefix, "PRV" | "ECV" | "ECF" | "ECA" | "ACM" | "ACA" | "ACB" | "ACF")));
+        assert!(ARCHETYPES[DRAWN..].iter().all(|a| matches!(a.prefix, "PRV" | "ECV" | "ECF" | "ECA" | "ACM" | "ACA" | "ACB" | "ACF" | "ECP")));
     }
 
     #[test]

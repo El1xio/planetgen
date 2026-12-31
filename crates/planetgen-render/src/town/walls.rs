@@ -8,7 +8,7 @@ use glam::{DVec3, Vec2, vec2};
 
 use super::plan::Quarter;
 use super::roofs::over;
-use crate::flora_city::{CITY_FORMS, CityMesh, is_small, natural};
+use crate::flora_city::{CITY_FORMS, CityMesh, Style, is_raised, is_small, natural};
 use crate::ground::LOWEST;
 
 /// Width of the cells, metres; most of them a side (the greatest ports have wider ones).
@@ -37,10 +37,10 @@ struct Shape {
     cells: Vec<[f32; 2]>,
 }
 
-pub struct Solids(Vec<Shape>);
+pub struct Solids(Vec<Shape>, Style);
 
 impl Solids {
-    pub fn new<'a>(meshes: impl Iterator<Item = &'a CityMesh>) -> Solids {
+    pub fn new<'a>(meshes: impl Iterator<Item = &'a CityMesh>, style: Style) -> Solids {
         let meshes: Vec<&CityMesh> = meshes.collect();
         // (Seconds of work for one thread.)
         let mut shapes: Vec<Option<Shape>> = meshes.iter().map(|_| None).collect();
@@ -54,7 +54,7 @@ impl Solids {
             }
         };
         std::thread::scope(|s| (0..HANDS).for_each(|_| drop(s.spawn(work))));
-        Solids(shapes.into_iter().flatten().collect())
+        Solids(shapes.into_iter().flatten().collect(), style)
     }
 }
 
@@ -168,7 +168,8 @@ impl Walls {
         let s = &self.solids.0[w.kind as usize];
         let cell = |x: f32| (((x + 0.5) * s.n as f32) as usize).min(s.n - 1);
         let [low, top] = s.cells[cell(q.y) * s.n + cell(q.x)];
-        (top >= low).then(|| [low, top].map(|y| w.foot + y as f64 * w.tall))
+        let deck = if is_raised(w.kind as usize, self.solids.1) { super::DECK as f64 } else { 0.0 };
+        (top >= low).then(|| [low, top].map(|y| w.foot + deck + y as f64 * (w.tall - deck)))
     }
 
     /// The building that keeps one from being at a place, the feet so high.
@@ -238,7 +239,7 @@ const AROUND: [Vec2; 4] = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];
 mod tests {
     use super::super::plan::{Temper, near, plan};
     use super::*;
-    use crate::flora_city::{self, Style, is_block};
+    use crate::flora_city::{self, is_block};
     use planetgen_core::Preset;
 
     /// On every city: whoever flies at a building, however fast, stays out of it; whoever comes down ends on its roof.
@@ -250,7 +251,7 @@ mod tests {
             let none = CityMesh::default();
             let meshes: Vec<Option<[CityMesh; 3]>> = flora_city::all(Style::of(&p)).collect();
             let start = std::time::Instant::now();
-            let solids = Arc::new(Solids::new(meshes.iter().map(|m| m.as_ref().map_or(&none, |m| &m[0]))));
+            let solids = Arc::new(Solids::new(meshes.iter().map(|m| m.as_ref().map_or(&none, |m| &m[0])), Style::of(&p)));
             println!("{code}: {:?}, {} cells", start.elapsed(), solids.0.iter().map(|s| s.cells.len()).sum::<usize>());
             let q = plan(&t, r, near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 9_000.0)[0].1);
             let (mut towers, mut blocks, mut landed) = (0, 0, 0);
@@ -301,7 +302,7 @@ mod tests {
         let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
         let none = CityMesh::default();
         let meshes: Vec<Option<[CityMesh; 3]>> = flora_city::all(Style::of(&p)).collect();
-        let solids = Arc::new(Solids::new(meshes.iter().map(|m| m.as_ref().map_or(&none, |m| &m[0]))));
+        let solids = Arc::new(Solids::new(meshes.iter().map(|m| m.as_ref().map_or(&none, |m| &m[0])), Style::of(&p)));
         let (la, lo) = (12.74795f64.to_radians(), 18.15549f64.to_radians());
         let here = DVec3::new(la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos());
         let q = plan(&t, r, near(&t, r, here, 9_000.0)[0].1);

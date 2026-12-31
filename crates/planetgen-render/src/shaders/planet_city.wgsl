@@ -83,7 +83,11 @@ fn streets_light(d: vec3f, size: f32) -> vec2f {
     }
     if (charted <= 0.0) { return own; }
     let wide = light_at(d, max(size, FIELD_LIGHT / chart.more.z));
-    let street = 1.0 - smoothstep(0.02, 0.17, mapped(d, size * chart.more.z * 1.27).high);
+    // (The streets of the town on a floor are 90 m up: 0.186 as city_map.wgsl tells heights.)
+    let up_there = chart.rock.w > 9.5;
+    let high = mapped(d, size * chart.more.z * 1.27).high;
+    // (Nobody lives in its openings, and its streets are less crowded with lamps.)
+    let street = (1.0 - smoothstep(select(0.02, 0.186, up_there), select(0.17, 0.252, up_there), high)) * select(1.0, 0.68 * smoothstep(0.08, 0.17, high), up_there);
     // (Somebody lives everywhere: no part of it is quite dark to one so close.)
     // (And the brightest districts, one glare from orbit, are streets again from here.)
     return mix(own, vec2f(max(calmer(wide.x), 0.030) * (0.05 + 8.0 * street * street * street * street), wide.y), charted);

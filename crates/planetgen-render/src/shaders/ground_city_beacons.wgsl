@@ -30,7 +30,9 @@ fn vs_beacon(i: LampIn) -> LampOut {
     let shape = vec2f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0)) * i.at.w;
     let c = cos(i.look.x);
     let s = sin(i.look.x);
-    let v = i.pos * shape.xyx;
+    var v = i.pos * shape.xyx;
+    let under_ = on_deck(i32(floor(i.look.x / 10.0)));
+    if (under_ > 0.0) { v.y = under_ + i.pos.y * (shape.y - under_); }
     // (On the plates that hover, seen from close by, they are small.)
     let plate = i.look.x > 890.0;
     var rel = i.at.xyz + vec3f(c * v.x - s * v.z, v.y + select(1.2, 0.5, plate), s * v.x + c * v.z) - G.eye.xyz;

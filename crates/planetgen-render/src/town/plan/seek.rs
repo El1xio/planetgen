@@ -85,6 +85,9 @@ impl Seeker {
     pub fn offered(&self) -> Vec<Offer> {
         let (t, style) = (&self.t, self.t.style);
         let mut all = Vec::new();
+        if t.floor {
+            return (0..CITY_KINDS as u8).filter_map(|k| Some(Offer { family: "Modèles de bâtiments", name: floored::name(k)?.into(), what: Sought::Model(k) })).collect();
+        }
         let mut offer = |there: bool, family, name: String, what| if there { all.push(Offer { family, name, what }) };
         let trade = |x: Trade| t.trades[x as usize] > 0.0;
         for (there, name, x) in [

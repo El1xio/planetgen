@@ -15,6 +15,7 @@ pub fn variant_text(prefix: &str) -> Option<&'static str> {
         "ACA" => "La cité d'acier articulée : des corps tenus par un cou creux ou pincés à la taille, de grandes lames qui se plient, et de longues fentes d'un blanc froid.",
         "ACB" => "La cité d'acier des bastions : des masses arrondies, serrées les unes contre les autres comme des remparts, sous une lumière verte.",
         "ACF" => "La cité d'acier des falaises : des murs aveugles taillés en grands créneaux, des toits pavés, un gris plus chaud et des lumières d'ambre.",
+        "ECP" => "Une écuménopole posée sur un seul plancher : on y va à pied d'un bout à l'autre, entre des monolithes de toutes tailles entassés le long de vieilles rues, jusqu'aux gradins où le sol s'ouvre sur le vide.",
         "ECJ" => "Une ville basse et verte, semée de jardins et de bosquets entre les constructions.",
         "ECG" => "Une ville sous le givre : des tours bleutées aux toits enneigés, sur un monde froid.",
         "ECM" => "Pas encore une écuménopolis : des mégalopoles de centaines de millions d'habitants s'étalent le long des côtes et dans les plaines, en béton brut porté sur de hautes lames, entre des champs, des haies et des bois.",

@@ -197,6 +197,9 @@ impl Plumes {
 
     /// `firsts`: the first instance of each list among `plants`.
     pub fn draw(&self, pass: &mut wgpu::RenderPass, plants: &wgpu::Buffer, firsts: &[u32]) {
+        if self.lists.is_empty() {
+            return;
+        }
         pass.set_vertex_buffer(0, self.corners.slice(..));
         // (The furthest first.)
         for lod in (0..crate::town::LODS).rev() {

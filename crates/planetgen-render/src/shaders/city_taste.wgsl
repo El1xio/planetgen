@@ -49,6 +49,13 @@ fn steel_grey(own: vec2f, rock: vec3f) -> vec3f {
     let h = fract(own.x * 7.7 + own.y * 3.1);
     return rock * select(0.84 + 0.32 * h, 0.66, h > 0.90);
 }
+// Of the town on one floor (10): three greys, one to each neighbourhood, the lightest twice the darkest; and the pavement
+// (`told` in town/plan/floored.rs).
+fn floored_grey(own: vec2f, zone: vec2f, rock: vec3f) -> vec3f {
+    if (zone.y > 0.9) { return rock * 0.62; }
+    let k = select(select(1.42, 1.0, zone.x < 0.66), 0.70, zone.x < 0.33);
+    return rock * k * (0.91 + 0.18 * fract(own.x * 7.7 + own.y * 3.1));
+}
 // Their decks: the same, a shade paler. (Their mean is told in map.rs: roofs_mean.)
 fn steel_roof(own: vec2f, rock: vec3f) -> vec3f { return steel_grey(own, rock) * 1.18; }
 // How much of a roof of theirs is planted, seen from so far that no tree shows.

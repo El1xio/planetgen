@@ -367,7 +367,7 @@ struct Afar { colour: vec3f, street: f32 }
 // The city from further out than its map goes, as far as one likes: `fp`, metres a pixel.
 fn plan_afar(d: vec3f, fp: f32) -> Afar {
     let q = plan_lies(d, fp);
-    let floor_ = dark() * 0.10;
+    let floor_ = between_houses();
     var street = 0.0;
     let lean = plan_leaning(q);
     var roofs = 0.60 * spread(chart.mean.rgb, lean.x) + 0.24 * spread(chart.mean.rgb, lean.y) + 0.16 * spread(chart.mean.rgb, lean.z);

@@ -27,7 +27,7 @@ fn ware_gone(part: vec2f, own: f32) -> bool {
 // Whether a sheet of light (matter 42, `code` its number) is the window of a shop.
 fn shop_pane(code: f32) -> bool {
     let k = i32(code * 85.0 + 0.5);
-    return k / 17 == 4 && (city_style() == 2 || ((city_style() == 7 || city_style() == 9) && k % 17 < 8));
+    return k / 17 == 4 && (city_style() == 2 || ((city_style() == 7 || city_style() == 9 || floored()) && k % 17 < 8));
 }
 
 fn shop_lin(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(2.2)); }

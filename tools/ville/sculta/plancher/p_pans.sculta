@@ -1,0 +1,17 @@
+# mots des petits
+def nx(n, x, p, e, y0, y1, z0, z1) = union([bo(x + i*p, x + i*p + e, y0, y1, z0, z1) for i in range(n)])
+def ny(n, y, p, e, x0, x1, z0, z1) = union([bo(x0, x1, y + i*p, y + i*p + e, z0, z1) for i in range(n)])
+def xz(p, y0, y1) = extrude2d(p, y0, y1, plane="xz")
+def yz(p, x0, x1) = extrude2d(p, x0, x1, plane="yz")
+def trappe(x, y, w, d, z, h=1.6) = plaques(fut(w, d, 1, z - .5, z + h, x, y)) | cut(sombre(fut(w - 2, d - 2, .6, z + h - .7, z + h + 5, x, y)))
+def coffre(x, y, w, d, z, h) = pierre(fut(w, d, 1.2, z - .5, z + h, x, y)) | cut(toit(fut(w - 2, d - 2, .8, z + h - 1, z + h + 9, x, y))) | cut(sombre(bo(x - w/2 - 1, x + w/2 + 1, y - d/2 - 1, y - d/2 + .6, z + h - 2.6, z + h - 1.7)))
+
+a = pierre(loft([(0, pans(30, 30, 1.2)), (5, pans(30, 30, 1.2)), (66, pans(30, 30, 13))])) | cut(toit(extrude2d(pans(30, 30, 13) | offset2d(-1.8), 62, 90))) | cut(sombre(bo(-6, 6, -30, -13.9, -1, 5.5)))
+c = coffre(0, 0, 8, 8, 62, 7)
+m = antenne(6, -3, 62, 20)
+pt53 = fenf(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -14.81, 0)) for (x, z) in [(-8.00, 12.30), (1.60, 28.30), (-1.60, 44.30), (0.00, 44.30), (1.60, 44.30), (1.60, 48.30), (3.20, 48.30)]]))
+pt54 = fenc(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -14.81, 0)) for (x, z) in [(-8.00, 8.30), (-6.40, 8.30), (-1.60, 8.30), (-6.40, 12.30), (-1.60, 12.30), (1.60, 12.30), (-8.00, 16.30), (-6.40, 16.30), (-4.80, 16.30), (8.00, 16.30), (4.80, 24.30)]]))
+pt55 = fenf(arriere(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -14.81, 0)) for (x, z) in [(4.80, 18.30)]])))
+pt56 = fenf(gauche(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -14.81, 0)) for (x, z) in [(-8.00, 20.30), (-6.40, 20.30), (0.00, 20.30)]])))
+pt57 = fenc(gauche(union([box(1.35, 0.62, 0.95, z0=z, at=(x, -14.81, 0)) for (x, z) in [(-1.60, 20.30), (-4.80, 36.30), (-1.60, 40.30)]])))
+

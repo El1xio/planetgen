@@ -68,14 +68,14 @@ fn vs_stroke(@location(0) at: vec2f, @location(1) tone: vec2f) -> Line { let t =
 
 @fragment
 fn fs_stroke(i: Line) -> Both {
-    let floor_ = dark() * 0.10;
+    let floor_ = between_houses();
     if (i.tone.x < -1.5) {
         // An avenue: its edges fade out over a texel, and one thinner than that is but a shade.
         let half = (-2.0 - i.tone.x) * 1000.0;
         let cover = clamp((half - abs(i.tone.y)) / Q.a.w + 0.5, 0.0, 1.0) * min(2.0 * half / Q.a.w, 1.0);
         return Both(vec4f(floor_, cover), vec4f(0.0, 0.0, 0.0, cover));
     }
-    if (i.tone.x < 0.0) { return Both(vec4f(floor_, 1.0), vec4f(0.0, 0.0, 0.0, 1.0)); }
+    if (i.tone.x < 0.0) { return Both(vec4f(dark() * 0.10, 1.0), vec4f(0.0, 0.0, 0.0, 1.0)); }
     // (Its roofs cover some two thirds of a district.)
     // (As uneven as they are: here a street, there a great roof.)
     let c = vec2i(floor(i.p / 118.0));
