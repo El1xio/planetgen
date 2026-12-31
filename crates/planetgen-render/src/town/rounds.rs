@@ -23,6 +23,8 @@ const TURN: [f32; 2] = [0.752, 0.99985];
 
 /// The most an arc may stand over its chord, metres.
 const BULGE: f32 = 1.5;
+/// A facet of wall as wide as this stays flat, metres: it has room for a front (town/fronts.rs).
+const FRONT: f32 = 11.5;
 
 /// (The usual one takes longer than all the rest here.)
 #[derive(Default)]
@@ -533,7 +535,7 @@ fn bend(plain: &Plain, eave: Option<&'static Moulding>, spoilt: &[u32]) -> Round
         (full > 2 || full == 2 && ends.len() == 2 && ends.iter().all(|x| (0.35..0.65).contains(&(x / middle)))).then_some(middle)
     }).collect();
     // Vast facets are what they are; and with them all that goes on from them, or the rim of a deck would leave its wall.
-    let bulge: Vec<f32> = r.facets.iter().map(|f| f.bands.iter().filter(|b| **b != NONE).filter_map(|b| good[*b as usize].map(|m| r.bands[*b as usize].wide * m / 8.0)).fold(0.0, f32::max)).collect();
+    let bulge: Vec<f32> = r.facets.iter().map(|f| f.bands.iter().filter(|b| **b != NONE).filter_map(|b| good[*b as usize].map(|m| { let wide = r.bands[*b as usize].wide; if wide > FRONT && f.n.y.abs() < 0.24 { BULGE * 1.01 } else { wide * m / 8.0 } })).fold(0.0, f32::max)).collect();
     if bulge.iter().any(|b| *b > BULGE) {
         let mut beside: Vec<Vec<u32>> = vec![Vec::new(); r.facets.len()];
         for e in 0..seams.ends.len() {
