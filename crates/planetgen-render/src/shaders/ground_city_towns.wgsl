@@ -50,31 +50,20 @@ fn panes_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
     return Made(clad, vec3f(0.12, 0.125, 0.13), vec3f(0.42, 0.43, 0.44), alb, 0.0);
 }
 
-// Of the towns of steel: a grey, blue in the cold, that each house has a little lighter or darker, or another metal.
-fn steel_made(id: i32, tone: vec3f, own: vec2f, quarter: f32) -> Made {
-    let c = city_stone(G.rock.rgb);
-    let h = fract(own.x * 7.7 + own.y * 3.1);
-    let worn = fract(own.y * 5.3);
-    var plate = mix(vec3f(0.056, 0.073, 0.094), c * vec3f(0.48, 0.55, 0.63), 0.22) * (0.62 + 0.60 * worn);
-    if (h > 0.80) { plate *= vec3f(0.58, 0.58, 0.60); }
-    if (h < 0.12) { plate *= 1.35; }
-    let metal = steel_metal(own, tone.xy);
-    plate = mix(plate, metal.rgb * (0.80 + 0.36 * worn), metal.w);
-    let bare = vec3f(0.30, 0.315, 0.33);
+// Of the towns of steel: bare walls of one cold charcoal, the frames and the plant a shade darker.
+fn steel_made(id: i32, own: vec2f) -> Made {
+    let plate = steel_grey(own);
     var alb = plate;
     switch (id) {
-        case 0: { alb = plate * 0.94; }
-        case 2: { alb = plate * 1.08; }
-        case 3: { alb = mix(plate, vec3f(0.066, 0.080, 0.096), 0.45 * metal.w) * 0.90; }
-        case 4: { alb = steel_roof(own, tone.xy); }
+        case 4: { alb = steel_roof(own); }
         case 5: { alb = mix(plate, vec3f(0.135, 0.140, 0.146), 0.6) * 0.85; }
-        case 6: { alb = plate * 0.86; }
-        case 7: { alb = vec3f(0.070, 0.077, 0.085); }
-        case 8: { alb = mix(plate, bare * 0.5, 0.35); }
-        case 9: { alb = vec3f(0.075, 0.082, 0.090); }
+        case 6: { alb = plate * 0.92; }
+        case 7: { alb = plate * 0.72; }
+        case 8: { alb = plate * 0.86; }
+        case 9: { alb = plate * 0.94; }
         default: {}
     }
-    return Made(plate * 1.2, plate * 0.5, bare, alb, 0.0);
+    return Made(plate * 1.2, plate * 0.5, plate * 1.5, alb, 0.0);
 }
 
 // What coated glass sends back: the hue of the planet, lighter or darker by houses, one in eight silvered. (`f0` of a mirror.)
@@ -137,7 +126,7 @@ fn town_window(h: f32) -> vec3f {
         if (h < 0.82) { return vec3f(0.80, 0.94, 1.0); }
         return u.city2.rgb;
     }
-    if (of_steel()) { return select(select(vec3f(0.84, 0.94, 1.0), vec3f(1.0, 0.82, 0.56), h > 0.45), vec3f(1.0, 0.50, 0.16), h > 0.86); }
+    if (of_steel()) { return select(select(vec3f(0.84, 0.94, 1.0), vec3f(1.0, 0.86, 0.66), h > 0.74), vec3f(1.0, 0.56, 0.22), h > 0.95); }
     if (h < 0.34) { return vec3f(0.80, 0.92, 1.0); }
     if (h < 0.60) { return vec3f(1.0, 0.90, 0.74); }
     if (h < 0.95) { return vec3f(1.0, 0.70, 0.40); }

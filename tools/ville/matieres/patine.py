@@ -299,6 +299,18 @@ def dalles(m):
     m["tone"] = np.where(m["glass"] > 0.5, 0.42, m["tone"])
 
 
+def net(m):
+    """Les villes d'acier : une surface d'un seul ton, un voile qui descend, à peine ; toute l'ombre est dans les creux."""
+    side, seed, bare = m["side"], m["seed"], 1.0 - m["glass"]
+    veil = noise(seed + 10, side, 14.0, 0.6, 1.0, (1.0, 5.0))
+    rolled = noise(seed + 17, side, 1.2, 0.06, 0.3, (1.0, 9.0))
+    grooves = step(0.10, 0.80, 1.0 - m["shut"])
+    m["tone"] = 0.5 + 0.011 * veil + 0.005 * rolled - 0.20 * grooves + 0.03 * step(0.10, 0.42, m["edge"]) * bare
+    m["rough"] = m["rough"] + bare * (0.020 * veil + 0.012 * rolled + 0.10 * grooves)
+    level(m, 0.50, 1.0)
+    m["tone"] = np.where(m["glass"] > 0.5, 0.42, m["tone"])
+
+
 def pierre(m):
     walls(m, 1.0, 1.15, 0.8)
     level(m, 0.50, 1.32)

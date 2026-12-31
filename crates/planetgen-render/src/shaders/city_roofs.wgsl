@@ -42,7 +42,7 @@ fn roof_of(tone: vec3f, own: vec2f) -> vec3f {
 fn bare_roof(tone: vec3f, own: vec2f) -> vec3f {
     if (Q.rock.w > 0.5 && Q.rock.w < 1.5) { return carried_roof(own); }
     if (Q.rock.w > 1.5 && Q.rock.w < 2.5) { return racks_roof(own, tone.xy) * 0.95; }
-    if (Q.rock.w > 8.5) { return steel_roof(own, tone.xy); }
+    if (Q.rock.w > 8.5) { return steel_roof(own); }
     if (Q.rock.w > 7.5) {
         return planted(shells_roof(own, tone.xy) * 0.95, own);
     }

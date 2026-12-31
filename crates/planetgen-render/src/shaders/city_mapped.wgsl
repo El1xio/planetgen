@@ -80,7 +80,7 @@ fn chart_lit(d: vec3f, l: vec3f, fp: f32) -> f32 {
 // the snow. `p`: the place on the lattice of the noise, metres.
 fn town_above(d: vec3f, p: vec3f, seen: Mapped, fp: f32) -> vec3f {
     giant_fp = max(fp, 1.0);
-    let c = seen.colour * province_at(d, chart.more.z, chart.more.w) * (1.0 + 0.40 * mottled(p) * smoothstep(1700.0, 600.0, fp));
+    let c = seen.colour * cold(i32(chart.rock.w + 0.5), province_at(d, chart.more.z, chart.more.w)) * (1.0 + 0.40 * mottled(p) * smoothstep(1700.0, 600.0, fp));
     var snow = old_frost(d, p);
     if (may_snow(d)) { snow = max(snow, seasonal_cover(d, 0.0).x); }
     if (snow <= 0.0) { return c; }

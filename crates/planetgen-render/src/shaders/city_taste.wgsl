@@ -44,31 +44,13 @@ fn panes_roof(own: vec2f, rock: vec3f) -> vec3f {
     return panes_hue(rock) * select(mix(0.17, 0.34, h), 0.09, fract(own.x * 21.3) < 0.2);
 }
 
-// The metals of the towns of steel. Half the houses are of the grey they all once were; of the others most
-// have that of their district: brushed, rusted to the core, black from the fire, blue from the heat, bronze,
-// copper gone green, or enamelled white.
-fn steel_metal(own: vec2f, zone: vec2f) -> vec4f {
-    let k = fract(own.y * 23.7 + own.x * 5.1);
-    var t = fract(zone.x * 5.0 + zone.y * 3.0);
-    if (k > 0.80) { t = fract(k * 29.0 + own.x); } else if (k > 0.44) { t = 0.0; }
-    // (w: how much of it is its own colour.)
-    if (t < 0.24) { return vec4f(0.074, 0.092, 0.113, 0.0); }
-    if (t < 0.40) { return vec4f(0.245, 0.258, 0.272, 0.92); }
-    if (t < 0.55) { return vec4f(0.150, 0.076, 0.044, 0.92); }
-    if (t < 0.65) { return vec4f(0.026, 0.028, 0.033, 0.90); }
-    if (t < 0.76) { return vec4f(0.056, 0.078, 0.118, 0.88); }
-    if (t < 0.86) { return vec4f(0.178, 0.132, 0.074, 0.90); }
-    if (t < 0.94) { return vec4f(0.092, 0.132, 0.117, 0.88); }
-    return vec4f(0.420, 0.425, 0.420, 0.92);
+// The one matter of the towns of steel, a cold charcoal: houses differ by how light they are alone, and not by much.
+fn steel_grey(own: vec2f) -> vec3f {
+    let h = fract(own.x * 7.7 + own.y * 3.1);
+    return vec3f(0.074, 0.083, 0.095) * select(0.84 + 0.32 * h, 0.66, h > 0.90);
 }
-// The decks of the towns of steel: plates one a shade off the other, half of them of the metal of the house.
-fn steel_roof(own: vec2f, zone: vec2f) -> vec3f {
-    let h = fract(own.y * 12.7 + own.x);
-    var c = mix(vec3f(0.050, 0.063, 0.079), vec3f(0.090, 0.109, 0.130), h) * (0.80 + 0.4 * zone.x);
-    if (h > 0.86) { c = vec3f(0.066, 0.072, 0.080); }
-    let m = steel_metal(own, zone);
-    return mix(c, m.rgb * (0.70 + 0.35 * h), m.w * select(0.45, 0.88, fract(own.x * 9.7) > 0.45));
-}
+// Their decks: the same, a shade paler. (Their mean is told in map.rs: roofs_mean.)
+fn steel_roof(own: vec2f) -> vec3f { return steel_grey(own) * 1.18; }
 // How much of a roof of theirs is planted, seen from so far that no tree shows.
 fn planted(c: vec3f, own: vec2f) -> vec3f { return mix(c, vec3f(0.060, 0.092, 0.032), 0.14 + 0.62 * fract(own.y * 6.1)); }
 // The terraces of the towns to come: pale paving, sand or grey by districts.

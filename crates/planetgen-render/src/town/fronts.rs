@@ -539,57 +539,20 @@ impl Mason<'_> {
         }
     }
 
-    /// Steel: long upright plates, one before the other by a hand's breadth, straps over their joints, hardly a window.
+    /// Steel: the wall stays bare. Along a street alone, where people pass: a plinth, and one bay in three a slot of glass under its hood.
     fn steel(&mut self) {
-        let wall = self.run.matter - 0.4;
-        for k in self.bays() {
-            let plates = [(0.02, 1.30, 0.07), (1.30, 2.70, 0.15), (2.70, 3.98, 0.07)];
-            for &(x0, x1, z) in if self.bare { &[][..] } else { &plates } {
-                self.brick([Bay(k, x0), Bay(k, x1)], [Foot(0.0), End(0.0)], [0.0, z], wall, FRONT | SIDES);
-            }
-            for j in self.storeys() {
-                self.storey = j as u32 + 1;
-                match k.rem_euclid(3) {
-                    0 => {
-                        // A slot of glass under its hood.
-                        let y = [Floor(j, 1.15), Floor(j, 2.65)];
-                        self.brick([Bay(k, 1.64), Bay(k, 2.36)], y, [0.15, 0.17], PANE, FRONT);
-                        for x in [1.52, 2.36] {
-                            self.brick([Bay(k, x), Bay(k, x + 0.12)], [Floor(j, 1.03), Floor(j, 2.77)], [0.15, 0.34], METAL, FRONT | SIDES | CAPS);
-                        }
-                        self.brick([Bay(k, 1.64), Bay(k, 2.36)], [Floor(j, 1.03), Floor(j, 1.15)], [0.15, 0.30], METAL, FRONT | CAPS);
-                        self.brick([Bay(k, 1.64), Bay(k, 2.36)], [Floor(j, 2.65), Floor(j, 2.77)], [0.15, 0.40], METAL, FRONT | CAPS);
-                    }
-                    1 if j == 0 && k.rem_euclid(2) == 0 => self.small(|m| {
-                        // A hatch.
-                        m.brick([Bay(k, 1.62), Bay(k, 2.38)], [Floor(j, 0.70), Floor(j, 1.70)], [0.15, 0.20], PAINT, FRONT | CAPS | SIDES);
-                        m.brick([Bay(k, 1.69), Bay(k, 2.31)], [Floor(j, 0.77), Floor(j, 1.63)], [0.20, 0.23], PAINT, FRONT | CAPS | SIDES);
-                        m.brick([Bay(k, 2.18), Bay(k, 2.22)], [Floor(j, 1.05), Floor(j, 1.35)], [0.23, 0.28], METAL, FRONT | CAPS | SIDES);
-                    }),
-                    _ => {}
-                }
-                self.storey = 0;
-            }
-            // (A thin rib on the joint between two plates.)
-            self.brick([Bay(k, 0.0), Bay(k, 0.05)], [Foot(0.0), Top(-0.25)], [0.0, 0.22], wall, FRONT | SIDES | UP);
+        if !self.run.street {
+            return;
         }
-        // Straps over the joints, floor by floor.
-        for j in self.storeys() {
-            self.storey = j as u32 + 1;
-            self.strip([Floor(j + 1, -0.09), Floor(j + 1, 0.09)], [0.0, 0.19], wall, FRONT | CAPS | SIDES);
+        for k in self.bays().filter(|k| k.rem_euclid(3) == 0) {
+            for j in self.storeys().take(1) {
+                self.storey = j as u32 + 1;
+                self.brick([Bay(k, 0.40), Bay(k, 3.60)], [Floor(j, 1.70), Floor(j, 2.30)], [0.0, 0.02], PANE, FRONT);
+                self.brick([Bay(k, 0.20), Bay(k, 3.80)], [Floor(j, 2.30), Floor(j, 2.48)], [0.0, 0.35], METAL, FRONT | CAPS | SIDES);
+            }
         }
         self.storey = 0;
         self.strip([Foot(0.0), Foot(0.30)], [0.0, 0.26], METAL, FRONT | UP | SIDES);
-        if !self.bare {
-            self.strip([End(-0.14), End(0.14)], [0.0, 0.30], wall, FRONT | CAPS | SIDES);
-        }
-        for k in self.pillars() {
-            self.brick([Line(k, -0.07), Line(k, 0.07)], [Foot(0.0), self.head(-0.25)], [0.0, 0.48], wall, SIDES);
-            self.brick([Line(k, -0.26), Line(k, 0.26)], [Foot(0.0), self.head(-0.25)], [0.40, 0.48], wall, ALL);
-        }
-        for k in self.over(4) {
-            self.strip([Over(k, -0.10), Over(k, 0.10)], [0.0, 0.18], wall, FRONT | CAPS | SIDES);
-        }
     }
 }
 

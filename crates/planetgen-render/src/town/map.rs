@@ -71,7 +71,7 @@ fn roofs_mean(p: &Preset) -> [f32; 3] {
             rock.map(|c| 0.122 * (0.55 + 0.45 * c / g.max(1e-3)))
         }
         Style::Shells => [0.2246, 0.2293, 0.1854],
-        Style::Steel => [0.0890, 0.0963, 0.1062],
+        Style::Steel => [0.0843, 0.0946, 0.1082],
         Style::Cleft => {
             // (Of the means of its numbers, near enough.)
             let c = [0, 1, 2].map(|k| { let a = rock[k] + (beach[k] - rock[k]) * 0.23; (a + (trop[k] - a) * 0.053) * 0.99 });

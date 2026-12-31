@@ -85,8 +85,8 @@ fn chosen(style: Style, kind: CityForm) -> &'static [Thing] {
         Style::Panes => &[Fans, Skylight, Lift, Seat, Duct],
         Style::Shells if homes => &[Table, Seat, Skylight],
         Style::Shells => &[Seat, Skylight, Table, Fans, Lift],
-        Style::Steel if homes => &[Seat, Duct, Skylight, Lift],
-        Style::Steel => &[Duct, Lift, Fans, Skylight, Cabinets, Mast],
+        // (Bare decks: a stairhead, a mast.)
+        Style::Steel => &[Lift, Mast],
     }
 }
 

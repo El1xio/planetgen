@@ -71,6 +71,8 @@ def spot(o, j, f, d=0.0):
 def plating(r, l, wide=(3.5, 9.0), step=.7, chan=.2, files=.1, mats=(None,), edge=1.8):
     """How a side of l metres is plated: (from, to, how far out, matter), shares of the side, one after the other. At
     its corners always the same."""
+    # (Bare walls: few plates, broad ones, all of the matter of the wall; channels tell the uprights.)
+    wide, mats, chan = (wide[0] * 2.2, wide[1] * 2.4), (None,), chan * .7
     if l < 2 * edge + wide[0]:
         return [(0.0, 1.0, 0.0, None)]
     out, x, was = [(0.0, edge / l, 0.0, None)], edge, 0.0
@@ -146,6 +148,7 @@ def slab(k, at, zs, j, f0, f1, z0, z1, out, mat=STONE, deep=.5, tip=.8):
 def dress(k, at, zs, P, r, step, over, low, high, pale):
     """What is set on a plated mass: more plates, that begin and end anywhere; pipes and clamps in its channels, blades
     beside its files of windows, boxes."""
+    over *= .16
     for j, ps in enumerate(P):
         l, tall = math.dist(*[at(low)[(j + i) % len(P)] for i in (0, 1)]), high - low
         shut, laid_ = [(a, b) for a, b, _, m in ps if m == BANDS], []
@@ -163,7 +166,7 @@ def dress(k, at, zs, P, r, step, over, low, high, pale):
             laid_.append((f0, f0 + w, z0, z1, out))
             if k.near or long * w * l > 500 and i < 3:
                 slab(k, at, zs, j, f0, f0 + w, max(z0, low), z1, out, m, step + .3)
-        if not k.near or over < .4:
+        if not k.near:
             continue
         done = -1.0
         for a, b, d, m in ps:
@@ -172,20 +175,11 @@ def dress(k, at, zs, P, r, step, over, low, high, pale):
                 for f, q in ((.3, .24), (.68, .15)):
                     hs = [low] + [z for z in zs if low < z < high] + [high - 1]
                     rod(k, [(*spot(at(z), j, lerp(a, b, f), d + q + .1), z) for z in hs], q, TRIM, 3)
-                z = low + r.uniform(6, 30)
-                while z < high - 6:
-                    slab(k, at, zs, j, a - .1 / l, b + .1 / l, z, z + r.uniform(.8, 3.0), -.12, TRIM, .4, 0)
-                    z += r.uniform(34, 100)
             elif m == BANDS and w < 4:
                 # (Two files side by side share the blade between them.)
                 for f in (a, b) if a > done + .5 / l else (b,):
                     slab(k, at, zs, j, f - .16 / l, f + .16 / l, low, high - r.uniform(.4, 2), step * r.uniform(.8, .98), TRIM, step, .3)
                 done = b
-        for i in range(int(over * l * tall / 5200 + r.random())):
-            # Boxes of plant that cling to it.
-            f, z, w, h = r.uniform(.08, .85), r.uniform(low, high - 14), r.uniform(1.2, 3.4), r.uniform(1.6, 6)
-            if not any(f - .03 < b and a < f + w / l + .03 for a, b in shut):
-                slab(k, at, zs, j, f, f + w / l, z, z + h, step + r.uniform(.9, 1.8), MACHINE, step, .25)
 
 
 def shaft(k, at, zs, r, tall=None, wide=(3.5, 9.0), step=.7, chan=.2, files=.1, wall=PIERS, mats=(None, None, STONE, PLATES), top=ROOF, over=1.0, low=86, blind=(), pale=(STONE, STONE, PLATES, PIERS), P=None):
@@ -353,6 +347,8 @@ def within(o, x, y, d=0.0):
 
 def gear(k, o, z, r, n=8, tall=(1.2, 5.0), masts=1, high=16, glow=2, turn=0.0):
     """What a roof carries, crowded: boxes of plant, tanks, fans, ducts between them, sheets of light flat on the plates."""
+    # (A third of it: a roof is a bare deck with two or three things on it.)
+    n, glow = max(1, round(n / 3)), min(glow, 1)
     xs, ys = [q[0] for q in o], [q[1] for q in o]
     span = min(max(xs) - min(xs), max(ys) - min(ys))
     put, tries = [], 0
@@ -707,7 +703,7 @@ def leaf(k, q, z, r, calm, high):
         if w * d > 22 and c < .9:
             stand(k, *q, z, z + r.uniform(.4, 1.0) * high, ROOF)
         return
-    if c < .13 and long > 8 and thin_ < 4:
+    if c < .06 and long > 8 and thin_ < 4:
         # Nothing laid there: a trough, pipes and rails in it.
         a, b = (x0, x1) if v else (y0, y1)
         m = 2 if thin_ < 2.4 else 3
@@ -720,8 +716,8 @@ def leaf(k, q, z, r, calm, high):
             t = lerp(a, b, (i + .5) / n)
             stand(k, *along(q, v, t - .3, t + .3, *((y0, y1) if v else (x0, x1))), z, z + .22, TRIM)
         return
-    h = r.choice((.25, .4, .4, .8, 1.3, 2.0)) * high * .62 + r.uniform(0, .12)
-    stand(k, *q, z, z + h, r.choice((STONE, PLATES, TRIM, STONE)), ROOF)
+    h = r.choice((.25, .4, .4, .8, 1.3)) * high * .62 + r.uniform(0, .12)
+    stand(k, *q, z, z + h, STONE, ROOF)
     z, i = z + h, inset(q, min(.35, thin_ * .14))
     if r.random() < calm or thin_ < 1.3:
         return
@@ -779,6 +775,7 @@ def machined(k, q, z, r, grain=1.0, calm=.34, high=1.6, long=None, gap=.55, o=No
     o: an outline nothing leaves."""
     if k.far or min(q[1] - q[0], q[3] - q[2]) < 1.5:
         return
+    grain, calm = grain * 2.6, .9
     x0, x1, y0, y1 = q
     v = (x1 - x0 > y1 - y0) if long is None else long
     (u0, u1), (a0, a1) = ((y0, y1), (x0, x1)) if v else ((x0, x1), (y0, y1))
@@ -857,16 +854,6 @@ def ground(k, r, tall, z, o=None, wide=(6, 18), files=.16, wall=PLATES, streets=
             bay(k, spot(o, j, f, 1.0), spot(o, j, f + w, 1.0), max(z - q.uniform(12, 24), 4 + 2 * j), q.uniform(4, 7), q, j % 4)
             f = q.uniform(.05, .8)
             storey(k, at, j, f, f + q.uniform(.08, .16), max(z - q.uniform(26, 34), 3 + j), 3.0, HALL + j % 4, 1.3)
-            for i in range(k.by(3, 1, 0)):
-                # Long pipes, a tube of light, up the wall and along it.
-                u = q.uniform(.05, .95)
-                strip(k, [(*spot(o, j, u, 1.5), y) for y in (max(z - q.uniform(20, 34), 3), z - q.uniform(2, 12))], (*(Vector(spot(o, j, u, 1)) - Vector(spot(o, j, u, 0))), 0), .5, (ICE, AMBER, WARM)[i])
-            if k.near:
-                for i in range(3):
-                    y, R = z - 4 - 7 * i - q.uniform(0, 4), q.uniform(.4, .9)
-                    f0 = q.uniform(.03, .5)
-                    f1 = f0 + q.uniform(.2, .45)
-                    rod(k, [(*spot(o, j, f0, 0), y), (*spot(o, j, f0, 1.4 + R), y), (*spot(o, j, f1, 1.4 + R), y), (*spot(o, j, f1, 0), y)], R, r.choice((TRIM, STONE)), 5)
 
 
 def trench(k, a, b, w, z, top, r, which=ICE, cross=True, light=.8, pipes=2):
