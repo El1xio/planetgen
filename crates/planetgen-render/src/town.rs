@@ -274,8 +274,14 @@ impl Town {
         let room = |kind: usize| if flora_city::is_built(kind, style) { room(kind) } else { [1; LODS] };
         let passing = |kind: usize| if flora_city::is_built(kind, style) { passing(kind) } else { [0; LODS] };
         let more = || (1..flora_city::MODELS).flat_map(|_| ROOM_SPEEDERS);
-        let wanted: u64 = (0..CITY_KINDS).flat_map(|k| room(k).into_iter().chain(passing(k))).chain(more()).map(|n| n as u64).sum();
-        let fit = |n: u32| if wanted <= most as u64 { n } else { ((n as u64 * most as u64 / wanted) as u32).max(n.min(1)) };
+        // (Where the GPU has less room, as in the window, the long lists of what is far give it up: what a short one has no
+        // room for is close by, and would blink.)
+        const KEPT: u32 = 600;
+        let rooms = || (0..CITY_KINDS).flat_map(|k| room(k).into_iter().chain(passing(k))).chain(more());
+        let wanted: u64 = rooms().map(|n| n as u64).sum();
+        let kept: u64 = rooms().map(|n| n.min(KEPT) as u64).sum();
+        let (spare, rest) = ((most as u64).saturating_sub(kept), (wanted - kept).max(1));
+        let fit = |n: u32| n.min(KEPT) + (n.saturating_sub(KEPT) as u64 * spare.min(rest) / rest) as u32;
         let (mut firsts, mut rooms, mut total) = (Vec::new(), Vec::new(), 0);
         for n in (0..CITY_KINDS).flat_map(room).chain(more()).map(fit) {
             firsts.push(total);
@@ -283,6 +289,7 @@ impl Town {
             total += n;
         }
         let fades = (0..CITY_KINDS).flat_map(passing).chain(more().map(|_| 0)).map(fit).map(|n| { total += n; [total - n, n, 0, 0] }).collect();
+        assert!(total <= most, "{total} buildings in the room of {most}");
         let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
         Town {
             style,

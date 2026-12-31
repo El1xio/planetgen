@@ -21,6 +21,8 @@ const SPEEDERS: u32 = 675u;
 fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36) || (kind > 49 && kind < 56) || (kind > 62 && kind < 76) || (kind > 94 && kind < 99) || (kind > 114 && kind < 119); }
 // The homes in steps: so finely cut that a coarser mesh looks the same sooner.
 fn is_slope(kind: i32) -> bool { return kind == 53 || kind == 54 || (kind > 94 && kind < 99); }
+// (The floors of the slab, as flora_city::is_slab: nothing is added to them close by.)
+fn is_slab(kind: i32) -> bool { return kind > 114 && kind < 119; }
 fn is_small(kind: i32) -> bool { return (kind > 13 && kind < 20) || kind == 22 || kind == 23 || is_plate(kind) || is_ware(kind); }
 // (What is set on the slab of the quarters of affairs: shops, monuments, podiums... `Ware` in town/plan.rs.)
 fn is_ware(kind: i32) -> bool { return kind > 118 && kind < 135; }
@@ -87,7 +89,7 @@ fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: ve
     var lod = select(select(select(4u, 3u, k < 62.0), 2u, k < 18.0), 1u, k < 3.6);
     if (is_small(kind)) { lod = min(lod, 3u); }
     // (What dress.rs and the like add is gone at 125 m, but for doors and machines, some pixels large at 200. The squares, made by hand, have none.)
-    else if (kind != 20 && lod == 1u && length(rel.xz) < 0.71 * wide + 200.0 && -rel.y < tall + 200.0) { lod = 0u; }
+    else if (kind != 20 && !is_slab(kind) && lod == 1u && length(rel.xz) < 0.71 * wide + 200.0 && -rel.y < tall + 200.0) { lod = 0u; }
     var list = u32(kind) * 5u + lod;
     if (kind == 14 && lod < 3u) {
         let model = speeder_model(r.x);

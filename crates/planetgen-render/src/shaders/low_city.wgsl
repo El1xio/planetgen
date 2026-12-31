@@ -572,13 +572,11 @@ fn in_the_wet(px: vec2i, at: vec3f, n: vec3f, under: vec3f) -> vec3f {
     let v = at / far_;
     // Water barely stirs; damp stone breaks the picture up, most along the way one looks.
     let grain = fract(52.9829189 * fract(dot(vec2f(px), vec2f(0.06711056, 0.00583715))) + low_u.jitter.z * 0.61803399);
-    let other = fract(dot(vec2f(px), vec2f(0.7548777, 0.5698403)) + low_u.jitter.z * 0.7548777);
     let stir = (vec2f(wet_noise(p * 4.0, 131072.0), wet_noise(p.zxy * 4.0 + 9.0, 131072.0)) - 0.5) * 0.008 * smoothstep(0.3, 0.05, fp);
     // (By looking at it blurred, below: thrown about pixel by pixel, a neon falls to sparks.)
     let rough = mix(0.085, 0.004, pool);
-    let break_ = (vec2f(grain, other) - 0.5) * rough * pool;
     let side = normalize(cross(up, v) + 1e-6);
-    let m = normalize(up + side * (stir.x + break_.x * 0.5) + cross(side, up) * (stir.y + break_.y));
+    let m = normalize(up + side * stir.x + cross(side, up) * stir.y);
     var d = reflect(v, m);
     if (dot(d, up) < 0.004) { d = normalize(d + up * (0.004 - dot(d, up))); }
     // Its way over the picture: a straight line, 1/z even along it.
@@ -599,6 +597,7 @@ fn in_the_wet(px: vec2i, at: vec3f, n: vec3f, under: vec3f) -> vec3f {
     let steps = 56;
     var last = 0.0;
     var found = -1.0;
+    var thin = 1.0;
     for (var k = 0; k < steps; k++) {
         let s = most * pow((f32(k) + 0.35 + 0.65 * grain) / f32(steps), 1.35);
         let q = vec2i(a + way * s);
@@ -613,8 +612,15 @@ fn in_the_wet(px: vec2i, at: vec3f, n: vec3f, under: vec3f) -> vec3f {
                 let mid = 0.5 * (lo + hi);
                 if (1.0 / mix(w0, w1, mid) > textureLoad(deep, vec2i(a + way * mid), 0).r) { hi = mid; } else { lo = mid; }
             }
-            found = hi;
-            break;
+            // What the way passes far behind it does not run into: taken for it, a lamp a pixel thin would spread
+            // into a pool of light that comes and goes.
+            let behind = 1.0 / mix(w0, w1, hi) - textureLoad(deep, vec2i(a + way * hi), 0).r;
+            let deepest = 0.15 + 0.008 * zs;
+            if (behind < deepest) {
+                thin = smoothstep(1.0, 0.4, behind / deepest);
+                found = hi;
+                break;
+            }
         }
         last = s;
     }
@@ -624,7 +630,7 @@ fn in_the_wet(px: vec2i, at: vec3f, n: vec3f, under: vec3f) -> vec3f {
     let q = a + way * found;
     let hit = textureLoad(hdr_tex, vec2i(q), 0);
     let rim = min(min(q.x, size.x - q.x) / (0.06 * size.x), min(q.y, size.y - q.y) / (0.05 * size.y));
-    let sure = fade * clamp(rim, 0.0, 1.0) * step(1e-6, abs(hit.a));
+    let sure = fade * clamp(rim, 0.0, 1.0) * thin * step(1e-6, abs(hit.a));
     // (The tints are a quarter of the picture.)
     let blur = log2(max(length(q - a) * rough * 2.0, 1e-3) * 0.25);
     let soft_hit = tint_at(q, clamp(blur, 0.0, f32(textureNumLevels(tints)) - 1.0));
