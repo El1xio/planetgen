@@ -376,6 +376,9 @@ fn dull_lit(i: PlantOut, n: vec3f, N: vec3f, alb: vec3f, L: Light, night: f32, o
 // Whether a pixel falls between two leaves: fs_leafy (ground_city_tones.wgsl) heeds it.
 var<private> cut_out: bool = false;
 
+// The green of a lawn, `p` metres from the middle of its house. (The same in city_greens.wgsl, for its grass.)
+fn lawn_green(p: vec2f) -> vec3f { return mix(vec3f(0.046, 0.078, 0.022), vec3f(0.092, 0.118, 0.036), 0.5 + 0.28 * sin(p.x * 0.17 + 1.9 * sin(p.y * 0.11)) + 0.22 * sin(p.y * 0.23 + 1.6 * sin(p.x * 0.07))); }
+
 // Crowns, hedges and lawns.
 fn leaves(i: PlantOut, N: vec3f, own: vec2f, fw: vec2f, L: Light, night: f32) -> vec3f {
     // (Leaves finer than their metres: 110 / 64.)
@@ -396,6 +399,10 @@ fn leaves(i: PlantOut, N: vec3f, own: vec2f, fw: vec2f, L: Light, night: f32) ->
     var green = mix(vec3f(0.040, 0.070, 0.022), vec3f(0.105, 0.125, 0.040), h.x);
     if (h.y > 0.86) { green = vec3f(0.150, 0.085, 0.028); }
     if (h.y > 0.96) { green = vec3f(0.230, 0.110, 0.120); }
+    let kind = i32(floor(i.look.x / 10.0));
+    // (The gardens have none but green ones: grown_of.)
+    if (kind == 55 || kind == 63) { green = vec3f(0.050, 0.072, 0.023); }
+    if (to_come()) { green = mix(green, lawn_green(i.model.xz), smoothstep(0.80, 0.90, N.y)); }
     // (Under the cold mist of the towns of steel it grows darker, and never lush.)
     if (of_steel()) { green = mix(green, vec3f(dot(green, vec3f(0.30, 0.55, 0.15))), 0.35) * vec3f(0.70, 0.76, 0.80); }
     let alb = max(green * (1.0 + 1.3 * lump), vec3f(0.006));

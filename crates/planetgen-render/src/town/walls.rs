@@ -22,7 +22,9 @@ const HANDS: usize = 12;
 const STEP: f64 = 1.3;
 /// Room kept over the eye, and around it, metres.
 const HEAD: f64 = 0.4;
-const ELBOWS: f32 = 0.7;
+const ELBOWS: f32 = 1.25;
+/// How far the fronts stand out of the walls at most (town/fronts.rs), metres.
+const SKIN: f32 = 1.12;
 /// One found lower than this under a roof is put on it, as over the low blocks; else let through.
 const CLIMB: f64 = 100.0;
 /// How far around one feels for walls (`clear`), metres.
@@ -86,11 +88,11 @@ fn shape(m: &CityMesh, wide: f32, hangs: bool) -> Shape {
 pub struct House {
     /// The direction from the planet's centre to its middle, and the way its x axis points.
     pub(crate) dir: DVec3,
-    way: DVec3,
-    half: f32,
+    pub(super) way: DVec3,
+    pub(super) half: f32,
     lift: f64,
-    tall: f64,
-    kind: u8,
+    pub(super) tall: f64,
+    pub(super) kind: u8,
     /// Number of its dice (ground_city_sow.wgsl).
     pub(crate) own: u32,
 }
@@ -226,7 +228,7 @@ impl Walls {
     pub fn clear(&self, p: Vec2, feet: f64) -> Option<f64> {
         let below = self.under(p, feet).map(|s| (feet - s).max(0.0));
         let beside = std::iter::successors(Some(ELBOWS), |r| Some(r * 1.4)).take_while(|r| *r < FEEL).find(|r| (0..12).any(|k| self.shut(p + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 12.0) * *r, feet).is_some()));
-        below.into_iter().chain(beside.map(|r| r as f64)).filter(|d| *d < FEEL as f64).reduce(f64::min)
+        below.into_iter().chain(beside.map(|r| (r - SKIN) as f64)).filter(|d| *d < FEEL as f64).reduce(f64::min)
     }
 }
 

@@ -115,6 +115,10 @@ pub enum Form {
     Fernlet,
     Herbs,
     Pebble,
+    /// What hangs over the edges of the terraces of the towns to come.
+    Ivy,
+    /// The cypresses of gardens, thin as a flame.
+    Flame,
     /// What stands in the cities.
     Block,
     Setback,
@@ -129,7 +133,7 @@ pub enum Form {
 /// ground_plants.wgsl: grass, flowers, ferns, low leafy plants, stones.
 pub const SMALL: [Form; 5] = [Form::Sward, Form::Posy, Form::Fernlet, Form::Herbs, Form::Pebble];
 
-pub const FORMS: [Form; 95] = {
+pub const FORMS: [Form; 97] = {
     use Form::*;
     [
         Conifer, Broadleaf, Tall, Acacia, Shrub, Boulder, Vessel, Mushroom, Cluster, Coral, Cushion, Reeds, Cypress, Giant, Stump, Log, Poplar,
@@ -140,7 +144,7 @@ pub const FORMS: [Form; 95] = {
         PineClose, OliveClose, CypressClose, OakClose, ShrubClose, StoneClose, LavenderClose, GrassClose,
         PineMid, OliveMid, CypressMid, OakMid, ShrubMid, Cave, Tunnel,
         Feather, Tallgrass, Flowers, Aloe, Baobab, Aspen, Arch, Needles, Spire, Ghost, Senecio, Moss, Heather,
-        Sward, Posy, Fernlet, Herbs, Pebble,
+        Sward, Posy, Fernlet, Herbs, Pebble, Ivy, Flame,
         Block, Setback, Roundtower, Court, Lamp, Car, Needle,
     ]
 };
@@ -951,6 +955,21 @@ fn poplar(far: bool) -> Mesh {
         let wide = 0.125 * (t * std::f32::consts::PI * 0.86 + 0.35).sin().max(0.12);
         let off = if far { 0.0 } else { wide * 0.45 };
         m.ball([a.cos() * off, 0.12 + 0.8 * t, a.sin() * off], [wide, if far { 0.2 } else { 0.095 }, wide], if far { 0 } else { 1 }, 0.16, 1.0, 800 + k);
+    }
+    m
+}
+
+/// A cypress of gardens: leaves from the foot to the tip, widest at a third of its height.
+fn flame(far: bool) -> Mesh {
+    let mut m = Mesh::default();
+    m.limb([0.0, -0.08, 0.0], [0.0, 0.5, 0.0], 0.012, 0.006, if far { 3 } else { 6 });
+    let n = if far { 4 } else { 17 };
+    for k in 0..n {
+        let t = (k as f32 + 0.5) / n as f32;
+        let a = k as f32 * 2.4;
+        let wide = 0.072 * (t * 3.6 + 0.35).min(1.0) * (1.0 - t * t * t).max(0.10);
+        let off = if far { 0.0 } else { wide * 0.22 };
+        m.ball([a.cos() * off, 0.04 + 0.92 * t, a.sin() * off], [wide, if far { 0.16 } else { 0.075 }, wide], if far { 0 } else { 1 }, 0.10, 1.0, 830 + k);
     }
     m
 }
@@ -2568,6 +2587,32 @@ fn fernlet() -> Mesh {
     m.one_high()
 }
 
+/// Strands that hang down a wall behind them (-z), none as long as the next: from the edge, at 1, to 0 at the lowest.
+fn ivy(far: bool) -> Mesh {
+    TILE.set(looks::FINE_SPRAY);
+    let mut m = Mesh::default();
+    let (strands, wide) = if far { (3, 0.24) } else if SPARE.get() { (5, 0.17) } else { (9, 0.125) };
+    for k in 0..strands {
+        let a = |j: u32| rnd(751 + j, k);
+        let x = ((k as f32 + 0.5 + 0.5 * (a(0) - 0.5)) / strands as f32 - 0.5) * 0.62;
+        let end = if k == strands / 2 { 0.0 } else { 0.45 * a(1) };
+        let step = wide * 1.15;
+        let n = ((1.0 - end) / step).ceil() as u32;
+        for j in 0..n {
+            let b = |i: u32| rnd(761 + i, k * 31 + j) - 0.5;
+            let t = (j as f32 + 0.5) / n as f32;
+            let y = 1.0 - (1.0 - end) * t;
+            // (Fuller at the top, pointed at the end; its tip out, its foot against the wall.)
+            let w = wide * (1.15 - 0.45 * t) * (1.0 + 0.4 * b(0));
+            let (s, c) = (0.9 * b(1)).sin_cos();
+            let at = [x + 0.05 * b(2), y, 0.05 + 0.05 * b(3)];
+            let lean = 0.32 + 0.5 * b(4);
+            m.card(at, [c * w, 0.25 * b(5) * w, s * w], [0.30 * b(6) * w, -w, lean * w], add(at, [0.0, 0.02, -0.25]), [1.0; 3], 0.62 + 0.30 * (1.0 - t), b(7) < 0.0);
+        }
+    }
+    m.one_high()
+}
+
 /// A stone one could pick up, or sit on: worn faces, sunk in the ground.
 fn pebble() -> Mesh {
     stone(3, 741)
@@ -3152,6 +3197,8 @@ fn versions(form: Form) -> [Mesh; 4] {
                 Form::Fernlet => fernlet(),
                 Form::Herbs => herbs(),
                 Form::Pebble => pebble(),
+                Form::Ivy => ivy(far || BLOB.get()),
+                Form::Flame => leafy(far, looks::FINE_SPRAY, flame),
                 Form::Block => tower(far || BLOB.get(), &[(0.0, 1.0, 1.0)], 4, 0.0),
                 Form::Setback => tower(far || BLOB.get(), &[(0.0, 0.16, 1.0), (0.16, 0.58, 0.80), (0.58, 0.84, 0.60), (0.84, 1.0, 0.38)], 4, 0.0),
                 Form::Roundtower => tower(far || BLOB.get(), &[(0.0, 0.06, 1.0), (0.06, 0.93, 0.80), (0.93, 1.0, 0.62)], 28, 0.0),

@@ -184,6 +184,11 @@ programme : `recettes_beton.py`.
 - `ronds=True` dans `sortes.py` donne aux courbes proches assez de côtés pour qu'on ne les compte pas ; `de(nom, style)` lit une sorte avec ce que son style y change.
 - Le programme ajoute lui-même, au chargement, ce qui sert à ceux qui y travaillent (`town/dress.rs`) : couvertines, garde-corps, échelles, portes,
   descentes d'eau, chemins de câbles. Rien à dessiner dans les recettes ; au-delà de 125 m ils disparaissent. Les places, la dalle et les ports n'en ont pas.
+- Les courbes proches sont lissées au chargement (`town/rounds.rs`) : une suite d'au moins quatre pans qui tournent pareil, de moins de 41° chacun (neuf côtés ou plus),
+  devient un arc ; un octogone reste un octogone. Le biseau à 45° d'un toit y reçoit la moulure de son style (`moulding`). Budget : `MORE`, finesse : `LEAVES`.
+- Les murs plats au pied d'un toit ou d'une terrasse reçoivent des façades en relief (`town/fronts.rs`) : fenêtres en retrait, piliers, balcons, grilles, selon le style.
+  Leurs sommets disent travée, étage et décalage en mètres ; `hung_front` (ground_trees.wgsl) les pose sur la grille de 4 m, quelle que soit la taille du lot.
+- Ordre au chargement (`Town::new`) : courbes, plantes, `dress`, toits (`terraces`), façades, boutiques. Tout ce qui s'ajoute n'est dessiné qu'à moins de 200 m (premier des cinq niveaux, `LODS`).
 - Les arêtes vives sont arrondies à l'image (`edges_worn` dans low_city.wgsl), de 5,5 cm : ne pas ajouter de chanfrein pour cela.
 - Néon : `town/signs.rs` mesure chaque enseigne et chaque écran au chargement. Une recette n'a qu'à poser `board(...)` avec LETTERS, SHEET ou SCREEN :
   les mots s'ajustent au nombre de lettres, et un écran montre deux ou trois pubs à tour de rôle, ou les fait défiler s'il est très long.
@@ -206,5 +211,12 @@ programme : `recettes_beton.py`.
 
 Huit modèles par style : `speeder` (le premier, propre à chaque style) et `speeder2` à `speeder8` (fourgon, moto, limousine, ailée, catamaran, police, ambulance), communs à tous.
 - Carrosseries : `sculta/v_<nom>_net.sculta` (anguleuses) et `_rond` (néon, verre, utopie), refaites par `sculta/faire.py`. Recettes dans `recettes.py` ; `parure` y met la marque de chaque style, `carrosse` ses matières.
-- Leurs numéros (1000 et plus) ne sont pas des sortes de ville : le programme en fait des listes du speeder, près et moyen (`MODELS` dans `flora_city.rs`, `SPEEDERS` dans `town.rs`). De loin, tous ont le maillage du premier. Quand `CITY_KINDS` change, `SPEEDERS` de `ground_city_sow.wgsl` doit valoir quatre fois autant (un test le dit).
+- Leurs numéros (1000 et plus) ne sont pas des sortes de ville : le programme en fait des listes du speeder, près et moyen (`MODELS` dans `flora_city.rs`, `SPEEDERS` dans `town.rs`). De loin, tous ont le maillage du premier. Quand `CITY_KINDS` change, `SPEEDERS` de `ground_city_sow.wgsl` doit valoir cinq fois autant (un test le dit).
 - Qui est quoi, et combien de chacun : `speeder_model` dans `ground_city.wgsl` (police 3,5 %, ambulance 2,5 %). Livrées et gyrophares : `ground_city_tones.wgsl` (`speeder_flash`) ; un gyrophare est ce qui brille en ENGINE au-dessus de 1,47 m.
+
+## Plantes et toits de près
+
+- Utopie : arbres, cyprès, haies et retombées des recettes (`tree`, `blob`, `trail`, `bed`…) ne disent que l'endroit. `town/greens.rs` les retrouve au chargement et,
+  à moins de 135 m, met à leur place les plantes de `flora.rs` (tri sur la carte graphique : `city_greens.wgsl`) ; `ALL` : formes, nombres, portée.
+- `town/terraces.rs` meuble les toits des sept styles à moins de 122 m (édicules, gaines, ventilateurs, citernes, verrières, bancs, dalles le long des bords) et habille
+  les boîtes de machines nues. `chosen` : ce que pose chaque style. Le test `where_to_look` donne des lieux d'où voir chaque objet.

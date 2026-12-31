@@ -3,10 +3,11 @@
 fn city_leaf(tint: f32) -> vec3f { return vec3f(0.05, 0.08, 0.03); }
 
 // Of each matter (30 to 40): side of its tile, metres; how much its relief spreads the light once
-// too far to be seen; by what steps each building is moved along it.
+// too far to be seen; by what steps each building is moved along it
+// (the bays of 8 m stay where they are: town/fronts.rs stands between them).
 const TILE_SIDE: array<f32, 11> = array<f32, 11>(24.0, 32.0, 32.0, 24.0, 48.0, 24.0, 40.0, 8.0, 16.0, 32.0, 8.0);
 const TILE_ROUGH: array<f32, 11> = array<f32, 11>(0.10, 0.09, 0.05, 0.09, 0.07, 0.006, 0.04, 0.05, 0.12, 0.10, 0.02);
-const TILE_STEP: array<f32, 11> = array<f32, 11>(8.0, 0.5, 0.5, 1.0, 0.5, 6.0, 0.625, 0.25, 0.25, 0.4, 0.5);
+const TILE_STEP: array<f32, 11> = array<f32, 11>(8.0, 8.0, 8.0, 8.0, 0.5, 6.0, 0.625, 0.25, 0.25, 0.4, 0.5);
 // Most tiles are made of cases that may stand in any order (tools/ville/matieres/dessins.py): metres across
 // and up, 0: the tile is one piece.
 const CELL: array<vec2f, 11> = array<vec2f, 11>(vec2f(8.0, 24.0), vec2f(8.0), vec2f(8.0, 16.0), vec2f(8.0, 4.0), vec2f(16.0), vec2f(0.0), vec2f(10.0), vec2f(0.0), vec2f(0.0), vec2f(6.4, 32.0), vec2f(0.0));
@@ -112,10 +113,10 @@ fn windows_lit(uv: vec2f, glass: f32, id: f32, place: vec2f, own: vec2f, fu: f32
     var out = vec3f(0.0);
     let far_ = smoothstep(0.30, 0.95, max(fu, fv * 0.55));
     let storey = floor(uv.y / 4.0);
-    // Some floors are dark, some lit from end to end; along the others, runs of rooms.
+    // Some floors are dark, some lit from end to end; along the others, runs of rooms (whole ones: 4 m).
     let level = grain3(vec3f(storey, own * 977.0));
     let group = grain3(vec3f(floor(uv.y / 24.0), floor(uv.x / 48.0), own.x * 613.0));
-    let run = grain3(vec3f(storey, floor(uv.x / 9.0 + 3.0 * level.z), own.y * 433.0));
+    let run = grain3(vec3f(storey, floor((floor(uv.x / 4.0) * 4.0 + 2.0) / 9.0 + 3.0 * level.z), own.y * 433.0));
     let of_floor = clamp(share * (0.15 + 1.7 * group.x) * select(select(0.35, 2.4, run.x < 0.36), 0.06, level.x < 0.34) + select(0.0, 0.85, level.x > 0.94 && share > 0.03), 0.0, 0.95);
     if (far_ < 1.0) {
         let h = grain3(vec3f(floor(id * 255.0 + 0.5) + 256.0 * level.y, place + own * 131.0));
@@ -476,9 +477,12 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     // its number; metalwork as much over it. Plain pieces all, without windows nor relief.
     let set_ = i.part.x - round(i.part.x);
     let laid = abs(set_) > 0.33;
-    let metalwork = set_ > 0.33;
+    // (And real panes, in the windows of town/fronts.rs.)
+    let pane = set_ > 0.33 && id == 6;
+    let metalwork = set_ > 0.33 && !pane;
     let painted = id == 8;
     if (metalwork) { id = 8; }
+    if (pane) { id = 3; }
     // (Metres under the deck. The small things carry theirs, tens of metres, with their number.)
     let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88 && kind < 95 || kind > 118 && kind < 135;
     let deep = select(DECK_AT - i.model.y, floor(i.tone.w) * 10.0 + select(-1.0, 90.0, i.tone.w >= 1.0) - i.model.y, small);
@@ -740,6 +744,10 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
             let under = ceil(uv.y / trim.every.y) * trim.every.y - uv.y;
             stains -= 0.13 * exp(-under / 1.6) * (0.3 + 0.7 * grain3(vec3f(floor(uv.x * 3.0), floor(uv.y / trim.every.y), own.x * 7.0)).x) * smoothstep(0.30, 0.10, fp);
         }
+    }
+    if (pane) {
+        a = vec4f(0.5, 1.0, 0.1, 1.0);
+        b = vec4f(0.5, 0.5, 0.0, grain3(vec3f(floor(uv / 4.0), own.y * 41.0)).x);
     }
     a.g *= shut_in;
     a.r = clamp(a.r + stains * (1.0 - a.a), 0.0, 1.0);

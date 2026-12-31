@@ -16,13 +16,15 @@ use crate::flora_city::{CityForm, CityMesh, Style, is_small, natural};
 /// Most triangles added to a building: once the ladders and doors are there, then the copings, the handrails, the machines.
 const FEET: usize = 2_400;
 const COPINGS: usize = 3_600;
-const RAILS: usize = 9_300;
-const MOST: usize = 9_950;
+const RAILS: usize = 11_000;
+const MOST: usize = 11_650;
 /// The step of the offsets of what is thin, metres (as in ground_trees.wgsl); they go 31 steps each way.
 const FINE: f32 = 0.004;
+/// The step of the way to the point what is larger goes into (as there too).
+const COARSE: f32 = 0.15;
 /// Matters (tools/ville/kit.py).
-const TRIM: f32 = 37.0;
-const MACHINE: f32 = 38.0;
+pub(super) const TRIM: f32 = 37.0;
+pub(super) const MACHINE: f32 = 38.0;
 /// How far in from the edge a handrail stands, and how high, metres.
 const INSET: f32 = 0.24;
 const HIGH: f32 = 1.05;
@@ -92,6 +94,11 @@ impl Shape {
 
     /// The heights at which a plumb line goes through it.
     pub(super) fn levels(&self, p: Vec3) -> impl Iterator<Item = f32> {
+        self.levels_of(p).map(|l| l.1)
+    }
+
+    /// The same, each with the number of its triangle.
+    pub(super) fn levels_of(&self, p: Vec3) -> impl Iterator<Item = (usize, f32)> {
         self.cells[self.cell(p.z) * self.side + self.cell(p.x)].iter().filter_map(move |&k| {
             let t = &self.tris[k as usize];
             if t.n.y.abs() < 0.02 {
@@ -99,12 +106,12 @@ impl Shape {
             }
             let side = |a: Vec3, b: Vec3| ((b.z - a.z) * (p.x - a.x) - (b.x - a.x) * (p.z - a.z)) * t.n.y.signum();
             let inside = (0..3).all(|k| side(t.p[k], t.p[(k + 1) % 3]) >= -1e-4);
-            inside.then(|| t.p[0].y - ((p.x - t.p[0].x) * t.n.x + (p.z - t.p[0].z) * t.n.z) / t.n.y)
+            inside.then(|| (k as usize, t.p[0].y - ((p.x - t.p[0].x) * t.n.x + (p.z - t.p[0].z) * t.n.z) / t.n.y))
         })
     }
 
     /// Whether a point is on a level floor with `high` metres of air over it.
-    fn free(&self, p: Vec3, high: f32) -> bool {
+    pub(super) fn free(&self, p: Vec3, high: f32) -> bool {
         let mut floor = false;
         for y in self.levels(p) {
             floor |= (y - p.y).abs() < 0.03;
@@ -121,7 +128,7 @@ impl Shape {
     }
 
     /// Whether the wall whose plane goes through `p`, facing `n`, is there, flat and bare.
-    fn wall(&self, p: Vec3, n: Vec3) -> bool {
+    pub(super) fn wall(&self, p: Vec3, n: Vec3) -> bool {
         let from = p + n * 0.9;
         let mut near = f32::MAX;
         let mut cells = [p, from].map(|q| self.cell(q.z) * self.side + self.cell(q.x)).to_vec();
@@ -144,7 +151,7 @@ impl Shape {
 
 /// A side of a roof, the roof on its left: one that ends over the void, or meets a wall.
 #[derive(Clone, Copy)]
-struct Side {
+pub(super) struct Side {
     a: Vec3,
     b: Vec3,
     sky: f32,
@@ -157,29 +164,29 @@ struct Side {
 }
 
 /// A level stretch of roof: metres square, how wide it is where it is least; whether a door opens on it.
-struct Roof {
-    area: f32,
-    wide: f32,
+pub(super) struct Roof {
+    pub(super) area: f32,
+    pub(super) wide: f32,
     door: bool,
 }
 
 /// Sides that follow one another, straight ones made one.
-struct Line {
-    p: Vec<Vec3>,
-    sky: f32,
+pub(super) struct Line {
+    pub(super) p: Vec<Vec3>,
+    pub(super) sky: f32,
     planed: f32,
-    matter: f32,
-    roof: u32,
+    pub(super) matter: f32,
+    pub(super) roof: u32,
 }
 
 impl Line {
-    fn long(&self) -> f32 {
+    pub(super) fn long(&self) -> f32 {
         self.p.windows(2).map(|w| w[0].distance(w[1])).sum()
     }
 }
 
 /// The level sides of its roofs: those over the void, and those at the foot of a wall; then the roofs.
-fn sides(m: &CityMesh, s: &Shape) -> ([Vec<Side>; 2], Vec<Roof>) {
+pub(super) fn sides(m: &CityMesh, s: &Shape) -> ([Vec<Side>; 2], Vec<Roof>) {
     let key = |k: u32| m.v[k as usize].pos.map(f32::to_bits);
     let mut across = HashMap::with_capacity(m.i.len());
     for (k, t) in m.i.chunks_exact(3).enumerate() {
@@ -240,12 +247,12 @@ fn sides(m: &CityMesh, s: &Shape) -> ([Vec<Side>; 2], Vec<Roof>) {
 }
 
 /// Out of the roof whose side it is.
-fn outward(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn outward(a: Vec3, b: Vec3) -> Vec3 {
     vec3(a.z - b.z, 0.0, b.x - a.x).normalize_or_zero()
 }
 
 /// Puts sides end to end; `bends`: lines that turn stay one.
-fn lines(sides: &[Side], bends: bool) -> Vec<Line> {
+pub(super) fn lines(sides: &[Side], bends: bool) -> Vec<Line> {
     let key = |p: Vec3| p.to_array().map(f32::to_bits);
     let mut from: HashMap<_, Vec<usize>> = HashMap::new();
     let mut ends: HashMap<_, u32> = HashMap::new();
@@ -330,6 +337,22 @@ fn stretches(line: &Line, gaps: &[Vec3], good: impl Fn(Vec3, Vec3) -> bool) -> V
     out
 }
 
+/// The same line with fewer points where it bends little: what is left out was within a hand of it (a rail along a smooth
+/// curve would cost as much as ten).
+fn eased(p: &[Vec3]) -> Vec<Vec3> {
+    let mut out = vec![p[0]];
+    let mut from = 0;
+    for k in 2..p.len() {
+        let way = (p[k] - p[from]).normalize_or_zero();
+        if p[from + 1..k].iter().any(|q| (*q - p[from]).cross(way).length() > 0.15) {
+            from = k - 1;
+            out.push(p[from]);
+        }
+    }
+    out.push(p[p.len() - 1]);
+    out
+}
+
 /// A line moved into the roof and up; with the planes in which its pieces meet.
 fn moved(p: &[Vec3], inward: f32, up: f32) -> Vec<(Vec3, Vec3)> {
     let n = p.len();
@@ -354,12 +377,14 @@ pub(super) struct Smith<'a> {
     pub(super) bare: usize,
 }
 
-/// How it goes away with the distance: not at all, drawn in to its middle line, or down into the roof it lies on.
+/// How it goes away with the distance: not at all, drawn in to its middle line, down into the roof it lies on, or whole into a
+/// point (its foot, less than four metres from any corner).
 #[derive(Clone, Copy, PartialEq)]
-enum Fades {
+pub(super) enum Fades {
     Never,
     In,
     Down,
+    Into(Vec3),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -373,11 +398,14 @@ impl Smith<'_> {
         self.m.i.len() / 3 - self.bare
     }
 
-    fn put(&mut self, at: Vec3, off: Vec3, normal: Vec3, uv: Vec2, matter: f32, fades: Fades) {
+    pub(super) fn put(&mut self, at: Vec3, off: Vec3, normal: Vec3, uv: Vec2, matter: f32, fades: Fades) {
         // (As `house` in ground_city_tones.wgsl tells them: metalwork, or plain pieces of the matter of the wall.)
         let set = if fades == Fades::Down || matter < TRIM { matter - 0.4 } else { matter + 0.4 };
-        let storeys = matter < 33.5 || matter == 39.0;
-        let (at, part) = if fades != Fades::Never {
+        let storeys = (matter < 33.5 || matter == 39.0) && !matches!(fades, Fades::Into(_));
+        let (at, part) = if let Fades::Into(to) = fades {
+            let o = ((to - at - off) / COARSE).round().clamp(Vec3::splat(-31.0), Vec3::splat(31.0)) + 32.0;
+            (at + off, [200.0 + set, (self.sky * 63.0).round() + 64.0 * (o.x + 64.0 * (o.y + 64.0 * o.z))])
+        } else if fades != Fades::Never {
             let (at, off) = if fades == Fades::Down { (at + vec3(off.x, 0.0, off.z), off * Vec3::Y) } else { (at, off) };
             let o = (off / FINE).round().clamp(Vec3::splat(-31.0), Vec3::splat(31.0)) + 32.0;
             // (Four numbers of six bits: a float holds twenty-four.)
@@ -390,7 +418,7 @@ impl Smith<'_> {
 
     /// A bar from `a` to `b`, cut there by planes; `side`: its first axis, `half` how far it goes each way along that one
     /// and along the other. Closed at the end `b` if told.
-    fn cut_bar(&mut self, [a, b]: [(Vec3, Vec3); 2], side: Vec3, half: [f32; 2], cut: Cut, matter: f32, fades: Fades, shut: bool) {
+    pub(super) fn cut_bar(&mut self, [a, b]: [(Vec3, Vec3); 2], side: Vec3, half: [f32; 2], cut: Cut, matter: f32, fades: Fades, shut: bool) {
         let long = a.0.distance(b.0);
         let way = (b.0 - a.0) / long.max(1e-4);
         let u = (side - way * side.dot(way)).normalize();
@@ -668,7 +696,7 @@ impl Smith<'_> {
 }
 
 /// The first ones matter most: long, under the open sky (not down in a street), at the levels round those one lands on.
-fn sorted(mut lines: Vec<Line>) -> Vec<Line> {
+pub(super) fn sorted(mut lines: Vec<Line>) -> Vec<Line> {
     let last = |l: &Line| {
         let y = l.p[0].y;
         (1.0 - l.sky) * 6.0 + ((35.0 - y).max(0.0) * 2.0 + (y - 110.0).max(0.0)) / 25.0 - l.long().min(120.0) / 50.0
@@ -790,7 +818,7 @@ pub fn dress(m: &mut CityMesh, kind: CityForm, style: Style) {
         let least = std::cell::Cell::new(0.8f32);
         let good = |p: Vec3, o: Vec3| {
             let w = breadth(p, o);
-            let good = w > 0.15 && s.drop(p + o * (0.3 + l.planed.min(0.5))) > 0.25;
+            let good = w > 0.15 && (s.drop(p + o * (0.3 + l.planed.min(0.5))) > 0.25 || s.drop(p + o * 0.8) > 0.25);
             if good { least.set(least.get().min(w)); }
             good
         };
@@ -832,6 +860,9 @@ pub fn dress(m: &mut CityMesh, kind: CityForm, style: Style) {
             }
             while l.p.len() > 1 && !over(l.p[0], l.p[1]) {
                 l.p.remove(0);
+            }
+            if l.p.len() > 2 {
+                l.p = eased(&l.p);
             }
             let long = l.long();
             // (Told before it is made: posts, and the rails between the corners.)
@@ -879,12 +910,13 @@ mod tests {
             let (mut most, mut bytes, mut railed) = (0, 0, 0);
             for kind in CITY_FORMS.into_iter().filter(|k| takes(*k) && crate::flora_city::is_built(*k as usize, style)) {
                 let [mut m, ..] = meshes(kind, style);
+                crate::town::rounds::smooth(&mut m, kind, style);
                 let (v, i) = (m.v.len(), m.i.len());
                 dress(&mut m, kind, style);
                 let [large, tall] = natural(kind);
                 let more = (m.i.len() - i) / 3;
                 (most, bytes, railed) = (more.max(most), bytes + (m.v.len() - v) * size_of::<Vertex>() + more * 12, railed + (more > 500) as usize);
-                assert!(more <= 10_000, "{style:?} {kind:?}: {more} triangles more");
+                assert!(more <= 12_000, "{style:?} {kind:?}: {more} triangles more");
                 assert!(m.i[i..].iter().all(|k| (v..m.v.len()).contains(&(*k as usize))));
                 for q in &m.v[v..] {
                     assert!((Vec3::from(q.normal).length() - 1.0).abs() < 1e-3, "{style:?} {kind:?}: normal {:?}", q.normal);

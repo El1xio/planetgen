@@ -106,7 +106,7 @@ impl Beacons {
     fn lists(&self) -> impl Iterator<Item = (usize, [u32; 2])> {
         let lods = self.draws.size() as usize / 16 / self.parts.len();
 // (From afar, only those that flash.)
-        self.parts.iter().enumerate().filter(|(_, p)| p[1] > 0).flat_map(move |(kind, &[first, all, flashing])| (0..lods).map(move |lod| (kind * lods + lod, [first, if lod < 2 { all } else { flashing }])))
+        self.parts.iter().enumerate().filter(|(_, p)| p[1] > 0).flat_map(move |(kind, &[first, all, flashing])| (0..lods).map(move |lod| (kind * lods + lod, [first, if lod < 3 { all } else { flashing }])))
     }
 
     /// Takes the counts of the lists from the draws of the buildings (five words each), once they are sown.

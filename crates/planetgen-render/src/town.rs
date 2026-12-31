@@ -5,11 +5,15 @@
 
 pub mod decks;
 mod dress;
+mod fronts;
 mod signs;
 pub mod map;
 mod plan;
+pub mod greens;
+mod rounds;
 mod shops;
 pub mod roofs;
+mod terraces;
 pub mod walls;
 
 use std::collections::HashMap;
@@ -22,16 +26,16 @@ use crate::beacons::{Beacons, Lamps};
 use crate::plumes::{Mouths, Plumes};
 use crate::city_looks::CityLooks;
 use crate::flora::Vertex;
-use crate::flora_city::{self, CITY_FORMS, CITY_KINDS, CityMesh, Style, is_block, is_small};
+use crate::flora_city::{self, CITY_FORMS, CITY_KINDS, CityForm, CityMesh, Style, is_block, is_small};
 pub use plan::{DECK, seek};
 use plan::{BATCHES, Batch, Number, Quarter, SITES, Temper};
 
 /// How far down the buildings go under their foot, metres (as in ground_city.wgsl).
 pub const ABYSS: f64 = 4000.0;
 
-/// Meshes a form is drawn with: near, middle, far, and far again up to the horizon (without shadow
-/// from the finest maps).
-pub const LODS: usize = 4;
+/// Meshes a form is drawn with: near with all that is only seen from close by (dress.rs and the like), near, middle, far,
+/// and far again up to the horizon (without shadow from the finest maps).
+pub const LODS: usize = 5;
 pub const LISTS: usize = SPEEDERS + 2 * (flora_city::MODELS - 1);
 /// After those of the kinds, the other models of the speeders: near and middle of each (the same in ground_city_sow.wgsl).
 pub const SPEEDERS: usize = CITY_KINDS * LODS;
@@ -40,12 +44,12 @@ const ROOM_SPEEDERS: [u32; 2] = [500, 4_000];
 
 /// What a list holds: its kind, and which mesh of it.
 pub fn list_of(list: usize) -> (usize, usize) {
-    if list < SPEEDERS { (list / LODS, list % LODS) } else { (SPEEDER, (list - SPEEDERS) % 2) }
+    if list < SPEEDERS { (list / LODS, list % LODS) } else { (SPEEDER, 1 + (list - SPEEDERS) % 2) }
 }
 
-/// Room for each kind: near, middle, far, horizon.
+/// Room for each kind: close by, near, middle, far, horizon.
 fn room(kind: usize) -> [u32; LODS] {
-    match kind {
+    let [near, middle, far, horizon] = match kind {
         // (Four look alike in the place of one, unevenly: together they hold more than all there are.)
         0..=3 | 24..=35 | 64..=75 => [500, 3_500, 42_000, 90_000],
         20 => [1_000, 8_000, 60_000, 60_000],
@@ -68,13 +72,14 @@ fn room(kind: usize) -> [u32; LODS] {
         22 => [3_000, 30_000, 60_000, 1],
         23 => [100, 400, 2_000, 1],
         _ => [6_000, 24_000, 40_000, 1],
-    }
+    };
+    [if is_small(kind) || kind == CityForm::Plaza as usize { 1 } else { 90 }, near, middle, far, horizon]
 }
 
 /// Room for those that pass from one mesh to the next: each is then drawn with both, one dissolving into
-/// the other.
+/// the other. (Nothing passes from close by to near: by then what is only seen from close by is gone.)
 fn passing(kind: usize) -> [u32; LODS] {
-    match kind {
+    let [near, middle, far, horizon] = match kind {
         0..=3 | 24..=35 | 50..=55 | 63..=75 | 95..=98 => [150, 1_100, 11_000, 11_000],
         20 => [300, 2_500, 10_000, 10_000],
         36..=49 | 56..=62 | 76..=87 | 99..=106 => [100, 500, 2_500, 2_500],
@@ -84,8 +89,9 @@ fn passing(kind: usize) -> [u32; LODS] {
         119..=131 => [60, 400, 400, 0],
         132..=134 => [100, 800, 800, 0],
         4..=13 | 21 => [150, 1_000, 5_000, 5_000],
-        _ => [0; LODS],
-    }
+        _ => [0; 4],
+    };
+    [0, near, middle, far, horizon]
 }
 
 /// A megablock kilometres away: a box as high as most of its roofs, and the masses that stand out of
@@ -168,6 +174,8 @@ pub struct Town {
     pub beacons: Beacons,
     /// What its works breathe out.
     pub plumes: Plumes,
+    /// What grows on them, near by.
+    pub greens: Option<greens::Greens>,
     /// First index, count and base vertex, by kind x LODS + mesh.
     parts: Vec<(u32, u32, i32)>,
     /// First instance and room of each list: kind x LODS + lod.
@@ -187,23 +195,50 @@ impl Town {
         // (No mesh for those it does not build: the plan has none of them.)
         let none = CityMesh::default();
         let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
-        let solids = std::sync::Arc::new(walls::Solids::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
         let decks = std::sync::Arc::new(decks::Decks::new(|k| all[k].as_ref().map(|f| &f[0])));
         for (kind, forms) in all.iter().enumerate().filter_map(|(k, f)| f.as_ref().map(|f| (k, f))) {
             lamps.add(kind, &forms[0]);
             mouths.add(kind, style, &forms[0]);
         }
-        // (Those above look for flat roofs and tips: only then come handrails and ladders, and what stands before the shops.)
-        let bare = std::sync::Mutex::new(all.iter_mut().zip(CITY_FORMS));
+        // (Those above look for flat roofs and tips, and the lamps for the first of equal corners: only then are the rounds made
+        // round. One bumps into those; then come handrails and ladders, and what stands before the shops.)
+        let rough = std::sync::Mutex::new(all.iter_mut().zip(CITY_FORMS));
         std::thread::scope(|s| {
             for _ in 0..8 {
                 s.spawn(|| loop {
-                    let Some((forms, form)) = bare.lock().expect("a building").next() else { break };
+                    let Some((forms, form)) = rough.lock().expect("a building").next() else { break };
+                    if let Some(f) = forms.as_mut().filter(|_| rounds::takes(form)) {
+                        rounds::smooth(&mut f[0], form, style);
+                    }
+                });
+            }
+        });
+        let solids = std::sync::Arc::new(walls::Solids::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0]))));
+        // (What these add goes to the end of the triangles, which `near` leaves out: `added` of them.)
+        let mut added = vec![0; all.len()];
+        let bare = std::sync::Mutex::new(all.iter_mut().zip(CITY_FORMS).zip(&mut added));
+        let plots = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| loop {
+                    let Some(((forms, form), added)) = bare.lock().expect("a building").next() else { break };
                     if let Some(f) = forms {
+                        if Town::has_greens(style) {
+                            let own = greens::plant(&mut f[0], form);
+                            plots.lock().expect("plots").push((form as usize, own));
+                        }
+                        let mut from = f[0].i.len();
                         if dress::takes(form) {
                             dress::dress(&mut f[0], form, style);
+                            let dressed = f[0].i.len();
+                            terraces::fit(&mut f[0], form, style);
+                            fronts::fit(&mut f[0], form, style, dressed);
                         }
+                        *added = f[0].i.len() - from;
                         shops::fit(f, form, style);
+                        // (Nothing is added to what `fit` may take triangles from: the wares.)
+                        from = from.min(f[0].i.len());
+                        f[0].i[from..].rotate_left(*added);
                     }
                 });
             }
@@ -221,8 +256,9 @@ impl Town {
             // (Towers and ships keep the same mesh up to the horizon.)
             // (A tile of the slab is a box already.)
             let far = (is_block(kind) && !flora_city::is_slab(kind)).then(|| outline(&forms[2]));
-            for m in forms.iter().chain(&far) {
-                parts.push((i.len() as u32, m.i.len() as u32, v.len() as i32));
+            parts.push((i.len() as u32, forms[0].i.len() as u32, v.len() as i32));
+            for (lod, m) in forms.iter().chain(&far).enumerate() {
+                parts.push((i.len() as u32, (m.i.len() - if lod == 0 { added[kind] } else { 0 }) as u32, v.len() as i32));
                 v.extend(&m.v);
                 i.extend(&m.i);
             }
@@ -258,6 +294,7 @@ impl Town {
             solids,
             beacons: lamps.done(device, LODS),
             plumes: mouths.done(device, LODS),
+            greens: greens::Greens::new(device, &plots.into_inner().expect("plots"), &firsts),
             parts,
             firsts,
             rooms,
@@ -271,7 +308,7 @@ impl Town {
         (0..LISTS)
             .flat_map(|k| {
                 let lod = list_of(k).1;
-                let (first, count, base) = self.parts[k - lod + lod.max(lean as usize)];
+                let (first, count, base) = self.parts[k - lod + lod.max(2 * lean as usize)];
                 [count, 0, first, base as u32, 0]
             })
             .collect()

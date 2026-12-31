@@ -121,7 +121,7 @@ const HORIZON: usize = DISTANT + KINDS;
 const UNDERFOOT: usize = HORIZON + KINDS;
 const LISTS: usize = UNDERFOOT + flora::SMALL.len();
 /// Lists there is room for: those, or the ones of a city (town.rs). As in the shaders.
-const MOST_LISTS: usize = 554;
+const MOST_LISTS: usize = 690;
 const _: () = assert!(LISTS <= MOST_LISTS && town::LISTS <= MOST_LISTS);
 const ROOM_UNDERFOOT: [u32; flora::SMALL.len()] = [70_000, 14_000, 14_000, 20_000, 24_000];
 const ROOM_CAVES: u32 = 48;
@@ -415,6 +415,8 @@ struct Programs {
     fade: Option<wgpu::RenderPipeline>,
     /// The near squares of the towns whose trees are cut out leaf by leaf.
     leafy: Option<wgpu::RenderPipeline>,
+    /// The plants of the towns to come (town/greens.rs).
+    green: Option<wgpu::RenderPipeline>,
     /// The lamps on its towers (beacons.rs).
     beacon: Option<wgpu::RenderPipeline>,
     /// What its works breathe out (plumes.rs).
@@ -1360,15 +1362,22 @@ impl Ground {
             self.asked_radius = radius(p);
             self.asked_cam = Some(*cam);
         }
+        let greens = town.and_then(|t| t.greens.as_ref()).filter(|_| plants && cam.altitude < 5000.0);
+        let greens_bg = greens.map(|g| {
+            g.sow(device, queue, encoder, u.eye, &pipes.parts, &pipes.between, &stock.plants, &stock.args);
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("greens"), layout: &pipes.stock_layouts[1], entries: &[wgpu::BindGroupEntry { binding: 3, resource: g.plants.as_entire_binding() }] })
+        });
         // Near and far plants lie in lists of their own: the finest map is all among the first, the
         // widest among the others.
         let far_list = |k: usize| k < 2 * KINDS && k % 2 == 1;
         // (What the plants of a list are, whichever its mesh.)
         let forms = forms(kin(p));
+        // (Lists with room for one: what its style does not build, and a level small things never have.)
+        let holds = |list: usize| town.is_none_or(|t| t.rooms[list][1] > 1);
         let shows = |k: usize, list: usize| if town.is_some() {
             // (Speeders and what stands on the squares are too small for the wide maps.)
             let (kind, lod) = town::list_of(list);
-            if crate::flora_city::is_small(kind) && !crate::flora_city::is_plate(kind) && !crate::flora_city::is_ware(kind) { lod == 0 && k < 2 || lod == 1 && k == 1 } else { lod < 3 || k == 3 }
+            if crate::flora_city::is_small(kind) && !crate::flora_city::is_plate(kind) && !crate::flora_city::is_ware(kind) { lod == 1 && k < 2 || lod == 2 && k == 1 } else { lod < 4 || k == 3 }
         } else if list >= UNDERFOOT { k == 0 && u.near[2] > 0 } else { list < HORIZON && match k {
             0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
             1 => cam.altitude > 600.0 || list < DISTANT,
@@ -1390,21 +1399,15 @@ impl Ground {
         queue.write_buffer(&stock.casts.each, 0, &each);
         // The nearest first: they hide much of the others, which are then never coloured.
         let rank = |k: usize| if town.is_some() { town::list_of(k).1 } else if k >= UNDERFOOT { 0 } else if k >= HORIZON { 4 } else if k >= DISTANT { 3 } else if k >= 2 * KINDS { 0 } else { 1 + k % 2 };
-        // (Nor those of a city with room for one: what its style does not build, and a level small things never have.)
-        let used = |k: usize| town.is_none_or(|t| t.rooms[k][1] > 1);
-        let ranked = |r| (0..count).filter(move |&k| rank(k) == r && used(k));
+        let ranked = |r| (0..count).filter(move |&k| rank(k) == r && holds(k));
         if plants {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: crate::clock::worked("plants casting shadows") });
             pass.set_bind_group(0, &stock.casts.bg, &[]);
             pass.set_bind_group(1, &stock.casts.each_bg, &[0]);
             pass.set_bind_group(2, &stock.casts.groups_bg, &[]);
             pass.set_pipeline(&pipes.casts.measure);
-            pass.dispatch_workgroups(1, 1, 1);
-            if town.is_some() {
-                // (The other models of the speeders, which come after two hundred lists.)
-                pass.set_bind_group(1, &stock.casts.each_bg, &[(town::SPEEDERS * CAST_STRIDE) as u32]);
-                pass.dispatch_workgroups(1, 1, 1);
-            }
+            // (Two hundred and thirty lists at a time.)
+            pass.dispatch_workgroups(MOST_LISTS as u32 / 230, 1, 1);
         }
         for k in 0..SHADOWS {
             if kept[k] {
@@ -1416,7 +1419,7 @@ impl Ground {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plants casting shadows"), timestamp_writes: crate::clock::worked("plants casting shadows") });
                 pass.set_bind_group(0, &casts.bg, &[]);
                 pass.set_pipeline(&pipes.casts.choose);
-                for list in (0..count).filter(|&list| shows(k, list) && used(list)) {
+                for list in (0..count).filter(|&list| holds(list) && shows(k, list)) {
                     pass.set_bind_group(1, &casts.each_bg, &[((k * MOST_LISTS + list) * CAST_STRIDE) as u32]);
                     pass.dispatch_workgroups_indirect(&casts.groups, list as u64 * 12);
                 }
@@ -1442,6 +1445,10 @@ impl Ground {
                     pass.set_vertex_buffer(1, casts.kept.slice(firsts[list] as u64 * 4..));
                     pass.draw_indexed_indirect(&casts.draws, list as u64 * 20);
                 }
+                if let (Some(g), Some(bg), true) = (greens, &greens_bg, k < 2) {
+                    pass.set_bind_group(2, bg, &[]);
+                    g.draw(&mut pass, &pipes.flora_vertices, &pipes.flora_indices, true);
+                }
             }
         }
         let flags = std::env::var("PGX").unwrap_or_default();
@@ -1452,7 +1459,7 @@ impl Ground {
             t.plumes.count(encoder, &stock.args);
         }
         // (Kind and level of the near squares, where there are trees on them.)
-        let square = programs.leafy.as_ref().filter(|_| matches!(Style::of(p), Style::Panes | Style::Shells)).map(|l| (l, CityForm::Plaza as usize * 4));
+        let square = programs.leafy.as_ref().filter(|_| Style::of(p) == Style::Panes).map(|l| (l, CityForm::Plaza as usize * town::LODS + 1));
         // The depth of the buildings alone first: a wall costs far more to colour than to place, and most
         // of them are hidden. (Not the squares with trees, whose crowns are cut out of their triangles.)
         let first = programs.stand.as_ref().filter(|_| plants && !flags.contains('p'));
@@ -1513,6 +1520,10 @@ impl Ground {
                 pass.set_vertex_buffer(1, stock.plants.slice(room[0] as u64 * 48..));
                 pass.draw_indexed_indirect(&s.fades, list as u64 * 20);
             }
+        }
+        if let (Some(g), Some(green)) = (greens, &programs.green) {
+            pass.set_pipeline(green);
+            g.draw(&mut pass, &pipes.flora_vertices, &pipes.flora_indices, false);
         }
         if let (true, Some(beacon), Some(t)) = (plants, &programs.beacon, town) {
             pass.set_pipeline(beacon);
@@ -1666,10 +1677,14 @@ fn source(parts: &[&str], variant: usize) -> String {
             ("let old = soil.albedo * (", "let old = town_top(q, p) * soil.albedo * ("),
             ("struct PlantOut {\n    @builtin(position) pos: vec4f,", "struct PlantOut {\n    @builtin(position) @invariant pos: vec4f,"),
             ("    o.normal = pn[1];\n", "    // (Those that pass from one mesh to the next only throw their shadow from here.)\n    if (i.look.w > 900.0) { o.pos = vec4f(0.0, 0.0, 0.0, 0.0); }\n    o.normal = pn[1];\n"),
-            ("        o.uv.y += o.model.y - built(i,", "        // (A sign has measures of its own: neon_sign in ground_city_neon.wgsl.)\n        if ((abs(i.part.x - 42.0) < 0.5 && (city_style() == 2 || city_style() > 6)) || (i.part.x > 43.5 && i.part.x < 99.0)) { o.uv = i.uv * 64.0; return o; }\n        o.uv.y += o.model.y - built(i,"),
+            ("        o.uv.y += o.model.y - built(i,", "        // (A sign has measures of its own: neon_sign in ground_city_neon.wgsl.)\n        if (is_lump(i)) { o.uv = vec2f(o.model.x + 0.6 * o.model.z, o.model.y + 0.6 * o.model.z); return o; }\n        if ((abs(i.part.x - 42.0) < 0.5 && (city_style() == 2 || city_style() > 6)) || (i.part.x > 43.5 && i.part.x < 99.0)) { o.uv = i.uv * 64.0; return o; }\n        o.uv.y += o.model.y - built(i,"),
+            // (Only the plants of the towns to come go through fs_plant there: town/greens.rs.)
+            ("    if (part > 19.5) { turn_shade(i.pos.xy); return house(i, uv_x, uv_y, at_x, at_y); }\n", ""),
+            ("leaf = city_leaf(tint);", "leaf = i.tone.rgb;"),
+            ("    if (foggy(mono)) { let at", "    col += alb * mix(u.city.rgb, vec3f(1.0, 0.85, 0.66), 0.5) * city_night() * 0.018 * open;\n    if (foggy(mono)) { let at"),
             ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21 || kind > 23)"),
-            ("array<Args, 47>", "array<Args, 554>"),
-            ("array<vec4u, 47>", "array<vec4u, 554>"),
+            ("array<Args, 47>", "array<Args, 690>"),
+            ("array<vec4u, 47>", "array<vec4u, 690>"),
             ("bad += 700.0 * city_shut(q);", "bad += 9000.0 * built_at(q, 0.5);"),
             ("probe[3] = to.y;", "probe[3] = to.y;\n    city_sound(top);"),
         ] {
@@ -2161,6 +2176,7 @@ impl Programs {
                 stand: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "", true, &plant_buffers)),
                 fade: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_fade", true, &plant_buffers)),
                 leafy: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_leafy", true, &plant_buffers)),
+                green: city.then(|| render("greens", lit, &tree_m, "vs_plant", "fs_plant", true, &plant_buffers)),
                 beacon: city.then(|| render("tower lamps", lit, &tree_m, "vs_beacon", "fs_beacon", true, &[Some(beacons::LAYOUT), plant_buffers[1].clone()])),
                 plume: city.then(|| {
                     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2378,7 +2394,7 @@ mod tests {
         assert!(land.contains("e - sunk(q)") && land.contains("town_sun(cs") && land.contains("@group(3) @binding(0) var<uniform> chart"));
         assert!(trees.contains("@invariant pos") && trees.contains("i.look.w > 900.0") && trees.contains("kind == 20 || kind == 21 || kind > 23)"));
         assert!(plants.contains(&format!("const SPEEDERS: u32 = {}u;", town::SPEEDERS)));
-        assert!(plants.contains("array<vec4u, 554>") && plants.contains("array<Args, 554>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
+        assert!(plants.contains("array<vec4u, 690>") && plants.contains("array<Args, 690>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
     }
 
     #[test]

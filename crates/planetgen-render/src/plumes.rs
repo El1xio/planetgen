@@ -159,7 +159,7 @@ impl Mouths {
         use wgpu::util::DeviceExt;
         // (The wisps and the flares are lost far off: only what is great goes up to the horizon.)
         let lists: Vec<(usize, [u32; 2])> = self.parts.iter().flat_map(|&[kind, first, count]| {
-            let most = match kind { 57 | 58 => lods, 52 => 3, _ => 2 };
+            let most = match kind { 57 | 58 => lods, 52 => 4, _ => 3 };
             (0..most).map(move |lod| (kind as usize * lods + lod, [first, count]))
         }).collect();
         let draws: Vec<u32> = lists.iter().flat_map(|&(_, [first, count])| [count, 0, first, 0]).collect();

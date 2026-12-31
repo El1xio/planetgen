@@ -1,21 +1,21 @@
 // What stands in the city: the sites of the plan (town/plan.rs), sixty-four to a batch, the cars of
 // the skylanes, and what is set out on the squares.
-// Lists (town.rs): kind (CityForm) x 4 + 0 near, 1 middle, 2 far, 3 up to the horizon.
+// Lists (town.rs): kind (CityForm) x 5 + 0 close by, 1 near, 2 middle, 3 far, 4 up to the horizon.
 
 struct Batch { at: vec4f, what: vec4u, tone: vec4f, lane: vec4f }
 struct Quarter { a: vec4f, b: vec4f, c: vec4f }
-struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 554>, giants: array<vec4f, 41> }
+struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 689>, giants: array<vec4f, 41> }
 fn giant_table(i: i32) -> vec4f { return P.giants[i]; }
 
 @group(3) @binding(0) var<storage, read> sites: array<vec4u>;
 @group(3) @binding(1) var<storage, read> batches: array<Batch>;
 @group(3) @binding(2) var<storage, read> seen: array<u32>;
 @group(3) @binding(3) var<uniform> P: Plan;
-@group(3) @binding(4) var<storage, read_write> fades: array<Args, 554>;
+@group(3) @binding(4) var<storage, read_write> fades: array<Args, 689>;
 
 const BATCHES: u32 = 7000u;
 // First list of the other models of speeders, two to each (town.rs).
-const SPEEDERS: u32 = 540u;
+const SPEEDERS: u32 = 675u;
 
 // (As flora_city::is_block, without the squares, and is_small.)
 fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36) || (kind > 49 && kind < 56) || (kind > 62 && kind < 76) || (kind > 94 && kind < 99) || (kind > 114 && kind < 119); }
@@ -84,12 +84,14 @@ fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: ve
     var part = max(wide, 0.35 * tall);
     if (is_small(kind) && !is_ware(kind)) { part = max(size * select(2.2, 3.2, kind == 14), 4.0); }
     let k = away * P.count.z / (part * (0.88 + 0.24 * r.x)) * select(1.0, 1.25, is_slope(kind));
-    var lod = select(select(select(3u, 2u, k < 62.0), 1u, k < 18.0), 0u, k < 3.6);
-    if (is_small(kind)) { lod = min(lod, 2u); }
-    var list = u32(kind) * 4u + lod;
-    if (kind == 14 && lod < 2u) {
+    var lod = select(select(select(4u, 3u, k < 62.0), 2u, k < 18.0), 1u, k < 3.6);
+    if (is_small(kind)) { lod = min(lod, 3u); }
+    // (What dress.rs and the like add is gone at 125 m, but for doors and machines, some pixels large at 200. The squares, made by hand, have none.)
+    else if (kind != 20 && lod == 1u && length(rel.xz) < 0.71 * wide + 200.0 && -rel.y < tall + 200.0) { lod = 0u; }
+    var list = u32(kind) * 5u + lod;
+    if (kind == 14 && lod < 3u) {
         let model = speeder_model(r.x);
-        if (model > 0) { list = SPEEDERS + u32(model - 1) * 2u + lod; }
+        if (model > 0) { list = SPEEDERS + u32(model - 1) * 2u + lod - 1u; }
     }
     let lit = cloud_shade(q);
     // (The mesh is turned by the whole of it, kind and all.)
@@ -98,8 +100,8 @@ fn put_up(q: vec2f, h: f32, yaw_: f32, kind: i32, tall: f32, wide: f32, tone: ve
     // Close to the distance where it changes its mesh, both are drawn, pixel by pixel one or the other,
     // more and more the next: nothing leaps. (fs_fade, told by the place of its light; its shadow is that
     // of the coarser one, which goes with the others but is only seen by the sun.)
-    if (lod < 3u && P.fades[list].y > 0u) {
-        let end_ = array<f32, 3>(3.6, 18.0, 62.0)[lod];
+    if (lod > 0u && lod < 4u && P.fades[list].y > 0u) {
+        let end_ = array<f32, 3>(3.6, 18.0, 62.0)[lod - 1u];
         let t = (k / end_ - 0.90) / 0.10;
         if (t > 0.0) {
             let a = atomicAdd(&fades[list].count, 1u);

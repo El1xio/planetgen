@@ -25,18 +25,125 @@ struct PlantOut {
 // The metres of a building: at.w the larger of its height and its width, look.z one over the other.
 // Under its foot it goes on down into the dark, `deep` metres (the skirts of the meshes end at -0.35).
 fn built(i: PlantIn, deep: f32) -> vec3f {
+    if (is_hung(i)) { return hung_front(i).at; }
     var v = i.pos * i.at.w * vec3f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0), min(i.look.z, 1.0));
     let kind = i32(floor(i.look.x / 10.0));
     if (i.pos.y < 0.0 && (kind < 14 || kind > 19)) { v.y = i.pos.y / 0.35 * deep; }
     if (is_thin(i)) { v += thickness(i, v); }
+    else if (is_set(i)) { v += way_in(i, v); }
+    else if (is_lump(i)) { v = drawn_in(i, v); }
     // (What belongs to a shop of another trade shrinks to a point: town/shops.rs.)
     else if (i.part.x > 43.5 && ware_gone(i.part, i.look.y)) { v = vec3f(0.0); }
     return v;
 }
 
+// Lumps of leaves that have a real plant in their place near by (town/greens.rs): they draw in to a point, which their uv tell.
+fn is_lump(i: PlantIn) -> bool { return i.part.x > 42.2 && i.part.x < 42.3; }
+fn drawn_in(i: PlantIn, v: vec3f) -> vec3f {
+    let z = floor(i.uv.x / 4096.0);
+    let to = vec3f(vec2f(i.uv.x - z * 4096.0, z) / 4095.0 * 1.5 - 0.75, i.uv.y).xzy * i.at.w * vec3f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0), min(i.look.z, 1.0));
+    let c = cos(i.look.x);
+    let s = sin(i.look.x);
+    return mix(to, v, smoothstep(92.0, 110.0, distance(i.at.xyz + vec3f(c * to.x - s * to.z, to.y, s * to.x + c * to.z), G.eye.xyz)));
+}
+
 // Handrails, rungs, cables (town/dress.rs) are told by their centre lines, a hundred more in part.x; part.y holds
 // four numbers of six bits: the light, and how far this corner is from the line, steps of 4 mm.
-fn is_thin(i: PlantIn) -> bool { return i.part.x > 99.5; }
+fn is_thin(i: PlantIn) -> bool { return i.part.x > 99.5 && i.part.x < 199.5; }
+// What is larger goes whole into a point, two hundred more in part.x: the same four numbers, the way there in steps of 15 cm.
+fn is_set(i: PlantIn) -> bool { return i.part.x > 199.5 && i.part.x < 299.5; }
+fn way_in(i: PlantIn, v: vec3f) -> vec3f {
+    let n = u32(i.part.y);
+    let o = (vec3f(f32((n >> 6u) & 63u), f32((n >> 12u) & 63u), f32(n >> 18u)) - 32.0) * 0.15;
+    let to = v + o;
+    let c = cos(i.look.x);
+    let s = sin(i.look.x);
+    return o * smoothstep(95.0, 122.0, distance(i.at.xyz + vec3f(c * to.x - s * to.z, to.y, s * to.x + c * to.z), G.eye.xyz));
+}
+// The fronts (town/fronts.rs), three hundred more in part.x: told by the bay and the storey they belong to, for a house is
+// as wide as its lot says, and its storeys are 4 m high all the same: only here is it known how many it has. A bay that
+// does not fit in its stretch of wall shrinks to a point.
+fn is_hung(i: PlantIn) -> bool { return i.part.x > 299.5; }
+struct Front { at: vec3f, normal: vec3f, uv: vec2f }
+fn hung_front(i: PlantIn) -> Front {
+    let size = i.at.w * vec2f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0));
+    let told = u32(i.part.y);
+    let across = u32(i.uv.x);
+    let up = u32(i.uv.y);
+    let turn = u32(i.normal.x);
+    // (The wall: which way it looks, how far it leans out for each metre up.)
+    let angle = f32(turn & 16383u) * 6.2831853 / 16384.0;
+    let n = vec2f(cos(angle), sin(angle));
+    let t = vec2f(n.y, -n.x);
+    let lean = (f32(turn >> 14u) - 512.0) / 2048.0 * size.x / size.y;
+    let foot = i.pos * size.xyx;
+    let half = i.normal.y * size.x;
+    let top = foot.y + i.normal.z * size.y;
+    let middle = dot(foot.xz, t);
+    var gone = false;
+
+    // Along the wall: in a bay of 4 m, or at the ends of the row of them.
+    let pitch = (up >> 17u) & 3u;
+    let bay = select(4.0, 8.0, pitch == 2u);
+    let whole = select(4.0, 8.0, pitch > 0u);
+    var lo = ceil((middle - half) / whole - 0.02) * whole;
+    var hi = floor((middle + half) / whole + 0.02) * whole;
+    if (pitch == 3u) { lo = middle - half; hi = middle + half; }
+    if (hi <= lo + 0.5) { gone = true; }
+    let k = floor((lo + hi) * 0.5 / bay + 0.01) + f32((told >> 6u) & 255u) - 128.0;
+    var x = k * bay;
+    let on_line = (up & 1048576u) != 0u;
+    switch ((up >> 12u) & 3u) {
+        case 0u: { if (x < lo - 0.1 || x + select(bay, 0.0, on_line) > hi + 0.1) { gone = true; } }
+        case 1u: { x = lo; }
+        default: { x = hi; }
+    }
+
+    // Up it: the first storeys share what there is between the floor and a line of the storeys drawn on the wall
+    // (or, on a wall that rises out of a street, they lie on these lines, round the level of the deck).
+    let deck = (up & 2097152u) != 0u;
+    let most = f32((told >> 23u) & 1u) + 2.0;
+    var many = min(most, floor((top - foot.y) / 4.0 + 0.3));
+    var base = foot.y;
+    var line = round(foot.y / 4.0) + many;
+    // (None lower than 3.3 m.)
+    if (many > 0.0 && line * 4.0 - foot.y < 3.3 * many) { line += 1.0; }
+    if (line * 4.0 > top + 0.2) { line -= 1.0; many = max(many - 1.0, 0.0); if (line * 4.0 - foot.y < 3.3 * many) { many -= 1.0; } }
+    if (deck) { base = 88.0; many = 3.0; line = 25.0; if (foot.y > 88.1 || top < 99.9) { many = 0.0; } }
+    let storey = select((line * 4.0 - base) / max(many, 1.0), 4.0, deck);
+    let j = f32((told >> 14u) & 63u) - 32.0;
+    var y = foot.y;
+    var drawn = -1.0;
+    switch ((up >> 14u) & 7u) {
+        case 0u: { y = (line + j) * 4.0; if (y < foot.y + 0.5 || y > top - 0.9) { gone = true; } }
+        case 1u: { }
+        case 2u: { y = top; }
+        case 3u: { y = base + j * storey; drawn = (line - many + j) * 4.0; }
+        default: { y = select(foot.y, line * 4.0, many > 0.0); }
+    }
+    // (What belongs to a storey names it: gone with it.)
+    let own_storey = (up >> 22u) & 3u;
+    if (own_storey > 0u && f32(own_storey) > many) { gone = true; }
+
+    let away = distance(i.at.xyz + vec3f(0.0, foot.y, 0.0) + vec3f(cos(i.look.x) * foot.x - sin(i.look.x) * foot.z, 0.0, sin(i.look.x) * foot.x + cos(i.look.x) * foot.z), G.eye.xyz);
+    let kept = select(smoothstep(125.0, 95.0, away), smoothstep(62.0, 46.0, away), (up & 524288u) != 0u);
+    let o = vec3f(f32(across & 4095u) - 1024.0, f32(up & 4095u) - 1024.0, f32(across >> 12u) - 200.0) * 0.005 * kept;
+    var f: Front;
+    let out = o.z + lean * (y + o.y - foot.y);
+    let flat_ = foot.xz + t * (x + o.x - middle) + n * out;
+    f.at = vec3f(flat_.x, y + o.y, flat_.y);
+    if (gone) { f.at = foot; }
+    let way = (told >> 20u) & 7u;
+    f.normal = vec3f(n.x, 0.0, n.y);
+    // (The rooms behind the panes are told by lines 4 m apart.)
+    f.uv = vec2f(x + o.x, select(y, drawn, drawn >= 0.0) + o.y);
+    if (way == 1u) { f.normal = vec3f(t.x, 0.0, t.y); f.uv.x = o.z; }
+    if (way == 2u) { f.normal = vec3f(-t.x, 0.0, -t.y); f.uv.x = -o.z; }
+    if (way == 3u) { f.normal = vec3f(0.0, 1.0, 0.0); f.uv.y = o.z; }
+    if (way == 4u) { f.normal = vec3f(0.0, -1.0, 0.0); f.uv.y = o.z; }
+    return f;
+}
+
 // They shrink to nothing where they get thinner than a pixel, all the corners of a piece about as much.
 fn thickness(i: PlantIn, v: vec3f) -> vec3f {
     let n = u32(i.part.y);
@@ -78,7 +185,9 @@ fn stand(i: PlantIn, deep: f32) -> array<vec3f, 2> {
         // A building: as wide and as high as its lot says.
         let v = built(i, deep);
         let p = i.at.xyz + vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z);
-        return array<vec3f, 2>(p, vec3f(c * i.normal.x - s * i.normal.z, i.normal.y, s * i.normal.x + c * i.normal.z));
+        var n = i.normal;
+        if (is_hung(i)) { n = hung_front(i).normal; }
+        return array<vec3f, 2>(p, vec3f(c * n.x - s * n.z, n.y, s * n.x + c * n.z));
     }
     let squat = select(1.0, mix(0.55, 1.30, fract(i.look.y * 5.3)), up_close() && i.part.x > 1.5 && i.part.x < 2.5);
     if (up_close() && i.part.x > 2.05 && i.part.x < 2.45) {
@@ -100,7 +209,7 @@ fn vs_plant(i: PlantIn) -> PlantOut {
     o.pos = G.view_proj * vec4f(pn[0] - G.eye.xyz, 1.0);
     o.normal = pn[1];
     o.part = i.part;
-    if (is_thin(i)) { o.part = vec2f(i.part.x - 100.0, f32(u32(i.part.y) & 63u) / 63.0); }
+    if (i.part.x > 99.5) { o.part = vec2f(i.part.x - select(100.0, 200.0, is_set(i)), f32(u32(i.part.y) & 63u) / 63.0); }
     o.look = i.look;
     o.model = i.pos * i.at.w;
     o.tone = i.tone;
@@ -115,6 +224,7 @@ fn vs_plant(i: PlantIn) -> PlantOut {
         o.uv = i.uv * vec2f(wide, select(wide, i.at.w * min(1.0 / max(i.look.z, 1e-3), 1.0), wall));
         // (As much further down the wall as the foot was drawn down.)
         o.uv.y += o.model.y - built(i, i.at.w * min(1.0 / max(i.look.z, 1e-3), 1.0) * 0.35).y;
+        if (is_hung(i)) { o.part.x = i.part.x - 300.0; o.uv = hung_front(i).uv; }
     }
     return o;
 }
