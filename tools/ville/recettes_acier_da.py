@@ -9,7 +9,7 @@ from plancher_pied import pied
 from recettes_neon import TUBE, coded, laid
 from recettes_acier import RED, kept
 from recettes_verre import raw
-from sculta_pieces import Piece, masse, pose
+from sculta_pieces import Piece, forme, masse, pose
 
 FROIDE, CHAUDE, VITRE = 11, 12, (.78, .43)  # les fenêtres encastrées de l'écuménopole à plancher, et la moitié de leurs côtés, rebord
 # compris : bien plus larges que hautes, car le plan étire les maisons et elles doivent rester des rectangles couchés
@@ -93,6 +93,26 @@ def batir(k, q, t):
                 e = (lambda v: (v.x * -w.y + v.y * w.x if abs(w.z) < .9 else v.x, v.z if abs(w.z) < .9 else v.y))
                 f.append((c, ENGINE, 1, coded(TUBE * 17 + {ENGINE: OWN, LAMP: WARM, HULL: RED}.get(m, OWN), [e(x.v[i]) for i in c])))
             raw(k, [tuple(v) for v in x.v], f)
+
+
+def mater(k, q, sorte):
+    """Ses mâts tout droits (les pièces a, a1, m... des planches) changés en vraies antennes, au même pied et à la même hauteur : le
+    plus haut en `sorte`, ceux d'à côté en petites hampes. Rend le reste du bâtiment."""
+    antennes = {"treillis": lambda: forme("antenne_treillis", k.lod), "hampe": lambda: forme("antenne_hampe", k.lod), "faisceau": lambda: forme("antenne_faisceau", k.lod),
+                "fouet": lambda: forme("antenne_fouet", k.lod), "toit": lambda: forme("antenne_toit", k.lod)}
+    mats = {n: [(min(v[i] for v in x.v), max(v[i] for v in x.v)) for i in range(3)] for n, x in q.items() if n in ("a", "a1", "a2", "m", "m1", "m2")}
+    haut = max(mats, key=lambda n: mats[n][2][1])
+    # (Les petits écarts tirés au sort restent ceux d'avant : rien d'autre ne bouge dans le bâtiment.)
+    ecarts = k.slack.getstate()
+    with laid(k), kept(k):
+        for n, ((x0, x1), (y0, y1), (z0, z1)) in mats.items():
+            (x,) = antennes[sorte if n == haut else "fouet"]().values()
+            e = (z1 - z0) / (max(v.z for v in x.v) + .5)
+            # (Un mât très haut s'allonge plus qu'il ne grossit : il tient sur son toit.)
+            g = min(e, 1.2)
+            pose(k, Piece(n, [((x0 + x1) / 2 + v.x * g, (y0 + y1) / 2 + v.y * g, z0 + (v.z + .5) * e) for v in x.v], x.f), True)
+    k.slack.setstate(ecarts)
+    return {n: x for n, x in q.items() if n not in mats}
 
 
 def garder(k, q, t):

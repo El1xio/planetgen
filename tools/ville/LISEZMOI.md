@@ -127,6 +127,9 @@ Un bâtiment y est une forme de sculta d'un seul tenant, déjà à la taille de 
 à sa taille d'origine ; `sculta/mots_acier.txt` se met devant. `batir` (`recettes_acier_da.py`) la pose et en tire seul les versions de loin ; `garder` y laisse
 aussi les pièces sombres, là où la silhouette en dépend. Ces tours-là peuvent se pincer et se rouvrir : la règle des tours ne leur est pas appliquée (choisi sur planches le 31 décembre 2026).
 
+Les antennes des monolithes et de l'écuménopole au plancher : `sculta/antenne_*.sculta` (treillis, hampe, faisceau pour les tours ; toit pour les immeubles ; fouet à côté d'une plus haute),
+aux trois niveaux, refaites par `faire.py`. Dans les formes des bâtiments il n'y a que des mâts nus (pièces `a`, `a1`, `m`...) : `mater` (`recettes_acier_da.py`) pose l'antenne nommée à leur pied et à leur hauteur.
+
 
 ## L'écuménopole au plancher (ECP)
 

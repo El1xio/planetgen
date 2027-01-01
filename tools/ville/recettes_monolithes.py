@@ -1,17 +1,17 @@
 """Ville d'acier, Monolithes : un seul volume aux pans coupés, la tête en cuvette, de fins mâts.
 Formes taillées dans Sculta (sculta/monolithes), choisies sur planches ; ce qu'elles ne disent pas vient de l'acier."""
-from recettes_acier_da import batir
+from recettes_acier_da import batir, mater
 from sculta_pieces import forme
 
 
 def court(k, p, s):
     """La Cuvette : un bloc plein, creusé d'un toit profond."""
-    batir(k, forme("monolithes/cuvette", 0), 90)
+    batir(k, mater(k, forme("monolithes/cuvette", 0), "toit"), 90)
 
 
 def terrace(k, p, s):
     """Le Porche : une seule ouverture, haute comme la rue."""
-    batir(k, forme("monolithes/porche", 0), 100)
+    batir(k, mater(k, forme("monolithes/porche", 0), "toit"), 100)
 
 
 def works(k, p, s):
@@ -26,37 +26,37 @@ def vaults(k, p, s):
 
 def deco(k, p, s):
     """L'Empennage : une aiguille, quatre voiles de pierre pour la tenir."""
-    batir(k, forme("monolithes/empennage", 0), 900)
+    batir(k, mater(k, forme("monolithes/empennage", 0), "hampe"), 900)
 
 
 def twin(k, p, s):
     """Le Biseau : la tête tranchée d'un seul coup oblique."""
-    batir(k, forme("monolithes/biseau", 0), 700)
+    batir(k, mater(k, forme("monolithes/biseau", 0), "hampe"), 700)
 
 
 def fin(k, p, s):
     """Le Grand Fût : un seul retrait, un corps bas au flanc, une saignée du pied à la tête."""
-    batir(k, forme("monolithes/aiguille", 0), 800)
+    batir(k, mater(k, forme("monolithes/aiguille", 0), "treillis"), 800)
 
 
 def arch(k, p, s):
     """L'Équerre : deux dalles minces à angle droit, qui se resserrent en montant."""
-    batir(k, forme("monolithes/equerre", 0), 450)
+    batir(k, mater(k, forme("monolithes/equerre", 0), "toit"), 450)
 
 
 def lantern_tower(k, p, s):
     """Le Chas : une haute fenêtre traverse la tête de part en part."""
-    batir(k, forme("monolithes/chas", 0), 550)
+    batir(k, mater(k, forme("monolithes/chas", 0), "treillis"), 550)
 
 
 def strata(k, p, s):
     """La Porte : une masse à l'échelle du quartier, percée de part en part."""
-    batir(k, forme("monolithes/porte", 0), 320)
+    batir(k, mater(k, forme("monolithes/porte", 0), "hampe"), 320)
 
 
 def cascade(k, p, s):
     """L'Enceinte : un carré de murs, un obélisque au centre du vide."""
-    batir(k, forme("monolithes/enceinte", 0), 300)
+    batir(k, mater(k, forme("monolithes/enceinte", 0), "faisceau"), 300)
 
 
 def bloc1(k, p, s):
@@ -76,17 +76,17 @@ def bloc3(k, p, s):
 
 def bloc4(k, p, s):
     """La Pente : un toit d'un seul plan, de la rue au faîte."""
-    batir(k, forme("monolithes/pente", 0), 100)
+    batir(k, mater(k, forme("monolithes/pente", 0), "toit"), 100)
 
 
 def bloc5(k, p, s):
     """La Croix en Creux : un bloc, une croix de tranchées dans le toit."""
-    batir(k, forme("monolithes/croix", 0), 100)
+    batir(k, mater(k, forme("monolithes/croix", 0), "toit"), 100)
 
 
 def bloc6(k, p, s):
     """Le Bloc Fendu : une masse à talus, ouverte par une faille en biais."""
-    batir(k, forme("monolithes/fendu", 0), 100)
+    batir(k, mater(k, forme("monolithes/fendu", 0), "toit"), 100)
 
 
 def bloc7(k, p, s):
@@ -101,12 +101,12 @@ def bloc8(k, p, s):
 
 def tour1(k, p, s):
     """La Fracture : un fût tranché en biais, et l'ombre dans la coupe."""
-    batir(k, forme("monolithes/fracture", 0), 860)
+    batir(k, mater(k, forme("monolithes/fracture", 0), "hampe"), 860)
 
 
 def tour3(k, p, s):
     """Le Diptyque : deux demi-monolithes et le vide entre eux."""
-    batir(k, forme("monolithes/diptyque", 0), 760)
+    batir(k, mater(k, forme("monolithes/diptyque", 0), "treillis"), 760)
 
 
 def tour4(k, p, s):
@@ -116,47 +116,47 @@ def tour4(k, p, s):
 
 def tour5(k, p, s):
     """Le Faisceau : quatre fûts serrés, chacun plus haut que le précédent."""
-    batir(k, forme("monolithes/faisceau", 0), 900)
+    batir(k, mater(k, forme("monolithes/faisceau", 0), "treillis"), 900)
 
 
 def tour6(k, p, s):
     """L'Étrave : un plan en triangle, l'arête vers la rue."""
-    batir(k, forme("monolithes/etrave", 0), 700)
+    batir(k, mater(k, forme("monolithes/etrave", 0), "hampe"), 700)
 
 
 def tour7(k, p, s):
     """Le Pignon : deux versants raides, une arête fendue."""
-    batir(k, forme("monolithes/pignon", 0), 480)
+    batir(k, mater(k, forme("monolithes/pignon", 0), "treillis"), 480)
 
 
 def tour8(k, p, s):
     """La Voile : une dalle mince, l'épaule abattue d'un long pan."""
-    batir(k, forme("monolithes/voile", 0), 520)
+    batir(k, mater(k, forme("monolithes/voile", 0), "treillis"), 520)
 
 
 def large1(k, p, s):
     """Le Donjon : trapu, quatre rainures d'angle, un toit pyramidal tranché net."""
-    batir(k, forme("monolithes/trapu", 0), 620)
+    batir(k, mater(k, forme("monolithes/trapu", 0), "faisceau"), 620)
 
 
 def large2(k, p, s):
     """Le Canyon : deux murs immenses, une rue au fond."""
-    batir(k, forme("monolithes/canyon", 0), 460)
+    batir(k, mater(k, forme("monolithes/canyon", 0), "faisceau"), 460)
 
 
 def large3(k, p, s):
     """Le Couvercle : une tête massive en cuvette, posée sur un joint creux."""
-    batir(k, forme("monolithes/couvercle", 0), 820)
+    batir(k, mater(k, forme("monolithes/couvercle", 0), "faisceau"), 820)
 
 
 def large4(k, p, s):
     """Le Grand Panneau : une dalle nue, un seul rectangle en creux, une épaule."""
-    batir(k, forme("monolithes/panneau", 0), 1000)
+    batir(k, mater(k, forme("monolithes/panneau", 0), "faisceau"), 1000)
 
 
 def campanile(k, p, s):
     """L'Obélisque : une aiguille effilée d'un trait, et son contrefort."""
-    batir(k, forme("monolithes/obelisque", 0), 380)
+    batir(k, mater(k, forme("monolithes/obelisque", 0), "toit"), 380)
 
 
 def ruche(k, p, s):
@@ -171,14 +171,14 @@ def palais(k, p, s):
 
 def tour11(k, p, s):
     """L'Entaille : un seul coup de hache au flanc, à mi-hauteur."""
-    batir(k, forme("monolithes/entaille", 0), 940)
+    batir(k, mater(k, forme("monolithes/entaille", 0), "treillis"), 940)
 
 
 def tour13(k, p, s):
     """Le Coin : une hache debout : un flanc droit, une longue pente nervurée."""
-    batir(k, forme("monolithes/coin", 0), 700)
+    batir(k, mater(k, forme("monolithes/coin", 0), "hampe"), 700)
 
 
 def tour14(k, p, s):
     """La Facette : carrée au pied, en losange à la tête : huit longs pans."""
-    batir(k, forme("monolithes/facette", 0), 980)
+    batir(k, mater(k, forme("monolithes/facette", 0), "faisceau"), 980)

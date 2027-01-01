@@ -1,0 +1,19 @@
+# La grande hampe : des tubes emboîtés à colliers, trois jambes de force, des rangs de dipôles d'un seul côté
+# (Taillée pour 100 m de haut, le pied à z = 0 ; `mater` dans recettes_acier_da.py la pose à la hauteur du mât de chaque bâtiment.)
+def noir(m) = m | mat("TRIM", color=(.1,.1,.1))
+def carre(e) = [(-e, -e), (e, -e), (e, e), (-e, e)]
+# Une barre d'un point à un autre, une tige debout, une boîte d'un coin à l'autre.
+def barre(p, q, e) = sweep(carre(e), [p, q])
+def tige(x, y, r, z0, z1, n=6) = cyl(r, z1 - z0, segs=n, z0=z0, at=(x, y, 0))
+def bo(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0, at=((x0 + x1) / 2, (y0 + y1) / 2, 0))
+
+_n = by(8, 6, 4)
+_fut = [tige(0, 0, .95, -.5, 34, _n), tige(0, 0, .66, 33, 60, _n), tige(0, 0, .42, 59, 82, by(8, 6, 4)), tige(0, 0, by(.15, .17, .22), 81, 100, by(6, 4, 3))]
+_colliers = [tige(0, 0, r, z, z + .7, _n) for (r, z) in [(1.5, 12), (1.5, 33.4), (1.1, 46), (1.1, 59.4), (.85, 70.5), (.8, 81.4)]]
+_jambes = [barre((3.2 * x, 3.2 * y, -.5), (.5 * x, .5 * y, 12.4), .2) for (x, y) in [(0, 1), (-.87, -.5), (.87, -.5)]]
+# Une échelle de dipôles : un mât de côté tenu par des bras, des barreaux en travers.
+def rang(z0, z1, d, a) = union([tige(0, -d, .13, z0, z1, 4), bo(-.1, .1, -d, 0, z0 + .8, z0 + 1), bo(-.1, .1, -d, 0, z1 - 1, z1 - .8)] + [bo(-2, 2, -d - .1, -d + .1, z0 + 2 + 2.6 * i, z0 + 2.2 + 2.6 * i) for i in range(floor((z1 - z0 - 2.4) / 2.6))]) | rot(0, 0, a)
+_rangs = [rang(36.5, 57, 2.5, 20), rang(62, 80, 2.1, 20), rang(62, 73, 2.1, 200)]
+_par = [cyl(2.1, 1, segs=12, axis=y) | move(0, -1.45, 28), cyl(1.6, .9, segs=10, axis=y) | move(0, -1.35, 21.5), cyl(1.6, .9, segs=10, axis=x) | move(1.35, 0, 24.5)]
+_boites = [bo(-1.5, -.7, -.7, .7, 14.5, 17.5), bo(-.6, .6, .7, 1.4, 41, 44.4)]
+mat_ = noir(union(by(_fut + _colliers + _jambes + _rangs + _par + _boites, _fut + _colliers[1:4] + _jambes + [bo(-2, 2, -2.6, -2.4, 38, 56) | rot(0, 0, 20), bo(-2, 2, -2.2, -2, 63, 79) | rot(0, 0, 20), bo(-.15, .15, -2.5, 0, 46, 46.5) | rot(0, 0, 20), bo(-.15, .15, -2.1, 0, 70, 70.5) | rot(0, 0, 20), bo(-1.5, 1.5, -2, -1, 20, 28)], [tige(0, 0, 1, -.5, 34, 4), tige(0, 0, .75, 33, 60, 4)] + _fut[2:4] + [bo(-.9, .9, -2.5, 0, 37, 57) | rot(0, 0, 20)])))

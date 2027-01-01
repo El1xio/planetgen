@@ -1,0 +1,32 @@
+# Le pylône : un treillis qui s'affine, deux passerelles, des panneaux d'émission, une hampe et sa pointe
+# (Taillée pour 100 m de haut, le pied à z = 0 ; `mater` dans recettes_acier_da.py la pose à la hauteur du mât de chaque bâtiment.)
+def noir(m) = m | mat("TRIM", color=(.1,.1,.1))
+def carre(e) = [(-e, -e), (e, -e), (e, e), (-e, e)]
+# Une barre d'un point à un autre, une tige debout, une boîte d'un coin à l'autre.
+def barre(p, q, e) = sweep(carre(e), [p, q])
+def tige(x, y, r, z0, z1, n=6) = cyl(r, z1 - z0, segs=n, z0=z0, at=(x, y, 0))
+def bo(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0, at=((x0 + x1) / 2, (y0 + y1) / 2, 0))
+
+# Demi-largeur du treillis à une hauteur ; ses étages raccourcissent en montant.
+def w(z) = 2.5 - z * .026
+_z = by([0, 10.5, 20.5, 30, 39, 46, 52.3, 58], [0, 21, 39, 58], [0, 58])
+_n = len(_z) - 1
+_e = by(.13, .17, .3)
+_s = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+# (Les barres s'arrêtent à un doigt des montants : rien à réunir, trois fois moins de triangles.)
+def pres(i, j, z) = ((_s[i % 4][0] * .86 + _s[j % 4][0] * .14) * w(z), (_s[i % 4][1] * .86 + _s[j % 4][1] * .14) * w(z), z)
+def coin(i, z) = (_s[i % 4][0] * w(z), _s[i % 4][1] * w(z), z)
+_pieds = [barre(coin(i, -.5), coin(i, 58.5), by(.2, .24, .4)) for i in range(4)]
+_diag = [barre(pres(i + (k + i) % 2, i + 1 - (k + i) % 2, _z[k] + .45), pres(i + 1 - (k + i) % 2, i + (k + i) % 2, _z[k + 1] - .45), _e) for k in range(_n) for i in range(4)]
+_cadres = [barre(pres(i, i + 1, _z[k]), pres(i + 1, i, _z[k]), _e) for k in [1, 2, 3, 5, 6] for i in range(4) if k < _n]
+# Les passerelles débordent, avec leur garde-corps.
+def passerelle(z, r) = union([bo(-r, r, -r, r, z, z + .35)] + by([bo(-r, r, s * (r - .15) - .07, s * (r - .15) + .07, z + 1.3, z + 1.45) for s in [-1, 1]] + [bo(s * (r - .15) - .07, s * (r - .15) + .07, .3 - r, r - .3, z + 1.3, z + 1.45) for s in [-1, 1]] + [tige(a * (r - .15), c * (r - .15), .09, z + .2, z + 1.25, 4) for (a, c) in _s], [], []))
+_haut = [tige(0, 0, .62, 57, 78, by(10, 6, 4)), tige(0, 0, .36, 77, 90, by(8, 5, 4)), tige(0, 0, by(.15, .17, .2), 89, 100, by(6, 4, 3))]
+# Trois étages de panneaux, sur quatre faces.
+_pan = [box(1.3, .35, 4.8, z0=z, at=(0, -1.45, 0)) | rot(0, 0, 90 * i) for z in [60.5, 66.5, 72.5] for i in range(4)]
+_bras = [bo(-1.35, 1.35, -.1, .1, z + i * .5, z + .2 + i * .5) | rot(0, 0, 90 * i) for z in [62, 68, 74] for i in range(2)]
+# Des dipôles sur la hampe, des paraboles fermées et une gaine de câbles sur le treillis.
+_dip = [barre((-1.9, 0, z), (1.9, 0, z), .09) | rot(0, 0, 90 * (i % 2)) for (i, z) in [(0, 80.5), (1, 83), (0, 85.5), (1, 88)]]
+_par = [cyl(1.9, .9, segs=12, axis=y) | move(.3, -w(25) - .75, 25), cyl(1.5, .8, segs=10, axis=x) | move(-w(34.5) - .7, -.2, 34.5), cyl(1.5, .8, segs=10, axis=y) | move(-.3, w(15) + .7, 15)]
+_cable = [bo(-.3, .3, -.2, .2, -.5, 38.5)]
+mat_ = noir(union(by(_pieds + _diag + _cadres + [passerelle(39, 2.7), passerelle(58, 2.3)] + _haut + _pan + _bras + _dip + _par + _cable, _pieds + _diag + [passerelle(39, 2.7), passerelle(58, 2.3), bo(-1.5, 1.5, -1.5, 1.5, 61, 77)] + _haut, [loft([(-.5, carre(1.9)), (61, carre(.8))]), bo(-1.35, 1.35, -1.35, 1.35, 60.5, 77.5)] + _haut[1:3])))

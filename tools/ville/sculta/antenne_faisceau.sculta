@@ -1,0 +1,24 @@
+# Le faisceau : cinq hampes inégales serrées par des cadres, comme sur les toits des images de référence
+# (Taillée pour 100 m de haut, le pied à z = 0 ; `mater` dans recettes_acier_da.py la pose à la hauteur du mât de chaque bâtiment.)
+def noir(m) = m | mat("TRIM", color=(.1,.1,.1))
+def carre(e) = [(-e, -e), (e, -e), (e, e), (-e, e)]
+# Une barre d'un point à un autre, une tige debout, une boîte d'un coin à l'autre.
+def barre(p, q, e) = sweep(carre(e), [p, q])
+def tige(x, y, r, z0, z1, n=6) = cyl(r, z1 - z0, segs=n, z0=z0, at=(x, y, 0))
+def bo(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0, at=((x0 + x1) / 2, (y0 + y1) / 2, 0))
+
+_h = [(0, 0, .62, 62), (2.4, .7, .42, 72), (-1.9, 1.6, .42, 54), (-1.4, -2.1, .36, 43), (1.6, -2, .3, 31)]
+_n = by(6, 5, 4)
+_futs = [tige(x, y, r, -.5, h, _n) for (x, y, r, h) in _h]
+# Chaque hampe finit par une pointe mince, tenue par un manchon.
+_pointes = [tige(0, 0, .34, 61, 84, by(8, 5, 4)), tige(0, 0, by(.14, .16, .22), 83, 100, by(6, 4, 3)), tige(2.4, .7, .14, 71, 84, 4), tige(-1.9, 1.6, .14, 53, 66, 4), tige(-1.4, -2.1, .13, 42, 52, 4), tige(1.6, -2, .12, 30, 38, 4)]
+_manchons = [tige(x, y, r + .28, h - 1.6, h + .3, _n) for (x, y, r, h) in _h] + [tige(0, 0, .6, 83, 84.6, _n)]
+def bride(z, q) = union([barre((_h[0][0], _h[0][1], z), (_h[i][0], _h[i][1], z), .22) for i in q])
+_brides = [bride(z, [1, 2, 3, 4]) for z in [9, 19, 29]] + [bride(z, [1, 2, 3]) for z in [39]] + [barre((0, 0, z), (2.4, .7, z), .22) for z in [49, 59]] + [barre((0, 0, 51), (-1.9, 1.6, 51), .22)]
+_socle = [bo(-2.8, 3.2, -2.9, 2.4, -.5, 1.1)]
+# Panneaux sur la plus haute, dipôles au-dessus, une parabole fermée au pied.
+_pan = [box(1.1, .35, 5, z0=64, at=(0, -1.2, 0)) | rot(0, 0, 120 * i + 60) for i in range(3)] + [box(1.1, .35, 4, z0=71, at=(0, -1.2, 0)) | rot(0, 0, 120 * i + 60) for i in range(3)]
+_bras = [bo(-.1, .1, -1.15, 0, z, z + .2) | rot(0, 0, 120 * i + 60) for z in [66.5, 73] for i in range(3)]
+_dip = [barre((-1.5, 0, z), (1.5, 0, z), .09) | rot(0, 0, 30) for z in [77, 79.2, 81.4]]
+_par = [cyl(1.9, .9, segs=12, axis=y) | move(-1.4, -2.8, 23), cyl(1.5, .8, segs=10, axis=x) | move(3.1, .7, 35)]
+mat_ = noir(union(by(_futs + _pointes + _manchons + _brides + _socle + _pan + _bras + _dip + _par, _futs + _pointes + _socle + [bo(-1.9, 2.4, -2.1, 1.6, z, z + .5) for z in [19, 29]] + [bo(-1.2, 1.2, -1.2, 1.2, 64, 75), bo(-2.9, 0, -3.2, -2.4, 21.5, 24.5)], [tige(0, 0, .75, -.5, 62, 4), tige(0, 0, .45, 61, 84, 4), _pointes[1], tige(2.4, .7, .5, -.5, 80, 4), tige(-1.8, -.2, .6, -.5, 52, 4)])))

@@ -2,7 +2,7 @@
 Formes taillées dans Sculta (sculta/plancher), choisies sur planches ; le mobilier et les vaisseaux viennent de l'acier."""
 from kit import ENGINE, ROOF, TRIM, UNDER
 from recettes_acier import kept
-from recettes_acier_da import peupler, poser_seul
+from recettes_acier_da import mater, peupler, poser_seul
 from recettes_neon import STALL, coded, laid
 from recettes_verre import raw
 from sculta_pieces import forme, pose
@@ -10,7 +10,7 @@ from sculta_pieces import forme, pose
 
 def court(k, p, s):
     """La Proue : un triangle à pans, l'étrave ouverte par le haut."""
-    peupler(k, forme("plancher/p_proue", 0), 74.6, (4000, 620, 130))
+    peupler(k, mater(k, forme("plancher/p_proue", 0), "toit"), 74.6, (4000, 620, 130))
 
 
 def terrace(k, p, s):
@@ -30,12 +30,12 @@ def vaults(k, p, s):
 
 def bloc1(k, p, s):
     """Le Genou : de ruelle : le mur nu derrière, la façade qui plie à mi-hauteur."""
-    peupler(k, forme("plancher/p_genou", 0), 76.6, (4000, 620, 130))
+    peupler(k, mater(k, forme("plancher/p_genou", 0), "toit"), 76.6, (4000, 620, 130))
 
 
 def bloc2(k, p, s):
     """Le Pli : de ruelle : mince et haut, la façade pliée comme une feuille."""
-    peupler(k, forme("plancher/p_pli", 0), 86.6, (4000, 620, 130))
+    peupler(k, mater(k, forme("plancher/p_pli", 0), "toit"), 86.6, (4000, 620, 130))
 
 
 def bloc3(k, p, s):
@@ -50,12 +50,12 @@ def bloc4(k, p, s):
 
 def bloc5(k, p, s):
     """Les Quatre Pans : carré au sol, tourné d'un huitième au sommet."""
-    peupler(k, forme("plancher/p_pans", 0), 81.6, (4000, 620, 130))
+    peupler(k, mater(k, forme("plancher/p_pans", 0), "toit"), 81.6, (4000, 620, 130))
 
 
 def bloc6(k, p, s):
     """Le Gousset : un fût mince, calé par une seule voile de pierre."""
-    peupler(k, forme("plancher/p_gousset", 0), 84.6, (4000, 620, 200))
+    peupler(k, mater(k, forme("plancher/p_gousset", 0), "toit"), 84.6, (4000, 620, 200))
 
 
 def bloc7(k, p, s):
@@ -80,7 +80,7 @@ def bloc10(k, p, s):
 
 def bloc11(k, p, s):
     """Les Cornes : une masse creusée en selle, deux pointes inégales."""
-    peupler(k, forme("plancher/p_cornes", 0), 65.6, (4000, 620, 130))
+    peupler(k, mater(k, forme("plancher/p_cornes", 0), "toit"), 65.6, (4000, 620, 130))
 
 
 def bloc12(k, p, s):
@@ -130,12 +130,12 @@ def bloc20(k, p, s):
 
 def bloc21(k, p, s):
     """La Croisée : un plan en croix, quatre bras inégaux coupés en biseau."""
-    peupler(k, forme("plancher/m_croisee", 0), 148.6, (6500, 1100, 340))
+    peupler(k, mater(k, forme("plancher/m_croisee", 0), "toit"), 148.6, (6500, 1100, 340))
 
 
 def bloc22(k, p, s):
     """La Voile : un large pied qui se redresse en lame."""
-    peupler(k, forme("plancher/m_voile", 0), 142.6, (6500, 1100, 200))
+    peupler(k, mater(k, forme("plancher/m_voile", 0), "toit"), 142.6, (6500, 1100, 200))
 
 
 def bloc23(k, p, s):
@@ -165,127 +165,127 @@ def cuves(k, p, s):
 
 def large1(k, p, s):
     """La Selle : une longue barre dont le dos se creuse entre deux cornes."""
-    peupler(k, forme("plancher/g_selle", 0), 195.6, (9000, 1800, 420))
+    peupler(k, mater(k, forme("plancher/g_selle", 0), "faisceau"), 195.6, (9000, 1800, 420))
 
 
 def large2(k, p, s):
     """Le Peigne : une longue échine, cinq étraves inégales, une ruelle entre deux."""
-    peupler(k, forme("plancher/g_peigne", 0), 143.6, (9000, 1800, 420))
+    peupler(k, mater(k, forme("plancher/g_peigne", 0), "toit"), 143.6, (9000, 1800, 420))
 
 
 def large3(k, p, s):
     """Les Deux Dalles : deux dalles appuyées l'une sur l'autre, la première dépasse."""
-    peupler(k, forme("plancher/g_comble", 0), 203.6, (9000, 1800, 420))
+    peupler(k, mater(k, forme("plancher/g_comble", 0), "toit"), 203.6, (9000, 1800, 420))
 
 
 def large4(k, p, s):
     """La Spirale : un seul mur qui tourne autour d'un vide et monte sans s'arrêter."""
-    peupler(k, forme("plancher/g_spirale", 0), 203.6, (9000, 1800, 420))
+    peupler(k, mater(k, forme("plancher/g_spirale", 0), "treillis"), 203.6, (9000, 1800, 420))
 
 
 def large5(k, p, s):
     """Les Trois Branches : trois rampes habitées montent vers un même noyau."""
-    peupler(k, forme("plancher/g_etoile", 0), 216.6, (9000, 1800, 420))
+    peupler(k, mater(k, forme("plancher/g_etoile", 0), "treillis"), 216.6, (9000, 1800, 420))
 
 
 def large6(k, p, s):
     """Le Paravent : un mur mince plié cinq fois, qui monte d'un bout à l'autre."""
-    peupler(k, forme("plancher/g_paravent", 0), 181.68, (9000, 1800, 420))
+    peupler(k, mater(k, forme("plancher/g_paravent", 0), "hampe"), 181.68, (9000, 1800, 420))
 
 
 def large7(k, p, s):
     """La Mâchoire : une masse ouverte d'un coup de coin, la ville dans la bouche."""
-    peupler(k, forme("plancher/g_machoire", 0), 162.6, (9000, 1800, 420))
+    peupler(k, mater(k, forme("plancher/g_machoire", 0), "faisceau"), 162.6, (9000, 1800, 420))
 
 
 def deco(k, p, s):
     """La Fourche : la rainure monte du pied et finit par ouvrir la tour en deux."""
-    peupler(k, forme("plancher/g_fourche", 0), 345.6, (8000, 1600, 520))
+    peupler(k, mater(k, forme("plancher/g_fourche", 0), "hampe"), 345.6, (8000, 1600, 520))
 
 
 def twin(k, p, s):
     """L'Alcôve : une niche haute comme la tour, la lumière au fond du pli."""
-    peupler(k, forme("plancher/g_alcove", 0), 290.6, (8000, 1600, 560))
+    peupler(k, mater(k, forme("plancher/g_alcove", 0), "faisceau"), 290.6, (8000, 1600, 560))
 
 
 def fin(k, p, s):
     """Le Tremplin : une seule courbe brisée, du trottoir jusqu'à la tête."""
-    peupler(k, forme("plancher/g_tremplin", 0), 272.6, (8000, 1600, 540))
+    peupler(k, mater(k, forme("plancher/g_tremplin", 0), "hampe"), 272.6, (8000, 1600, 540))
 
 
 def arch(k, p, s):
     """Le Menhir : une pierre dressée, tranchée deux fois."""
-    peupler(k, forme("plancher/g_menhir", 0), 201.48, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/g_menhir", 0), "treillis"), 201.48, (8000, 1600, 380))
 
 
 def needle(k, p, s):
     """Le Grand Fût : un seul retrait, un corps bas au flanc, une saignée du pied à la tête."""
-    peupler(k, forme("plancher/tr_aiguille", 0), 959.4, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_aiguille", 0), "faisceau"), 959.4, (8000, 1600, 380))
 
 
 def lantern_tower(k, p, s):
     """L'Obélisque : une aiguille effilée d'un trait, et son contrefort."""
-    peupler(k, forme("plancher/tr_obelisque", 0), 859.4, (8000, 1600, 480))
+    peupler(k, mater(k, forme("plancher/tr_obelisque", 0), "treillis"), 859.4, (8000, 1600, 480))
 
 
 def strata(k, p, s):
     """Le Coin : une hache debout : un flanc droit, une longue pente nervurée."""
-    peupler(k, forme("plancher/tr_coin", 0), 646.4, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_coin", 0), "faisceau"), 646.4, (8000, 1600, 380))
 
 
 def cascade(k, p, s):
     """Le Couvercle : une tête massive en cuvette, posée sur un joint creux."""
-    peupler(k, forme("plancher/tr_couvercle", 0), 548.4, (8000, 1600, 520))
+    peupler(k, mater(k, forme("plancher/tr_couvercle", 0), "treillis"), 548.4, (8000, 1600, 520))
 
 
 def tour1(k, p, s):
     """Le Grand Panneau : une dalle nue, un seul rectangle en creux, une épaule."""
-    peupler(k, forme("plancher/tr_panneau", 0), 694.4, (8000, 1600, 560))
+    peupler(k, mater(k, forme("plancher/tr_panneau", 0), "hampe"), 694.4, (8000, 1600, 560))
 
 
 def tour2(k, p, s):
     """Le Biseau : la tête tranchée d'un seul coup oblique."""
-    peupler(k, forme("plancher/tr_biseau", 0), 596.4, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_biseau", 0), "treillis"), 596.4, (8000, 1600, 380))
 
 
 def tour3(k, p, s):
     """Le Diptyque : deux demi-monolithes et le vide entre eux."""
-    peupler(k, forme("plancher/tr_diptyque", 0), 811.4, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_diptyque", 0), "hampe"), 811.4, (8000, 1600, 380))
 
 
 def tour4(k, p, s):
     """La Porte : une masse à l'échelle du quartier, percée de part en part."""
-    peupler(k, forme("plancher/tr_porte", 0), 516.4, (8000, 1600, 560))
+    peupler(k, mater(k, forme("plancher/tr_porte", 0), "treillis"), 516.4, (8000, 1600, 560))
 
 
 def tour5(k, p, s):
     """L'Étrave : un plan en triangle, l'arête vers la rue."""
-    peupler(k, forme("plancher/tr_etrave", 0), 729.1, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_etrave", 0), "faisceau"), 729.1, (8000, 1600, 380))
 
 
 def tour6(k, p, s):
     """Le Faisceau : quatre fûts serrés, chacun plus haut que le précédent."""
-    peupler(k, forme("plancher/tr_faisceau", 0), 944.1, (8000, 1600, 560))
+    peupler(k, mater(k, forme("plancher/tr_faisceau", 0), "hampe"), 944.1, (8000, 1600, 560))
 
 
 def tour7(k, p, s):
     """L'Équerre : deux dalles minces à angle droit, qui se resserrent en montant."""
-    peupler(k, forme("plancher/tr_equerre", 0), 790.1, (8000, 1600, 600))
+    peupler(k, mater(k, forme("plancher/tr_equerre", 0), "hampe"), 790.1, (8000, 1600, 600))
 
 
 def tour8(k, p, s):
     """Le Chas : une haute fenêtre traverse la tête de part en part."""
-    peupler(k, forme("plancher/tr_chas", 0), 774.1, (8000, 1600, 480))
+    peupler(k, mater(k, forme("plancher/tr_chas", 0), "hampe"), 774.1, (8000, 1600, 480))
 
 
 def tour9(k, p, s):
     """La Voile : une dalle mince, l'épaule abattue d'un long pan."""
-    peupler(k, forme("plancher/tr_voile", 0), 725.1, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_voile", 0), "faisceau"), 725.1, (8000, 1600, 380))
 
 
 def tour10(k, p, s):
     """La Facette : carrée au pied, en losange à la tête : huit longs pans."""
-    peupler(k, forme("plancher/tr_facette", 0), 804.1, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_facette", 0), "treillis"), 804.1, (8000, 1600, 380))
 
 
 def tour11(k, p, s):
@@ -295,47 +295,47 @@ def tour11(k, p, s):
 
 def tour12(k, p, s):
     """L'Entaille : un seul coup de hache au flanc, à mi-hauteur."""
-    peupler(k, forme("plancher/tr_entaille", 0), 743.6, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_entaille", 0), "treillis"), 743.6, (8000, 1600, 380))
 
 
 def tour13(k, p, s):
     """Le Donjon : trapu, quatre rainures d'angle, un toit pyramidal tranché net."""
-    peupler(k, forme("plancher/tr_trapu", 0), 436.1, (8000, 1600, 520))
+    peupler(k, mater(k, forme("plancher/tr_trapu", 0), "hampe"), 436.1, (8000, 1600, 520))
 
 
 def tour14(k, p, s):
     """La Fracture : un fût tranché en biais, et l'ombre dans la coupe."""
-    peupler(k, forme("plancher/tr_fracture", 0), 793.6, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_fracture", 0), "faisceau"), 793.6, (8000, 1600, 380))
 
 
 def tour15(k, p, s):
     """Le Pignon : deux versants raides, une arête fendue."""
-    peupler(k, forme("plancher/tr_pignon", 0), 709.1, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_pignon", 0), "faisceau"), 709.1, (8000, 1600, 380))
 
 
 def tour16(k, p, s):
     """L'Empennage : une aiguille, quatre voiles de pierre pour la tenir."""
-    peupler(k, forme("plancher/tr_empennage", 0), 958.1, (8000, 1600, 380))
+    peupler(k, mater(k, forme("plancher/tr_empennage", 0), "faisceau"), 958.1, (8000, 1600, 380))
 
 
 def gradin1(k, p, s):
     """La Cuvette : un bloc plein, creusé d'un toit profond."""
-    peupler(k, forme("plancher/br_cuvette", 0), 106.6, (6500, 1100, 480))
+    peupler(k, mater(k, forme("plancher/br_cuvette", 0), "toit"), 106.6, (6500, 1100, 480))
 
 
 def gradin2(k, p, s):
     """Le Porche : une seule ouverture, haute comme la rue."""
-    peupler(k, forme("plancher/br_porche", 0), 134.6, (6500, 1100, 290))
+    peupler(k, mater(k, forme("plancher/br_porche", 0), "toit"), 134.6, (6500, 1100, 290))
 
 
 def gradin3(k, p, s):
     """La Pente : un toit d'un seul plan, de la rue au faîte."""
-    peupler(k, forme("plancher/br_pente", 0), 132.6, (6500, 1100, 400))
+    peupler(k, mater(k, forme("plancher/br_pente", 0), "toit"), 132.6, (6500, 1100, 400))
 
 
 def gradin4(k, p, s):
     """Le Bloc Fendu : une masse à talus, ouverte par une faille en biais."""
-    peupler(k, forme("plancher/br_fendu", 0), 117.6, (6500, 1100, 370))
+    peupler(k, mater(k, forme("plancher/br_fendu", 0), "toit"), 117.6, (6500, 1100, 370))
 
 
 def gradin5(k, p, s):
@@ -370,12 +370,12 @@ def large8(k, p, s):
 
 def large9(k, p, s):
     """Le Canyon : deux murs immenses, une rue au fond."""
-    peupler(k, forme("plancher/br_canyon", 0), 420.1, (9000, 1800, 640))
+    peupler(k, mater(k, forme("plancher/br_canyon", 0), "treillis"), 420.1, (9000, 1800, 640))
 
 
 def large10(k, p, s):
     """L'Enceinte : un carré de murs, un obélisque au centre du vide."""
-    peupler(k, forme("plancher/br_enceinte", 0), 400.1, (9000, 1800, 560))
+    peupler(k, mater(k, forme("plancher/br_enceinte", 0), "hampe"), 400.1, (9000, 1800, 560))
 
 
 def niveau_mur(k, p, s):
