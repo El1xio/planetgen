@@ -106,10 +106,10 @@ const HOUSES: &[House] = &[
 /// What stands on the pavement (tools/ville/recettes_plancher.py): a door, a covered passage, a lamp, people.
 const LAMP: u8 = 134;
 const PEOPLE: [u8; 2] = [120, 121];
-/// Little scenes along the streets (the end of recettes_plancher.py): how long, how deep, how often. A cafe, two markets, a
+/// Little scenes along the streets (the end of recettes_plancher.py): how long, how deep, how often. A cafe, a
 /// delivery, machines, a lift, vehicles on their stand, a bench and its sculpture, a hatch opened.
-const SCENES: [(u8, f32, f32, f32); 9] = [
-    (130, 13.6, 4.9, 1.0), (122, 8.9, 4.2, 1.0), (128, 8.9, 4.2, 1.0), (123, 12.8, 4.3, 0.6), (124, 9.0, 2.6, 1.0),
+const SCENES: [(u8, f32, f32, f32); 7] = [
+    (130, 13.6, 4.9, 1.0), (123, 12.8, 4.3, 0.6), (124, 9.0, 2.6, 1.0),
     (131, 6.8, 5.2, 0.45), (125, 14.2, 4.4, 0.7), (129, 9.0, 2.8, 1.0), (126, 8.6, 4.2, 0.5),
 ];
 /// Cables and lamps over a lane, from side to side.
@@ -590,7 +590,6 @@ fn own_size(kind: u8) -> [f32; 2] {
         LAMP => [4.0, 7.6],
         120 | 121 => [14.0, 2.2],
         // (As plancher_tailles.py has them.)
-        122 | 128 => [9.4, 3.6],
         123 => [13.0, 3.0],
         124 => [9.2, 4.6],
         125 => [14.2, 2.6],

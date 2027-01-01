@@ -138,7 +138,7 @@ Leur pied (`plancher_pied.py`) est creusé dans leurs murs : trottoir, halls, lo
 jamais sur les tours). Ses 9 premiers mètres gardent leur vraie hauteur même quand le plan étire la maison (`settled` dans `town.rs`) ; `shops.rs` habille les vitrines.
 Leurs fenêtres (`encastrer` dans `recettes_acier_da.py`, `floor_window` dans `ground_city_towns.wgsl`) sont au ras du mur, le creux et la vitre teintée sont dessinés :
 une seule vitre, sans montant ni pièce derrière, bien plus large que haute. `notched` (`town.rs`) coupe les murs à 9 m, sinon ceux qui penchent quittent leurs fenêtres.
-Les scènes de rue (café, marchés, livraison, bornes, portique...) sont des formes `rue_*` ; `life` les sème, `STREET_PAINTS` (`flora_city.rs`) dit leurs couleurs.
+Les scènes de rue (café, livraison, bornes, portique...) sont des formes `rue_*` ; `life` les sème (sauf les marchés `rue_marche*`, que l'utilisateur ne veut pas), `STREET_PAINTS` (`flora_city.rs`) dit leurs couleurs.
 Le test `stands_on_its_floor` vérifie le plan et dit où voir une terrasse, des passants ou une porte.
 
 
