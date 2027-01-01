@@ -3,7 +3,7 @@
 //! The pictures are rendered once, all on a sheet built into the program (assets/types.png, and
 //! assets/types.txt: the code prefixes in order). After adding a type or changing its look:
 //!
-//!     planetgen-app --icones crates/planetgen-app/assets/types.png
+//!     planetgen --icones crates/planetgen-app/assets/types.png
 
 use std::path::{Path, PathBuf};
 

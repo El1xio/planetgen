@@ -1,7 +1,7 @@
 //! `--screenshot FILE.png`: the whole app drawn off screen, without a window, once every
 //! picture is rendered. For documentation and for checking the layouts.
 //!
-//!     planetgen-app --system SYS-STG-0000B99A --mode relatif --size 1600x1000 --screenshot plate.png
+//!     planetgen --system SYS-STG-0000B99A --mode relatif --size 1600x1000 --screenshot plate.png
 
 use std::sync::Arc;
 

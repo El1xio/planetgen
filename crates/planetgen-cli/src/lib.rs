@@ -1,7 +1,7 @@
-//! planetgen: render planets from JSON presets to PNG, without a window.
+//! `planetgen rendu`: render planets from JSON presets to PNG, without a window.
 //!
-//!     planetgen presets/terrestre.json -o out/terrestre.png
-//!     planetgen presets/*.json --grid -o out/planches.png
+//!     planetgen rendu presets/terrestre.json -o out/terrestre.png
+//!     planetgen rendu presets/*.json --grid -o out/planches.png
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -12,7 +12,7 @@ use planetgen_core::{Collection, Generator, Gpu, MapMaker, MapMode, Preset, Proj
 use planetgen_render::{Camera, Layer, Renderer, View};
 
 #[derive(Parser)]
-#[command(name = "planetgen", about = "Rend des planètes procédurales en PNG depuis des presets JSON")]
+#[command(name = "planetgen rendu", about = "Rend des planètes procédurales en PNG depuis des presets JSON")]
 struct Args {
     /// Preset files (.json), planet codes (TER-1A2B3C4D) or `default`. CODE@LAT,LON,ALTITUDE or
     /// CODE@LAT,LON,ALTITUDE,HEADING flies over the ground there, by day: many views in one go.
@@ -198,8 +198,9 @@ fn by_type(which: ByType, file: Option<PathBuf>) -> anyhow::Result<Vec<planetgen
     Ok(all.planets.into_iter().filter(asked).collect())
 }
 
-fn main() -> anyhow::Result<()> {
-    let args = Args::parse();
+/// Runs what these arguments ask for; the first is the name of the program.
+pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> anyhow::Result<()> {
+    let args = Args::parse_from(args);
     let specimens = args.par_type.map(|w| by_type(w, args.collection.clone())).transpose()?.unwrap_or_default();
     if args.liste {
         for s in &specimens {

@@ -1950,6 +1950,7 @@ dependencies = [
  "glam",
  "image",
  "log",
+ "planetgen-cli",
  "planetgen-core",
  "planetgen-render",
  "serde_json",
@@ -1969,7 +1970,6 @@ dependencies = [
  "planetgen-render",
  "serde_json",
  "wgpu",
- "winresource",
 ]
 
 [[package]]

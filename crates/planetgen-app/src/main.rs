@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-//! planetgen-app: interactive planet generator.
+//! planetgen: interactive planet generator; `planetgen rendu …` renders pictures instead (planetgen-cli).
 //!
 //! Left panel: presets and the main parameters, regenerated live. Centre: the planet,
 //! drag to orbit, scroll to zoom, ZQSD to travel over the surface (Ctrl + scroll: its speed).
@@ -47,9 +47,9 @@ fn shown(texture: &wgpu::Texture) -> wgpu::TextureView {
 const PREVIEW_RESOLUTION: u32 = 512;
 
 /// Générateur de planètes. Sans option : la fenêtre, sur un système tiré au hasard. Les
-/// autres options servent surtout aux captures (`--screenshot`).
+/// autres options servent surtout aux captures (`--screenshot`). `planetgen rendu --help` : les rendus en PNG.
 #[derive(clap::Parser, Clone)]
-#[command(version, allow_negative_numbers = true)]
+#[command(name = "planetgen", version, allow_negative_numbers = true)]
 struct Args {
     /// Code du système montré.
     #[arg(long, value_parser = planetgen_core::StarSystem::from_code)]
@@ -211,6 +211,18 @@ fn keys(s: &str) -> Result<(String, f32), String> {
 }
 
 fn main() -> eframe::Result<()> {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "rendu") {
+        // A program with a window has no console of its own: what is printed goes to the one it was called from.
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
+        }
+        if let Err(e) = planetgen_cli::run(std::env::args_os().skip(1)) {
+            eprintln!("Error: {e:?}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let a = <Args as clap::Parser>::parse();
     if let Some(path) = &a.icons {
         if let Err(e) = headless::type_sheet(path) {

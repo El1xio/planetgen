@@ -21,7 +21,7 @@ Rust · wgpu · compute shaders WGSL — une planète tient dans un code de 12 c
 
 ## Télécharger
 
-Pour Windows : prends le zip de la [dernière release](https://github.com/El1xio/planetgen/releases/latest), dézippe-le, puis double-clique sur `planetgen-app.exe`.
+Pour Windows : prends le zip de la [dernière release](https://github.com/El1xio/planetgen/releases/latest), dézippe-le, puis double-clique sur `planetgen.exe` (`planetgen-app.exe` jusqu'à la v0.7.0).
 Il faut une carte graphique compatible DirectX 12 ou Vulkan (la plupart des PC depuis 2016).
 L'exe n'est pas signé : Windows SmartScreen peut afficher un avertissement la première fois.
 
@@ -285,7 +285,7 @@ la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchan
 - **Toujours le même endroit** : chaque arbre et chaque rocher dépend de la graine du monde, on les retrouve en revenant.
 
 En ligne de commande : `--altitude 300 --lat -10 --lon 40`, avec `--heading` et `--lean` pour orienter la caméra.
-Plusieurs vues d'un coup, de jour : `planetgen COL-0000002A@-5.9,175.67,130,320 REC-0000002A@-4.37,144.69,500` (latitude, longitude, altitude, cap).
+Plusieurs vues d'un coup, de jour : `planetgen rendu COL-0000002A@-5.9,175.67,130,320 REC-0000002A@-4.37,144.69,500` (latitude, longitude, altitude, cap).
 Les autres types de mondes gardent leur zoom habituel.
 
 ## Failles et canyons creusés
@@ -424,14 +424,14 @@ s.insert_moon(terre, "LUN-00000002", 384_400.0)?;    // à 384 400 km
 ```
 
 ```sh
-planetgen --system SYS-STG-0000B99A            # étoile, zones, et chaque corps : orbite, période, température…
-planetgen --system SYS-STG-0000B99A --system-json > systeme.json
-planetgen-app --system SYS-STM-00000002 --mode complet --screenshot systeme.png --size 1920x1080
-planetgen-app --zoom 0:5 --screenshot tailles.png   # une tranche de la planche zoomée (0 tailles, 1 distances, 2 mondes)
-planetgen-app --system CODE --mode planete --select 7 --eclipse --cap -0.95 --hauteur 0.28 --screenshot eclipse.png
+planetgen rendu --system SYS-STG-0000B99A            # étoile, zones, et chaque corps : orbite, période, température…
+planetgen rendu --system SYS-STG-0000B99A --system-json > systeme.json
+planetgen --system SYS-STM-00000002 --mode complet --screenshot systeme.png --size 1920x1080
+planetgen --zoom 0:5 --screenshot tailles.png   # une tranche de la planche zoomée (0 tailles, 1 distances, 2 mondes)
+planetgen --system CODE --mode planete --select 7 --eclipse --cap -0.95 --hauteur 0.28 --screenshot eclipse.png
                                                     # le corps 7 dans son système, à sa prochaine éclipse (--jour D : à ce jour)
-planetgen-app --system CODE --lumiere-relative --screenshot mondes.png
-planetgen-app --chargement 0.6 --screenshot chargement.png   # l'écran de chargement, rempli à 60 %
+planetgen --system CODE --lumiere-relative --screenshot mondes.png
+planetgen --chargement 0.6 --screenshot chargement.png   # l'écran de chargement, rempli à 60 %
                                                     # tous les mondes sous la lumière de la Terre (bouton « Lumière relative »)
 ```
 
@@ -551,7 +551,7 @@ Une fois des réglages retouchés, le code s'allonge et les garde tous. Un prese
 ## Cartes du monde
 
 ```sh
-planetgen presets/terrestre.json --map cartes --projection equirect --map-width 4096
+planetgen rendu presets/terrestre.json --map cartes --projection equirect --map-width 4096
 ```
 
 ![Carte équirectangulaire de la planète terrestre](docs/images/carte.png)
@@ -565,13 +565,13 @@ Il faut Rust 1.85 ou plus récent (édition 2024) et un GPU compatible Vulkan, M
 cargo run --release -p planetgen-app
 
 # Rendu en PNG sans fenêtre
-cargo run --release -p planetgen-cli -- presets/atoll.json -o out/atoll.png
-cargo run --release -p planetgen-cli -- TER-2C4D2C02 -o out/terre.png --size 2048
-cargo run --release -p planetgen-cli -- --random 9 --grid -o out/hasard.png --size 640
-cargo run --release -p planetgen-cli -- presets/*.json --grid -o out/planches.png --size 640
+cargo run --release -p planetgen-app -- rendu presets/atoll.json -o out/atoll.png
+cargo run --release -p planetgen-app -- rendu TER-2C4D2C02 -o out/terre.png --size 2048
+cargo run --release -p planetgen-app -- rendu --random 9 --grid -o out/hasard.png --size 640
+cargo run --release -p planetgen-app -- rendu presets/*.json --grid -o out/planches.png --size 640
 
 # Preset par défaut en JSON, comme point de départ
-cargo run --release -p planetgen-cli -- --print-default
+cargo run --release -p planetgen-app -- rendu --print-default
 ```
 
 <details>
@@ -635,7 +635,7 @@ suivante au lieu de revenir à leur place. La carte « Vent » trace des lignes 
 | --- | --- |
 | `planetgen-core` | Presets, codes, bruit, tectonique, rivières, génération GPU des champs (hauteur, normales, albédo, masque de liquide), systèmes stellaires (`system.rs`). Sans fenêtre. |
 | `planetgen-render` | Rendu : surface déplacée, liquide, ombres des nuages et des anneaux, simulation météo, composition (étoiles, nuages, atmosphère, anneaux, tonemapping ACES). |
-| `planetgen-cli` | Rendu de presets et de codes en PNG, cartes du monde, mesures. Sans fenêtre. |
+| `planetgen-cli` | Rendu de presets et de codes en PNG, cartes du monde, mesures : `planetgen rendu`. Sans fenêtre. |
 | `planetgen-app` | Appli eframe/egui : vues du système (planche relative, 3D à l'échelle avec réglages de chaque astre, plan), caméra orbitale, variantes, presets ; captures hors écran (`--screenshot`). |
 
 ## Rapports de crash
@@ -648,7 +648,7 @@ L'application écrit ses rapports dans `crashs/`, à côté de l'exécutable (`c
 - **arrêt brutal** (processus tué, gel, mémoire épuisée) : le journal de la session, tenu sur le disque, devient
   `crash-DATE-arret-brutal.txt` au lancement suivant.
 
-Pour les essayer : `planetgen-app --test-crash panic|fil|gpu|natif|pile|brutal` (`PG_QUIET=1` : sans message à l'écran).
+Pour les essayer : `planetgen --test-crash panic|fil|gpu|natif|pile|brutal` (`PG_QUIET=1` : sans message à l'écran).
 
 Variables d'environnement pour la mise au point, sans effet si elles manquent :
 

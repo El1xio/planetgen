@@ -6,12 +6,12 @@ cd "$(dirname "$0")/.."
 version="${1:-}"
 if [ -z "$version" ]; then version=$(git describe --tags --always --dirty 2>/dev/null || echo dev); fi
 target=x86_64-pc-windows-gnu
-cargo build --release --target "$target" -p planetgen-app -p planetgen-cli
+cargo build --release --target "$target" -p planetgen-app
 name="planetgen-$version-windows"
 out="dist/$name"
 rm -rf "$out" "$out.zip"
 mkdir -p "$out/presets"
-cp "target/$target/release/planetgen-app.exe" "target/$target/release/planetgen.exe" "$out/"
+cp "target/$target/release/planetgen.exe" "$out/"
 cp presets/*.json "$out/presets/"
 cp docs/LISEZMOI-windows.txt "$out/LISEZMOI.txt"
 cd dist
