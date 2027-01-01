@@ -379,11 +379,11 @@ def large10(k, p, s):
 
 
 def niveau_mur(k, p, s):
-    poser_seul(k, forme("plancher/porte", k.lod), 9, False)
+    poser_seul(k, forme("plancher/grille", k.lod), 33, False)
 
 
 def niveau_marches(k, p, s):
-    poser_seul(k, forme("plancher/passage", k.lod), 12.4, False)
+    poser_seul(k, forme("plancher/escalier", k.lod), 31.2, False)
 
 
 def niveau_assises(k, p, s):

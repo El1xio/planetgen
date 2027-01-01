@@ -71,6 +71,11 @@ def ilot(graine, M):
     for essai in range(99):
         p = tirer(graine * 100 + essai, graine, M)
         if p:
+            import acces
+            B = acces.sol.bati(p, M)
+            acces.desservir(p, B)
+            vu, _cours, atteint, perdu = acces.reste(p, B)
+            assert vu < 900 and perdu < atteint / 10, (graine, vu, atteint, perdu)
             return p
     raise SystemExit(f"îlot {graine} : aucun tirage ne convient")
 
@@ -276,8 +281,7 @@ def tirer(gr, sorte, M):
         nd = (math.ceil((u[0] - 1) / 4) if d[0] > 0 else (u[0] - 1) // 4, math.ceil((u[1] - 1) / 4) if d[1] > 0 else (u[1] - 1) // 4)
         if (d[0] and (y - 1) % 4) or (d[1] and (x - 1) % 4) or not (2 <= nd[0] < NN - 2 and 2 <= nd[1] < NN - 2):
             continue
-        pas = w if d[0] > 0 or d[1] > 0 else 1
-        pre = [c for c in trace([(u[0] - d[0] * pas, u[1] - d[1] * pas), m3(nd)], w) if c[2:] != (0, 0)]
+        pre = [c for c in trace([(u[0] - d[0] * w, u[1] - d[1] * w), m3(nd)], w) if c[2:] != (0, 0)]
         if any(nature[q, p] != TERRE or plein(p, q, z) or interdit[q, p] or T[q, p] + 12 < z + 9 for a, b, i, j in pre + [(*m3(nd), 0, 0)] for p, q in mailles(a, b, i, j, w)):
             continue
         ok, best = passe(w), None
@@ -351,7 +355,9 @@ def tirer(gr, sorte, M):
                 for p, q in mailles(*c[:5]):
                     serre[q, p] = True
     CA = np.where((CA > 0) & basse & ~serre, 2, CA).astype(np.uint8)
-    clos = {c for c in clos if CA[c[0], c[1]] == 1}
+    # (Pas de cloison entre les deux files d'un passage large.)
+    files = [set(mailles(*c[:5])) for *_r, ia in descentes for c in allees[ia]]
+    clos = {c for c in clos if CA[c[0], c[1]] == 1 and not any((c[1], c[0]) in f and (c[1] + c[3], c[0] + c[2]) in f for f in files)}
     Z[nature == TERRE] = T[nature == TERRE][:, None]
     allees = [[(*c[:7], 2 if c[7] == 1 and all(CA[q, p] == 2 for p, q in mailles(*c[:5])) else c[7]) for c in A] for A in allees]
     for *_r, ia in descentes:
