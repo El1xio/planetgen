@@ -305,9 +305,37 @@ fn used_to_it(mus: f32) -> f32 {
     return exp2(clamp((open_ - 2.1 + 0.20 * low_u.place.w - seen_) * 0.90, 0.0, 2.7 + 0.7 * low_u.place.w) - bright);
 }
 
+// The share of a star that no wall, tree or hill hides, out of points spread over its disc (a few
+// pixels at least, so that it goes out smoothly behind an edge).
+fn star_open(at: vec3f, rs: f32) -> f32 {
+    // (Behind the camera, nothing tells.)
+    if (at.z <= 0.5) { return 1.0; }
+    let size = vec2f(textureDimensions(hdr_tex));
+    let to_px = size.y / (u.screen.z * u.screen.y);
+    // (Just out of the picture, what stands at its edge tells for it.)
+    let c = clamp(size * 0.5 + vec2f(at.x, -at.y) * to_px, vec2f(0.0), size - 1.0);
+    let r = max(tan(min(rs, 1.0)) * to_px, size.y * 0.003);
+    var open_ = 0.0;
+    for (var k = 0; k < 32; k++) {
+        let a = f32(k) * 2.3999632;
+        let p = c + vec2f(cos(a), sin(a)) * r * sqrt((f32(k) + 0.5) / 32.0);
+        open_ += select(1.0, 0.0, textureLoad(hdr_tex, vec2i(clamp(p, vec2f(0.0), size - 1.0)), 0).a > 0.0);
+    }
+    return open_ / 32.0;
+}
+
+// The glare and the flares of the stars are laid over the whole picture: none from a hidden one.
+fn vs_stars(i: u32) -> ScreenOut {
+    var o = vs_fullscreen(i);
+    o.light0 *= star_open(o.at0, o.src0.w);
+    o.light1 *= star_open(o.at1, o.src1.w);
+    o.light2 *= star_open(o.at2, o.src2.w);
+    return o;
+}
+
 @vertex
 fn vs_low(@builtin(vertex_index) i: u32) -> ScreenOut {
-    var o = vs_fullscreen(i);
+    var o = vs_stars(i);
     // (By day: the night has its own way of being seen.)
     let mus = dot(normalize(tilt_inv(u.cam.xyz)), tilt_inv(normalize(u.sun.xyz)));
     // (Carried with whether the first star is before the camera.)

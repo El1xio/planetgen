@@ -409,7 +409,7 @@ fn hollowed(h: vec4f, f: vec4f, c: vec3f, rel: vec3f, mus: f32, e: vec3f) -> vec
 @group(1) @binding(10) var veil_light: texture_2d<f32>;
 
 @vertex
-fn vs_city(@builtin(vertex_index) i: u32) -> ScreenOut { return vs_fullscreen(i); }
+fn vs_city(@builtin(vertex_index) i: u32) -> ScreenOut { return vs_stars(i); }
 
 // What lies before a thing: how much of its light comes through, and the light that is added.
 struct Veil { left: vec3f, light: vec3f }
