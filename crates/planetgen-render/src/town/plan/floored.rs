@@ -142,6 +142,9 @@ fn shore(half: f32) -> f32 {
     if half < 100.0 { half } else if half < 300.0 { half - 65.0 } else { half - 150.0 }
 }
 
+/// Half the width of the walk along each side of a boulevard, metres.
+const WALK: f32 = 15.0;
+
 /// How wide the box of one is, its pavement and all, and how tall.
 fn size_of(h: &House) -> [f32; 2] {
     [h.wide.max(h.deep) + 6.4, h.tall]
@@ -251,6 +254,8 @@ struct Piler {
     floor: Floor,
     taken: Taken,
     avenues: Vec<Avenue>,
+    /// The boulevards it shares with the next quarters: their middles, looking out, from where to where.
+    boulevards: Vec<(Avenue, f32, f32)>,
     ground: Lot,
     /// Points along the old streets, some metres apart, by squares of 64.
     old: std::collections::HashMap<(i32, i32), Vec<Vec2>>,
@@ -568,6 +573,13 @@ impl Piler {
         true
     }
 
+    /// Where people go about in the great streets, from where to where: the avenues, and along the houses the near side of the
+    /// boulevards round the quarter, whose other side is the next one's.
+    fn walks(&self) -> Vec<(Avenue, f32, f32)> {
+        let own = self.avenues.iter().filter_map(|a| self.ground.chord(a.n * a.d, a.n.perp()).map(|(lo, hi)| (*a, lo, hi)));
+        own.chain(self.boulevards.iter().map(|&(b, lo, hi)| (Avenue { d: b.d - b.half + WALK, half: WALK, ..b }, lo, hi))).collect()
+    }
+
     /// Lamps, scenes and people, most of them in the old streets.
     fn life(&mut self, many: usize) {
         let mut old: Vec<Vec2> = self.old.values().flatten().copied().collect();
@@ -614,8 +626,7 @@ impl Piler {
             }
         }
         // Along the avenues: lamps in line, scenes by twos and threes on their sides, people anywhere.
-        for a in self.avenues.clone() {
-            let Some((lo, hi)) = self.ground.chord(a.n * a.d, a.n.perp()) else { continue };
+        for (a, lo, hi) in self.walks() {
             let mut s = lo + 20.0;
             while s < hi - 20.0 && self.wares.len() - from < many {
                 for side in [-1.0f32, 1.0] {
@@ -653,8 +664,7 @@ impl Piler {
     fn flyers(&mut self, most: usize) {
         let bridges: Vec<Vec2> = self.wares.iter().filter(|b| b.kind == BRIDGE).map(|b| b.s.c).collect();
         let mut spots: Vec<(Vec2, Vec2)> = Vec::new();
-        for a in self.avenues.clone() {
-            let Some((lo, hi)) = self.ground.chord(a.n * a.d, a.n.perp()) else { continue };
+        for (a, lo, hi) in self.walks() {
             let mut s = lo + self.d.range(20.0, FLYERS_APART.1);
             while s < hi - 20.0 {
                 spots.push((a.n * (a.d + a.half * self.d.range(-0.5, 0.5)) + a.n.perp() * s, a.n.rotate(Vec2::from_angle(self.d.range(-0.15, 0.15)))));
@@ -681,8 +691,7 @@ impl Piler {
             let Some(way) = next.map(|q| (*q - *c).normalize()) else { continue };
             spots.extend([7.0, -7.0, 5.0, -5.0, 3.5, -3.5].map(|off| (*c + way.perp() * off, way)));
         }
-        for a in &self.avenues {
-            let Some((lo, hi)) = self.ground.chord(a.n * a.d, a.n.perp()) else { continue };
+        for (a, lo, hi) in self.walks() {
             spots.extend((0..((hi - lo) / 40.0) as usize).flat_map(|k| [-1.0f32, 1.0].map(|side| (a.n * (a.d + side * (a.half - 5.5)) + a.n.perp() * (lo + 20.0 + 40.0 * k as f32), a.n.perp()))));
         }
         spots.sort_by(|(a, _), (b, _)| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
@@ -770,7 +779,13 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     let area = ground.area();
     let size = area / 1.5e8;
     let greys = (0..(area / 5.0e5) as usize + 3).map(|k| (vec2(d.range(lo.x, hi.x), d.range(lo.y, hi.y)), (k % 3) as u8)).collect();
-    let mut p = Piler { d, floor, taken: Taken { all: vec![], cells: Default::default() }, avenues, ground: ground.clone(), old: Default::default(), hearts: vec![], greys, houses: vec![], wares: vec![], isles: vec![], coarse: size.sqrt().max(1.0) };
+    let mut p = Piler { d, floor, taken: Taken { all: vec![], cells: Default::default() }, avenues, boulevards: vec![], ground: ground.clone(), old: Default::default(), hearts: vec![], greys, houses: vec![], wares: vec![], isles: vec![], coarse: size.sqrt().max(1.0) };
+
+    p.boulevards = rim.iter().filter(|r| r.2 == BORDERS[0]).map(|&(a, b, half)| {
+        let n = -(b - a).perp().normalize_or_zero();
+        let (from, to) = (n.perp().dot(a), n.perp().dot(b));
+        (Avenue { n, d: n.dot(a) + half, half, family: usize::from(n.x.abs() < 0.7) }, from.min(to), from.max(to))
+    }).collect();
 
     // What is between the avenues, as boxes.
     let boxes: Vec<Plot> = lots.iter().map(|l| { let ((x0, x1), (y0, y1)) = (l.along(Vec2::X), l.along(Vec2::Y)); Plot { lo: vec2(x0, y0) + 3.0, hi: vec2(x1, y1) - 3.0 } }).collect();
@@ -895,7 +910,8 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             }
         }
     }
-    // A walk with its rail along every edge that looks down.
+    // A walk with its rail along every edge that looks down. (Not where the next quarter goes on, in the middle of a boulevard.)
+    let goes_on = |c: Vec2| p.boulevards.iter().any(|(b, ..)| b.n.dot(c) > b.d - CELL);
     let mut quays: Vec<Built> = Vec::new();
     for side in 0..4 {
         let out = turned(Vec2::X, side);
@@ -905,7 +921,7 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         let deep = |x: usize, y: usize| -> Option<u8> {
             let c = c0 + vec2(x as f32, y as f32) * CELL;
             let (own, next) = (f.at(c), f.at(c + step.1));
-            (own < ISLE && next != ISLE && next > own && paved(c + step.1)).then_some(own)
+            (own < ISLE && next != ISLE && next > own && paved(c + step.1) && !goes_on(c + step.1)).then_some(own)
         };
         let mut done = vec![false; cells * cells];
         for y in 0..cells {
@@ -991,6 +1007,10 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     m.crust.clear();
     for k in 0..m.avenues.len() {
         m.streams(m.avenues[k]);
+    }
+    // (Over a boulevard those of one way, the next quarter has the others.)
+    for &(b, from, to) in &p.boulevards {
+        m.streams_from(b, from, to, &[(-1.0, 9.0), (-1.0, 19.0)]);
     }
     m.lanes.retain(|b| b.tone[3] > DECK + 25.0);
     // (Clear of all that is high, not of the towers alone.)

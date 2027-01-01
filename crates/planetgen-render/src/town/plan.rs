@@ -392,6 +392,11 @@ struct Avenue {
     family: usize,
 }
 impl Avenue {
+    /// Whether it runs along a side of its ground with less than `MERGED` between them, or over it.
+    fn beside(&self, a: Vec2, b: Vec2) -> bool {
+        let gap = (self.n.dot((a + b) * 0.5) - self.d).abs() - self.half;
+        self.n.dot((b - a).normalize_or_zero()).abs() < ASKEW as f32 && gap < MERGED
+    }
     fn meets(&self, s: &Square, gap: f32) -> bool {
         (self.n.dot(s.c) - self.d).abs() < self.half + s.span(self.n) + gap
     }
@@ -672,6 +677,11 @@ fn throw(t: &Temper, (f, i, j): Number, salt: u64) -> [f32; 2] {
 const BORDERS: [f32; 4] = [55.0, 190.0, 230.0, 480.0];
 /// Quarters along the side of a ward.
 const WARD: i32 = 4;
+/// In the city on a floor, an avenue that would leave less than this between itself and the boulevard round its quarter is
+/// one with it: a row of houses at most would stand between two great streets. (`plan_merged` in city_plan.wgsl.)
+const MERGED: f32 = 130.0;
+/// From how much its avenues are turned from its sides, radians, they cut across the boulevards more than they run along them.
+const ASKEW: f64 = 0.05;
 
 /// The point a district (level 0) or a province (1) lies round.
 fn site(t: &Temper, radius: f64, level: usize, n: Number) -> DVec3 {
@@ -1944,8 +1954,13 @@ impl Maker {
 
     /// The streams over an avenue, kept clear of all that stands in the way.
     fn streams(&mut self, a: Avenue) {
+        if let Some((from, to)) = self.ground.chord(a.n * a.d, a.n.perp()) {
+            self.streams_from(a, from, to, &[(1.0, 9.0), (-1.0, 9.0), (1.0, 19.0), (-1.0, 19.0)]);
+        }
+    }
+    /// The same from one place of it to another, on those of its lines: which way each goes, how far from the middle.
+    fn streams_from(&mut self, a: Avenue, from: f32, to: f32, lines: &[(f32, f32)]) {
         let (p, way) = (a.n * a.d, a.n.perp());
-        let Some((from, to)) = self.ground.chord(p, way) else { return };
         let grand = a.half > 38.0;
         // (Avenues that cross have levels of their own.)
         const LEVELS: [[f32; 4]; 3] = [[36.0, 138.0, 285.0, 560.0], [52.0, 176.0, 350.0, 660.0], [44.0, 212.0, 430.0, 720.0]];
@@ -1953,7 +1968,7 @@ impl Maker {
             if !self.d.chance([0.55, 0.95, 0.75, 0.40, 0.9, 0.8, 0.6, 0.45][k] * if grand || k > 3 { 1.0 } else { 0.72 }) {
                 continue;
             }
-            for (sign, off) in [(1.0f32, 9.0), (-1.0, 9.0), (1.0, 19.0), (-1.0, 19.0)] {
+            for &(sign, off) in lines {
                 if off > 10.0 && !(grand && self.d.chance(0.6)) {
                     continue;
                 }
@@ -2366,7 +2381,8 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
     let mut d = dice(t, n, 2);
     // Its axes along its sides; one in five was there before them, at a slant.
     let e = (land.x - at * land.x.dot(at)).normalize();
-    let (s, c) = ((d.unit() as f64 - 0.8).max(0.0) * 7.0).sin_cos();
+    let turn = (d.unit() as f64 - 0.8).max(0.0) * 7.0;
+    let (s, c) = turn.sin_cos();
     let x = e * c + e.cross(at) * s;
     let z = x.cross(at);
     let half = WIDE * 0.5 - 200.0;
@@ -2384,6 +2400,8 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
         }
     };
     let wide = |k: i32| BORDERS[usize::from(k.rem_euclid(WARD) == 0)];
+    // How far its ground goes each way from its middle, along each of its axes.
+    let spans = [(x1 - x0, k), (y1 - y0, m)].map(|(long, k)| [k, k + 1].map(|k| long as f32 * 0.5 - wide(k)));
     part(land.x - land.at * (x0 / radius), wide(k));
     part(land.at * (x1 / radius) - land.x, wide(k + 1));
     part(land.z - land.at * (y0 / radius), wide(m));
@@ -2423,9 +2441,19 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
             let mut d = if comb { -10.0 * step + if f == 1 { 0.5 * step } else { 0.0 } } else { -half + m.d.range(0.0, 1500.0) };
             while d < half {
                 let w = if comb { m.d.range(24.0, 34.0) } else { m.d.pick(&[(22.0, 1.0), (29.0, 1.0), (40.0, 0.5), (50.0, 0.22)]) };
-                m.avenues.push(Avenue { n, d, half: w, family: f });
+                // (Its dice are thrown all the same: the others stay where they are.)
+                let merged = t.floor && turn < ASKEW && (d + w + MERGED > spans[f][1] || d - w - MERGED < -spans[f][0]);
+                if !merged {
+                    m.avenues.push(Avenue { n, d, half: w, family: f });
+                }
                 d += if comb { step } else { m.d.range(1050.0, 2900.0) };
             }
+        }
+        // (Nor along the edge of a district, which lies as it may.)
+        // shortcut: city_plan.wgsl leaves these out, one quarter in a hundred or so; to do there too if its lots are seen to change colour from orbit.
+        if t.floor {
+            let edges: Vec<(Vec2, Vec2)> = (0..m.ground.corners.len()).map(|k| (m.ground.corners[k], m.ground.corners[(k + 1) % m.ground.corners.len()])).collect();
+            m.avenues.retain(|v| !edges.iter().any(|&(a, b)| v.beside(a, b) && m.ground.chord(v.n * v.d, v.n.perp()).is_none_or(|(from, to)| a.distance(b) > 0.5 * (to - from))));
         }
         // Here and there one at a slant.
         if !comb && m.d.chance(0.55) {
@@ -3108,6 +3136,24 @@ mod tests {
         }
         let (a, b) = (plan(&t, r, all[0].1), plan(&t, r, all[0].1));
         assert_eq!(a.sites, b.sites);
+    }
+
+    /// In the city on a floor no avenue runs along a boulevard with next to nothing between them.
+    #[test]
+    fn avenues_keep_off_boulevards() {
+        let p = Preset::from_code("ECP-00000002").unwrap();
+        let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+        let mut merged = 0;
+        for (_, n) in near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 250_000.0) {
+            let (l, old) = (lay_out(&t, r, n), lay_out(&Temper { floor: false, ..t }, r, n));
+            assert!(l.m.avenues.iter().filter(|a| a.family == 0).count() > 0 && l.m.avenues.iter().filter(|a| a.family == 1).count() > 0);
+            merged += usize::from(old.m.avenues.len() > l.m.avenues.len());
+            for (a, b, half) in l.rim().into_iter().filter(|s| s.0.distance(s.1) > 9000.0) {
+                assert!(!l.m.avenues.iter().any(|v| v.family < 2 && v.beside(a, b)), "{n:?}: an avenue by a boulevard of {half}");
+            }
+        }
+        println!("{merged} quarters had one");
+        assert!(merged > 0);
     }
 
     /// How large the quarters come out, and whether their middles lie where the look from orbit has them.

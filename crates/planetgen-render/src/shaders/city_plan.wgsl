@@ -141,6 +141,7 @@ struct Lies {
     ward: vec3<i32>,
     district: vec3<i32>,
     province: vec3<i32>,
+    spans: vec4f,       // how far its ground goes from its middle: before and after along x, then along z
     avenue: f32,        // how much of a pixel what parts it from the others covers
 }
 
@@ -191,6 +192,7 @@ fn plan_lies(d: vec3f, fp: f32) -> Lies {
     o.ward = plan_within(o.district, plan_group(k), plan_group(m));
     o.at = normalize(at + (x * (x0 + x1) * 0.5 + z * (y0 + y1) * 0.5) / chart.more.z);
     o.x = x;
+    o.spans = 0.5 * vec4f(vec2f(x1 - x0), vec2f(y1 - y0)) - vec4f(plan_half(k), plan_half(k + 1), plan_half(m), plan_half(m + 1));
     return o;
 }
 
@@ -205,6 +207,11 @@ fn plan_wide() -> f32 {
     if (t < 1.0) { return 22.0; }
     if (t < 2.0) { return 29.0; }
     return select(50.0, 40.0, t < 2.5);
+}
+
+// Whether an avenue is one with the boulevard it would run along (`MERGED`, `ASKEW` in plan.rs), in the city on a floor.
+fn plan_merged(at: f32, half: f32, span: vec2f) -> bool {
+    return chart.rock.w > 9.5 && (at + half + 130.0 > span.y || at - half - 130.0 < -span.x);
 }
 
 // What crosses a quarter at a point: the avenues (x), and the number of the lot between them (y).
@@ -268,8 +275,10 @@ fn plan_lines(q: Lies, d: vec3f, fp: f32) -> Lines {
         while (at < 16184.0) {
             var half = 0.0;
             if (comb) { half = between(24.0, 34.0); } else { half = plan_wide(); }
-            open *= 1.0 - plan_cover(along - at, half, fp);
-            if (at < along) { before[f]++; last = at; } else { next = min(next, at); }
+            if (comb || turn >= 0.05 || !plan_merged(at, half, select(q.spans.xy, q.spans.zw, f == 1))) {
+                open *= 1.0 - plan_cover(along - at, half, fp);
+                if (at < along) { before[f]++; last = at; } else { next = min(next, at); }
+            }
             if (comb) { at += wide; } else { at += between(1050.0, 2900.0); }
         }
         if (f == 0) { middle.x = (last + next) * 0.5; }
