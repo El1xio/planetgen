@@ -105,6 +105,8 @@ fn on_deck(kind: i32) -> f32 {
 
 // The sign at the corners of a great square. (`LAME` in town/plan/floored.rs.)
 const LAME: i32 = 128;
+// The one that hovers over the avenues. (`FLYER` there.)
+const FLYER: i32 = 122;
 // The dice of a house there hold its letter (its quarter's, A to P) and its number: sixteen shades of chance over twenty bits stirred
 // so that two neighbours have nothing in common. (`painted_number` takes them apart: STIRRED x UNSTIRRED is one more than a multiple of 2^20.)
 const STIRRED: u32 = 648053u;

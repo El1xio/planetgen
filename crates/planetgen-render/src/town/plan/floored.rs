@@ -106,6 +106,10 @@ const HOUSES: &[House] = &[
 /// The sign with the name of a great square: at its corners, and here and there in its streets, never nearer one another than this, metres.
 const LAME: u8 = 128;
 const SIGNS_APART: f32 = 220.0;
+/// The one that hovers over the avenues: how far from one to the next, metres, and how high over the pavement.
+const FLYER: u8 = 122;
+const FLYERS_APART: (f32, f32) = (90.0, 210.0);
+const FLYERS_HIGH: (f32, f32) = (8.5, 13.0);
 /// What stands on the pavement (tools/ville/recettes_plancher.py): a door, a covered passage, a lamp, people.
 const LAMP: u8 = 134;
 const PEOPLE: [u8; 2] = [120, 121];
@@ -595,6 +599,28 @@ impl Piler {
         self.taken.add(Plot::at(c, Vec2::splat(3.0)));
     }
 
+    /// Signs that hover over the avenues, read by who comes along them, clear of the bridges.
+    fn flyers(&mut self, most: usize) {
+        let bridges: Vec<Vec2> = self.wares.iter().filter(|b| b.kind == BRIDGE).map(|b| b.s.c).collect();
+        let mut spots: Vec<(Vec2, Vec2)> = Vec::new();
+        for a in self.avenues.clone() {
+            let Some((lo, hi)) = self.ground.chord(a.n * a.d, a.n.perp()) else { continue };
+            let mut s = lo + self.d.range(20.0, FLYERS_APART.1);
+            while s < hi - 20.0 {
+                spots.push((a.n * (a.d + a.half * self.d.range(-0.5, 0.5)) + a.n.perp() * s, a.n.rotate(Vec2::from_angle(self.d.range(-0.15, 0.15)))));
+                s += self.d.range(FLYERS_APART.0, FLYERS_APART.1);
+            }
+        }
+        // (Thinned out evenly if there is no room for all.)
+        let every = spots.len().div_ceil(most.max(1)).max(1);
+        for (c, way) in spots.into_iter().step_by(every) {
+            if most > 0 && bridges.iter().all(|b| b.distance(c) > 16.0) {
+                let high = self.d.range(FLYERS_HIGH.0, FLYERS_HIGH.1);
+                self.ware(FLYER, c, way, high);
+            }
+        }
+    }
+
     /// Signs in the streets too: a little everywhere, not at each crossing. (Last of all, they move nothing that was there.)
     fn signs(&mut self, most: usize) {
         // (Where one may stand, and which way the street goes.)
@@ -656,6 +682,7 @@ pub(crate) fn own_size(kind: u8) -> [f32; 2] {
         126 => [9.0, 2.6],
         GANTRY => [14.4, 7.8],
         LAME => [2.0, 4.0],
+        FLYER => [4.2, 3.2],
         129 => [9.4, 5.6],
         131 => [7.0, 6.6],
         89 => [32.0, 9.0],
@@ -891,8 +918,10 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             p.sign(c, -(n1 + n2).normalize(), 0);
         }
     }
-    let used = used + p.wares.len();
-    p.signs(SITES.saturating_sub(used + 400));
+    let before = p.wares.len();
+    let used = used + before;
+    p.signs(SITES.saturating_sub(used + 1_900));
+    p.flyers(SITES.saturating_sub(used + p.wares.len() - before + 400));
 
     // The skylanes over the avenues, well clear of the pavement.
     let mut m = m;
@@ -1107,13 +1136,16 @@ mod tests {
                 q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == PEOPLE[0]).step_by(400).take(2).for_each(|b| tell("people", b.0.c));
                 q.places.iter().take(3).for_each(|b| tell("place", b.stand));
                 // (From where to look at each scene, which way.)
-                for kind in SCENES.map(|s| s.0).into_iter().chain([GANTRY, LAME]) {
+                for kind in SCENES.map(|s| s.0).into_iter().chain([GANTRY, LAME, FLYER]) {
                     let all: Vec<_> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == kind).collect();
                     let Some(b) = all.get(all.len() / 2) else { continue };
                     let place = |p: Vec2| { let d = q.dir(p, r); (d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees()) };
                     let (from, to) = (place(b.0.c + b.0.way.perp() * 11.0 + b.0.way * 4.0), place(b.0.c));
                     println!("   {} of {kind}: {:.6},{:.6} heading {:.0}", all.len(), from.0, from.1, ((to.1 - from.1) * to.0.to_radians().cos()).atan2(to.0 - from.0).to_degrees());
                 }
+                // Those that hover are over the avenues, in no house.
+                let flyers: Vec<Vec2> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == FLYER).map(|b| b.0.c).collect();
+                assert!(flyers.len() > 20 && flyers.iter().all(|c| !houses.iter().any(|h| h.0.grown(2.2).holds(*c))), "{code}: {} signs that hover", flyers.len());
                 // Signs a little everywhere in the streets, never close together.
                 let signs: Vec<Vec2> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == LAME).map(|b| b.0.c).collect();
                 assert!(signs.len() as f32 > all as f32 * CELL * CELL / 1e6 * 5.0, "{code}: {} signs", signs.len());

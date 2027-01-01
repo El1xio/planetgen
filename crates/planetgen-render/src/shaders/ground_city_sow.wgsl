@@ -165,6 +165,8 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     // (They ride the air: half a metre up and down, each in its own time; still for who comes close,
     // or stands there.)
     if (is_plate(kind)) { lift += 0.5 * smoothstep(60.0, 260.0, away) * sin(u.cam.w * (0.45 + 0.25 * r.z) + 40.0 * r.w); }
+    let flyer = floored() && kind == FLYER;
+    if (flyer) { lift += 0.12 * sin(u.cam.w * (0.7 + 0.3 * r.z) + 40.0 * r.w); }
     // (Galleries far down show from close by alone.)
     if (lift < 0.0 && away > 3500.0 && on_deck(kind) == 0.0) { return; }
     if (!may_show(place(q, P.foot.w + lift) - G.eye.xyz, max(tall, wide) + 400.0 + trail(kind))) { return; }
@@ -178,11 +180,11 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     // Told to the shading (tone.w): how far down it hangs, or how wide the well it stands on, in tens
     // of metres.
     let own = select(f32((s.w >> 18u) & 63u) * 2.0, floor(max(-lift, 0.0) / 10.0), is_small(kind));
-    let yaw = f32(s.z & 0xffffu) * 6.2831853 / 65536.0 + P.quarters[quarter].a.w;
+    let yaw = f32(s.z & 0xffffu) * 6.2831853 / 65536.0 + P.quarters[quarter].a.w + select(0.0, 0.03 * sin(u.cam.w * 0.43 + 40.0 * r.z), flyer);
     // (On the floor its number goes with its dice, and with a sign the name on it.)
     var die = r.z;
     if (floored() && b.tone.z > 0.0) {
-        if (kind == LAME) { die = b.tone.z / 16777216.0; }
+        if (kind == LAME || flyer) { die = b.tone.z / 16777216.0; }
         else if (!is_small(kind)) { die = labelled(u32(b.tone.w), u32(b.tone.z) + k, r.z); }
     }
     put_up(q, h + lift, yaw, kind, tall, wide, tinted(tone_of(vec2f(fract(b.tone.x), b.tone.y), r), tint_of(quarter, q) * trade_tint(i32(b.tone.x))), vec2f(die, r.w + own));

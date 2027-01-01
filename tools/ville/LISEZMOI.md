@@ -145,12 +145,13 @@ Leur pied (`plancher_pied.py`) est creusé dans leurs murs : trottoir, halls, lo
 jamais sur les tours). Ses 9 premiers mètres gardent leur vraie hauteur même quand le plan étire la maison (`settled` dans `town.rs`) ; `shops.rs` habille les vitrines.
 Leurs fenêtres (`encastrer` dans `recettes_acier_da.py`, `floor_window` dans `ground_city_towns.wgsl`) sont au ras du mur, le creux et la vitre teintée sont dessinés :
 une seule vitre, sans montant ni pièce derrière, bien plus large que haute. `notched` (`town.rs`) coupe les murs à 9 m, sinon ceux qui penchent quittent leurs fenêtres.
-Les scènes de rue (café, livraison, bornes, portique...) sont des formes `rue_*` ; `life` les sème (sauf les marchés `rue_marche*`, que l'utilisateur ne veut pas), `STREET_PAINTS` (`flora_city.rs`) dit leurs couleurs.
+Les scènes de rue (café, livraison, bornes, portique...) sont des formes `rue_*` ; `life` les sème (pas de marchés : l'utilisateur n'en veut pas), `STREET_PAINTS` (`flora_city.rs`) dit leurs couleurs.
 Les numéros peints (« G 2980 » : lettre du quartier, rang du bâtiment, un seul par bâtiment) ne sont pas dans les pièces : `painted_number` (`ground_city_marks.wgsl`) les dessine, aux places que
 `numeros.py` cherche sur les murs et les toits nus. **À relancer quand un bâtiment du plancher change.** Taille, jaune orangé et part des « deux lignes » se règlent dans `painted_number`.
 
 **Les affiches de l'empire** (panneaux de secteur du plancher) : `affiches.py` fabrique `plancher-affiches.png` (lettres romaines, aigle, devises, soleil, soldat) à partir des emblèmes de `affiches/`. `ground_city_posters.wgsl` les dessine : l'aigle devant le drapeau, l'armée, le matricule, 12 secondes chacune (`POSTED`), décalées d'un panneau à l'autre. Les devises se changent dans `DEVISES`, puis relancer `affiches.py`. La lumière de nuit se règle dans `ground_city_shops.wgsl` (sorte 17) et doit rester basse.
 La Lame (`rue_lame`, sorte 128) est le panneau de 4 m aux quatre coins de chaque grand carré (4 x 4 quartiers) et de loin en loin dans ses rues (`signs`, `SIGNS_APART` dans `floored.rs`), avec son nom (`label` dans `floored.rs`, `poster` pour le dessin).
+Le panneau volant (`rue_volant`, sorte 122, à la place de l'ancien marché) flotte au-dessus des avenues, à 8,5 à 13 m du sol (`flyers`, `FLYERS_APART`, `FLYERS_HIGH` dans `floored.rs`) : les mêmes affiches, couchées en 16/9 (`poster_wide`). Son balancement est dans `sow_city`.
 Le test `stands_on_its_floor` vérifie le plan et dit où voir une terrasse, des passants ou une porte.
 
 Les néons des rainures (`neons` dans `recettes_acier_da.py`) sont posés seuls sur les tours et les grandes masses : la plus longue rainure libre d'une face, deux faces au plus.

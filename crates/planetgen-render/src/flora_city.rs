@@ -659,13 +659,13 @@ fn loosened(stream: &[u8], corners: usize, indices: usize) -> (Vec<u8>, Vec<u32>
 
 /// Paints of the scenes in the streets of the town on a floor: the matter among those of the shops (`Of` in town/shops.rs) and its
 /// tint, for a sign of light numbered from 17 on in its packs (PEINTS in rue.py, that cut them, in the same order).
-const STREET_PAINTS: [(u8, u32); 48] = [
+const STREET_PAINTS: [(u8, u32); 49] = [
     (0, 0), (0, 1), (0, 2), (0, 8), (0, 9), (0, 23), (0, 22), (0, 18), (0, 19), (0, 6), (0, 5), (2, 1),
     (2, 2), (2, 8), (2, 9), (2, 23), (2, 5), (2, 0), (2, 11), (2, 22), (1, 8), (1, 9), (1, 2), (3, 0),
     (4, 0), (5, 5), (5, 2), (5, 23), (13, 0), (14, 0), (15, 0), (15, 18), (15, 11), (15, 11), (15, 10), (15, 7),
     (15, 3), (15, 6), (15, 20), (10, 0), (10, 1), (10, 2), (7, 29), (7, 25), (7, 27), (7, 5), (7, 6),
-    // (The face of the signs at the corners of the great squares.)
-    (17, 0),
+    // (The face of the signs at the corners of the great squares, then of those that hover.)
+    (17, 0), (17, 1),
 ];
 
 /// The meshes of a form: near, middle, far. Where a style has none, those of the old form it stands for,

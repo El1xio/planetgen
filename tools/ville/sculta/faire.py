@@ -83,7 +83,7 @@ def main():
     a.add_argument("noms", nargs="*")
     a.add_argument("--vue", help="dossier où mettre l'aperçu de sculta de chaque forme, niveau près")
     o = a.parse_args()
-    for source in sorted(glob.glob(os.path.join(ICI, "*.sculta")) + glob.glob(os.path.join(ICI, "boutiques", "*.sculta"))):
+    for source in sorted(glob.glob(os.path.join(ICI, "*.sculta")) + glob.glob(os.path.join(ICI, "boutiques", "*.sculta")) + (glob.glob(os.path.join(ICI, "plancher", "*.sculta")) if o.noms else [])):
         nom, seul = os.path.basename(source)[:-7], "boutiques" in source
         if o.noms and nom not in o.noms:
             continue

@@ -172,16 +172,41 @@ fn poster_name(p: vec2f, name: u32, t: f32, f: f32) -> vec3f {
     return mix(c, mix(CREAM, SHINE, e.y), e.x);
 }
 
-// One face of a sign. `c`: across it and up it, 0 to 1; `own`: this sign's own, so that two do not turn together.
-fn poster(name: u32, own: f32, c_: vec2f, fw: vec2f) -> vec3f {
-    let p = vec2f(c_.x * 640.0, 1920.0 - c_.y * 1920.0);
-    let f = max(max(fw.x * 640.0, fw.y * 1920.0), 0.05);
+// The same three, lying down: 1600 x 900, the picture on the left, the name beside it.
+fn poster_wide(p: vec2f, which: i32, name: u32, t: f32, f: f32) -> vec3f {
+    if (which == 2) {
+        let fold = cloth(p, t);
+        var c = vec3f(0.035, 0.031, 0.027) + vec3f(0.282, 0.247, 0.220) * fold;
+        let q = p - vec2f(480.0, 0.0);
+        c = mix(c, CREAM, roman(q, name, 0, 6, 400.0, 480.0, 8.0, 1380.0, f));
+        c = mix(c, RED_, bar(p, vec2f(560.0, 462.0), vec2f(1040.0, 474.0), f));
+        c = mix(c, STONE, motto(vec2f(320.0 + (q.x - 320.0) / 1.25, p.y / 1.25), 2, 440.0, f / 1.25));
+        let e = eagle(p, vec2f(800.0, 726.0), 440.0, f, t);
+        return mix(c, mix(CREAM, SHINE, e.y), e.x);
+    }
+    if (p.x > 960.0) {
+        let q = p - vec2f(970.0, 0.0);
+        var c = mix(BLACK_, CREAM, max(bar(p, vec2f(940.0, 0.0), vec2f(980.0, 900.0), f), max(roman(q, name, 0, 2, 360.0, 380.0, 0.0, 520.0, f), roman(q, name, 2, 4, 672.0, 276.0, 0.0, 520.0, f))));
+        c = mix(c, RED_, bar(q, vec2f(200.0, 428.0), vec2f(440.0, 440.0), f));
+        return mix(c, STONE, motto(q, which, 790.0, f));
+    }
+    if (which == 0) { return poster_eagle(p + vec2f(-160.0, 150.0), t, f); }
+    if (p.y < 600.0) { return poster_army((p - vec2f(480.0, 300.0)) / 0.94 + vec2f(320.0, 520.0), t, f / 0.94); }
+    return poster_army(vec2f((p.x - 480.0) / 0.686 + 320.0, (p.y - 600.0) / 0.686 + 1033.0), t, f / 0.686);
+}
+
+// One face of a sign. `c`: across it and up it, 0 to 1; `own`: this sign's own, so that two do not turn together; `wide`: 16 by 9.
+fn poster(name: u32, own: f32, c_: vec2f, fw: vec2f, wide: bool) -> vec3f {
+    let size = select(vec2f(640.0, 1920.0), vec2f(1600.0, 900.0), wide);
+    let p = vec2f(c_.x, 1.0 - c_.y) * size;
+    let f = max(max(fw.x * size.x, fw.y * size.y), 0.05);
     let clock = u.cam.w / POSTED + 3.0 * own;
     let which = i32(floor(fract(clock / 3.0) * 3.0));
     let turn_ = fract(clock) * POSTED;
     let t = turn_ + 3.0 * f32(which);
     var c = BLACK_;
-    if (which == 2) { c = poster_name(p, name, t, f); }
+    if (wide) { c = poster_wide(p, which, name, t, f); }
+    else if (which == 2) { c = poster_name(p, name, t, f); }
     else if (p.y < 1470.0) { if (which == 0) { c = poster_eagle(p, t, f); } else { c = poster_army(p, t, f); } }
     else {
         c = mix(c, CREAM, max(bar(p, vec2f(0.0, 1460.0), vec2f(640.0, 1480.0), f), roman(p, name, 0, 6, 1716.0, 198.0, 4.0, 548.0, f)));
@@ -190,13 +215,13 @@ fn poster(name: u32, own: f32, c_: vec2f, fw: vec2f) -> vec3f {
     }
     // Two slabs of stone part, then shut at once.
     let shut = clamp((turn_ - 11.2) / 0.6, 0.0, 1.0);
-    let h = 960.0 * (1.0 - smoothstep(0.15, 1.5, turn_) * (1.0 - shut * shut * shut));
+    let h = 0.5 * size.y * (1.0 - smoothstep(0.15, 1.5, turn_) * (1.0 - shut * shut * shut));
     if (h > 0.0) {
-        let low = p.y > 960.0;
-        let in_ = h - select(p.y, 1920.0 - p.y, low);
+        let low = p.y > 0.5 * size.y;
+        let in_ = h - select(p.y, size.y - p.y, low);
         c = mix(c, mix(select(SOOT, BLACK_, low), select(STONE, STONE_DARK, low), clamp((8.0 - in_) / f + 0.5, 0.0, 1.0)), clamp(in_ / f + 0.5, 0.0, 1.0));
     }
-    c = mix(BLACK_, c, bar(p, vec2f(18.0), vec2f(622.0, 1902.0), f));
+    c = mix(BLACK_, c, bar(p, vec2f(18.0), size - 18.0, f));
     // (The darks lifted a little: the town's own contrast would swallow the folds.)
     return pow(c, vec3f(2.2)) + 0.09 * c * (1.0 - c);
 }
