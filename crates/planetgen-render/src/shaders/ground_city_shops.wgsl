@@ -192,6 +192,12 @@ fn ware(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, L: Light, own
     let f = max(max(fw.x, fw.y), 1e-5);
     let fine = smoothstep(0.012, 0.003, f);
     let lit = 0.10 * u.sun.w + 0.62 * night;
+    if (kind == 17) {
+        // The sign with the name of a great square: a yellow sheet lit from behind, black letters.
+        let face = name_face(u32(i.look.y * 16777216.0 + 0.5), c, fw);
+        let sheet = vec3f(1.0, 0.50, 0.012) * (1.0 - 0.997 * face.x);
+        return dull_lit(i, N, N, sheet * 0.55, L, night, 1.0) + sheet * face.y * (0.07 * u.sun.w + 0.13 * night);
+    }
     if (kind == 10) { return WARE_LAMPS[tint % 6] * lit * 1.1; }
     if (kind == 11) {
         // (One tube in a dozen flickers.)

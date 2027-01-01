@@ -177,7 +177,13 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     // of metres.
     let own = select(f32((s.w >> 18u) & 63u) * 2.0, floor(max(-lift, 0.0) / 10.0), is_small(kind));
     let yaw = f32(s.z & 0xffffu) * 6.2831853 / 65536.0 + P.quarters[quarter].a.w;
-    put_up(q, h + lift, yaw, kind, tall, wide, tinted(tone_of(vec2f(fract(b.tone.x), b.tone.y), r), tint_of(quarter, q) * trade_tint(i32(b.tone.x))), vec2f(r.z, r.w + own));
+    // (On the floor its number goes with its dice, and with a sign the name on it.)
+    var die = r.z;
+    if (floored() && b.tone.z > 0.0) {
+        if (kind == LAME) { die = b.tone.z / 16777216.0; }
+        else if (!is_small(kind)) { die = labelled(u32(b.tone.w), u32(b.tone.z) + k, r.z); }
+    }
+    put_up(q, h + lift, yaw, kind, tall, wide, tinted(tone_of(vec2f(fract(b.tone.x), b.tone.y), r), tint_of(quarter, q) * trade_tint(i32(b.tone.x))), vec2f(die, r.w + own));
 }
 
 // The skylanes. Who comes by at a place follows from the time: they keep their distance, with gaps.

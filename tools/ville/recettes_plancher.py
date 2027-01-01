@@ -438,6 +438,9 @@ def peindre(k, q):
                 w = (b - a).cross(d - a)
                 if 59 <= code < 64:
                     uv = [((x.v[i].x - lo[0]) / (hi[0] - lo[0]), (x.v[i].z - lo[2]) / (hi[2] - lo[2])) for i in c]
+                elif code == 64:
+                    # (La face du dos se lit de son côté.)
+                    uv = [((x.v[i].x - lo[0]) / (hi[0] - lo[0]) if w.y < 0 else (hi[0] - x.v[i].x) / (hi[0] - lo[0]), (x.v[i].z - lo[2]) / (hi[2] - lo[2])) for i in c]
                 elif abs(w.z) > .7 * w.length:
                     uv = [(x.v[i].x - mx, x.v[i].y - my) for i in c]
                 elif abs(w.x) > abs(w.y):
@@ -488,4 +491,4 @@ def monument3(k, p, s):
 
 
 def monument4(k, p, s):
-    peindre(k, forme("plancher/rue_marche2", k.lod))
+    peindre(k, forme("plancher/rue_lame", k.lod))

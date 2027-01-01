@@ -1,0 +1,7 @@
+# La Lame : le panneau au nom d'un grand carré, 4 m, à ses quatre angles. Ses deux faces (code 64) sont écrites par le shader, `name_face`.
+def sq(w, d) = [(-w/2, -d/2), (w/2, -d/2), (w/2, d/2), (-w/2, d/2)]
+acier_0 = loft([(0, sq(1.9, 1.0)), (.6, sq(1.56, .82))]) | bevel(all, by(.03, .03, .002)) | mat("PLATES")
+acier_1 = box(1.30, .48, .06, z0=.6) | mat("TRIM")
+peint_17_2 = (box(1.16, .34, 3.37, z0=.63) | bevel(all, by(.02, .01, .002))) | cut(box(1.04, .05, 3.12, z0=.79, at=(0, -.17, 0))) | cut(box(1.04, .05, 3.12, z0=.79, at=(0, .17, 0))) | mat("ENGINE")
+peint_64_3 = box(1.04, .02, 3.12, z0=.79, at=(0, -.155, 0)) | mat("ENGINE")
+peint_64_4 = box(1.04, .02, 3.12, z0=.79, at=(0, .155, 0)) | mat("ENGINE")

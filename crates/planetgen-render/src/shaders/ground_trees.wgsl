@@ -20,6 +20,8 @@ struct PlantOut {
     @location(4) model: vec3f,
     @location(5) @interpolate(flat) tone: vec4f,
     @location(6) uv: vec2f,
+    // How large it is: at.w.
+    @location(7) @interpolate(flat) size: f32,
 }
 
 // The metres of a building: at.w the larger of its height and its width, look.z one over the other.
@@ -216,6 +218,7 @@ fn vs_plant(i: PlantIn) -> PlantOut {
     o.part = i.part;
     if (i.part.x > 99.5) { o.part = vec2f(i.part.x - select(100.0, 200.0, is_set(i)), f32(u32(i.part.y) & 63u) / 63.0); }
     o.look = i.look;
+    o.size = i.at.w;
     o.model = i.pos * i.at.w;
     o.tone = i.tone;
     o.uv = i.uv;

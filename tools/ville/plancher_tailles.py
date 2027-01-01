@@ -82,7 +82,7 @@ TAILLES = {
     "dalle1": dict(large=160, haut=90, triangles=(900, 400, 24)),
     "dalle3": dict(large=40, haut=90, triangles=(400, 200, 24)),
     "kiosque": dict(large=34, haut=9, fin=2.5, triangles=(10500, 1500, 90)),
-    "monument4": dict(large=9.4, haut=3.6, fin=2.5, triangles=(10500, 1500, 90)),
+    "monument4": dict(large=2.0, haut=4.0, fin=2.5, triangles=(400, 200, 90)),
     "boutiques1": dict(large=9.4, haut=3.6, fin=2.5, triangles=(11200, 1500, 90)),
     "boutiques2": dict(large=13, haut=3, fin=2.5, triangles=(9500, 1500, 90)),
     "boutiques3": dict(large=9.2, haut=4.6, fin=2.5, triangles=(9500, 1500, 90)),

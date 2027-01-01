@@ -953,6 +953,15 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         alb = mix(alb, alb * vec3f(1.14, 1.11, 1.05), smoothstep(180.0, 900.0, high) * (1.0 - glass));
         alb *= 1.0 + select(0.40, 0.12, of_steel()) * quarter;
     }
+    if (floored() && !small && !of_port && !laid && !on_it && id < 9 && i.model.y > DECK_AT + SETTLED) {
+        let c_ = cos(i.look.x);
+        let s_ = sin(i.look.x);
+        let size = vec2f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0)) * i.size - vec2f(0.0, DECK_AT + SETTLED);
+        let mark = painted_number(kind, i.look.y, size, i.model, vec3f(c_ * N.x + s_ * N.z, N.y, c_ * N.z - s_ * N.x), max(length(at_x), length(at_y)));
+        alb = mix(alb, mark.rgb * clamp(0.55 + 0.9 * tone_, 0.6, 1.3), mark.a);
+        metal *= 1.0 - mark.a;
+        rough = mix(rough, 0.62, mark.a);
+    }
     alb = mix(alb, vec3f(0.014, 0.018, 0.022), glass);
     metal *= 1.0 - glass;
     rough = mix(rough, select(0.10, 0.06, ship), glass);

@@ -103,6 +103,8 @@ const HOUSES: &[House] = &[
     House { kind: 105, name: "Le Canyon", class: Class::Great, wide: 124.0, deep: 281.0, tall: 420.1 },
     House { kind: 106, name: "L'Enceinte", class: Class::Great, wide: 270.0, deep: 270.0, tall: 400.1 },
 ];
+/// The sign at the corners of a great square.
+const LAME: u8 = 128;
 /// What stands on the pavement (tools/ville/recettes_plancher.py): a door, a covered passage, a lamp, people.
 const LAMP: u8 = 134;
 const PEOPLE: [u8; 2] = [120, 121];
@@ -595,6 +597,7 @@ fn own_size(kind: u8) -> [f32; 2] {
         125 => [14.2, 2.6],
         126 => [9.0, 2.6],
         GANTRY => [14.4, 7.8],
+        LAME => [2.0, 4.0],
         129 => [9.4, 5.6],
         131 => [7.0, 6.6],
         _ => natural(kind),
@@ -808,6 +811,26 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     let room = SITES.saturating_sub(used + p.wares.len() + 400);
     p.life(room.min(24_000));
 
+    // At each corner of a great square, on the pavement that goes round it, a sign with its name that looks out to the next ones.
+    for k in 0..rim.len() {
+        let ((a, b, one), (_, c, two)) = (rim[k], rim[(k + 1) % rim.len()]);
+        let [n1, n2] = [b - a, c - b].map(|w| -w.perp().normalize_or_zero());
+        // (Not along a side that the edge of a province cuts in two nearly straight pieces.)
+        if one.min(two) < BORDERS[1] || n1.dot(n2) > 0.9 {
+            continue;
+        }
+        let at = (16..160).step_by(4).find_map(|back| {
+            // (Where the two lines meet that run so far from the void.)
+            let (d1, d2, l) = (reach(one) - back as f32, reach(two) - back as f32, n1.perp_dot(n2));
+            let c = b + vec2(d1 * n2.y - d2 * n1.y, d2 * n1.x - d1 * n2.x) / l;
+            p.bare(c, 9.0).then_some(c)
+        });
+        if let Some(c) = at {
+            let [wide, tall] = own_size(LAME);
+            p.wares.push(Built { s: Square { c, half: wide * 0.5, way: -(n1 + n2).normalize().perp() }, tall, lift: DECK, kind: LAME, seed: 0, zone: 0, rim: 0.0 });
+        }
+    }
+
     // The skylanes over the avenues, well clear of the pavement.
     let mut m = m;
     m.great = p.houses.iter().filter(|h| matches!(h.2, Class::Tower | Class::Great)).map(|h| h.0).collect();
@@ -816,7 +839,19 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         m.streams(m.avenues[k]);
     }
     m.lanes.retain(|b| b.tone[3] > DECK + 25.0);
-    pack(p, tiles, quays, m.lanes, at, x, z, places)
+    pack(p, tiles, quays, m.lanes, at, x, z, places, label(radius, n))
+}
+
+/// What a quarter is called: the number of its great square, four by four quarters, written "AB 1024" (26 x 26 x 10 000 of them), and
+/// its own letter there, A to P. Two squares of a planet never have the same name, and those side by side nearly follow each other.
+pub(super) fn label(radius: f64, n: Number) -> [u32; 2] {
+    let ((f, i, j), k, m) = apart(n);
+    let a = across(radius, 0) as u32;
+    // (No district is eight squares wide.)
+    let own = (k.div_euclid(WARD).rem_euclid(8) * 8 + m.div_euclid(WARD).rem_euclid(8)) as u32;
+    let name = ((f as u32 * a + i as u32) * a + j as u32) * 64 + own;
+    // shortcut: names come back past 6.76 million, on a planet of more than 12 500 km of radius; a third letter then.
+    [name % 6_760_000, (k.rem_euclid(WARD) * WARD + m.rem_euclid(WARD)) as u32]
 }
 
 /// Tones of a district as the shaders have them (`floored_grey` in city_taste.wgsl): one of three greys, or the pavement.
@@ -826,9 +861,11 @@ fn told(grey: u8) -> [f32; 2] {
 const PAVEMENT: [f32; 2] = [0.5, 0.97];
 
 #[allow(clippy::too_many_arguments)]
-fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, lanes: Vec<Batch>, at: DVec3, x: DVec3, z: DVec3, places: Vec<Place>) -> Quarter {
+fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, lanes: Vec<Batch>, at: DVec3, x: DVec3, z: DVec3, places: Vec<Place>, [name, letter]: [u32; 2]) -> Quarter {
     let mut q = Quarter { at, x, z, sites: Vec::new(), batches: Vec::new(), places, roofs: Vec::new() };
     let cell = |c: Vec2, l: f32| ((c.y / l).floor() as i32, (c.x / l).floor() as i32);
+    // (What is written there: on the houses their letter and their number, from 1 on; on the signs the name of the square.)
+    let mut number = 1;
     let mut put = |mut list: Vec<Built>, wide: f32, far: u32, tone: [f32; 2], shown: bool| {
         list.sort_by_key(|b| cell(b.s.c, wide));
         for some in list.chunk_by(|a, b| cell(a.s.c, wide) == cell(b.s.c, wide)).flat_map(|c| c.chunks(TOGETHER)) {
@@ -840,9 +877,16 @@ fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, lanes: Vec<Batch>, at: D
             q.batches.push(Batch {
                 at: [c.x, c.y, some.iter().map(|b| b.s.c.distance(c) + b.s.half * 1.42).fold(0.0, f32::max), some.iter().map(|b| (b.tall + b.lift).abs()).fold(0.0, f32::max)],
                 what: [q.sites.len() as u32, some.len() as u32, 0, (far / 2).min(0xffff)],
-                tone: [tone[0], tone[1], 0.0, 0.0],
+                tone: match tone {
+                    PAVEMENT => [tone[0], tone[1], 0.0, 0.0],
+                    _ if shown => [tone[0], tone[1], number as f32, letter as f32],
+                    _ => [tone[0], tone[1], name as f32, 0.0],
+                },
                 lane: [0.0; 4],
             });
+            if shown && tone != PAVEMENT {
+                number += some.len();
+            }
             for b in some {
                 if shown {
                     q.roofs.push(Roof { at: b.s.c.to_array(), size: told_size(b), own: (b.kind as u32) << 24 | b.seed >> 14, tone, tall: b.tall + b.lift });
@@ -890,6 +934,30 @@ fn told_site(b: &Built, c: Vec2) -> [u32; 4] {
 mod tests {
     use super::*;
 
+    /// Every whole great square has a sign at each of its corners, and a name that no other near by has.
+    #[test]
+    fn squares_are_named() {
+        let p = Preset::from_code("ECP-00000001").unwrap();
+        let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+        let mut squares: std::collections::HashMap<u32, (Number, usize, std::collections::HashSet<u32>)> = Default::default();
+        for (_, n) in near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 160_000.0) {
+            let (land, k, m) = apart(n);
+            let ward = within(land, k.div_euclid(WARD), m.div_euclid(WARD));
+            let [name, letter] = label(r, n);
+            assert!(name < 6_760_000);
+            // (Only those at the corners of a square can have one.)
+            let corner = [k, m].iter().all(|k| [0, WARD - 1].contains(&k.rem_euclid(WARD)));
+            let signs = if corner { plan(&t, r, n).standing(Vec2::ZERO, 1e6).filter(|b| b.3 == LAME).count() } else { 0 };
+            let s = squares.entry(name).or_insert((ward, 0, Default::default()));
+            assert_eq!(s.0, ward, "two squares of one name");
+            assert!(s.2.insert(letter), "two quarters of one letter");
+            s.1 += signs;
+        }
+        let whole: Vec<usize> = squares.values().filter(|s| s.2.len() == 16).map(|s| s.1).collect();
+        println!("{} whole squares, signs: {whole:?}", whole.len());
+        assert!(whole.iter().filter(|s| **s == 4).count() * 10 >= whole.len() * 7 && whole.iter().all(|s| (3..=8).contains(s)));
+    }
+
     /// The quarters of this city: no two houses in one another, all of them on the floor, nothing past the room there is, and
     /// the floor goes nearly everywhere.
     #[test]
@@ -927,6 +995,12 @@ mod tests {
                 for (h, foot) in houses.iter().step_by(211) {
                     assert!((under(h.middle()) - foot).abs() < 0.3, "{code}: over the void at {}", h.middle());
                 }
+                // Every house has its number, from 1 on, and none has that of another.
+                let mut told: Vec<(u32, u32)> = q.batches.iter().filter(|b| b.what[2] == 0 && b.tone[1] == told(0)[1] && HOUSES.iter().any(|h| h.kind as u32 == q.sites[b.what[0] as usize][3] >> 24)).map(|b| (b.tone[2] as u32, b.what[1])).collect();
+                told.sort();
+                assert_eq!(told.iter().fold(1, |next, b| { assert_eq!(b.0, next, "{code}: numbers"); next + b.1 }) as usize, houses.len() + 1);
+                let [name, letter] = label(r, n);
+                println!("   {}{} {:04} {}", (b'A' + (name / 260_000) as u8) as char, (b'A' + (name / 10_000 % 26) as u8) as char, name % 10_000, (b'A' + letter as u8) as char);
                 let mut d = Dice(7);
                 let (mut open, mut all) = (0, 0);
                 while all < 1500 {
@@ -942,7 +1016,7 @@ mod tests {
                 q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == PEOPLE[0]).step_by(400).take(2).for_each(|b| tell("people", b.0.c));
                 q.places.iter().take(3).for_each(|b| tell("place", b.stand));
                 // (From where to look at each scene, which way.)
-                for kind in SCENES.map(|s| s.0).into_iter().chain([GANTRY]) {
+                for kind in SCENES.map(|s| s.0).into_iter().chain([GANTRY, LAME]) {
                     let all: Vec<_> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == kind).collect();
                     let Some(b) = all.get(all.len() / 2) else { continue };
                     let place = |p: Vec2| { let d = q.dir(p, r); (d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees()) };

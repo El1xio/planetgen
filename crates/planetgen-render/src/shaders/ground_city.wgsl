@@ -103,6 +103,16 @@ fn on_deck(kind: i32) -> f32 {
     return select(0.0, 90.0, house && floored());
 }
 
+// The sign at the corners of a great square. (`LAME` in town/plan/floored.rs.)
+const LAME: i32 = 128;
+// The dice of a house there hold its letter (its quarter's, A to P) and its number: sixteen shades of chance over twenty bits stirred
+// so that two neighbours have nothing in common. (`painted_number` takes them apart: STIRRED x UNSTIRRED is one more than a multiple of 2^20.)
+const STIRRED: u32 = 648053u;
+const UNSTIRRED: u32 = 759005u;
+fn labelled(letter: u32, number: u32, chance: f32) -> f32 {
+    return f32((u32(chance * 16.0) << 20u) | ((((letter << 16u) | number) * STIRRED) & 0xfffffu)) / 16777216.0;
+}
+
 // How high the town goes there, 0 to 1: a few hearts of towers in a sea of houses.
 fn heart(p: vec3f) -> f32 {
     let w = 0.75 * wave_at(p + 401.0, 4096.0).x + 0.45 * wave_at(p + 77.0, 1024.0).x + 0.6 * wave_at(p + 19.0, 16384.0).x;

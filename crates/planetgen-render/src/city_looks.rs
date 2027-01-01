@@ -7,7 +7,7 @@
 use planetgen_core::{pipelines, turns};
 
 use crate::city_shops;
-use crate::flora_city::Style;
+use crate::flora_city::{Make, Style};
 
 const DRAW: &str = include_str!("shaders/city_looks.wgsl");
 const FINISH: &str = include_str!("shaders/city_looks_finish.wgsl");
@@ -35,7 +35,11 @@ fn own(style: Style) -> Option<&'static [u8]> {
 fn cast_for(style: Style) -> Vec<(u32, [Vec<u8>; 3])> {
     let own = own(style).map_or_else(Vec::new, |f| cast(f, &[]));
     let had: Vec<u32> = own.iter().map(|c| c.0).collect();
-    let signs = if style == Style::Racks { signs() } else { Vec::new() };
+    let signs = match style {
+        Style::Racks => signs(&[include_bytes!("assets/enseignes-lettres.png"), include_bytes!("assets/enseignes-pubs.png")]),
+        Style::Steel(Make::Floored) => signs(&[include_bytes!("assets/plancher-numeros.png")]),
+        _ => Vec::new(),
+    };
     own.into_iter().chain(cast(CAST, &had)).chain(signs).collect()
 }
 
@@ -43,10 +47,11 @@ const CLOSE: u32 = 100;
 /// Stone, concrete, metal.
 const GRAINS: u32 = 3;
 
-/// After the grains, for the racks alone: the letters of their signs, then four sheets of ads (tools/ville/enseignes.py).
-fn signs() -> Vec<(u32, [Vec<u8>; 3])> {
+/// After the grains, for the racks: the letters of their signs, then four sheets of ads (tools/ville/enseignes.py); for the town
+/// on a floor: what is written there and where (tools/ville/numeros.py).
+fn signs(sheets: &[&[u8]]) -> Vec<(u32, [Vec<u8>; 3])> {
     let read = |p: &[u8]| image::load_from_memory_with_format(p, image::ImageFormat::Png).expect("signs").into_rgba8().into_raw();
-    let all = [read(include_bytes!("assets/enseignes-lettres.png")), read(include_bytes!("assets/enseignes-pubs.png"))].concat();
+    let all: Vec<u8> = sheets.iter().flat_map(|p| read(p)).collect();
     all.chunks_exact((SIDE * SIDE * 4) as usize).zip(CLOSE + GRAINS..).map(|(t, k)| (k, [t.to_vec(), Vec::new(), Vec::new()])).collect()
 }
 
