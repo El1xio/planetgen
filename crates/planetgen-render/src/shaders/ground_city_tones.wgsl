@@ -475,7 +475,8 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     if (id == 11 || id == 12) {
         var c = vec3f(0.0);
 let stall = id == 12 && !ship && shop_pane(i.part.y);
-        if (stall) {
+        let what = i32(i.part.y * 85.0 + 0.5);
+        if (stall || (floored() && (what == 11 || what == 12))) {
             // (Told by the wall itself: its uv carry too large a number for their differences to be true.)
             let up = normalize(vec3f(0.0, 1.0, 0.0) - N * N.y + vec3f(0.0, 0.0, 1e-5));
             shop_way = way_to(Axes(cross(up, N), up), N, v, 6.0);

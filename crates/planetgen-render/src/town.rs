@@ -187,11 +187,44 @@ pub struct Town {
 
 /// The first metres of a house on the floor have doors in them, which are as high as a door whatever its lot made of the rest:
 /// they are told in metres, a hundred to the unit under -1, and the rest from there up (`built` in ground_trees.wgsl).
+const SETTLED: f32 = 9.0;
 fn settled(q: &Vertex, tall: f32) -> Vertex {
-    const SETTLED: f32 = 9.0;
     let up = q.pos[1] * tall;
     let y = if q.pos[1] < 0.0 { q.pos[1] } else if up < SETTLED { -1.0 - up / 100.0 } else { (up - SETTLED) / (tall - SETTLED) };
     Vertex { pos: [q.pos[0], y, q.pos[2]], ..*q }
+}
+
+/// Cuts the triangles that go past those first metres there: drawn in one piece, a wall that leans would leave its windows,
+/// which are all over them, when its lot draws it higher or lower.
+fn notched(m: &mut CityMesh, tall: f32) {
+    let cut = SETTLED / tall;
+    for t in 0..m.i.len() / 3 {
+        let c = [0, 1, 2].map(|k| m.i[3 * t + k]);
+        let v = c.map(|c| m.v[c as usize]);
+        let low = v.map(|v| v.pos[1] <= cut);
+        // (What the shops have before them is told by numbers that have no middle.)
+        if v[0].part[0] > 43.5 || low[0] == low[1] && low[1] == low[2] {
+            continue;
+        }
+        // The corner that is alone on its side, then the two others.
+        let k = (0..3).find(|&k| low[k] != low[(k + 1) % 3] && low[k] != low[(k + 2) % 3]).expect("one alone");
+        let [a, b, d] = [k, (k + 1) % 3, (k + 2) % 3];
+        let mut at = |q: usize| {
+            let (p, q) = (v[a], v[q]);
+            let s = (cut - p.pos[1]) / (q.pos[1] - p.pos[1]);
+            let mix = |x: f32, y: f32| x + (y - x) * s;
+            m.v.push(Vertex {
+                pos: [mix(p.pos[0], q.pos[0]), cut, mix(p.pos[2], q.pos[2])],
+                normal: std::array::from_fn(|k| mix(p.normal[k], q.normal[k])),
+                part: [p.part[0], mix(p.part[1], q.part[1])],
+                uv: std::array::from_fn(|k| mix(p.uv[k], q.uv[k])),
+            });
+            m.v.len() as u32 - 1
+        };
+        let (e, f) = (at(b), at(d));
+        m.i[3 * t..3 * t + 3].copy_from_slice(&[c[a], e, f]);
+        m.i.extend([e, c[b], c[d], e, c[d], f]);
+    }
 }
 
 impl Town {
@@ -261,17 +294,21 @@ impl Town {
             }
         }
         for (kind, forms) in all.into_iter().enumerate() {
-            let Some(forms) = forms else {
+            let Some(mut forms) = forms else {
                 parts.extend([(0, 0, 0); LODS]);
                 continue;
             };
             // (Towers and ships keep the same mesh up to the horizon.)
             // (A tile of the slab is a box already.)
-            let far = (is_block(kind) && !flora_city::is_slab(kind)).then(|| outline(&forms[2]));
+            let mut far = (is_block(kind) && !flora_city::is_slab(kind)).then(|| outline(&forms[2]));
+            let on_floor = plan::floored::sized(kind).filter(|_| flora_city::is_raised(kind, style));
+            if let Some([_, tall]) = on_floor {
+                forms.iter_mut().chain(&mut far).for_each(|m| notched(m, tall));
+            }
             parts.push((i.len() as u32, forms[0].i.len() as u32, v.len() as i32));
             for (lod, m) in forms.iter().chain(&far).enumerate() {
                 parts.push((i.len() as u32, (m.i.len() - if lod == 0 { added[kind] } else { 0 }) as u32, v.len() as i32));
-                match plan::floored::sized(kind).filter(|_| flora_city::is_raised(kind, style)) {
+                match on_floor {
                     Some([_, tall]) => v.extend(m.v.iter().map(|q| settled(q, tall))),
                     None => v.extend(&m.v),
                 }

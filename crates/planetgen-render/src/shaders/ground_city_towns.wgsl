@@ -601,6 +601,65 @@ fn solar(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, L: Light, night
 // What is painted whole on a board (a pitch, a pad, a hologram) goes from 0 to this over it.
 const BOARD: f32 = 16.0;
 
+// The windows of the town on one floor (`encastrer` in tools/ville/recettes_acier_da.py), sheets flush with the wall: a steel
+// lip, a hollow in the wall, and at the bottom of it one sheet of tinted glass, without bars nor anything to see behind.
+const LIP: vec2f = vec2f(0.72, 0.37);
+const HOLLOW: f32 = 0.30;
+fn floor_window(i: PlantOut, N: vec3f, v: vec3f, warm: bool, own: vec2f, L: Light, night: f32) -> vec3f {
+    let q = i.uv;
+    let day = eye_of_day();
+    let f = shop_fine;
+    let hue = town_hue(select(10, 2, warm), own) + 0.08;
+    // (By night, near by, no brighter than its tint can bear; a point of light from afar.)
+    let lamp = hue * (mix(0.035, 0.50, smoothstep(0.04, 0.30, f)) * night + 0.0085 * u.sun.w * day);
+    let mirror = city_seen(reflect(-v, N), L, 0.08) * (0.08 + 0.92 * pow(1.0 - clamp(dot(N, v), 0.02, 1.0), 5.0)) * day;
+    let alb = made_of(2, i.tone.xyz, own, 0.0).alb;
+    let up = normalize(vec3f(0.0, 1.0, 0.0) - N * N.y + vec3f(0.0, 0.0, 1e-5));
+    let side = cross(up, N);
+
+    // Where the look ends: on the lip, on a side of the hollow, or at its bottom.
+    let d = select(-shop_way, vec2f(1e-4), abs(shop_way) < vec2f(1e-4));
+    let to = (select(-LIP, LIP, d > vec2f(0.0)) - q) / d;
+    let over = abs(q) - LIP;
+    let edge = max(over.x, over.y);
+    var n = N;
+    var t = 0.0;
+    var paint_ = alb * 0.80;
+    var open = 1.0;
+    var glass = false;
+    if (edge < 0.0) {
+        t = min(min(to.x, to.y), HOLLOW);
+        if (t < HOLLOW) {
+            n = select(-up * sign(d.y), -side * sign(d.x), to.x < to.y);
+            paint_ = alb * 0.72;
+        } else {
+            // (A thin dark joint holds the pane.)
+            let p = LIP - abs(q + d * HOLLOW);
+            glass = min(p.x, p.y) > 0.025;
+            paint_ = vec3f(0.030);
+        }
+        open = mix(0.85, 0.42, t / HOLLOW);
+    } else {
+        // (A dark joint round the lip, a worn edge on its inner side.)
+        paint_ *= mix(1.0, 0.45, smoothstep(0.040 - f, 0.050, edge)) * (1.0 + 0.35 * smoothstep(0.014, 0.0, edge));
+    }
+    var c = lamp + mirror;
+    if (!glass) {
+        c = paint_ * around(n, L) * open;
+        // (The sun, as far down the hollow as its edges let it.)
+        let s = G.sun.xyz;
+        let out_ = dot(s, N);
+        let from_ = abs(q + d * t + vec2f(dot(s, side), dot(s, up)) * t / max(out_, 1e-3)) - LIP;
+        if (out_ > 0.0 && dot(s, n) > 0.0 && L.sun.r > 1e-5 && (t == 0.0 || max(from_.x, from_.y) < 0.0)) {
+            c += paint_ / PI * L.sun * dot(s, n) * i.look.w * tree_shade(i.at + N * 0.4 + s * 0.3, N);
+        }
+        // (The light of the pane on the sides of the hollow, more at the bottom.)
+        c += paint_ * lamp * 1.3 * t / HOLLOW;
+    }
+    // (From far off, one tone.)
+    return mix(c, (lamp + mirror) * 0.8 + alb * around(N, L) * 0.15, smoothstep(0.10, 0.30, f));
+}
+
 // All of matter 42 in these towns. `fw`: how much of its uv a pixel covers.
 fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32, L: Light, kind: i32, night: f32) -> vec3f {
     let code = i32(i.part.y * 85.0 + 0.5);
@@ -624,8 +683,9 @@ fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32,
         }
         let red = select(which == 9, which == 5, to_come());
         if (red) { return vec3f(1.0, 0.05, 0.03) * strong * (0.12 + 1.3 * smoothstep(0.55, 0.85, sin(u.cam.w * 2.0 + own.x * 40.0))); }
+        if (floored() && (which == 11 || which == 12)) { return floor_window(i, N, v, which == 12, own, L, night); }
         if (floored()) {
-            // (Windows: by day a pane that has the sky in it and a lamp behind, by night the lamp.)
+            // (Windows from afar, and lines of light: by day a pane that has the sky in it and a lamp behind, by night the lamp.)
             let c = town_hue(which, own) + 0.08;
             let nv = clamp(dot(N, v), 0.02, 1.0);
             let pane_ = city_seen(reflect(-v, N), L, 0.15) * (0.10 + 0.90 * pow(1.0 - nv, 5.0));

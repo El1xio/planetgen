@@ -2,6 +2,8 @@
 bâtiments sont des formes de sculta d'un seul tenant, déjà à la taille de leur sorte, avec peu de pièces posées dessus."""
 import bpy
 import silhouette
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 from kit import ENGINE, HULL, LAMP, ROOF, TRIM, UNDER
 from plancher_pied import pied
 from recettes_neon import TUBE, coded, laid
@@ -9,6 +11,8 @@ from recettes_acier import RED, kept
 from recettes_verre import raw
 from sculta_pieces import Piece, masse, pose
 
+FROIDE, CHAUDE, VITRE = 11, 12, (.78, .43)  # les fenêtres encastrées de l'écuménopole à plancher, et la moitié de leurs côtés, rebord
+# compris : bien plus larges que hautes, car le plan étire les maisons et elles doivent rester des rectangles couchés
 WARM, OWN = 2, 10  # une ligne chaude ; une de la couleur froide de la planète (town_hue dans ground_city_towns.wgsl)
 
 
@@ -101,10 +105,9 @@ def garder(k, q, t):
                     pose(k, x)
 
 
-def lueurs_de(k, x, part, plus):
-    """Des vitres et des étages allumés, deux triangles chacun : de plus loin il y en a moins, plus grandes, pour autant de lumière."""
-    code = {ENGINE: OWN, LAMP: WARM, HULL: RED}
-    f, v, coin, par = [], [], {}, []
+def vitres_de(x):
+    """Ses vitres, chacune ses triangles."""
+    coin, par = {}, []
     for c, m in x.f:
         # (Une vitre : deux triangles qui ont des coins en commun ; deux vitres n'en ont pas.)
         q = next((coin[j] for j in c if j in coin), None)
@@ -113,7 +116,52 @@ def lueurs_de(k, x, part, plus):
             par.append(q)
         q.append((c, m))
         coin.update({j: q for j in c})
-    for q in par[::part]:
+    return par
+
+
+def encastrer(k, x, arbre, large):
+    """Les fenêtres de près, chacune ramenée sur le mur tel qu'il est vraiment (arbre : les murs une fois simplifiés) : le creux et
+    la vitre teintée au fond sont dessinés par `floor_window` (ground_city_towns.wgsl), à qui leurs uv disent où on est dans la
+    fenêtre. Rend ce qui n'est pas une fenêtre."""
+    # (Devant le mur d'un rien, plus sur les plus grands : leurs coins sont écrits moins finement, et le test `no_flicker` y veille.)
+    v, f, reste, perdues = [], [], [], 0
+    for q in vitres_de(x):
+        coins = [x.v[j] for j in {j for c, _ in q for j in c}]
+        a, b, c = (x.v[j] for j in q[0][0])
+        dehors = (b - a).cross(c - a).normalized()
+        if len(coins) != 4 or abs(max(p.z for p in coins) - min(p.z for p in coins) - .95) > .15 or q[0][1] == HULL:
+            reste += q
+            continue
+        mid = sum(coins, coins[0] * 0) / 4
+        ou, mur, *_ = arbre.ray_cast(mid + dehors * 1.5, -dehors, 4.0)
+        if ou is None or mur.dot(dehors) < .9:
+            perdues += 1
+            continue
+        e = Vector((-mur.y, mur.x, 0)).normalized()
+        g = mur.cross(e)
+        # (Au-dessus du joint creux du pied : `pied`.)
+        ou += g * max(0, 6.95 + VITRE[1] * g.z - ou.z) / g.z
+        bouts = [(s * VITRE[0], t * VITRE[1]) for s, t in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        pts = [ou + e * s + g * t for s, t in bouts]
+        # (À cheval sur une arête, elle flotterait : elle n'y est pas.)
+        la = [arbre.ray_cast(p + mur * .5, -mur, 1.0)[3] for p in pts]
+        if any(d is None or abs(d - .5) > .02 for d in la):
+            perdues += 1
+            continue
+        i = len(v)
+        v += [tuple(p + mur * max(.04, large * 1.6e-4)) for p in pts]
+        f.append(((i, i + 1, i + 2, i + 3), ENGINE, 1, coded(TUBE * 17 + (FROIDE if q[0][1] == ENGINE else CHAUDE), bouts)))
+    print("  windows:", len(f), "set in the walls,", perdues, "left out")
+    if f:
+        raw(k, v, f)
+    return Piece(x.name, x.v, reste)
+
+
+def lueurs_de(k, x, part, plus):
+    """Des vitres et des étages allumés, deux triangles chacun : de plus loin il y en a moins, plus grandes, pour autant de lumière."""
+    code = {ENGINE: OWN, LAMP: WARM, HULL: RED}
+    f, v = [], []
+    for q in vitres_de(x)[::part]:
         m, pts = q[0][1], [x.v[j] for c, _ in q for j in c]
         coins = [x.v[j] for j in {j for c, _ in q for j in c}]
         mid = sum(coins, coins[0] * 0) / len(coins)
@@ -131,12 +179,19 @@ def peupler(k, q, t, most):
     """Un bâtiment de l'écuménopole à plancher : sa masse, ses antennes, puis ses fenêtres (sculta les a rendues sans épaisseur)."""
     pied_, *autres = corps(plus_simple(q["masse"], k.by(*most), t, k.by(1, .80, .66)))
     masse(k, pied_, t)
+    murs = [pied_, *autres]
     if k.near:
         # (Une maison en deux morceaux : chacun a son rez-de-chaussée creusé.)
         for x in [x for x in autres if min(v.z for v in x.v) < .1]:
             autres.remove(x)
             masse(k, x, t)
     pied(k, q["masse"], t, t > 190)
+    if k.near:
+        sommets, faces = [], []
+        for m in murs:
+            faces += [tuple(len(sommets) + i for i in c) for c, _ in m.f]
+            sommets += m.v
+        arbre = BVHTree.FromPolygons(sommets, faces)
     with laid(k), kept(k):
         for x in autres:
             pose(k, x, True)
@@ -145,6 +200,8 @@ def peupler(k, q, t, most):
                 continue
             lit = {m for _, m in x.f} & {ENGINE, LAMP, HULL}
             if lit:
+                if k.near:
+                    x = encastrer(k, x, arbre, max(p[i] for p in sommets for i in (0, 1)) * 2)
                 if not (k.far and HULL in lit):
                     lueurs_de(k, x, k.by(1, 2, 5), k.by(1, 1.4, 2))
             elif not k.far:
