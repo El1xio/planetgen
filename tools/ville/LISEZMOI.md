@@ -153,7 +153,9 @@ Les îlots en relief en ont un par bâtiment emboîté : `numeros.py` leur trouv
 **Les affiches de l'empire** (panneaux de secteur du plancher) : `affiches.py` fabrique `plancher-affiches.png` (lettres romaines, aigle, devises, soleil, soldat) à partir des emblèmes de `affiches/`. `ground_city_posters.wgsl` les dessine : l'aigle devant le drapeau, l'armée, le matricule, 12 secondes chacune (`POSTED`), décalées d'un panneau à l'autre. Les devises se changent dans `DEVISES`, puis relancer `affiches.py`. La lumière de nuit se règle dans `ground_city_shops.wgsl` (sorte 17) et doit rester basse.
 La Lame (`rue_lame`, sorte 128) est le panneau de 4 m aux quatre coins de chaque grand carré (4 x 4 quartiers) et de loin en loin dans ses rues (`signs`, `SIGNS_APART` dans `floored.rs`), avec son nom (`label` dans `floored.rs`, `poster` pour le dessin).
 Le panneau volant (`rue_volant`, sorte 122, à la place de l'ancien marché) flotte au-dessus des avenues, à 8,5 à 13 m du sol (`flyers`, `FLYERS_APART`, `FLYERS_HIGH` dans `floored.rs`) : les mêmes affiches, couchées en 16/9 (`poster_wide`). Son balancement est dans `sow_city`.
-Le test `stands_on_its_floor` vérifie le plan et dit où voir une terrasse, des passants ou une porte.
+De chaque terrasse de faille, des escaliers de 30 m montent à celle du dessus (`stairs`, forme `escalier`, sorte 133 ; `STAIRS_APART` : un tous les 320 m) ; un morceau de terrasse
+qu'aucun ne peut desservir est relevé ou ouvert.
+Le test `stands_on_its_floor` vérifie le plan (et qu'aucune terrasse n'est sans escalier) et dit où voir une terrasse, des passants ou une porte.
 
 Les néons des rainures (`neons` dans `recettes_acier_da.py`) sont posés seuls sur les tours et les grandes masses : la plus longue rainure libre d'une face, deux faces au plus.
 Leur teinte et leur force, de jour et de nuit, sont dans `town_shine` (`ground_city_towns.wgsl`, codes 5 à 7).
@@ -165,12 +167,15 @@ serrées, des passages sous les maisons, et des descentes qui mènent à une vil
 
 - `plan.py` : le plan d'un îlot (relief, ruelles, `descentes.py`, place des bâtiments en haut et en bas). `REGLE.md` : ce que respectent les 50 formes de `modules/` ; `formes.py` les taille
   (sculta) dans `formes.npz`, à relancer si l'une change.
+- `acces.py` : aucune terrasse sans accès. Une fois les bâtiments posés, ce que les ruelles laissent hors d'atteinte reçoit une volée de marches ou se met de plain-pied ; les bâtiments ne bougent
+  pas. Restent des cours fermées de murs. `python ilots/acces.py target/ville/ilots/plan-*.pkl` dit ce qui manque, en m².
 - `sol.py` : la géométrie, à partir des vides de chaque colonne de 3 m. `atelier_ilot.py` (Blender) : devantures, portes, lumières, et la lumière cuite, celle du ciel et celle des lampes à part.
 - `python ilots/faire.py [0 1 ...]` refait tout ou quelques îlots (45 s chacun) et le paquet `ville-plancher-ilots.bin`. Pour en avoir d'autres, supprimer les `plan-N.pkl` de
   `target/ville/ilots` et changer les graines.
 
 Pour que les îlots se raccordent, une rue de 6 m fait le tour de chacun au niveau 0, et les rues basses sortent toujours aux mêmes endroits (`PORTES`), pareils une fois l'îlot tourné. `isles` (`town/plan/floored.rs`)
-les pose en groupes entre les avenues ; là où un îlot n'a pas de voisin, sa rue basse finit sur un mur. `storeys` (`town/walls.rs`) permet de marcher sous les maisons ; trois tests vérifient qu'on
+les pose en groupes entre les avenues, bord à bord ; là où un îlot n'a pas de voisin, une grille ferme sa rue basse (`gates`, forme `grille`, sorte 132).
+Leur sol (matière DECK) est le pavé de la ville, un peu plus clair au fond (`isle` dans `house`, `ground_city_tones.wgsl`). `storeys` (`town/walls.rs`) permet de marcher sous les maisons ; trois tests vérifient qu'on
 descend partout à pied et qu'aucune rue basse ne donne sur le vide. Les lampes se règlent dans `isle_lamps` (`ground_city_tones.wgsl`). Pour voir la ville basse : `planetgen.exe rendu ECP-...@lat,lon,1.8,cap --sous 36`.
 
 ## Ajouter une sorte

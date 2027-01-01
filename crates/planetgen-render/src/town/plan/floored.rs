@@ -121,18 +121,25 @@ const SCENES: [(u8, f32, f32, f32); 7] = [
 ];
 /// Cables and lamps over a lane, from side to side.
 const GANTRY: u8 = 127;
+/// What closes a lower street that goes no further; the stairs from a terrace of a rift up to the next, in a cell against its
+/// wall (its back at +y), and how far apart they are along one terrace, metres.
+const GATE: u8 = 132;
+const STAIR: u8 = 133;
+const STAIRS_APART: f32 = 320.0;
 
 /// Side of a cell of the floor, metres; its levels under the city's, and what is open.
 const CELL: f32 = 20.0;
 const DROP: f32 = 30.0;
 const OPEN: u8 = 255;
-/// Where a whole block lies, which brings its own ground (`flora_city::is_isle`): its side, metres, half of that between the two
-/// lower streets that come out of each side, and how high most of its houses are.
+/// Where a whole block lies, which brings its own ground (`flora_city::is_isle`): its side, metres.
 const ISLE: u8 = 254;
 const ISLE_WIDE: f32 = 240.0;
+/// Its two lower streets come out of each side so far from the middle, so deep under the pavement (PORTES, BAS in tools/ville/ilots/plan.py).
+const ISLE_GATES: [f32; 2] = [-66.0, 66.0];
+const ISLE_DEEP: f32 = 36.0;
 const ISLE_KINDS: (u8, u8) = (*crate::flora_city::ISLES.start() as u8, *crate::flora_city::ISLES.end() as u8);
 /// How many houses each of them is made of, all with a number (tools/ville/numeros.py tells them).
-const ISLE_HOUSES: [u32; 12] = [108, 125, 124, 98, 124, 126, 99, 131, 116, 94, 127, 128];
+const ISLE_HOUSES: [u32; 12] = [108, 118, 126, 108, 121, 133, 97, 120, 121, 94, 127, 129];
 fn numbers_of(kind: u8) -> u32 {
     kind.checked_sub(ISLE_KINDS.0).map_or(1, |k| ISLE_HOUSES[k as usize])
 }
@@ -279,6 +286,8 @@ struct Piler {
     wares: Vec<Built>,
     /// Whole blocks, and their greys.
     isles: Vec<(Built, u8)>,
+    /// The cells stairs come up to, and the side they come from.
+    landings: std::collections::HashSet<(usize, usize)>,
     /// How much larger the plots are than usual: a quarter has room for so many houses.
     coarse: f32,
 }
@@ -442,8 +451,7 @@ impl Piler {
         self.share(b, depth + 1);
     }
 
-    /// Towns of whole blocks in a lot: rows of them, every other one half a block on. Their lower streets come out sixty metres
-    /// on each side of the middle, so that they always meet.
+    /// Towns of whole blocks in a lot, side by side: so their lower streets meet.
     fn isles(&mut self, lot: &Plot) {
         let wide = Vec2::splat(ISLE_WIDE);
         let from = self.floor.snap(lot.lo + CELL * 0.5);
@@ -454,11 +462,9 @@ impl Piler {
         // (A middle for each town, as far apart as they are wide.)
         let count = (many.x * many.y / 22.0).ceil() as usize;
         let towns: Vec<(Vec2, f32)> = (0..count).map(|_| (vec2(self.d.range(lot.lo.x, lot.hi.x), self.d.range(lot.lo.y, lot.hi.y)), self.d.range(380.0, 760.0))).collect();
-        let (across, late) = (self.d.chance(0.5), self.d.chance(0.6));
         for j in 0..many.y as i32 {
             for i in 0..many.x as i32 {
-                let odd = if late && (if across { j } else { i }) % 2 == 1 { ISLE_WIDE * 0.5 } else { 0.0 };
-                let lo = from + vec2(i as f32, j as f32) * wide + if across { vec2(odd, 0.0) } else { vec2(0.0, odd) };
+                let lo = from + vec2(i as f32, j as f32) * wide;
                 let q = Plot { lo, hi: lo + wide };
                 let c = q.middle();
                 if !towns.iter().any(|t| t.0.distance(c) < t.1) || !self.within(&q, 2.0) || !self.taken.free(&q.grown(-0.1)) || !self.level(&q.grown(CELL * 0.5)) {
@@ -471,6 +477,20 @@ impl Piler {
                 self.isles.push((Built { s: Square { c, half: ISLE_WIDE * 0.5 + 0.03, way: turned(Vec2::X, turns) }, tall: ISLE_WIDE, lift: 0.0, kind, seed, zone: 0, rim: 0.0 }, grey));
                 self.taken.add(q.grown(-0.25));
                 self.floor.cut(q, ISLE);
+            }
+        }
+    }
+    /// Gates where their lower streets find no other block to go on into.
+    fn gates(&mut self) {
+        for k in 0..self.isles.len() {
+            let c = self.isles[k].0.s.c;
+            for side in 0..4 {
+                let out = turned(Vec2::X, side);
+                if self.floor.at(c + out * (ISLE_WIDE * 0.5 + 1.0)) != ISLE {
+                    for aside in ISLE_GATES {
+                        self.ware(GATE, c + out * (ISLE_WIDE * 0.5 - 0.5) + out.perp() * aside, out.perp(), -ISLE_DEEP);
+                    }
+                }
             }
         }
     }
@@ -547,6 +567,7 @@ impl Piler {
                 self.floor.cut(row(a, b), OPEN);
             }
         }
+        self.stairs(lot);
         // What was built on the terraces.
         let tries = (long / 2.2) as usize;
         for _ in 0..tries {
@@ -566,6 +587,75 @@ impl Piler {
                 self.build(h, c, k, high, turns, level);
             }
         }
+    }
+
+    /// Stairs to every terrace of a rift, each from the one above; what none can lead to is lifted, or opened.
+    fn stairs(&mut self, lot: &Plot) {
+        for (level, to) in [(2, 1), (1, OPEN), (2, OPEN)] {
+            for piece in self.pieces(lot, level) {
+                if self.walls(&piece, level).is_empty() {
+                    piece.iter().for_each(|&c| self.floor.level[c] = to);
+                }
+            }
+        }
+        for level in [1, 2] {
+            for piece in self.pieces(lot, level) {
+                let mut walls = self.walls(&piece, level);
+                let first = self.d.below(walls.len().max(1)).min(walls.len());
+                walls.rotate_left(first);
+                // (Rather where the wall goes straight on.)
+                let set: std::collections::HashSet<_> = walls.iter().copied().collect();
+                walls.sort_by_key(|&(c, side)| [1, 3].iter().filter(|q| !set.contains(&(self.beside(c, side + *q), side))).count());
+                let mut feet: Vec<Vec2> = Vec::new();
+                for (c, side) in walls {
+                    let (at, up) = (self.middle(c), turned(Vec2::X, side));
+                    let foot = Plot::at(at + up * (CELL * 0.5 - 4.25), up.abs() * 8.5 + up.perp().abs() * CELL);
+                    let head = Plot::at(at + up * (CELL * 0.5 + 3.0), up.abs() * 6.0 + up.perp().abs() * CELL);
+                    if feet.iter().any(|f| f.distance(at) < STAIRS_APART) || !self.taken.free(&foot.grown(2.5)) || !self.taken.free(&head.grown(-0.1)) {
+                        continue;
+                    }
+                    self.ware(STAIR, at + up * (CELL * 0.5 - 4.2), up.perp(), -DROP * level as f32);
+                    self.landings.insert((self.beside(c, side), (side + 2) % 4));
+                    self.taken.add(foot.grown(2.5));
+                    self.taken.add(head);
+                    feet.push(at);
+                }
+                // (No room for any: a few cells, level with their neighbours then.)
+                if feet.is_empty() {
+                    let to = if self.walls(&piece, level).is_empty() { OPEN } else { level - 1 };
+                    piece.iter().for_each(|&c| self.floor.level[c] = to);
+                }
+            }
+        }
+    }
+    /// The cells of one level in a lot, by pieces one can walk all over.
+    fn pieces(&self, lot: &Plot, level: u8) -> Vec<Vec<usize>> {
+        let (f, mut seen, mut out) = (&self.floor, std::collections::HashSet::new(), Vec::new());
+        let [a, b] = [lot.lo, lot.hi].map(|p| ((p - f.from) / CELL).floor().as_uvec2());
+        for from in (a.y as usize..=b.y as usize).flat_map(|y| (a.x as usize..=b.x as usize).map(move |x| y * f.n + x)) {
+            let (mut piece, mut next) = (vec![], vec![from]);
+            while let Some(c) = next.pop() {
+                if f.level[c] == level && seen.insert(c) {
+                    piece.push(c);
+                    next.extend((0..4).map(|side| self.beside(c, side)));
+                }
+            }
+            if !piece.is_empty() {
+                out.push(piece);
+            }
+        }
+        out
+    }
+    /// Where a piece lies under the next level: its cells, and on which side.
+    fn walls(&self, piece: &[usize], level: u8) -> Vec<(usize, usize)> {
+        piece.iter().flat_map(|&c| (0..4).map(move |side| (c, side))).filter(|&(c, side)| self.floor.level[self.beside(c, side)] == level - 1).collect()
+    }
+    fn beside(&self, c: usize, side: usize) -> usize {
+        let out = turned(Vec2::X, side);
+        (c as i64 + out.x as i64 + out.y as i64 * self.floor.n as i64) as usize
+    }
+    fn middle(&self, c: usize) -> Vec2 {
+        self.floor.from + (vec2((c % self.floor.n) as f32, (c / self.floor.n) as f32) + 0.5) * CELL
     }
 
     fn ware(&mut self, kind: u8, c: Vec2, way: Vec2, lift: f32) {
@@ -800,6 +890,8 @@ pub(crate) fn own_size(kind: u8) -> [f32; 2] {
         125 => [14.2, 2.6],
         126 => [9.0, 2.6],
         GANTRY => [14.4, 7.8],
+        GATE => [6.0, 33.0],
+        STAIR => [20.0, 31.2],
         LAME => [2.0, 4.0],
         FLYER => [4.2, 3.2],
         129 => [9.4, 5.6],
@@ -856,7 +948,7 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     let area = ground.area();
     let size = area / 1.5e8;
     let greys = (0..(area / 5.0e5) as usize + 3).map(|k| (vec2(d.range(lo.x, hi.x), d.range(lo.y, hi.y)), (k % 3) as u8)).collect();
-    let mut p = Piler { d, floor, bands, taken: Taken { all: vec![], cells: Default::default() }, avenues, ground: ground.clone(), old: Default::default(), hearts: vec![], greys, houses: vec![], wares: vec![], isles: vec![], coarse: size.sqrt().max(1.0) };
+    let mut p = Piler { d, floor, bands, taken: Taken { all: vec![], cells: Default::default() }, avenues, ground: ground.clone(), old: Default::default(), hearts: vec![], greys, houses: vec![], wares: vec![], isles: vec![], landings: Default::default(), coarse: size.sqrt().max(1.0) };
 
     // What is between the avenues, as boxes.
     let boxes: Vec<Plot> = lots.iter().map(|l| { let ((x0, x1), (y0, y1)) = (l.along(Vec2::X), l.along(Vec2::Y)); Plot { lo: vec2(x0, y0) + 3.0, hi: vec2(x1, y1) - 3.0 } }).collect();
@@ -955,6 +1047,7 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     for b in &boxes {
         p.isles(b);
     }
+    p.gates();
     for _ in 0..(area / 7.0e5) as usize {
         let c = vec2(p.d.range(lo.x, hi.x), p.d.range(lo.y, hi.y));
         p.tower(c, 60.0, Class::Great, (0.62, 1.05));
@@ -1000,7 +1093,7 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         let deep = |x: usize, y: usize| -> Option<u8> {
             let c = c0 + vec2(x as f32, y as f32) * CELL;
             let (own, next) = (f.at(c), f.at(c + step.1));
-            (own < ISLE && next != ISLE && next > own && paved(c + step.1)).then_some(own)
+            (own < ISLE && next != ISLE && next > own && paved(c + step.1) && !p.landings.contains(&(y * cells + x, side))).then_some(own)
         };
         let mut done = vec![false; cells * cells];
         for y in 0..cells {
@@ -1248,6 +1341,7 @@ mod tests {
                     } else if crate::flora_city::is_isle(kind as usize) {
                         // (It is its own floor; nothing else stands there.)
                         houses.push((vec![Plot::at(s.c, Vec2::splat(s.half * 2.0))], DECK));
+                        walls.push(Plot::at(s.c, Vec2::splat(s.half * 2.0)).corners());
                         tiles.push((s, DECK));
                         isles.push((s, kind));
                     } else if matches!(kind, TILE | TILE_SMALL | QUAY) {
@@ -1256,10 +1350,18 @@ mod tests {
                 }
                 println!("{code}: {km2:.0} km2 in {took:?}, {} sites, {} batches, {of:?} houses, {} tiles, {} places, built {:.0} %", q.sites.len(), q.batches.len(), tiles.len(), q.places.len(), houses.iter().flat_map(|h| &h.0).map(|p| p.size().x * p.size().y).sum::<f32>() / (km2 * 1e4));
                 assert!(q.sites.len() <= SITES && q.batches.len() <= BATCHES && !q.places.is_empty());
-                let mut taken = Taken { all: vec![], cells: Default::default() };
-                for (h, _) in &houses {
-                    assert!(h.iter().all(|p| taken.free(&p.grown(-0.25))), "{code}: a house in another at {}", h[0].middle());
-                    h.iter().for_each(|p| taken.add(*p));
+                // (By their walls, whichever way they look: how deep two are in one another along the sides of each.)
+                walls.sort_by(|a, b| a[0].x.total_cmp(&b[0].x));
+                for (k, a) in walls.iter().enumerate() {
+                    for b in walls[k + 1..].iter().take_while(|b| b[0].x < a[0].x + 1000.0).filter(|b| (b[0] - a[0]).abs().max_element() < 1000.0) {
+                        let deep = [a[1] - a[0], a[3] - a[0], b[1] - b[0], b[3] - b[0]].into_iter().map(|n| {
+                            let n = n.normalize();
+                            let along = |w: &[Vec2; 4]| w.iter().map(|c| n.dot(*c)).fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)));
+                            let (a, b) = (along(a), along(b));
+                            a.1.min(b.1) - a.0.max(b.0)
+                        }).fold(f32::MAX, f32::min);
+                        assert!(deep < 0.3, "{code}: two houses {deep} m in one another at {} and {}", a[0], b[0]);
+                    }
                 }
                 let under = |p: Vec2| tiles.iter().filter(|t| t.0.away(p) <= 0.01).map(|t| t.1).fold(0.0, f32::max);
                 for (h, foot) in houses.iter().step_by(211) {
@@ -1353,8 +1455,32 @@ mod tests {
                         }
                     }
                 }
+                // To every terrace of the rifts stairs lead, from the next level to the next.
+                let cell = |p: Vec2| ((p / CELL).floor().x as i32, (p / CELL).floor().y as i32);
+                let mut low: std::collections::HashMap<(i32, i32), i32> = Default::default();
+                for (s, tall) in tiles.iter().filter(|t| t.1 < DECK - 1.0) {
+                    let (a, n) = (cell(s.c - s.half + 1.0), (s.half * 2.0 / CELL).round() as i32);
+                    low.extend((0..n * n).map(|k| ((a.0 + k % n, a.1 + k / n), ((DECK - tall) / DROP).round() as i32)));
+                }
+                let stairs: Vec<_> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == STAIR).collect();
+                let mut next: Vec<(i32, i32)> = Vec::new();
+                for (s, lift, ..) in &stairs {
+                    let up = -s.way.perp();
+                    let (foot, head) = (cell(s.c), cell(s.c + up * 8.0));
+                    let level = ((DECK - lift) / DROP).round() as i32;
+                    assert!(low.get(&foot) == Some(&level) && (under(s.c + up * 8.0) - DECK + DROP * (level - 1) as f32).abs() < 0.3, "{code}: stairs from {foot:?} to {head:?}");
+                    next.push(foot);
+                }
+                let mut seen = std::collections::HashSet::new();
+                while let Some(c) = next.pop() {
+                    if seen.insert(c) {
+                        next.extend([(1, 0), (-1, 0), (0, 1), (0, -1)].map(|d| (c.0 + d.0, c.1 + d.1)).into_iter().filter(|d| low.get(d) == Some(&low[&c])));
+                    }
+                }
+                println!("   {} stairs to {} cells of terraces", stairs.len(), low.len());
+                assert!(seen.len() == low.len(), "{code}: {} cells of terraces without stairs", low.len() - seen.len());
                 // (From where to look at each scene, which way.)
-                for kind in SCENES.map(|s| s.0).into_iter().chain([GANTRY, LAME, FLYER]) {
+                for kind in SCENES.map(|s| s.0).into_iter().chain([GANTRY, LAME, FLYER, STAIR, GATE]) {
                     let all: Vec<_> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == kind).collect();
                     let Some(b) = all.get(all.len() / 2) else { continue };
                     let place = |p: Vec2| { let d = q.dir(p, r); (d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees()) };
