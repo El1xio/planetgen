@@ -237,7 +237,7 @@ impl Town {
         // (No mesh for those it does not build: the plan has none of them.)
         let none = CityMesh::default();
         let tops = std::sync::Arc::new(roofs::Tops::new(all.iter().map(|forms| forms.as_ref().map_or(&none, |f| &f[0])), style));
-        let decks = std::sync::Arc::new(decks::Decks::new(|k| all[k].as_ref().map(|f| &f[0])));
+        let decks = std::sync::Arc::new(decks::Decks::new(|k| all[k].as_ref().map(|f| &f[0]), style));
         for (kind, forms) in all.iter().enumerate().filter_map(|(k, f)| f.as_ref().map(|f| (k, f))) {
             lamps.add(kind, &forms[0]);
             if !flora_city::is_raised(kind, style) {

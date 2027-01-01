@@ -1,9 +1,9 @@
 """Écuménopole à plancher : des Monolithes à leur vraie taille, du petit bâtiment de ruelle à la tour, posés sur un sol commun.
 Formes taillées dans Sculta (sculta/plancher), choisies sur planches ; le mobilier et les vaisseaux viennent de l'acier."""
-from kit import ENGINE, ROOF, TRIM, UNDER
+from kit import ENGINE, LAMP, ROOF, TRIM, UNDER
 from recettes_acier import kept
-from recettes_acier_da import mater, peupler, poser_seul
-from recettes_neon import STALL, coded, laid
+from recettes_acier_da import OWN, WARM, corps, mater, peupler, poser_seul
+from recettes_neon import STALL, TUBE, coded, laid
 from recettes_verre import raw
 from sculta_pieces import forme, pose
 
@@ -492,3 +492,56 @@ def monument3(k, p, s):
 
 def monument4(k, p, s):
     peindre(k, forme("plancher/rue_lame", k.lod))
+
+
+# ---- Les plateformes qui flottent près des tours (sculta/plateforme_*) : sortes 89 à 92, à leur taille à elles (plancher_tailles.py) ----
+
+def planer(k, q):
+    """Une plateforme : sa masse, puis ce qui est posé dessus ; de moins près, sans ses petites choses, et de loin sans dessins."""
+    de_pres, dessins = ("balises", "balises2", "rampes", "malle", "borne"), ("cible", "bas", "haut", "fleche", "lueur")
+    for v in (v for x in q.values() for v in x.v):
+        # (Le programme étire vers le bas ce qui est sous zéro : les lampes de la quille n'y vont pas.)
+        v.z += .11
+    plein, *autres = corps(q["corps"])
+    with k.heap("body"):
+        pose(k, plein, True)
+    with laid(k), kept(k):
+        for x in autres:
+            pose(k, x, True)
+        for n, x in q.items():
+            if n == "corps" or not k.near and n in de_pres or k.far and n in dessins:
+                continue
+            if not {m for _, m in x.f} & {ENGINE, LAMP}:
+                pose(k, x, True)
+                continue
+            f = []
+            for c, m in x.f:
+                a, b, d = (x.v[i] for i in c)
+                w = (b - a).cross(d - a).normalized()
+                plat = abs(w.z) > .9
+                f.append((c, ENGINE, 1, coded(TUBE * 17 + (OWN if m == ENGINE else WARM), [(v.x if plat else v.y * w.x - v.x * w.y, v.y if plat else v.z) for v in (x.v[i] for i in c)])))
+            raw(k, [tuple(v) for v in x.v], f)
+
+
+def plaque1(k, p, s):
+    """Le Bec : une pointe lancée vers le vide, on roule de la pointe jusqu'à la tour."""
+    q = forme("plateforme_bec", k.lod)
+    for v in (v for x in q.values() for v in x.v):
+        # (Au milieu de son carré.)
+        v.y += 9.5
+    planer(k, q)
+
+
+def plaque2(k, p, s):
+    """La Lame pliée : une seule pièce, deux postes à deux hauteurs, un escalier de toute la largeur entre eux."""
+    planer(k, forme("plateforme_lame", k.lod))
+
+
+def plaque3(k, p, s):
+    """La Dague : un menhir à l'envers, un poste pour un seul appareil."""
+    planer(k, forme("plateforme_dague", k.lod))
+
+
+def plaque4(k, p, s):
+    """Le Socle : une dalle épaisse à pans coupés, la quille en pointe de diamant."""
+    planer(k, forme("plateforme_socle", k.lod))

@@ -635,8 +635,17 @@ impl Piler {
     }
 }
 
-/// How wide and tall what stands on the pavement is.
-fn own_size(kind: u8) -> [f32; 2] {
+/// The plates that hover here, in the language of its towers: how often each comes, and how far its quay reaches from its middle.
+pub(super) const HOVER: [(u8, f32, f32); 4] = [(92, 1.0, 34.0), (89, 0.8, 40.5), (90, 0.55, 27.0), (91, 0.25, 21.5)];
+
+/// Half of the true width of a house along a way: its square goes by its longer side.
+pub(super) fn half_along(b: &Built, way: Vec2) -> f32 {
+    let Some(h) = HOUSES.iter().find(|h| h.kind == b.kind) else { return b.s.half };
+    b.s.half * if b.s.way.dot(way).abs() > 0.5 { h.wide } else { h.deep } / size_of(h)[0]
+}
+
+/// How wide and tall what stands on the pavement or hovers over it is.
+pub(crate) fn own_size(kind: u8) -> [f32; 2] {
     match kind {
         LAMP => [4.0, 7.6],
         120 | 121 => [14.0, 2.2],
@@ -649,6 +658,10 @@ fn own_size(kind: u8) -> [f32; 2] {
         LAME => [2.0, 4.0],
         129 => [9.4, 5.6],
         131 => [7.0, 6.6],
+        89 => [82.0, 26.0],
+        90 => [90.0, 26.0],
+        91 => [44.0, 64.0],
+        92 => [70.0, 24.0],
         _ => natural(kind),
     }
 }
@@ -889,7 +902,11 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         m.streams(m.avenues[k]);
     }
     m.lanes.retain(|b| b.tone[3] > DECK + 25.0);
-    pack(p, tiles, quays, m.lanes, at, x, z, places, label(radius, n))
+    // (Clear of all that is high, not of the towers alone.)
+    m.crust = p.houses.iter().filter(|h| !matches!(h.2, Class::Tower | Class::Great)).map(|h| h.0).collect();
+    m.landings();
+    let plates = std::mem::take(&mut m.plates);
+    pack(p, tiles, quays, plates, m.lanes, at, x, z, places, label(radius, n))
 }
 
 /// What a quarter is called: the number of its great square, four by four quarters, written "AB 1024" (26 x 26 x 10 000 of them), and
@@ -911,7 +928,7 @@ fn told(grey: u8) -> [f32; 2] {
 const PAVEMENT: [f32; 2] = [0.5, 0.97];
 
 #[allow(clippy::too_many_arguments)]
-fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, lanes: Vec<Batch>, at: DVec3, x: DVec3, z: DVec3, places: Vec<Place>, [name, letter]: [u32; 2]) -> Quarter {
+fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, plates: Vec<Built>, lanes: Vec<Batch>, at: DVec3, x: DVec3, z: DVec3, places: Vec<Place>, [name, letter]: [u32; 2]) -> Quarter {
     let mut q = Quarter { at, x, z, sites: Vec::new(), batches: Vec::new(), places, roofs: Vec::new() };
     let cell = |c: Vec2, l: f32| ((c.y / l).floor() as i32, (c.x / l).floor() as i32);
     // (What is written there: on the houses their letter and their number, from 1 on; on the signs the name of the square.)
@@ -958,6 +975,7 @@ fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, lanes: Vec<Batch>, at: D
         }
     }
     put(quays, 900.0, 7_000, PAVEMENT, false);
+    put(plates, 3000.0, 9_600, told(1), false);
     let (people, things): (Vec<Built>, Vec<Built>) = p.wares.into_iter().partition(|b| PEOPLE.contains(&b.kind));
     put(things, 700.0, 2_600, told(1), false);
     put(people, 700.0, 1_100, told(0), false);
@@ -1045,6 +1063,29 @@ mod tests {
                 for (h, foot) in houses.iter().step_by(211) {
                     assert!((under(h.middle()) - foot).abs() < 0.3, "{code}: over the void at {}", h.middle());
                 }
+                // The plates hover each beside a tower, its quay at the wall, in no house nor over the room there is for them.
+                let highs: Vec<(Plot, f32)> = q.standing(Vec2::ZERO, 1e6).filter_map(|(s, _, tall, kind, seed)| {
+                    let b = Built { s, tall, lift: 0.0, kind, seed, zone: 0, rim: 0.0 };
+                    HOUSES.iter().any(|h| h.kind == kind).then(|| (Plot::at(s.c, 2.0 * vec2(half_along(&b, Vec2::X), half_along(&b, Vec2::Y))), tall))
+                }).collect();
+                let mut hovering = [0; 4];
+                for (s, lift, kind, _) in q.plates(Vec2::ZERO, 1e6) {
+                    let k = HOVER.iter().position(|h| h.0 == kind).expect("one of its own");
+                    let (to, side) = (-s.way.perp(), s.way.abs() * s.half);
+                    let (one, two) = (s.c + to * HOVER[k].2, s.c - to * s.half);
+                    let own = Plot { lo: one.min(two) - side, hi: one.max(two) + side };
+                    assert!(lift > DECK + 70.0 && !highs.iter().any(|h| h.1 > lift && h.0.meets(&own)), "{code}: a plate in a house at {}", s.c);
+                    assert!(highs.iter().any(|h| h.1 > lift + 60.0 && h.0.meets(&own.grown(10.0))), "{code}: a plate by itself at {}", s.c);
+                    hovering[k] += 1;
+                    if hovering[k] <= 2 {
+                        let at = |p: Vec2| { let d = q.dir(p, r); (d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees()) };
+                        let (from, c) = (at(s.c - to * 95.0 + s.way * 60.0), at(s.c));
+                        println!("   plate {kind}: {code}@{:.6},{:.6},{:.0},{:.0}", from.0, from.1, lift - DECK + own_size(kind)[1] + 30.0, ((c.1 - from.1) * c.0.to_radians().cos()).atan2(c.0 - from.0).to_degrees());
+                    }
+                }
+                let towers = highs.iter().filter(|h| h.1 > 330.0).count();
+                println!("   plates {hovering:?} for {towers} towers");
+                assert!(towers < 20 || (towers / 8..towers * 2).contains(&hovering.iter().sum()));
                 // Every house has its number, from 1 on, and none has that of another.
                 let mut told: Vec<(u32, u32)> = q.batches.iter().filter(|b| b.what[2] == 0 && b.tone[1] == told(0)[1] && HOUSES.iter().any(|h| h.kind as u32 == q.sites[b.what[0] as usize][3] >> 24)).map(|b| (b.tone[2] as u32, b.what[1])).collect();
                 told.sort();

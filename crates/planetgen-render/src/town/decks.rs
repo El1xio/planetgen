@@ -7,16 +7,19 @@ use std::sync::Arc;
 use glam::{DVec3, Vec2, Vec3, vec2};
 
 use super::plan::{PLATES, Quarter, Square};
-use crate::flora_city::{CITY_FORMS, CityMesh, natural};
+use crate::flora_city::{CITY_FORMS, CityMesh, Make, Style, natural};
 
 /// Cells a side: less than a metre on the widest.
 const N: usize = 96;
 /// Their decks, metres over their foot: the lowest and the highest (recettes.py).
 const LEVELS: [[f32; 2]; 6] = [[9.0, 9.0], [7.6, 9.6], [7.6, 7.6], [9.4, 9.4], [9.0, 9.0], [7.6, 7.6]];
+/// Those of the town on a floor, which has four of its own (recettes_plancher.py, plan/floored.rs: `own_size`).
+const FLOORED: [[f32; 2]; 6] = [[19.11, 19.11], [12.61, 20.11], [58.31, 58.31], [17.11, 17.11], [9.0, 9.0], [7.6, 7.6]];
 /// One steps over what is no higher than this, and does not go through what is.
 const STEP: f32 = 1.3;
-/// Of their engines, what one may still fly through.
+/// Of their engines, what one may still fly through; of the one with a long stem (the third of the town on a floor), all but its head.
 const KEEL: f64 = 2.0;
+const STEM: f64 = 42.0;
 
 #[derive(Clone, Copy)]
 struct Cell {
@@ -25,12 +28,14 @@ struct Cell {
     top: f32,
 }
 
-/// The decks of the six kinds, by cell.
-pub struct Decks(Vec<Vec<Cell>>);
+/// The decks of the six kinds, by cell, and whether they are those of the town on a floor.
+pub struct Decks(Vec<Vec<Cell>>, bool);
 
 impl Decks {
-    pub fn new<'a>(mesh: impl Fn(usize) -> Option<&'a CityMesh>) -> Decks {
-        Decks(PLATES.iter().zip(LEVELS).map(|(&k, l)| mesh(k as usize).map_or(Vec::new(), |m| cells(m, natural(CITY_FORMS[k as usize]), l))).collect())
+    pub fn new<'a>(mesh: impl Fn(usize) -> Option<&'a CityMesh>, style: Style) -> Decks {
+        let floor = style == Style::Steel(Make::Floored);
+        let size = |k: u8| if floor { super::plan::floored::own_size(k) } else { natural(CITY_FORMS[k as usize]) };
+        Decks(PLATES.iter().zip(if floor { FLOORED } else { LEVELS }).map(|(&k, l)| mesh(k as usize).map_or(Vec::new(), |m| cells(m, size(k), l))).collect(), floor)
     }
 }
 
@@ -122,7 +127,7 @@ impl Plate {
 
     /// How far a point is from it, 0 inside; `high`: over its foot.
     pub fn away(&self, p: Vec2, high: f64) -> f64 {
-        let top = LEVELS[self.kind][1] as f64;
+        let top = if self.decks.1 { FLOORED } else { LEVELS }[self.kind][1] as f64;
         let side = (p.abs() - self.half).max(Vec2::ZERO).length() as f64;
         side.hypot((high - top).max(-high).max(0.0))
     }
@@ -130,13 +135,14 @@ impl Plate {
     /// Where one who flies from a place (and height over its foot) to another meets it, if on the way.
     /// `eye`: how high one stands.
     pub fn met(&self, a: (Vec2, f64), b: (Vec2, f64), eye: f64) -> Option<Vec2> {
+        let keel = if self.decks.1 && self.kind == 2 { STEM } else { KEEL };
         let long = (a.0.distance(b.0) as f64).hypot(b.1 - a.1);
         let steps = (long / 0.5).ceil().clamp(1.0, 4000.0) as usize;
         (0..=steps).find_map(|k| {
             let t = k as f64 / steps as f64;
             let p = a.0.lerp(b.0, t as f32);
             let high = a.1 + (b.1 - a.1) * t;
-            self.deck(p).filter(|d| high > KEEL && high < d + eye).map(|_| p)
+            self.deck(p).filter(|d| high > keel && high < d + eye).map(|_| p)
         })
     }
 }
@@ -151,11 +157,13 @@ mod tests {
     /// Each kind has a deck as wide as it looks, with room on it, and whoever tries to go through ends on it.
     #[test]
     fn plates_bear_one() {
-        for code in ["ECT-00000001", "ECI-00000002", "ECN-00000001", "ECV-00000001", "ECA-00000001"] {
+        for code in ["ECT-00000001", "ECI-00000002", "ECN-00000001", "ECV-00000001", "ECA-00000001", "ECP-00000001"] {
             let p = Preset::from_code(code).unwrap();
             let (r, t, style) = (crate::ground::radius(&p), Temper::of(&p), Style::of(&p));
             let meshes: Vec<CityMesh> = CITY_FORMS.map(|k| { let [a, _, _] = flora_city::meshes(k, style); a }).into();
-            let decks = Arc::new(Decks::new(|k| meshes.get(k)));
+            let decks = Arc::new(Decks::new(|k| meshes.get(k), style));
+            // (What lies under the foot of a mesh is drawn down to the street: a lamp there became a bar of light.)
+            assert!(!decks.1 || PLATES[..4].iter().all(|k| flora_city::meshes(CITY_FORMS[*k as usize], style).iter().all(|m| m.v.iter().all(|v| v.pos[1] >= 0.0))), "{code}: under its foot");
             // (Of a few quarters: among the works there are hardly any. In the towns of glass towers stand in the centres of affairs alone.)
             let (reach, many) = if style == Style::Panes { (60_000.0, 40) } else { (24_000.0, 6) };
             let plates: Vec<Plate> = near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), reach).into_iter().take(many).flat_map(|(_, n)| {
@@ -172,20 +180,22 @@ mod tests {
                 let all: Vec<Vec2> = (0..N * N).map(|k| (vec2((k % N) as f32 + 0.5, (k / N) as f32 + 0.5) / N as f32 - 0.5) * 2.0 * l.half).filter(|p| l.deck(*p).is_some()).collect();
                 let free = all.iter().filter(|p| !l.taken(**p)).count();
                 println!("{code} kind {}: {} m, {:.0} m² of deck, {:.0} free", l.kind, 2.0 * l.half, all.len() as f32 * cell, free as f32 * cell);
-                let least = [1700.0, 2800.0, 650.0, 1850.0, 2400.0, 640.0][l.kind];
+                let least = if decks.1 { [2700.0, 2300.0, 850.0, 2200.0, 0.0, 0.0] } else { [1700.0, 2800.0, 650.0, 1850.0, 2400.0, 640.0] }[l.kind];
                 assert!(all.len() as f32 * cell > least && free as f32 > all.len() as f32 * 0.75, "{code}: kind {}", l.kind);
                 let c = l.free(Vec2::ZERO).unwrap();
                 assert!(l.place(l.dir(c)).distance(c) < 0.05);
                 let d = l.deck(c).unwrap();
+                // (Its highest deck: one of them has two.)
+                let over = all.iter().filter_map(|p| l.deck(*p)).fold(d, f64::max);
                 // From above, from below, from the side, however fast; not beside it, nor over it.
                 assert!(l.met((c, 400.0), (c, -100.0), 1.8).is_some_and(|m| m.distance(c) < 0.1));
                 assert!(l.met((c, -100.0), (c, 60.0), 1.8).is_some());
                 assert!(l.met((c - vec2(300.0, 0.0), d - 1.0), (c + vec2(300.0, 0.0), d - 1.0), 1.8).is_some_and(|m| m.x < c.x));
                 assert!(l.met((c + vec2(300.0, 0.0), 400.0), (c + vec2(300.0, 0.0), -100.0), 1.8).is_none());
-                assert!(l.met((c - vec2(300.0, 0.0), d + 2.5), (c + vec2(300.0, 0.0), d + 2.5), 1.8).is_none());
-                assert!(l.away(c, d) < 0.1 && (l.away(c, d + 50.0) - 50.0).abs() < 2.5);
+                assert!(l.met((c - vec2(300.0, 0.0), over + 2.5), (c + vec2(300.0, 0.0), over + 2.5), 1.8).is_none());
+                assert!(l.away(c, d) < 0.1 && (l.away(c, over + 50.0) - 50.0).abs() < 2.5);
             }
-            assert!(kinds.iter().all(|k| *k > 0), "{code}: {kinds:?}");
+            assert!(kinds[..if decks.1 { 4 } else { 6 }].iter().all(|k| *k > 0), "{code}: {kinds:?}");
         }
     }
 }

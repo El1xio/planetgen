@@ -2058,10 +2058,15 @@ impl Maker {
             let first = self.plates.len();
             for _ in 0..many {
                 for _ in 0..24 {
-                    let kind = self.d.pick(&[(PLATES[0], 0.8), (PLATES[1], 0.35), (PLATES[2], 0.7), (PLATES[3], 1.0), (PLATES[4], 1.0), (PLATES[5], 0.7)]);
-                    let [wide, high] = natural(kind);
+                    let kind = if self.t.floor { self.d.pick(&floored::HOVER.map(|p| (p.0, p.1))) } else { self.d.pick(&[(PLATES[0], 0.8), (PLATES[1], 0.35), (PLATES[2], 0.7), (PLATES[3], 1.0), (PLATES[4], 1.0), (PLATES[5], 0.7)]) };
+                    let [wide, high] = if self.t.floor { floored::own_size(kind) } else { natural(kind) };
                     let out = turned(h.s.way, self.d.below(4));
-                    let c = h.s.c + out * (h.s.half + wide * 0.5 + self.d.range(6.0, 26.0)) + out.perp() * h.s.half * self.d.range(-0.55, 0.55);
+                    let c = if let Some(&(.., quay)) = floored::HOVER.iter().find(|p| self.t.floor && p.0 == kind) {
+                        // (Its quay close to the wall: these towers are slabs, and narrow upwards.)
+                        h.s.c + out * (floored::half_along(&h, out) + quay + self.d.range(3.0, 9.0)) + out.perp() * floored::half_along(&h, out.perp()) * self.d.range(-0.25, 0.25)
+                    } else {
+                        h.s.c + out * (h.s.half + wide * 0.5 + self.d.range(6.0, 26.0)) + out.perp() * h.s.half * self.d.range(-0.55, 0.55)
+                    };
                     let lift = (h.tall * self.d.range(0.30, 0.74)).clamp(165.0, 1300.0);
                     let s = Square { c, half: wide * 0.5, way: -out.perp() };
                     if !self.ground.inside(c, wide)

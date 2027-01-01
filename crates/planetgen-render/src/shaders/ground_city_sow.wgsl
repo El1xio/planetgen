@@ -172,7 +172,9 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     if (h < 1.0 || built_at(q, r.x) < 0.5 || (lift == 0.0 && cleft_at(q, 60.0) > 0.45 + 0.1 * r.y) || (lift != 0.0 && cleft_at(q, 60.0) > 0.4)) { return; }
     // (One the camera would be in draws aside, unless it is kept out of it.)
     if (P.count.w < 0.5 && !is_block(kind) && !is_small(kind) && kind != 20 && kind != 88 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
-    if (is_plate(kind) && away < wide * 0.6 && G.eye.y > h + lift - 2.0 && G.eye.y < h + lift + 0.42 * tall) { return; }
+    // (The one with a long stem, in the town on a floor: only that stem.)
+    let hull = select(vec2f(0.6, 0.42), vec2f(0.25, 0.64), floored() && kind == 91);
+    if (is_plate(kind) && away < wide * hull.x && G.eye.y > h + lift - 2.0 && G.eye.y < h + lift + hull.y * tall) { return; }
     // Told to the shading (tone.w): how far down it hangs, or how wide the well it stands on, in tens
     // of metres.
     let own = select(f32((s.w >> 18u) & 63u) * 2.0, floor(max(-lift, 0.0) / 10.0), is_small(kind));

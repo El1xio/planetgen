@@ -1,0 +1,24 @@
+# Une plateforme volante du plancher (recettes_plancher.py) : le quai (+y) regarde la tour, z = 0 est sa pointe.
+def bo(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0, at=((x0 + x1) / 2, (y0 + y1) / 2, 0))
+def pans(w, d, c, x=0, y=0) = [(x - w/2 + c, y - d/2), (x + w/2 - c, y - d/2), (x + w/2, y - d/2 + c), (x + w/2, y + d/2 - c), (x + w/2 - c, y + d/2), (x - w/2 + c, y + d/2), (x - w/2, y + d/2 - c), (x - w/2, y - d/2 + c)]
+def fut(w, d, c, z0, z1, x=0, y=0) = extrude2d(pans(w, d, c, x, y), z0, z1)
+def pierre(m) = m | mat("STONE")
+def montants(m) = m | mat("PIERS")
+def toit(m) = m | mat("ROOF")
+def sombre(m) = m | mat("TRIM")
+def froid(m) = m | mat("ENGINE")
+def chaud(m) = m | mat("LAMP")
+# Où se poser : un octogone et quatre traits, huit petites lampes autour.
+def marque(r, x, y, z) = mat(union([fut(2*r, 2*r, .586*r, z - .4, z + .06, x, y) | cut(fut(2*r - 1.3, 2*r - 1.3, .586*(r - .65), z - 2, z + 2, x, y)), bo(x - .5, x + .5, y + .45*r, y + .8*r, z - .4, z + .06), bo(x - .5, x + .5, y - .8*r, y - .45*r, z - .4, z + .06), bo(x + .45*r, x + .8*r, y - .5, y + .5, z - .4, z + .06), bo(x - .8*r, x - .45*r, y - .5, y + .5, z - .4, z + .06)]), "PLATES")
+def lampes(r, x, y, z) = chaud(union([box(.5, .5, .25, z0=z - .05, at=(px, py, 0)) for (px, py) in pans(2*r + 1.6, 2*r + 1.6, .586*(r + .8), x, y)]))
+def quai(x, w, y0, y1, z) = montants(union([bo(x - w/2, x + w/2, y0, y1, z - 1.6, z - .02), bo(x - w/2, x - w/2 + .5, y0, y1, z - .5, z + 1.1), bo(x + w/2 - .5, x + w/2, y0, y1, z - .5, z + 1.1)]))
+# La Dague : un menhir à l'envers, un poste pour un seul appareil.
+_plein = pierre(loft([(0, pans(5, 4, 1)), (42, pans(19, 17, 4)), (54, pans(38, 36, 9)), (60, pans(38, 36, 9))]))
+_creuse = _plein | cut(toit(fut(33, 31, 7.6, 58.2, 90))) | cut(pierre(bo(-7, 7, -40, -12, 58.2, 90))) | cut(pierre(bo(-3.5, 3.5, 12, 40, 58.2, 90)))
+def fente(a, b) = extrude2d([(-30, 8), (-1, 8), (-5, 45), (-30, 47)], a, b, plane="yz")
+corps = by(_creuse | cut(sombre(fente(-1.3, 1.3))), _creuse | cut(sombre(fente(-1.3, 1.3))), _plein)
+foyer = froid(by(extrude2d([(-1.6, 9), (-.9, 9), (-4.9, 44), (-5.6, 44)], -.8, .8, plane="yz"), extrude2d([(-1.6, 9), (-.9, 9), (-4.9, 44), (-5.6, 44)], -.8, .8, plane="yz"), extrude2d([(-3.8, 9), (-2.5, 9), (-7.6, 42), (-8.9, 42)], -.3, .3, plane="yz")))
+pont = quai(0, 6, 16, 25, 58.2) | move(0, -3.5, 0)
+cible = marque(11.5, 0, -1, 58.2)
+borne = montants(fut(3, 3, .8, 57.8, 60.4, 11.5, 11.5))
+balises = lampes(11.5, 0, -1, 58.2)
