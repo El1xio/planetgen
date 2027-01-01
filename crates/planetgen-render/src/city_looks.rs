@@ -37,7 +37,7 @@ fn cast_for(style: Style) -> Vec<(u32, [Vec<u8>; 3])> {
     let had: Vec<u32> = own.iter().map(|c| c.0).collect();
     let signs = match style {
         Style::Racks => signs(&[include_bytes!("assets/enseignes-lettres.png"), include_bytes!("assets/enseignes-pubs.png")]),
-        Style::Steel(Make::Floored) => signs(&[include_bytes!("assets/plancher-numeros.png")]),
+        Style::Steel(Make::Floored) => signs(&[include_bytes!("assets/plancher-numeros.png"), include_bytes!("assets/plancher-affiches.png")]),
         _ => Vec::new(),
     };
     own.into_iter().chain(cast(CAST, &had)).chain(signs).collect()
@@ -48,7 +48,7 @@ const CLOSE: u32 = 100;
 const GRAINS: u32 = 3;
 
 /// After the grains, for the racks: the letters of their signs, then four sheets of ads (tools/ville/enseignes.py); for the town
-/// on a floor: what is written there and where (tools/ville/numeros.py).
+/// on a floor: what is written there and where (tools/ville/numeros.py), then the posters of its signs (tools/ville/affiches.py).
 fn signs(sheets: &[&[u8]]) -> Vec<(u32, [Vec<u8>; 3])> {
     let read = |p: &[u8]| image::load_from_memory_with_format(p, image::ImageFormat::Png).expect("signs").into_rgba8().into_raw();
     let all: Vec<u8> = sheets.iter().flat_map(|p| read(p)).collect();

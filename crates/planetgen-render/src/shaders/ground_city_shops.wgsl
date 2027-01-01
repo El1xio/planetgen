@@ -193,10 +193,10 @@ fn ware(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, L: Light, own
     let fine = smoothstep(0.012, 0.003, f);
     let lit = 0.10 * u.sun.w + 0.62 * night;
     if (kind == 17) {
-        // The sign with the name of a great square: a yellow sheet lit from behind, black letters.
-        let face = name_face(u32(i.look.y * 16777216.0 + 0.5), c, fw);
-        let sheet = vec3f(1.0, 0.50, 0.012) * (1.0 - 0.997 * face.x);
-        return dull_lit(i, N, N, sheet * 0.55, L, night, 1.0) + sheet * face.y * (0.07 * u.sun.w + 0.13 * night);
+        // The sign with the name of a great square: a poster lit from behind, less at its rim.
+        let sheet = poster(u32(i.look.y * 16777216.0 + 0.5), fract(own.x * 91.7 + own.y * 47.3), c, fw);
+        let rim = abs(c - 0.5) * 2.0;
+        return dull_lit(i, N, N, sheet * 0.55, L, night, 1.0) + sheet * (1.0 - 0.16 * (rim.x * rim.x * rim.x + rim.y * rim.y * rim.y)) * (0.07 * u.sun.w + 0.032 * night);
     }
     if (kind == 10) { return WARE_LAMPS[tint % 6] * lit * 1.1; }
     if (kind == 11) {

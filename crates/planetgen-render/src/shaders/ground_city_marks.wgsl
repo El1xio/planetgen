@@ -98,21 +98,3 @@ fn painted_number(kind: i32, label: f32, size: vec2f, at: vec3f, n_: vec3f, fp: 
     return paint_;
 }
 fn told_way(w: f32) -> i32 { return i32(round(w * 65535.0)); }
-
-// One face of the Lame, lit from within: the two letters, a rule, the four digits by twos. `c`: across it and up it, 0 to 1.
-// (x: black, y: how evenly the light comes through.)
-fn name_face(name: u32, c: vec2f, fw: vec2f) -> vec2f {
-    let p = vec2f(c.x * 640.0, 1920.0 - c.y * 1920.0);
-    let f = max(fw.x * 640.0, fw.y * 1920.0);
-    let edge = 27.0 - min(min(p.x, 640.0 - p.x), min(p.y, 1920.0 - p.y));
-    var ink = clamp((7.0 - abs(edge + 14.0)) / max(f, 1.0) + 0.5, 0.0, 1.0);
-    ink = max(ink, clamp(min(9.0 - abs(p.y - 681.0), 230.0 - abs(p.x - 320.0)) / max(f, 1.0) + 0.5, 0.0, 1.0));
-    let row = select(select(0, 1, p.y > 740.0), 2, p.y > 1280.0);
-    let right = i32(p.x > 320.0);
-    let number = name % 10000u;
-    let which = select(digit(number, 4, (row - 1) * 2 + right), select(i32(name / 260000u), i32((name / 10000u) % 26u), right == 1), row == 0);
-    let middle = vec2f(select(192.0, 448.0, right == 1), array<f32, 3>(365.0, 1015.0, 1545.0)[row]);
-    ink = max(ink, stencil_at(which, vec2f(p.x - middle.x, middle.y - p.y) / vec2f(296.0, 430.0), f / 350.0).y);
-    let v = abs(c - 0.5) * 2.0;
-    return vec2f(ink, 1.0 - 0.16 * v.x * v.x * v.x - 0.16 * v.y * v.y * v.y);
-}
