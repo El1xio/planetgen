@@ -215,6 +215,9 @@ def peupler(k, q, t, most):
     with laid(k), kept(k):
         for x in autres:
             pose(k, x, True)
+        # (Les tours et les grandes masses ; pas les maisons ni les immeubles.)
+        if most[0] >= 8000:
+            neons(k, q)
         for n, x in q.items():
             if n == "masse":
                 continue
@@ -232,6 +235,67 @@ def peupler(k, q, t, most):
                     a, b = ([f(v[i] for v in q_.v) for i in range(3)] for f in (min, max))
                     if b[2] - a[2] > 8:
                         k.box(a[0], b[0], a[1], b[1], a[2], b[2], TRIM)
+
+
+def neons(k, q):
+    """Une ligne de lumière presque blanche au milieu des plus longues rainures (un fond sombre entre deux joues), sur un rail ;
+    une par face, deux faces au plus ; elle s'arrête devant ce qui barre la rainure."""
+    m = q["masse"]
+    solides = [x for n, x in q.items() if n not in ("froides", "chaudes")]
+
+    def libre(p, u, w):
+        o = Vector(p.at(u, w, .05))
+        return all(x.tree.ray_cast(o, p.n, 25)[0] is None for x in solides)
+
+    def fond(p, u, w):
+        """Jusqu'où les deux joues montent devant le fond."""
+        d = 0
+        while d < 14 and all(m.tree.ray_cast(Vector(p.at(u, w, d + .5)), p.e * s, p.u1 - p.u0 + 1)[0] is not None for s in (-1, 1)):
+            d += .5
+        return d
+    lignes = []
+    for p in m.flats(20, {TRIM}):
+        large = p.u1 - p.u0
+        if not 2 < large < 13 or p.g.z < .9:
+            continue
+        u = (p.u0 + p.u1) / 2
+        for a, b in p.clear(u - .3, u + .3):
+            debut = None
+            for i in range(int(b - a) + 2):
+                w = a + i
+                ok = w < b and libre(p, u, w)
+                if ok and debut is None:
+                    debut = w
+                elif not ok and debut is not None:
+                    d = fond(p, u, (debut + w) / 2)
+                    if w - debut > 45 and d >= 1.5:
+                        lignes.append((w - debut, p, u, debut + 4, w - 5, large, d))
+                    debut = None
+    prises = []
+    for l in sorted(lignes, key=lambda l: -l[0]):
+        if len(prises) < 2 and all(l[1].n.dot(x[1].n) < .5 for x in prises):
+            prises.append(l)
+    # (Les petits écarts tirés au sort restent ceux d'avant : rien d'autre ne bouge dans le bâtiment.)
+    ecarts = k.slack.getstate()
+    for long, p, u, a, b, large, d in prises:
+        o, e = min(d * .5, 3), max(.35, min(.8, large * .09)) * k.by(1, 1.15, 1.5)
+        print(f"  neon: {long:.0f} m from {p.at(u, a)[2]:.0f} m up, groove {large:.1f} wide {d:.1f} deep, faces {p.n.x:.2f} {p.n.y:.2f}")
+        for x, bas, haut, mat in ((e * .55, 0, o, TRIM), (e, o, o + e, ENGINE)):
+            v = [p.at(u + s * x, w, c) for c in (bas, haut) for s, w in ((-1, a), (1, a), (1, b), (-1, b))]
+            # (Des uv en mètres : `finish` refait celles des faces qui n'y ont pas d'étendue.)
+            raw(k, v, [(c, mat, int(mat == ENGINE), coded(TUBE * 17 + 6, [(n if i == 0 else v[q][0] * .7 + v[q][1] * .7 + n * .3, v[q][2]) for n, q in zip((0, 1, 1, 0), c)]) if mat == ENGINE else None)
+                       for i, c in enumerate(((4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)))])
+        if k.far:
+            continue
+        # (Ce que le néon éclaire : le fond et les deux joues. uv : le chemin depuis le néon, en travers, et la hauteur ; code 7 le fond, 5 une joue.)
+        h = large / 2 - .06
+        for s in (-1, 1):
+            for (x0, c0, s0), (x1, c1, s1), code in (((e * .6, .05, 0), (h, .05, h), 7), ((h, .05, -o), (h, d, d - o), 5)):
+                for w0, w1, f0, f1 in ((a - 3.5, a, 14, 0), (a, b, 0, 0), (b, b + 4, 0, 14)):
+                    pts = [(x0, c0, s0, w0, f0), (x1, c1, s1, w0, f0), (x1, c1, s1, w1, f1), (x0, c0, s0, w1, f1)]
+                    pts = pts if s > 0 else pts[::-1]
+                    raw(k, [p.at(u + s * x, w, c) for x, c, _, w, _ in pts], [((0, 1, 2, 3), ENGINE, 1, coded(TUBE * 17 + code, [(q + f, w) for _, _, q, w, f in pts]))])
+    k.slack.setstate(ecarts)
 
 
 def poser_seul(k, q, t, sol):

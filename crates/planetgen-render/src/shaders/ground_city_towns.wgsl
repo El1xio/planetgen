@@ -684,6 +684,14 @@ fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32,
         let red = select(which == 9, which == 5, to_come());
         if (red) { return vec3f(1.0, 0.05, 0.03) * strong * (0.12 + 1.3 * smoothstep(0.55, 0.85, sin(u.cam.w * 2.0 + own.x * 40.0))); }
         if (floored() && (which == 11 || which == 12)) { return floor_window(i, N, v, which == 12, own, L, night); }
+        if (floored() && which >= 5 && which <= 7) {
+            // A neon in the groove of a tower (`neons` in tools/ville/recettes_acier_da.py), white to the palest sky blue from
+            // one tower to the next; 7 and 5: the bottom and the sides of the groove in its light, uv.x metres away along them.
+            let c = mix(vec3f(0.92, 0.98, 1.0), vec3f(0.46, 0.78, 1.0), fract(own.y * 9.1)) * (0.45 * u.sun.w * eye_of_day() + 0.30 * night);
+            let away = select(2.4, 3.6, which == 5);
+            if (which != 6) { return vec3f(0.05) * around(N, L) + c * 0.28 * away / (away * away + i.uv.x * i.uv.x); }
+            return c;
+        }
         if (floored()) {
             // (Windows from afar, and lines of light: by day a pane that has the sky in it and a lamp behind, by night the lamp.)
             let c = town_hue(which, own) + 0.08;

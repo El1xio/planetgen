@@ -150,6 +150,9 @@ Les numéros peints (« G 2980 » : lettre du quartier, rang du bâtiment, un se
 La Lame (`rue_lame`, sorte 128) est le panneau jaune de 4 m aux quatre coins de chaque grand carré (4 x 4 quartiers) et de loin en loin dans ses rues (`signs`, `SIGNS_APART` dans `floored.rs`), avec son nom (`label` dans `floored.rs`, `name_face` pour le dessin).
 Le test `stands_on_its_floor` vérifie le plan et dit où voir une terrasse, des passants ou une porte.
 
+Les néons des rainures (`neons` dans `recettes_acier_da.py`) sont posés seuls sur les tours et les grandes masses : la plus longue rainure libre d'une face, deux faces au plus.
+Leur teinte et leur force, de jour et de nuit, sont dans `town_shine` (`ground_city_towns.wgsl`, codes 5 à 7).
+
 
 ## Ajouter une sorte
 
