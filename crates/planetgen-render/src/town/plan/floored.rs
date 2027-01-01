@@ -136,11 +136,16 @@ const ISLE_HOUSES: [u32; 12] = [108, 125, 124, 98, 124, 126, 99, 131, 116, 94, 1
 fn numbers_of(kind: u8) -> u32 {
     kind.checked_sub(ISLE_KINDS.0).map_or(1, |k| ISLE_HOUSES[k as usize])
 }
-/// How far what parts two quarters is paved from its side, by half its width: a boulevard whole; of those between wards and
-/// wider the middle is a void.
-fn shore(half: f32) -> f32 {
-    if half < 100.0 { half } else if half < 300.0 { half - 65.0 } else { half - 150.0 }
+/// Whether what parts two quarters is a void, by half its width: all but the boulevards.
+fn gulf(half: f32) -> bool {
+    half > BORDERS[0]
 }
+/// How far it is paved from the side of a quarter: a boulevard whole, a void not at all.
+fn shore(half: f32) -> f32 {
+    if gulf(half) { 0.0 } else { half }
+}
+/// How far from the brink the houses along it stand, metres.
+const BRINK: (f32, f32) = (2.0, 3.0);
 
 /// How wide the box of one is, its pavement and all, and how tall.
 fn size_of(h: &House) -> [f32; 2] {
@@ -184,6 +189,17 @@ impl Plot {
     fn corners(&self) -> [Vec2; 4] {
         [self.lo, vec2(self.hi.x, self.lo.y), self.hi, vec2(self.lo.x, self.hi.y)]
     }
+}
+
+/// A rectangle that looks any way as plots, the smaller the more it lies askew.
+fn parts(c: Vec2, way: Vec2, size: Vec2) -> Vec<Plot> {
+    let n = (size * way.abs().min_element().max(1e-3) / 3.0).ceil();
+    let one = size / n;
+    let own = way.abs() * one.x + way.perp().abs() * one.y;
+    (0..(n.x * n.y) as i32).map(|k| {
+        let q = (vec2((k % n.x as i32) as f32, (k / n.x as i32) as f32) + 0.5) * one - size * 0.5;
+        Plot::at(c + way * q.x + way.perp() * q.y, own)
+    }).collect()
 }
 
 /// Plots by the squares of 128 metres they touch.
@@ -249,6 +265,8 @@ impl Floor {
 struct Piler {
     d: Dice,
     floor: Floor,
+    /// What is laid along the sides, where there are no whole cells.
+    bands: Vec<Built>,
     taken: Taken,
     avenues: Vec<Avenue>,
     ground: Lot,
@@ -276,14 +294,65 @@ impl Piler {
     /// Puts a house in the middle of a plot, `turns` quarters round.
     fn build(&mut self, h: &House, c: Vec2, size: f32, high: f32, turns: usize, level: u8) -> Plot {
         let own = if turns % 2 == 0 { vec2(h.wide, h.deep) } else { vec2(h.deep, h.wide) } * size;
-        let grey = self.grey(c);
-        let seed = self.d.next() as u32;
-        // (Its box is square, as wide as its longer side: `large` in plancher_tailles.py.)
-        let s = Square { c, half: size_of(h)[0] * 0.5 * size, way: turned(Vec2::X, turns) };
-        self.houses.push((Built { s, tall: DECK + h.tall * high, lift: -DROP * level as f32, kind: h.kind, seed, zone: 0, rim: 0.0 }, grey, h.class));
+        self.stand(h, c, size, high, turned(Vec2::X, turns), level);
         let p = Plot::at(c, own);
         self.taken.add(p);
         p
+    }
+    /// The house alone, looking any way.
+    fn stand(&mut self, h: &House, c: Vec2, size: f32, high: f32, way: Vec2, level: u8) {
+        let grey = self.grey(c);
+        let seed = self.d.next() as u32;
+        // (Its box is square, as wide as its longer side: `large` in plancher_tailles.py.)
+        let s = Square { c, half: size_of(h)[0] * 0.5 * size, way };
+        self.houses.push((Built { s, tall: DECK + h.tall * high, lift: -DROP * level as f32, kind: h.kind, seed, zone: 0, rim: 0.0 }, grey, h.class));
+    }
+
+    /// The houses along a void, from `a` to `b`, square to it whichever way it runs: wall to wall, two or three metres from the
+    /// brink, open only where an avenue or an old street comes out.
+    fn brink(&mut self, a: Vec2, b: Vec2) {
+        let (way, long) = ((b - a).normalize_or(Vec2::X), a.distance(b));
+        let back = (b - a).perp().normalize_or_zero();
+        let mut s = 2.0;
+        'along: while s < long - 20.0 {
+            for _ in 0..6 {
+                let class = if self.d.chance(0.6) { Class::Small } else { Class::Middling };
+                let of: Vec<&House> = HOUSES.iter().filter(|h| h.class == class).collect();
+                let h = of[self.d.below(of.len())];
+                let (k, turns) = (self.d.range(0.85, 1.15), self.d.below(4));
+                let size = if turns % 2 == 0 { vec2(h.wide, h.deep) } else { vec2(h.deep, h.wide) } * k;
+                let from = a + way * s + back * self.d.range(BRINK.0, BRINK.1);
+                let at = |x: f32, y: f32| from + way * x + back * y;
+                let Some(parts) = self.askew(from, way, back, size) else { continue };
+                // (A street comes out in the front alone: behind, it ends at the house and turns.)
+                if (0..=(size.x / 5.0) as i32).any(|i| self.on_old(&Plot::at(at(i as f32 * 5.0, 5.0), Vec2::ZERO), 7.0)) {
+                    continue;
+                }
+                let high = k * self.d.range(0.74, 1.14);
+                self.stand(h, at(size.x * 0.5, size.y * 0.5), k, high, turned(way, turns), 0);
+                parts.into_iter().for_each(|p| self.taken.add(p));
+                s += size.x + self.d.pick(&[(0.6, 2.0), (1.2, 1.0), (3.0, 1.0), (5.0, 0.5)]);
+                continue 'along;
+            }
+            s += 4.0;
+        }
+    }
+    /// A rectangle that looks any way, from its corner on, as plots. None if it is not clear.
+    fn askew(&self, from: Vec2, way: Vec2, back: Vec2, size: Vec2) -> Option<Vec<Plot>> {
+        let at = |q: Vec2| from + way * q.x + back * q.y;
+        let (c, r) = (at(size * 0.5), size * 0.5);
+        let inside = [vec2(0.0, 0.0), vec2(size.x, 0.0), size, vec2(0.0, size.y)].iter().all(|q| self.ground.inside(at(*q), 1.0));
+        let clear = self.avenues.iter().all(|v| (v.n.dot(c) - v.d).abs() > v.half + v.n.dot(way).abs() * r.x + v.n.dot(back).abs() * r.y + 1.0);
+        if !inside || !clear {
+            return None;
+        }
+        let steps = (size / 10.0).ceil();
+        let firm = (0..=steps.y as i32).all(|j| (0..=steps.x as i32).all(|i| { let p = at(size * vec2(i as f32, j as f32) / steps); self.floor.at(p) == 0 || self.bands.iter().any(|b| b.s.away(p) <= 0.0) }));
+        if !firm {
+            return None;
+        }
+        let parts = parts(c, way, size);
+        parts.iter().all(|p| self.taken.free(p)).then_some(parts)
     }
 
     /// Whether a plot is clear of the avenues and within the quarter.
@@ -392,7 +461,7 @@ impl Piler {
                 let lo = from + vec2(i as f32, j as f32) * wide + if across { vec2(odd, 0.0) } else { vec2(0.0, odd) };
                 let q = Plot { lo, hi: lo + wide };
                 let c = q.middle();
-                if !towns.iter().any(|t| t.0.distance(c) < t.1) || !self.within(&q, 2.0) || !self.taken.free(&q.grown(-0.5)) || !self.level(&q.grown(CELL * 0.5)) {
+                if !towns.iter().any(|t| t.0.distance(c) < t.1) || !self.within(&q, 2.0) || !self.taken.free(&q.grown(-0.1)) || !self.level(&q.grown(CELL * 0.5)) {
                     continue;
                 }
                 let grey = self.grey(c);
@@ -767,10 +836,27 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         }
     }
 
+    // Where it ends askew, a band along the line between two quarters, or along the void.
+    let zone = 0u16;
+    let mut bands: Vec<Built> = Vec::new();
+    for &(a, b, half) in &rim {
+        let (way, out) = ((b - a).normalize_or(Vec2::X), -(b - a).perp().normalize_or_zero());
+        let edge = reach(half);
+        let long = a.distance(b) + 2.0 * edge;
+        let many = (long / 40.0).ceil();
+        let wide = long / many;
+        for k in 0..many as usize {
+            let c = a + way * (wide * (k as f32 + 0.5) - edge) + out * (edge - wide * 0.5);
+            if paved(c) {
+                let kind = if gulf(half) { QUAY } else { TILE_SMALL };
+                bands.push(Built { s: Square { c, half: wide * 0.5 + 0.05, way: if kind == QUAY { -out.perp() } else { way } }, tall: DECK + 0.1, lift: 0.0, kind, seed: 0, zone, rim: 0.0 });
+            }
+        }
+    }
     let area = ground.area();
     let size = area / 1.5e8;
     let greys = (0..(area / 5.0e5) as usize + 3).map(|k| (vec2(d.range(lo.x, hi.x), d.range(lo.y, hi.y)), (k % 3) as u8)).collect();
-    let mut p = Piler { d, floor, taken: Taken { all: vec![], cells: Default::default() }, avenues, ground: ground.clone(), old: Default::default(), hearts: vec![], greys, houses: vec![], wares: vec![], isles: vec![], coarse: size.sqrt().max(1.0) };
+    let mut p = Piler { d, floor, bands, taken: Taken { all: vec![], cells: Default::default() }, avenues, ground: ground.clone(), old: Default::default(), hearts: vec![], greys, houses: vec![], wares: vec![], isles: vec![], coarse: size.sqrt().max(1.0) };
 
     // What is between the avenues, as boxes.
     let boxes: Vec<Plot> = lots.iter().map(|l| { let ((x0, x1), (y0, y1)) = (l.along(Vec2::X), l.along(Vec2::Y)); Plot { lo: vec2(x0, y0) + 3.0, hi: vec2(x1, y1) - 3.0 } }).collect();
@@ -824,6 +910,35 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             p.hearts.push((c, 0.0));
         }
     }
+    // At each corner of a great square, on the pavement that goes round it, a sign with its name that looks out to the next ones.
+    for k in 0..rim.len() {
+        let ((a, b, one), (_, c, two)) = (rim[k], rim[(k + 1) % rim.len()]);
+        let [n1, n2] = [b - a, c - b].map(|w| -w.perp().normalize_or_zero());
+        // (Not along a side that the edge of a province cuts in two nearly straight pieces.)
+        if !gulf(one.min(two)) || n1.dot(n2) > 0.9 {
+            continue;
+        }
+        let at = (16..160).step_by(4).find_map(|back| {
+            // (Where the two lines meet that run so far from the void.)
+            let (d1, d2, l) = (reach(one) - back as f32, reach(two) - back as f32, n1.perp_dot(n2));
+            let c = b + vec2(d1 * n2.y - d2 * n1.y, d2 * n1.x - d1 * n2.x) / l;
+            p.bare(c, 9.0).then_some(c)
+        });
+        if let Some(c) = at {
+            p.sign(c, -(n1 + n2).normalize(), 0);
+            // (Room to read it.)
+            p.taken.add(Plot::at(c, Vec2::splat(14.0)));
+        }
+    }
+    // Old streets, then the houses along the voids, before all others.
+    for b in &boxes {
+        for _ in 0..((b.size().x * b.size().y / 9.0e5).round() as usize).max(1) {
+            p.wander(b);
+        }
+    }
+    for &(a, b, _) in rim.iter().filter(|r| gulf(r.2)) {
+        p.brink(a, b);
+    }
     for k in 0..p.hearts.len() {
         let c = p.hearts[k].0;
         let great = k == 0 || p.d.chance(0.3);
@@ -849,18 +964,12 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
         p.tower(c, 60.0, Class::Tower, (0.34, 0.62));
     }
 
-    // Old streets, then the houses between them.
-    for b in &boxes {
-        for _ in 0..((b.size().x * b.size().y / 9.0e5).round() as usize).max(1) {
-            p.wander(b);
-        }
-    }
+    // The houses between all that.
     for b in &boxes {
         p.share(*b, 0);
     }
 
     // The floor itself. (Its cells one by one, then ever larger squares.)
-    let zone = 0u16;
     let mut tiles: Vec<Built> = Vec::new();
     let tile = |c: Vec2, wide: f32, level: u8, up: f32| Built { s: Square::new(c, wide + 0.1, Vec2::X), tall: DECK - DROP * level as f32 + up, lift: 0.0, kind: if wide > 60.0 { TILE } else { TILE_SMALL }, seed: ((c.x as i32).wrapping_mul(73_856_093) ^ (c.y as i32).wrapping_mul(19_349_663)) as u32, zone, rim: 0.0 };
     let f = &p.floor;
@@ -880,21 +989,7 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             }
         }
     }
-    // Where it ends askew, a band along the line between two quarters, or along the void.
-    for &(a, b, half) in &rim {
-        let (way, out) = ((b - a).normalize_or(Vec2::X), -(b - a).perp().normalize_or_zero());
-        let edge = reach(half);
-        let long = a.distance(b) + 2.0 * edge;
-        let many = (long / 40.0).ceil();
-        let wide = long / many;
-        for k in 0..many as usize {
-            let c = a + way * (wide * (k as f32 + 0.5) - edge) + out * (edge - wide * 0.5);
-            if paved(c) {
-                let kind = if half > 100.0 { QUAY } else { TILE_SMALL };
-                tiles.push(Built { s: Square { c, half: wide * 0.5 + 0.05, way: if kind == QUAY { -out.perp() } else { way } }, tall: DECK + 0.1, lift: 0.0, kind, seed: 0, zone, rim: 0.0 });
-            }
-        }
-    }
+    tiles.extend(&p.bands);
     // A walk with its rail along every edge that looks down.
     let mut quays: Vec<Built> = Vec::new();
     for side in 0..4 {
@@ -962,24 +1057,6 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     let room = SITES.saturating_sub(used + p.wares.len() + 3400);
     p.life(room.min(24_000));
 
-    // At each corner of a great square, on the pavement that goes round it, a sign with its name that looks out to the next ones.
-    for k in 0..rim.len() {
-        let ((a, b, one), (_, c, two)) = (rim[k], rim[(k + 1) % rim.len()]);
-        let [n1, n2] = [b - a, c - b].map(|w| -w.perp().normalize_or_zero());
-        // (Not along a side that the edge of a province cuts in two nearly straight pieces.)
-        if one.min(two) < BORDERS[1] || n1.dot(n2) > 0.9 {
-            continue;
-        }
-        let at = (16..160).step_by(4).find_map(|back| {
-            // (Where the two lines meet that run so far from the void.)
-            let (d1, d2, l) = (reach(one) - back as f32, reach(two) - back as f32, n1.perp_dot(n2));
-            let c = b + vec2(d1 * n2.y - d2 * n1.y, d2 * n1.x - d1 * n2.x) / l;
-            p.bare(c, 9.0).then_some(c)
-        });
-        if let Some(c) = at {
-            p.sign(c, -(n1 + n2).normalize(), 0);
-        }
-    }
     let before = p.wares.len();
     let used = used + before;
     p.signs(SITES.saturating_sub(used + 1_900));
@@ -1157,34 +1234,61 @@ mod tests {
                 let km2 = l.m.ground.area() * 1e-6;
                 let mut of = [0usize; 4];
                 let mut isles: Vec<(Square, u8)> = Vec::new();
-                let mut houses: Vec<(Plot, f32)> = Vec::new();
+                let mut houses: Vec<(Vec<Plot>, f32)> = Vec::new();
+                let mut walls: Vec<[Vec2; 4]> = Vec::new();
                 let mut tiles: Vec<(Square, f32)> = Vec::new();
                 for (s, lift, tall, kind, _) in q.standing(Vec2::ZERO, 1e6) {
                     if let Some(h) = HOUSES.iter().find(|h| h.kind == kind) {
                         let k = s.half * 2.0 / size_of(h)[0];
-                        let own = if s.way.x.abs() > 0.5 { vec2(h.wide, h.deep) } else { vec2(h.deep, h.wide) } * k;
-                        houses.push((Plot::at(s.c, own), DECK + lift));
+                        let own = vec2(h.wide, h.deep) * k;
+                        houses.push((parts(s.c, s.way, own), DECK + lift));
+                        let (a, b) = (s.way * own.x * 0.5, s.way.perp() * own.y * 0.5);
+                        walls.push([s.c - a - b, s.c + a - b, s.c + a + b, s.c - a + b]);
                         of[h.class as usize] += 1;
                     } else if crate::flora_city::is_isle(kind as usize) {
                         // (It is its own floor; nothing else stands there.)
-                        houses.push((Plot::at(s.c, Vec2::splat(s.half * 2.0)), DECK));
+                        houses.push((vec![Plot::at(s.c, Vec2::splat(s.half * 2.0))], DECK));
                         tiles.push((s, DECK));
                         isles.push((s, kind));
-                    } else if kind == TILE || kind == TILE_SMALL {
-                        tiles.push((s, tall));
+                    } else if matches!(kind, TILE | TILE_SMALL | QUAY) {
+                        tiles.push((s, tall + lift));
                     }
                 }
-                println!("{code}: {km2:.0} km2 in {took:?}, {} sites, {} batches, {of:?} houses, {} tiles, {} places, built {:.0} %", q.sites.len(), q.batches.len(), tiles.len(), q.places.len(), houses.iter().map(|h| h.0.size().x * h.0.size().y).sum::<f32>() / (km2 * 1e4));
+                println!("{code}: {km2:.0} km2 in {took:?}, {} sites, {} batches, {of:?} houses, {} tiles, {} places, built {:.0} %", q.sites.len(), q.batches.len(), tiles.len(), q.places.len(), houses.iter().flat_map(|h| &h.0).map(|p| p.size().x * p.size().y).sum::<f32>() / (km2 * 1e4));
                 assert!(q.sites.len() <= SITES && q.batches.len() <= BATCHES && !q.places.is_empty());
                 let mut taken = Taken { all: vec![], cells: Default::default() };
                 for (h, _) in &houses {
-                    assert!(taken.free(&h.grown(-0.25)), "{code}: a house in another at {}", h.middle());
-                    taken.add(*h);
+                    assert!(h.iter().all(|p| taken.free(&p.grown(-0.25))), "{code}: a house in another at {}", h[0].middle());
+                    h.iter().for_each(|p| taken.add(*p));
                 }
                 let under = |p: Vec2| tiles.iter().filter(|t| t.0.away(p) <= 0.01).map(|t| t.1).fold(0.0, f32::max);
                 for (h, foot) in houses.iter().step_by(211) {
-                    assert!((under(h.middle()) - foot).abs() < 0.3, "{code}: over the void at {}", h.middle());
+                    assert!((under(h[0].middle()) - foot).abs() < 0.3, "{code}: over the void at {}", h[0].middle());
                 }
+                // Along the voids a house stands at the brink nearly everywhere, two or three metres from it, none over it.
+                let (mut along, mut built) = (0, 0);
+                for (a, b, _) in l.rim().into_iter().filter(|r| gulf(r.2)) {
+                    let (way, back) = ((b - a).normalize(), (b - a).perp().normalize());
+                    // (From where to where each goes along the line, and how near.)
+                    let near: Vec<(f32, f32)> = walls.iter().filter_map(|w| {
+                        let off = w.map(|c| (c - a).dot(back)).into_iter().fold(f32::MAX, f32::min);
+                        let on = w.map(|c| (c - a).dot(way));
+                        let (lo, hi) = (on.into_iter().fold(f32::MAX, f32::min), on.into_iter().fold(f32::MIN, f32::max));
+                        assert!(off > 0.5 || hi < 0.0 || lo > a.distance(b), "{code}: a house over the brink");
+                        (off < BRINK.1 + 0.5).then_some((lo, hi))
+                    }).collect();
+                    for k in 0..(a.distance(b) / 10.0) as usize {
+                        let x = k as f32 * 10.0;
+                        along += 1;
+                        built += usize::from(near.iter().any(|n| n.0 <= x && x <= n.1));
+                    }
+                    if let Some(n) = near.get(near.len() / 2) {
+                        let d = q.dir(a + way * (n.0 + n.1) * 0.5, r);
+                        println!("   brink: {:.5},{:.5}", d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees());
+                    }
+                }
+                println!("   {:.0} % of {:.1} km of brink built", built as f32 / along.max(1) as f32 * 100.0, along as f32 * 0.01);
+                assert!(built * 10 >= along * 7, "{code}: the city stays back from the void");
                 // The plates hover each beside a tower, its quay at the wall, in no house nor over the room there is for them.
                 let highs: Vec<(Plot, f32)> = q.standing(Vec2::ZERO, 1e6).filter_map(|(s, _, tall, kind, seed)| {
                     let b = Built { s, tall, lift: 0.0, kind, seed, zone: 0, rim: 0.0 };
@@ -1259,7 +1363,7 @@ mod tests {
                 }
                 // Those that hover are over the avenues, in no house.
                 let flyers: Vec<Vec2> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == FLYER).map(|b| b.0.c).collect();
-                assert!(flyers.len() > 20 && flyers.iter().all(|c| !houses.iter().any(|h| h.0.grown(2.2).holds(*c))), "{code}: {} signs that hover", flyers.len());
+                assert!(flyers.len() > 20 && flyers.iter().all(|c| !houses.iter().flat_map(|h| &h.0).any(|p| p.grown(2.2).holds(*c))), "{code}: {} signs that hover", flyers.len());
                 // Signs a little everywhere in the streets, never close together.
                 let signs: Vec<Vec2> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == LAME).map(|b| b.0.c).collect();
                 assert!(signs.len() as f32 > all as f32 * CELL * CELL / 1e6 * 5.0, "{code}: {} signs", signs.len());

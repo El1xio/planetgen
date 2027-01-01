@@ -132,7 +132,9 @@ fn plan_row(n: vec3<i32>, k: i32, m: i32, step_: f32) -> f32 {
     let off = thrown(plan_within(n, plan_group(k), 0), 34u).x * 4.0;
     return (f32(m) + off + 0.36 * (thrown(plan_within(n, plan_group(k), m), 35u).x - 0.5)) * step_;
 }
-fn plan_half(k: i32) -> f32 { return select(55.0, 190.0, (k & 3) == 0); }
+fn plan_half(k: i32) -> f32 { return select(55.0, plan_brink(190.0), (k & 3) == 0); }
+// (In the city on a floor the houses go up to the void: plan::BRINKS.)
+fn plan_brink(half: f32) -> f32 { return select(half, select(65.0, 150.0, half > 300.0), chart.rock.w > 9.5); }
 
 struct Lies {
     at: vec3f,          // the middle of the quarter
@@ -162,7 +164,7 @@ fn plan_lies(d: vec3f, fp: f32) -> Lies {
         // (From very far many are near, and what parts two provinces is no wider than the others to the eye.)
         var half = 290.0;
         if (fp < 20000.0) { half = select(230.0, 480.0, any(plan_province(normalize(to + d)) != o.province)); }
-        o.avenue = max(o.avenue, plan_cover(away, half, fp));
+        o.avenue = max(o.avenue, plan_cover(away, plan_brink(half), fp));
     }
     // Its lines, its rows.
     let own_ = vec3f(thrown(o.district, 31u), thrown(o.district, 32u).x);

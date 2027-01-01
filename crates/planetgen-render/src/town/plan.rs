@@ -670,6 +670,11 @@ fn throw(t: &Temper, (f, i, j): Number, salt: u64) -> [f32; 2] {
 
 /// Half the width of what parts two quarters, two wards, two districts, two provinces.
 const BORDERS: [f32; 4] = [55.0, 190.0, 230.0, 480.0];
+/// The same in the city on a floor, whose houses go up to the brink: a boulevard, paved, then the voids alone.
+const BRINKS: [f32; 4] = [55.0, 65.0, 65.0, 150.0];
+fn borders(t: &Temper) -> [f32; 4] {
+    if t.floor { BRINKS } else { BORDERS }
+}
 /// Quarters along the side of a ward.
 const WARD: i32 = 4;
 
@@ -779,7 +784,7 @@ impl Land {
         let home = nearest(t, radius, 1, self.at);
         around(t, radius, 0, self.at, SIZES[0].0 * 2.6).into_iter().filter(|o| o.1 != self.n).map(|o| {
             let at = site(t, radius, 0, o.1);
-            (at, if nearest(t, radius, 1, at) != home { BORDERS[3] } else { BORDERS[2] })
+            (at, if nearest(t, radius, 1, at) != home { borders(t)[3] } else { borders(t)[2] })
         }).collect()
     }
 }
@@ -2383,7 +2388,7 @@ fn lay_out(t: &Temper, radius: f64, n: Number) -> Layout {
             sides.push(side);
         }
     };
-    let wide = |k: i32| BORDERS[usize::from(k.rem_euclid(WARD) == 0)];
+    let wide = |k: i32| borders(t)[usize::from(k.rem_euclid(WARD) == 0)];
     part(land.x - land.at * (x0 / radius), wide(k));
     part(land.at * (x1 / radius) - land.x, wide(k + 1));
     part(land.z - land.at * (y0 / radius), wide(m));

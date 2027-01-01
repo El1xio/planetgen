@@ -34,6 +34,8 @@ fn built(i: PlantIn, deep: f32) -> vec3f {
     // (On the floor, the first metres of a house keep their height however tall it is drawn: `settled` in town.rs.)
     let tall_ = i.at.w * min(1.0 / max(i.look.z, 1e-3), 1.0) - on_deck(kind);
     if (on_deck(kind) > 0.0 && i.pos.y < -0.9) { v.y = on_deck(kind) + min(-100.0 * (i.pos.y + 1.0), max(tall_, 0.0)); }
+    // (No lower than the floor it stands on: along a void its skirts would hang out of the wall under it.)
+    else if (on_deck(kind) > 0.0 && i.pos.y < 0.0) { v.y = on_deck(kind) + max(i.pos.y, -0.35); }
     else if (i.pos.y < 0.0 && (kind < 14 || kind > 19)) { v.y = i.pos.y / 0.35 * deep; }
     else if (on_deck(kind) > 0.0) { let low = clamp(tall_, 0.0, SETTLED); v.y = on_deck(kind) + low + i.pos.y * (tall_ - low); }
     if (is_thin(i)) { v += thickness(i, v); }
