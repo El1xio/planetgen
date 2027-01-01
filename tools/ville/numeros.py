@@ -5,11 +5,17 @@
 - à partir de la ligne 640, une ligne par sorte : jusqu'à PLACES places de quatre points, de deux nombres de 16 bits chacun :
   milieu x, hauteur ; milieu z, cap de la normale ; largeur, hauteur de la place ; pente, sens du texte (1 couché, 2 debout) et seize fois le nombre de places.
   Puis un point : combien le bâtiment est plus haut que large, au-dessus de son pied, sur 16.
+- à partir de la ligne 800, les îlots (`ilots/`), côte à côte : 80 x 80 mailles de 3 m vues du dessus, chacune jusqu'à quatre bâtiments dont le numéro passe là
+  (son rang + 1) ; à partir de la ligne 880, une ligne par îlot : la place de chacun, en quatre points comme ci-dessus, hauteurs comptées du bas de la boîte.
+  Les plans viennent de target/ville/ilots (PLANS, comme ilots/faire.py). `ISLE_HOUSES` (floored.rs) est ce que ce programme dit à la fin.
 Une place est un rectangle nu : un seul plan, ni fenêtre, ni rainure, rien devant à moins de 30 m, au-dessus de la rue."""
 import math
 import os
+import pickle
+import random
 import re
 import struct
+import subprocess
 import sys
 
 import numpy as np
@@ -18,10 +24,12 @@ from PIL import Image, ImageDraw, ImageFilter
 sys.dont_write_bytecode = True
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
+import generer
 import paquets
 
 SRC = os.path.join(ICI, "..", "..", "crates", "planetgen-render", "src")
 COTE, CASE, TABLE, PLACES = 1024, 128, 640, 8
+GRILLES, ILOTS = 800, 880
 SUITE = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 # Les mètres du pied qui gardent leur hauteur (SETTLED, town.rs).
 PIED = 9.0
@@ -159,12 +167,14 @@ def plans(t, sorte, n, aire):
     return [(n[q[0]] / np.linalg.norm(n[q[0]]), d[q[0]], q) for q in grands if aire[q].sum() > 9]
 
 
-def places(t, sorte, n, aire, large, haut):
-    trouves = []
-    for normale, dist, _ in plans(t, sorte, n, aire):
+def trouver(t, sorte, n, aire, haut, siens=slice(None), pied=PIED + 1, recul=30):
+    """Les places possibles sur les faces `siens`, bien notées d'abord ; rien devant à moins de `recul` mètres."""
+    trouves, a_lui = [], np.zeros(len(t), bool)
+    a_lui[siens] = True
+    for normale, dist, _ in plans(t[siens], sorte[siens], n[siens], aire[siens]):
         u, v = axes(normale)
         pu, pv, pd = t @ u, t @ v, t @ normale - dist
-        dans = (np.abs(pd).max(1) < .12) & (n @ normale > .97)
+        dans = (np.abs(pd).max(1) < .12) & (n @ normale > .97) & a_lui
         if not dans.any():
             continue
         u0, v0, u1, v1 = pu[dans].min(), pv[dans].min(), pu[dans].max(), pv[dans].max()
@@ -172,7 +182,7 @@ def places(t, sorte, n, aire, large, haut):
         taille = (int((u1 - u0) / pas) + 3, int((v1 - v0) / pas) + 3)
         nu, pris = Image.new("1", taille), Image.new("1", taille, 0)
         dn, dp = ImageDraw.Draw(nu), ImageDraw.Draw(pris)
-        devant = (pd.max(1) > .12) & (pd.min(1) < 30) & (pd.max(1) > 0)
+        devant = (pd.max(1) > .12) & (pd.min(1) < recul) & (pd.max(1) > 0)
         vitre = np.isin(sorte, VITRES) & (np.abs(pd).max(1) < .5)
         dedans = (pu.max(1) > u0) & (pu.min(1) < u1) & (pv.max(1) > v0) & (pv.min(1) < v1)
         for i in np.nonzero(dedans & (dans | devant | vitre))[0]:
@@ -186,8 +196,8 @@ def places(t, sorte, n, aire, large, haut):
         libre[:, [0, -1]] = False
         bas = (np.arange(taille[1]) * pas + v0) * v[1] + (normale * dist)[1]
         if normale[1] < .9:
-            libre[bas < PIED + 1] = False
-        elif dist < PIED + 1:
+            libre[bas < pied] = False
+        elif dist < pied:
             continue
         s = np.pad(libre.astype(np.int32).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
         for forme, sens in FORMES:
@@ -214,6 +224,11 @@ def places(t, sorte, n, aire, large, haut):
     for p in trouves:
         p["note"] = min(p["h"], 20) ** .7 * (.25 + .75 * min(p["c"][1] / haut / .6, 1)) * (.8 if p["forme"] < 3 or p["sens"] == 2 else 1)
     trouves.sort(key=lambda p: -p["note"])
+    return trouves
+
+
+def places(t, sorte, n, aire, large, haut):
+    trouves = trouver(t, sorte, n, aire, haut)
 
     def choisir(parmi, combien, moins):
         gardes = []
@@ -228,12 +243,85 @@ def places(t, sorte, n, aire, large, haut):
     return choisir([p for p in trouves if p["n"][1] < .9], PLACES - len(toits), .42) + toits
 
 
-def range_(p, large, haut, combien):
+def range_(p, large, haut, combien, pied=PIED):
     """Une place, en huit nombres de 0 à 1 : parts de la boîte du bâtiment, comme il est étiré."""
     mur = p["n"][1] < .9
-    droit = large if not mur else haut - PIED
-    return [p["c"][0] / large + .5, (p["c"][1] - PIED) / (haut - PIED), p["c"][2] / large + .5, math.atan2(p["v"][2] if not mur else p["n"][2], p["v"][0] if not mur else p["n"][0]) / math.tau % 1,
+    droit = large if not mur else haut - pied
+    return [p["c"][0] / large + .5, (p["c"][1] - pied) / (haut - pied), p["c"][2] / large + .5, math.atan2(p["v"][2] if not mur else p["n"][2], p["v"][0] if not mur else p["n"][0]) / math.tau % 1,
             p["w"] / large / 2, p["k"] / droit / 2, p["n"][1] * .5 + .5, (p["sens"] + 16 * combien) / 65535]
+
+
+def ranger(img, y, x, mots):
+    """Les huit nombres d'une place, dans quatre points."""
+    n = np.round(np.clip(mots, 0, 1) * 65535).astype(int).reshape(4, 2)
+    img[y, x:x + 4] = np.stack([n[:, 0] >> 8, n[:, 0] & 255, n[:, 1] >> 8, n[:, 1] & 255], 1)
+
+
+# ---------------------------------------------------------------- les îlots : une centaine de bâtiments d'un seul tenant, une place à chacun
+def ilots(img):
+    sys.path.insert(0, os.path.join(ICI, "ilots"))
+    import formes
+    import sol
+    from ilots.faire import COMBIEN, PREMIER
+    cote, sous, haut = 240.0, 90.0, 240.0  # comme dans ilots/atelier_ilot.py
+    d = os.environ.get("PLANS") or os.path.join(generer.RESERVE, "ilots")
+    subprocess.run([sys.executable, os.path.join(ICI, "ilots", "faire_plans.py"), d, *map(str, range(COMBIEN))], check=True, stdout=subprocess.DEVNULL)
+    with open(os.path.join(SRC, "assets", "ville-plancher-ilots.bin"), "rb") as f:
+        pres = {k: m for m in paquets.morceaux(f.read()) for k, lod in [struct.unpack_from("<2I", m)] if lod & 255 == 0}
+    M, combien = formes.lire(), []
+    for g in range(COMBIEN):
+        with open(f"{d}/plan-{g}.pkl", "rb") as f:
+            p = pickle.load(f)
+        B, S = sol.bati(p, M), sol.solide(sol.vides(p))
+        # (Coupés aux mailles de 3 m, ce que cache un voisin n'y est plus.)
+        t, m, b, _ = sol.batiments(p, M, B, S, 3, False)
+        t = (t - (cote / 2, cote / 2, -sous))[:, :, [0, 2, 1]] * (1, 1, -1)
+        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        aire = np.linalg.norm(n, axis=1) / 2
+        n /= np.maximum(2 * aire, 1e-9)[:, None]
+        tout, sorte, nt, at = triangles(paquets.desserrer(pres[PREMIER + g]), cote, haut)
+        bas, sommet = tout.min(1), tout.max(1)
+        plein = (B >= 0) | S
+        grille, faits, sans = img[GRILLES:GRILLES + 80, g * 80:g * 80 + 80], 0, []
+        for k in range(len(p["poses"]) + len(p["bas"])):
+            lui = np.nonzero((b == k) & (aire > 1e-4))[0]
+            if not len(lui):
+                continue  # (Rien n'en paraît.)
+            lo, hi = t[lui].min((0, 1)), t[lui].max((0, 1))
+            pres_ = ((sommet > lo - 5) & (bas < hi + 5)).all(1)
+            T = np.concatenate([t[lui], tout[pres_]]), np.concatenate([m[lui], sorte[pres_]]), np.concatenate([n[lui], nt[pres_]]), np.concatenate([aire[lui], at[pres_]])
+            for pied, recul in ((7, 4), (4, 2.5), (2.5, 1.5)):
+                q = trouver(*T, haut, slice(len(lui)), lo[1] + pied, recul)
+                if q:
+                    break
+            for c in q:
+                # Ce qu'on voit de loin vaut mieux : du vide devant, jusqu'à 24 m ; un toit ne vaut que grand.
+                o = (c["c"] + c["n"] * np.arange(1.5, 25, 1.5)[:, None]) * (1, 1, -1) + (cote / 2, -sous - sol.BAS, cote / 2)
+                o = np.floor(o / 3).astype(int)
+                dans = ((o >= 0) & (o < 80)).all(1)
+                o = np.clip(o, 0, 79)
+                mur = plein[o[:, 2], o[:, 0], o[:, 1]] & dans
+                c["note"] *= (.3 + .7 * (np.argmax(mur) if mur.any() else 16) / 16) * (.8 if c["n"][1] > .9 else 1) * (c["n"][1] < .9 or c["h"] > 5 or .3)
+            q.sort(key=lambda c: -c["note"])
+            bons = [c for c in q if c["note"] > .7 * q[0]["note"]]
+            random.Random(g * 1000 + k).shuffle(bons)
+            for c in bons + q:
+                i, j = np.meshgrid(np.linspace(-.5, .5, int(c["w"] * 2) + 2), np.linspace(-.5, .5, int(c["k"] * 2) + 2))
+                u, v = (c["u"], c["v"])
+                xz = (c["c"] + i.ravel()[:, None] * c["w"] * u + j.ravel()[:, None] * c["k"] * v)[:, [0, 2]]
+                xz = np.concatenate([xz + e for e in ((-.6, -.6), (.6, -.6), (.6, .6), (-.6, .6))])
+                x, z = np.unique(np.clip(np.floor((xz + cote / 2) / 3).astype(int), 0, 79), axis=0).T
+                if (grille[z, x, 3] == 0).all():
+                    for y_, x_ in zip(z, x):
+                        grille[y_, x_, np.argmin(grille[y_, x_] > 0)] = faits + 1
+                    ranger(img, ILOTS + g, faits * 4, range_(c, cote, haut, 1, 0))
+                    faits += 1
+                    break
+            else:
+                sans.append((p["poses"] + p["bas"])[k][0])
+        combien.append(faits)
+        print(f"îlot {g} : {faits} numéros" + (f", sans place : {', '.join(sans)}" if sans else ""), flush=True)
+    print("ISLE_HOUSES :", combien)
 
 
 def main():
@@ -250,10 +338,10 @@ def main():
         if not q:
             sans.append(nom)
         for j, p in enumerate(q):
-            n = np.round(np.clip(range_(p, large, haut, len(q)), 0, 1) * 65535).astype(int).reshape(4, 2)
-            img[TABLE + k, j * 4:j * 4 + 4] = np.stack([n[:, 0] >> 8, n[:, 0] & 255, n[:, 1] >> 8, n[:, 1] & 255], 1)
+            ranger(img, TABLE + k, j * 4, range_(p, large, haut, len(q)))
         r = round((haut - PIED) / large / 16 * 65535)
         img[TABLE + k, PLACES * 4, :2] = r >> 8, r & 255
+    ilots(img)
     Image.fromarray(img).save(os.path.join(SRC, "assets", "plancher-numeros.png"), optimize=True)
     if sans:
         sys.exit("Sans place : " + ", ".join(sans))

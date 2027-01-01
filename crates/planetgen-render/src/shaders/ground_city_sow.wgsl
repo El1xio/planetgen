@@ -185,6 +185,7 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     var die = r.z;
     if (floored() && b.tone.z > 0.0) {
         if (kind == LAME || flyer) { die = b.tone.z / 16777216.0; }
+        else if (kind > 134) { die = block_labelled(u32(b.tone.w), u32(b.tone.z) + k); }
         else if (!is_small(kind)) { die = labelled(u32(b.tone.w), u32(b.tone.z) + k, r.z); }
     }
     put_up(q, h + lift, yaw, kind, tall, wide, tinted(tone_of(vec2f(fract(b.tone.x), b.tone.y), r), tint_of(quarter, q) * trade_tint(i32(b.tone.x))), vec2f(die, r.w + own));

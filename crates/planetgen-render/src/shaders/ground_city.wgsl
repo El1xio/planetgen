@@ -114,6 +114,11 @@ const UNSTIRRED: u32 = 759005u;
 fn labelled(letter: u32, number: u32, chance: f32) -> f32 {
     return f32((u32(chance * 16.0) << 20u) | ((((letter << 16u) | number) * STIRRED) & 0xfffffu)) / 16777216.0;
 }
+// A whole block comes after the houses and holds a hundred numbers: twenty bits for the first of them, none for chance.
+const UNSTIRRED_BLOCK: u32 = 3904733u;
+fn block_labelled(letter: u32, number: u32) -> f32 {
+    return f32((((letter << 20u) | number) * STIRRED) & 0xffffffu) / 16777216.0;
+}
 
 // How high the town goes there, 0 to 1: a few hearts of towers in a sea of houses.
 fn heart(p: vec3f) -> f32 {

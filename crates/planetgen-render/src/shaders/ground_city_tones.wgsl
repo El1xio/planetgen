@@ -968,7 +968,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         alb = mix(alb, alb * vec3f(1.14, 1.11, 1.05), smoothstep(180.0, 900.0, high) * (1.0 - glass));
         alb *= 1.0 + select(0.40, 0.12, of_steel()) * quarter;
     }
-    if (floored() && !small && !of_port && !laid && !on_it && id < 9 && i.model.y > DECK_AT + SETTLED) {
+    if (floored() && !small && !of_port && !laid && !on_it && id < 9 && (isle || i.model.y > DECK_AT + SETTLED)) {
         let c_ = cos(i.look.x);
         let s_ = sin(i.look.x);
         let size = vec2f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0)) * i.size - vec2f(0.0, DECK_AT + SETTLED);

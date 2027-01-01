@@ -131,6 +131,11 @@ const OPEN: u8 = 255;
 const ISLE: u8 = 254;
 const ISLE_WIDE: f32 = 240.0;
 const ISLE_KINDS: (u8, u8) = (*crate::flora_city::ISLES.start() as u8, *crate::flora_city::ISLES.end() as u8);
+/// How many houses each of them is made of, all with a number (tools/ville/numeros.py tells them).
+const ISLE_HOUSES: [u32; 12] = [108, 125, 124, 98, 124, 126, 99, 131, 116, 94, 127, 128];
+fn numbers_of(kind: u8) -> u32 {
+    kind.checked_sub(ISLE_KINDS.0).map_or(1, |k| ISLE_HOUSES[k as usize])
+}
 /// How far what parts two quarters is paved from its side, by half its width: a boulevard whole; of those between wards and
 /// wider the middle is a void.
 fn shore(half: f32) -> f32 {
@@ -1038,7 +1043,7 @@ fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, plates: Vec<Built>, lane
                 lane: [0.0; 4],
             });
             if shown && tone != PAVEMENT {
-                number += some.len();
+                number += some.iter().map(|b| numbers_of(b.kind)).sum::<u32>();
             }
             for b in some {
                 if shown && b.kind >= ISLE_KINDS.0 {
@@ -1070,8 +1075,9 @@ fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, plates: Vec<Built>, lane
             put(p.houses.iter().filter(|h| h.2 == class && h.1 == grey).map(|h| h.0).collect(), wide, far, told(grey), true);
         }
     }
+    // (Each by itself, as it has many numbers: a batch tells only its first.)
     for grey in 0..3 {
-        put(p.isles.iter().filter(|h| h.1 == grey).map(|h| h.0).collect(), 1000.0, 60_000, told(grey), true);
+        put(p.isles.iter().filter(|h| h.1 == grey).map(|h| h.0).collect(), ISLE_WIDE * 0.5, 60_000, told(grey), true);
     }
     put(quays, 900.0, 7_000, PAVEMENT, false);
     put(plates, 3000.0, 9_600, told(1), false);
@@ -1125,6 +1131,17 @@ mod tests {
         assert!(whole.iter().filter(|s| **s == 4).count() * 10 >= whole.len() * 7 && whole.iter().all(|s| (3..=8).contains(s)));
     }
 
+    /// Each house of a whole block has its place in the picture, and nothing else there has one.
+    #[test]
+    fn blocks_are_numbered() {
+        let img = image::load_from_memory(include_bytes!("../../assets/plancher-numeros.png")).unwrap().into_rgba8();
+        for (k, many) in ISLE_HOUSES.into_iter().enumerate() {
+            let seen: std::collections::BTreeSet<u8> = (0..6400).flat_map(|c| img.get_pixel(k as u32 * 80 + c % 80, 800 + c / 80).0).filter(|v| *v > 0).collect();
+            assert!(seen.into_iter().eq(1..=many as u8), "block {k}");
+            assert!((0..256).all(|j| (img.get_pixel(j * 4 + 2, 880 + k as u32).0 != [0; 4]) == (j < many)), "block {k}");
+        }
+    }
+
     /// The quarters of this city: no two houses in one another, all of them on the floor, nothing past the room there is, and
     /// the floor goes nearly everywhere.
     #[test]
@@ -1139,7 +1156,7 @@ mod tests {
                 let l = lay_out(&t, r, n);
                 let km2 = l.m.ground.area() * 1e-6;
                 let mut of = [0usize; 4];
-                let mut isles: Vec<Square> = Vec::new();
+                let mut isles: Vec<(Square, u8)> = Vec::new();
                 let mut houses: Vec<(Plot, f32)> = Vec::new();
                 let mut tiles: Vec<(Square, f32)> = Vec::new();
                 for (s, lift, tall, kind, _) in q.standing(Vec2::ZERO, 1e6) {
@@ -1152,7 +1169,7 @@ mod tests {
                         // (It is its own floor; nothing else stands there.)
                         houses.push((Plot::at(s.c, Vec2::splat(s.half * 2.0)), DECK));
                         tiles.push((s, DECK));
-                        isles.push(s);
+                        isles.push((s, kind));
                     } else if kind == TILE || kind == TILE_SMALL {
                         tiles.push((s, tall));
                     }
@@ -1192,9 +1209,17 @@ mod tests {
                 println!("   plates {hovering:?} for {towers} towers");
                 assert!(towers < 20 || (towers / 8..towers * 2).contains(&hovering.iter().sum()));
                 // Every house has its number, from 1 on, and none has that of another.
-                let mut told: Vec<(u32, u32)> = q.batches.iter().filter(|b| b.what[2] == 0 && b.tone[1] == told(0)[1] && { let k = (q.sites[b.what[0] as usize][3] >> 24) as u8; k >= ISLE_KINDS.0 || HOUSES.iter().any(|h| h.kind == k) }).map(|b| (b.tone[2] as u32, b.what[1])).collect();
+                let mut told: Vec<(u32, u32)> = q.batches.iter().filter(|b| b.what[2] == 0 && b.tone[1] == told(0)[1] && { let k = (q.sites[b.what[0] as usize][3] >> 24) as u8; k >= ISLE_KINDS.0 || HOUSES.iter().any(|h| h.kind == k) }).map(|b| {
+                    let kinds = || q.sites[b.what[0] as usize..][..b.what[1] as usize].iter().map(|s| (s[3] >> 24) as u8);
+                    assert!(b.what[1] == 1 || kinds().all(|k| k < ISLE_KINDS.0), "{code}: whole blocks together");
+                    (b.tone[2] as u32, kinds().map(numbers_of).sum())
+                }).collect();
                 told.sort();
-                assert_eq!(told.iter().fold(1, |next, b| { assert_eq!(b.0, next, "{code}: numbers"); next + b.1 }) as usize, houses.len() + 1);
+                let last = told.iter().fold(1, |next, b| { assert_eq!(b.0, next, "{code}: numbers"); next + b.1 }) - 1;
+                println!("   numbers 1 to {last}");
+                assert!(last as usize == houses.len() + isles.iter().map(|s| numbers_of(s.1) as usize - 1).sum::<usize>());
+                // (What `labelled` and `block_labelled` in ground_city.wgsl have room for, and six digits.)
+                assert!(houses.len() < 65_536 && last < 1_000_000);
                 let [name, letter] = label(r, n);
                 println!("   {}{} {:04} {}", (b'A' + (name / 260_000) as u8) as char, (b'A' + (name / 10_000 % 26) as u8) as char, name % 10_000, (b'A' + letter as u8) as char);
                 let mut d = Dice(7);
@@ -1212,7 +1237,7 @@ mod tests {
                 q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == PEOPLE[0]).step_by(400).take(2).for_each(|b| tell("people", b.0.c));
                 q.places.iter().take(3).for_each(|b| tell("place", b.stand));
                 println!("   {} whole blocks, {:.0} % of the ground", isles.len(), isles.len() as f32 * ISLE_WIDE * ISLE_WIDE / km2 * 1e-4);
-                isles.iter().step_by(isles.len() / 3 + 1).for_each(|s| tell("block", s.c));
+                isles.iter().step_by(isles.len() / 3 + 1).for_each(|s| tell("block", s.0.c));
                 // (ILOT=kind POINTS="x,y,dx,dy ..." : those spots of the first such block, in metres of tools/ville/ilots/plan.py, and which way.)
                 if let (Ok(k), Ok(points)) = (std::env::var("ILOT"), std::env::var("POINTS")) {
                     for (s, ..) in q.standing(Vec2::ZERO, 1e6).filter(|b| b.3.to_string() == k).take(1) {
