@@ -100,7 +100,8 @@ pose, une navette mène à la tour. Leurs recettes sont communes, dans `recettes
 regarde la tour. `landings` (`town/plan.rs`) les place : peu, jamais dans une voie aérienne. Leurs feux rouges viennent de `beacons.rs`.
 L'écuménopole au plancher a les siennes, sous les numéros 89 à 92 : le Bec, la Lame pliée (deux ponts, un escalier), la Dague, le Socle (`sculta/plateforme_*.sculta`, `planer`
 dans `recettes_plancher.py`). Leurs tailles sont répétées dans `own_size`, leur fréquence et leur quai dans `HOVER` (`town/plan/floored.rs`), la hauteur de leurs ponts dans
-`FLOORED` (`town/decks.rs`). Rien sous z = 0 : le programme l'étirerait jusqu'à la rue.
+`FLOORED` (`town/decks.rs`). Rien sous z = 0 : le programme l'étirerait jusqu'à la rue. Elles sont à taille humaine (20 à 35 m,
+un ou deux véhicules de 7 m, rebord de 0,30 m, garde-corps de 1,05 m) et à 16 m au moins de leur tour : ne pas les agrandir d'un bloc.
 
 Pas de verdure dans les villes : elle ne vient que là où la planète en demande (« Parcs et ceintures vertes », zéro d'office sauf pour
 la Cité du futur et la Cité-jardin). Les arbres et pelouses d'une recette sont ôtés par `sans_vert.py`.

@@ -498,7 +498,7 @@ def monument4(k, p, s):
 
 def planer(k, q):
     """Une plateforme : sa masse, puis ce qui est posé dessus ; de moins près, sans ses petites choses, et de loin sans dessins."""
-    de_pres, dessins = ("balises", "balises2", "rampes", "malle", "borne"), ("cible", "bas", "haut", "fleche", "lueur")
+    de_pres, dessins = ("balises", "balises2", "rampes", "garde", "garde2", "malle", "borne"), ("cible", "bas", "haut", "fleche", "lueur")
     for v in (v for x in q.values() for v in x.v):
         # (Le programme étire vers le bas ce qui est sous zéro : les lampes de la quille n'y vont pas.)
         v.z += .11
@@ -528,7 +528,7 @@ def plaque1(k, p, s):
     q = forme("plateforme_bec", k.lod)
     for v in (v for x in q.values() for v in x.v):
         # (Au milieu de son carré.)
-        v.y += 9.5
+        v.y += 2.5
     planer(k, q)
 
 

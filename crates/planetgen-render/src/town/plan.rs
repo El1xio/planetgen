@@ -2062,8 +2062,8 @@ impl Maker {
                     let [wide, high] = if self.t.floor { floored::own_size(kind) } else { natural(kind) };
                     let out = turned(h.s.way, self.d.below(4));
                     let c = if let Some(&(.., quay)) = floored::HOVER.iter().find(|p| self.t.floor && p.0 == kind) {
-                        // (Its quay close to the wall: these towers are slabs, and narrow upwards.)
-                        h.s.c + out * (floored::half_along(&h, out) + quay + self.d.range(3.0, 9.0)) + out.perp() * floored::half_along(&h, out.perp()) * self.d.range(-0.25, 0.25)
+                        // (Its quay well off the wall, a few lengths of a speeder: these towers are slabs, and narrow upwards.)
+                        h.s.c + out * (floored::half_along(&h, out) + quay + self.d.range(16.0, 34.0)) + out.perp() * floored::half_along(&h, out.perp()) * self.d.range(-0.25, 0.25)
                     } else {
                         h.s.c + out * (h.s.half + wide * 0.5 + self.d.range(6.0, 26.0)) + out.perp() * h.s.half * self.d.range(-0.55, 0.55)
                     };

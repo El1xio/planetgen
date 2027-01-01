@@ -636,7 +636,7 @@ impl Piler {
 }
 
 /// The plates that hover here, in the language of its towers: how often each comes, and how far its quay reaches from its middle.
-pub(super) const HOVER: [(u8, f32, f32); 4] = [(92, 1.0, 34.0), (89, 0.8, 40.5), (90, 0.55, 27.0), (91, 0.25, 21.5)];
+pub(super) const HOVER: [(u8, f32, f32); 4] = [(92, 1.0, 14.0), (89, 0.8, 15.5), (90, 0.55, 11.0), (91, 0.25, 9.6)];
 
 /// Half of the true width of a house along a way: its square goes by its longer side.
 pub(super) fn half_along(b: &Built, way: Vec2) -> f32 {
@@ -658,10 +658,10 @@ pub(crate) fn own_size(kind: u8) -> [f32; 2] {
         LAME => [2.0, 4.0],
         129 => [9.4, 5.6],
         131 => [7.0, 6.6],
-        89 => [82.0, 26.0],
-        90 => [90.0, 26.0],
-        91 => [44.0, 64.0],
-        92 => [70.0, 24.0],
+        89 => [32.0, 9.0],
+        90 => [36.0, 7.6],
+        91 => [21.0, 25.0],
+        92 => [29.0, 7.6],
         _ => natural(kind),
     }
 }
@@ -1075,12 +1075,12 @@ mod tests {
                     let (one, two) = (s.c + to * HOVER[k].2, s.c - to * s.half);
                     let own = Plot { lo: one.min(two) - side, hi: one.max(two) + side };
                     assert!(lift > DECK + 70.0 && !highs.iter().any(|h| h.1 > lift && h.0.meets(&own)), "{code}: a plate in a house at {}", s.c);
-                    assert!(highs.iter().any(|h| h.1 > lift + 60.0 && h.0.meets(&own.grown(10.0))), "{code}: a plate by itself at {}", s.c);
+                    assert!(highs.iter().any(|h| h.1 > lift + 60.0 && h.0.meets(&own.grown(35.0))), "{code}: a plate by itself at {}", s.c);
                     hovering[k] += 1;
                     if hovering[k] <= 2 {
                         let at = |p: Vec2| { let d = q.dir(p, r); (d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees()) };
-                        let (from, c) = (at(s.c - to * 95.0 + s.way * 60.0), at(s.c));
-                        println!("   plate {kind}: {code}@{:.6},{:.6},{:.0},{:.0}", from.0, from.1, lift - DECK + own_size(kind)[1] + 30.0, ((c.1 - from.1) * c.0.to_radians().cos()).atan2(c.0 - from.0).to_degrees());
+                        let (from, c) = (at(s.c - to * 34.0 + s.way * 22.0), at(s.c));
+                        println!("   plate {kind}: {code}@{:.6},{:.6},{:.0},{:.0}", from.0, from.1, lift - DECK + own_size(kind)[1] + 9.0, ((c.1 - from.1) * c.0.to_radians().cos()).atan2(c.0 - from.0).to_degrees());
                     }
                 }
                 let towers = highs.iter().filter(|h| h.1 > 330.0).count();

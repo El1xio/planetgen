@@ -1,4 +1,4 @@
-# Une plateforme volante du plancher (recettes_plancher.py) : le quai (+y) regarde la tour, z = 0 est sa pointe.
+# Une plateforme volante du plancher (recettes_plancher.py), à taille humaine : le quai (+y) regarde la tour, z = 0 est sa pointe. Rebord 0,30 m, garde-corps 1,05 m.
 def bo(x0, x1, y0, y1, z0, z1) = box(x1 - x0, y1 - y0, z1 - z0, z0=z0, at=((x0 + x1) / 2, (y0 + y1) / 2, 0))
 def pans(w, d, c, x=0, y=0) = [(x - w/2 + c, y - d/2), (x + w/2 - c, y - d/2), (x + w/2, y - d/2 + c), (x + w/2, y + d/2 - c), (x + w/2 - c, y + d/2), (x - w/2 + c, y + d/2), (x - w/2, y + d/2 - c), (x - w/2, y - d/2 + c)]
 def fut(w, d, c, z0, z1, x=0, y=0) = extrude2d(pans(w, d, c, x, y), z0, z1)
@@ -9,17 +9,21 @@ def sombre(m) = m | mat("TRIM")
 def froid(m) = m | mat("ENGINE")
 def chaud(m) = m | mat("LAMP")
 # Où se poser : un octogone et quatre traits, huit petites lampes autour.
-def marque(r, x, y, z) = mat(union([fut(2*r, 2*r, .586*r, z - .4, z + .06, x, y) | cut(fut(2*r - 1.3, 2*r - 1.3, .586*(r - .65), z - 2, z + 2, x, y)), bo(x - .5, x + .5, y + .45*r, y + .8*r, z - .4, z + .06), bo(x - .5, x + .5, y - .8*r, y - .45*r, z - .4, z + .06), bo(x + .45*r, x + .8*r, y - .5, y + .5, z - .4, z + .06), bo(x - .8*r, x - .45*r, y - .5, y + .5, z - .4, z + .06)]), "PLATES")
-def lampes(r, x, y, z) = chaud(union([box(.5, .5, .25, z0=z - .05, at=(px, py, 0)) for (px, py) in pans(2*r + 1.6, 2*r + 1.6, .586*(r + .8), x, y)]))
-def quai(x, w, y0, y1, z) = montants(union([bo(x - w/2, x + w/2, y0, y1, z - 1.6, z - .02), bo(x - w/2, x - w/2 + .5, y0, y1, z - .5, z + 1.1), bo(x + w/2 - .5, x + w/2, y0, y1, z - .5, z + 1.1)]))
-# Le Socle : une dalle épaisse à pans coupés, la quille en pointe de diamant.
-_plein = pierre(loft([(0, pans(20, 16, 4)), (11, pans(58, 54, 12)), (19, pans(58, 54, 12))]))
-_creuse = _plein | cut(toit(fut(52.4, 48.4, 10.4, 17, 40))) | cut(pierre(bo(-11, 11, -40, -20, 17, 40))) | cut(pierre(bo(-5, 5, 20, 40, 17, 40)))
-corps = by(_creuse | cut(sombre(fut(80, 80, 12, 13, 14.2) | cut(fut(54.8, 50.8, 11, 10, 20)))) | cut(sombre(bo(-6, 6, -2.5, 2.5, -2, 2.5))), _creuse, _plein)
-foyer = froid(by(bo(-5.4, 5.4, -1.9, 1.9, 1.6, 2.4), bo(-5.4, 5.4, -1.9, 1.9, -.1, .5), bo(-5.4, 5.4, -1.9, 1.9, -.1, .5)))
-pont = quai(0, 8, 24, 34, 17)
-abri = montants(fut(13, 7, 2, 16.5, 21.5, 15.5, 18.5)) | cut(sombre(bo(10.5, 20.5, 14, 16, 17.2, 20)))
-cible = marque(15, 0, -3, 17)
-lueur = chaud(bo(11, 20, 15.9, 16.3, 18.9, 19.6))
-balises = lampes(15, 0, -3, 17)
-malle = mat(fut(8, 5, .8, 16.5, 19, -16, 18.5), "SHELL")
+def marque(r, x, y, z) = mat(union([fut(2*r, 2*r, .586*r, z - .2, z + .03, x, y) | cut(fut(2*r - .5, 2*r - .5, .586*(r - .25), z - 2, z + 2, x, y)), bo(x - .15, x + .15, y + .5*r, y + .8*r, z - .2, z + .03), bo(x - .15, x + .15, y - .8*r, y - .5*r, z - .2, z + .03), bo(x + .5*r, x + .8*r, y - .15, y + .15, z - .2, z + .03), bo(x - .8*r, x - .5*r, y - .15, y + .15, z - .2, z + .03)]), "PLATES")
+def lampes(r, x, y, z) = chaud(union([box(.2, .2, .1, z0=z - .03, at=(px, py, 0)) for (px, py) in pans(2*r + .5, 2*r + .5, .586*(r + .25), x, y)]))
+def quai(x, w, y0, y1, z) = montants(union([bo(x - w/2, x + w/2, y0, y1, z - .5, z - .01), bo(x - w/2, x - w/2 + .1, y0, y1, z - .2, z + 1.05), bo(x + w/2 - .1, x + w/2, y0, y1, z - .2, z + 1.05)]))
+def cabine(x, y, w, d, z) = montants(fut(w, d, .6, z - .3, z + 2.7, x, y))
+# Un garde-corps le long d'un contour : deux lisses.
+def lisses(p, z) = union([extrude2d(p | offset2d(-.14), a, a + .06) | cut(extrude2d(p | offset2d(-.20), a - 1, a + 1)) for a in [z + .62, z + .99]])
+# Le Socle : une dalle fine à pans coupés, la quille en pointe de diamant.
+_plein = pierre(loft([(0, pans(7, 5.6, 1.4)), (3.3, pans(24, 22, 5)), (4.6, pans(24, 22, 5))]))
+_creuse = _plein | cut(toit(fut(23.2, 21.2, 4.77, 4.3, 20))) | cut(pierre(bo(-5, 5, -20, -8, 4.3, 20))) | cut(pierre(bo(-1.3, 1.3, 8, 20, 4.3, 20)))
+corps = by(_creuse | cut(sombre(fut(40, 40, 5, 3.62, 3.86) | cut(fut(23.3, 21.3, 4.8, 3, 5)))) | cut(sombre(bo(-2.2, 2.2, -.9, .9, -1, .9))), _creuse, _plein)
+foyer = froid(by(bo(-2, 2, -.7, .7, .6, .85), bo(-2, 2, -.7, .7, -.05, .2), bo(-2, 2, -.7, .7, -.05, .2)))
+pont = quai(0, 2.6, 10.6, 14, 4.3)
+abri = cabine(6, 7.9, 4.2, 2.6, 4.3) | cut(sombre(bo(4.4, 7.6, 6.2, 7.0, 4.3, 6.5)))
+cible = marque(5.4, 0, -2, 4.3)
+lueur = chaud(bo(4.6, 7.4, 6.9, 7.05, 6.25, 6.4))
+balises = lampes(5.4, 0, -2, 4.3)
+malle = mat(fut(1.7, 1.1, .15, 4.2, 5.2, -5.6, 8.2), "SHELL")
+rampes = sombre(union([lisses([(-7, -11), (7, -11), (12, -6), (12, 6), (7, 11), (-7, 11), (-12, 6), (-12, -6)], 4.3) | cut(bo(-5, 5, -20, -8, 1.3, 9.3)) | cut(bo(-1.3, 1.3, 8, 20, 1.3, 9.3))] + [box(.07, .07, 1.0, z0=4.32, at=(px, py, 0)) for (px, py) in [(-5.833, -10.83), (5.833, -10.83), (7.713, -10.05), (9.38, -8.38), (11.05, -6.713), (11.83, -4.8), (11.83, -2.4), (11.83, 0), (11.83, 2.4), (11.83, 4.8), (11.05, 6.713), (9.38, 8.38), (7.713, 10.05), (5.833, 10.83), (3.5, 10.83), (-3.5, 10.83), (-5.833, 10.83), (-7.713, 10.05), (-9.38, 8.38), (-11.05, 6.713), (-11.83, 4.8), (-11.83, 2.4), (-11.83, 0), (-11.83, -2.4), (-11.83, -4.8), (-11.05, -6.713), (-9.38, -8.38), (-7.713, -10.05), (-5.05, -10.83), (5.05, -10.83), (-1.35, 10.83), (1.35, 10.83)]]))

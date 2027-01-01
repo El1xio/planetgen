@@ -92,8 +92,8 @@ TAILLES = {
     "monument2": dict(large=9, haut=2.6, fin=2.5, triangles=(10500, 1500, 90)),
     "monument3": dict(large=14.4, haut=7.8, fin=2.5, triangles=(9500, 1500, 90)),
     # (Les plateformes qui flottent : répétées dans `own_size`, town/plan/floored.rs.)
-    "plaque1": dict(large=82.0, haut=26.0, fin=.8, triangles=(3000, 600, 170)),
-    "plaque2": dict(large=90.0, haut=26.0, fin=.8, triangles=(5000, 800, 170)),
-    "plaque3": dict(large=44.0, haut=64.0, fin=.8, triangles=(3000, 600, 120)),
-    "plaque4": dict(large=70.0, haut=24.0, fin=.8, triangles=(3000, 700, 140)),
+    "plaque1": dict(large=32.0, haut=9.0, fin=.4, triangles=(5000, 600, 170)),
+    "plaque2": dict(large=36.0, haut=7.6, fin=.4, triangles=(8000, 800, 170)),
+    "plaque3": dict(large=21.0, haut=25.0, fin=.4, triangles=(4500, 600, 120)),
+    "plaque4": dict(large=29.0, haut=7.6, fin=.4, triangles=(6000, 700, 140)),
 }

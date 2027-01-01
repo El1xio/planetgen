@@ -80,6 +80,8 @@ fn painted_number(kind: i32, label: f32, size: vec2f, at: vec3f, n_: vec3f, fp: 
     let f = fp / high;
     // (An orange yellow, dulled: a bright red cried out.)
     var paint_ = vec4f(0.235, 0.105, 0.012, 0.0);
+    // (One in four is laid on thick, the others let more or less of the wall through.)
+    let thick = mix(1.0, 0.22, smoothstep(0.15, 0.9, h2.z));
     // Worn here and there, and a mist round the letters.
     let worn = smoothstep(0.02, 0.006, fp) * 0.35 * smoothstep(0.10, 0.45, noised(at * 9.0, 1024).x) + 0.55 * smoothstep(0.22, 0.50, noised(at * 0.9 + h1 * 50.0, 1024).x);
     if (two) {
@@ -88,11 +90,11 @@ fn painted_number(kind: i32, label: f32, size: vec2f, at: vec3f, n_: vec3f, fp: 
         let bar = vec2f(1.90 + 0.06, 1.90 + 0.723 * f32(many) - 0.06);
         let e = min(min(q.x - bar.x, bar.y - q.x), min(q.y - 1.80, 1.98 - q.y));
         paint_.a = max(max(big.x, small.x), clamp(e / max(f, 0.005) + 0.5, 0.0, 1.0));
-        paint_.a = max(paint_.a * (1.0 - worn), 0.10 * max(big.z, small.z));
+        paint_.a = max(paint_.a * (1.0 - worn), 0.10 * max(big.z, small.z)) * thick;
         return paint_;
     }
     let ink = mark_line(q, letter, rank, many, f);
-    paint_.a = max(ink.x * (1.0 - worn), 0.10 * ink.z);
+    paint_.a = max(ink.x * (1.0 - worn), 0.10 * ink.z) * thick;
     return paint_;
 }
 fn told_way(w: f32) -> i32 { return i32(round(w * 65535.0)); }

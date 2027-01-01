@@ -14,12 +14,12 @@ const N: usize = 96;
 /// Their decks, metres over their foot: the lowest and the highest (recettes.py).
 const LEVELS: [[f32; 2]; 6] = [[9.0, 9.0], [7.6, 9.6], [7.6, 7.6], [9.4, 9.4], [9.0, 9.0], [7.6, 7.6]];
 /// Those of the town on a floor, which has four of its own (recettes_plancher.py, plan/floored.rs: `own_size`).
-const FLOORED: [[f32; 2]; 6] = [[19.11, 19.11], [12.61, 20.11], [58.31, 58.31], [17.11, 17.11], [9.0, 9.0], [7.6, 7.6]];
+const FLOORED: [[f32; 2]; 6] = [[5.31, 5.31], [3.71, 5.96], [22.71, 22.71], [4.41, 4.41], [9.0, 9.0], [7.6, 7.6]];
 /// One steps over what is no higher than this, and does not go through what is.
 const STEP: f32 = 1.3;
 /// Of their engines, what one may still fly through; of the one with a long stem (the third of the town on a floor), all but its head.
 const KEEL: f64 = 2.0;
-const STEM: f64 = 42.0;
+const STEM: f64 = 16.5;
 
 #[derive(Clone, Copy)]
 struct Cell {
@@ -180,7 +180,7 @@ mod tests {
                 let all: Vec<Vec2> = (0..N * N).map(|k| (vec2((k % N) as f32 + 0.5, (k / N) as f32 + 0.5) / N as f32 - 0.5) * 2.0 * l.half).filter(|p| l.deck(*p).is_some()).collect();
                 let free = all.iter().filter(|p| !l.taken(**p)).count();
                 println!("{code} kind {}: {} m, {:.0} m² of deck, {:.0} free", l.kind, 2.0 * l.half, all.len() as f32 * cell, free as f32 * cell);
-                let least = if decks.1 { [2700.0, 2300.0, 850.0, 2200.0, 0.0, 0.0] } else { [1700.0, 2800.0, 650.0, 1850.0, 2400.0, 640.0] }[l.kind];
+                let least = if decks.1 { [320.0, 400.0, 140.0, 380.0, 0.0, 0.0] } else { [1700.0, 2800.0, 650.0, 1850.0, 2400.0, 640.0] }[l.kind];
                 assert!(all.len() as f32 * cell > least && free as f32 > all.len() as f32 * 0.75, "{code}: kind {}", l.kind);
                 let c = l.free(Vec2::ZERO).unwrap();
                 assert!(l.place(l.dir(c)).distance(c) < 0.05);
