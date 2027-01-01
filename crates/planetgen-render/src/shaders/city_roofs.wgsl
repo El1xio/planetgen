@@ -16,7 +16,7 @@ fn tone_of(zone: vec2f, r: vec4f) -> vec3f {
 }
 // What lies between the houses, seen from above: the dark of the streets, or a pavement.
 fn between_houses() -> vec3f {
-    if (Q.rock.w > 9.5) { return Q.rock.rgb * 0.55; }
+    if (Q.rock.w > 9.5) { return Q.rock.rgb * 0.11; }
     return dark() * 0.10;
 }
 fn dark() -> vec3f { return mix(Q.beach.rgb, vec3f(dot(Q.beach.rgb, vec3f(0.33))), 0.3); }
