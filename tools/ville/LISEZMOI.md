@@ -143,8 +143,8 @@ Leurs fenêtres (`encastrer` dans `recettes_acier_da.py`, `floor_window` dans `g
 une seule vitre, sans montant ni pièce derrière, bien plus large que haute. `notched` (`town.rs`) coupe les murs à 9 m, sinon ceux qui penchent quittent leurs fenêtres.
 Les scènes de rue (café, livraison, bornes, portique...) sont des formes `rue_*` ; `life` les sème (sauf les marchés `rue_marche*`, que l'utilisateur ne veut pas), `STREET_PAINTS` (`flora_city.rs`) dit leurs couleurs.
 Les numéros peints (« G 2980 » : lettre du quartier, rang du bâtiment, un seul par bâtiment) ne sont pas dans les pièces : `painted_number` (`ground_city_marks.wgsl`) les dessine, aux places que
-`numeros.py` cherche sur les murs et les toits nus. **À relancer quand un bâtiment du plancher change.** Taille, rouge et part des « repeints » et des « deux lignes » se règlent dans `painted_number`.
-La Lame (`rue_lame`, sorte 128) est le panneau jaune de 4 m aux quatre coins de chaque grand carré (4 x 4 quartiers), avec son nom (`label` dans `floored.rs`, `name_face` pour le dessin).
+`numeros.py` cherche sur les murs et les toits nus. **À relancer quand un bâtiment du plancher change.** Taille, jaune orangé et part des « deux lignes » se règlent dans `painted_number`.
+La Lame (`rue_lame`, sorte 128) est le panneau jaune de 4 m aux quatre coins de chaque grand carré (4 x 4 quartiers) et de loin en loin dans ses rues (`signs`, `SIGNS_APART` dans `floored.rs`), avec son nom (`label` dans `floored.rs`, `name_face` pour le dessin).
 Le test `stands_on_its_floor` vérifie le plan et dit où voir une terrasse, des passants ou une porte.
 
 

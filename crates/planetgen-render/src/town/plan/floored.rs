@@ -103,8 +103,9 @@ const HOUSES: &[House] = &[
     House { kind: 105, name: "Le Canyon", class: Class::Great, wide: 124.0, deep: 281.0, tall: 420.1 },
     House { kind: 106, name: "L'Enceinte", class: Class::Great, wide: 270.0, deep: 270.0, tall: 400.1 },
 ];
-/// The sign at the corners of a great square.
+/// The sign with the name of a great square: at its corners, and here and there in its streets, never nearer one another than this, metres.
 const LAME: u8 = 128;
+const SIGNS_APART: f32 = 220.0;
 /// What stands on the pavement (tools/ville/recettes_plancher.py): a door, a covered passage, a lamp, people.
 const LAMP: u8 = 134;
 const PEOPLE: [u8; 2] = [120, 121];
@@ -586,6 +587,54 @@ impl Piler {
     }
 }
 
+impl Piler {
+    /// A sign with the name of the great square, if there is room for it, read by who comes along `way`. `seed`: 0 at a corner of the square.
+    fn sign(&mut self, c: Vec2, way: Vec2, seed: u32) {
+        let [wide, tall] = own_size(LAME);
+        self.wares.push(Built { s: Square { c, half: wide * 0.5, way: way.perp() }, tall, lift: DECK, kind: LAME, seed, zone: 0, rim: 0.0 });
+        self.taken.add(Plot::at(c, Vec2::splat(3.0)));
+    }
+
+    /// Signs in the streets too: a little everywhere, not at each crossing. (Last of all, they move nothing that was there.)
+    fn signs(&mut self, most: usize) {
+        // (Where one may stand, and which way the street goes.)
+        let mut spots: Vec<(Vec2, Vec2)> = Vec::new();
+        let at = |v: f32| (v / 64.0).floor() as i32;
+        for c in self.old.values().flatten() {
+            let next = (-1..2).flat_map(|y| (-1..2).map(move |x| (x, y))).filter_map(|(x, y)| self.old.get(&(at(c.x) + x, at(c.y) + y))).flatten().filter(|q| (2.0..9.0).contains(&q.distance(*c))).min_by(|a, b| a.distance(*c).total_cmp(&b.distance(*c)));
+            let Some(way) = next.map(|q| (*q - *c).normalize()) else { continue };
+            spots.extend([7.0, -7.0, 5.0, -5.0, 3.5, -3.5].map(|off| (*c + way.perp() * off, way)));
+        }
+        for a in &self.avenues {
+            let Some((lo, hi)) = self.ground.chord(a.n * a.d, a.n.perp()) else { continue };
+            spots.extend((0..((hi - lo) / 40.0) as usize).flat_map(|k| [-1.0f32, 1.0].map(|side| (a.n * (a.d + side * (a.half - 5.5)) + a.n.perp() * (lo + 20.0 + 40.0 * k as f32), a.n.perp()))));
+        }
+        spots.sort_by(|(a, _), (b, _)| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        for k in (1..spots.len()).rev() {
+            let j = self.d.below(k + 1);
+            spots.swap(k, j);
+        }
+        let cell = |c: Vec2| ((c.x / SIGNS_APART).floor() as i32, (c.y / SIGNS_APART).floor() as i32);
+        let mut near: std::collections::HashMap<(i32, i32), Vec<Vec2>> = Default::default();
+        for b in self.wares.iter().filter(|b| b.kind == LAME) {
+            near.entry(cell(b.s.c)).or_default().push(b.s.c);
+        }
+        let mut left = most;
+        for (c, way) in spots {
+            let (x, y) = cell(c);
+            if left == 0 {
+                break;
+            }
+            if (-1..2).any(|i| (-1..2).any(|j| near.get(&(x + i, y + j)).is_some_and(|l| l.iter().any(|q| q.distance(c) < SIGNS_APART)))) || !self.bare(c, 3.0) {
+                continue;
+            }
+            self.sign(c, way, 1 << 14);
+            near.entry((x, y)).or_default().push(c);
+            left -= 1;
+        }
+    }
+}
+
 /// How wide and tall what stands on the pavement is.
 fn own_size(kind: u8) -> [f32; 2] {
     match kind {
@@ -808,7 +857,7 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     // What is left of the room goes to the streets.
     let used = p.houses.len() + tiles.len() + quays.len();
     p.bridges();
-    let room = SITES.saturating_sub(used + p.wares.len() + 400);
+    let room = SITES.saturating_sub(used + p.wares.len() + 3400);
     p.life(room.min(24_000));
 
     // At each corner of a great square, on the pavement that goes round it, a sign with its name that looks out to the next ones.
@@ -826,10 +875,11 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
             p.bare(c, 9.0).then_some(c)
         });
         if let Some(c) = at {
-            let [wide, tall] = own_size(LAME);
-            p.wares.push(Built { s: Square { c, half: wide * 0.5, way: -(n1 + n2).normalize().perp() }, tall, lift: DECK, kind: LAME, seed: 0, zone: 0, rim: 0.0 });
+            p.sign(c, -(n1 + n2).normalize(), 0);
         }
     }
+    let used = used + p.wares.len();
+    p.signs(SITES.saturating_sub(used + 400));
 
     // The skylanes over the avenues, well clear of the pavement.
     let mut m = m;
@@ -947,7 +997,7 @@ mod tests {
             assert!(name < 6_760_000);
             // (Only those at the corners of a square can have one.)
             let corner = [k, m].iter().all(|k| [0, WARD - 1].contains(&k.rem_euclid(WARD)));
-            let signs = if corner { plan(&t, r, n).standing(Vec2::ZERO, 1e6).filter(|b| b.3 == LAME).count() } else { 0 };
+            let signs = if corner { plan(&t, r, n).standing(Vec2::ZERO, 1e6).filter(|b| b.3 == LAME && b.4 == 0).count() } else { 0 };
             let s = squares.entry(name).or_insert((ward, 0, Default::default()));
             assert_eq!(s.0, ward, "two squares of one name");
             assert!(s.2.insert(letter), "two quarters of one letter");
@@ -1023,6 +1073,10 @@ mod tests {
                     let (from, to) = (place(b.0.c + b.0.way.perp() * 11.0 + b.0.way * 4.0), place(b.0.c));
                     println!("   {} of {kind}: {:.6},{:.6} heading {:.0}", all.len(), from.0, from.1, ((to.1 - from.1) * to.0.to_radians().cos()).atan2(to.0 - from.0).to_degrees());
                 }
+                // Signs a little everywhere in the streets, never close together.
+                let signs: Vec<Vec2> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == LAME).map(|b| b.0.c).collect();
+                assert!(signs.len() as f32 > all as f32 * CELL * CELL / 1e6 * 5.0, "{code}: {} signs", signs.len());
+                assert!(signs.iter().enumerate().all(|(k, a)| signs[..k].iter().all(|b| a.distance(*b) > SIGNS_APART - 1.0)), "{code}: signs too close");
                 assert!(open * 100 < all * 9, "{code}: more holes than floor");
             }
         }

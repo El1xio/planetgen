@@ -78,8 +78,8 @@ fn painted_number(kind: i32, label: f32, size: vec2f, at: vec3f, n_: vec3f, fp: 
     let box_ = select(vec2f(long.x, 1.0), vec2f(long.y, 2.0), two) * high;
     q = (q - (h2.xy - 0.5) * 0.6 * (room - box_) + 0.5 * box_) / high;
     let f = fp / high;
-    let red = vec3f(0.290, 0.0065, 0.0045);
-    var paint_ = vec4f(red, 0.0);
+    // (An orange yellow, dulled: a bright red cried out.)
+    var paint_ = vec4f(0.235, 0.105, 0.012, 0.0);
     // Worn here and there, and a mist round the letters.
     let worn = smoothstep(0.02, 0.006, fp) * 0.35 * smoothstep(0.10, 0.45, noised(at * 9.0, 1024).x) + 0.55 * smoothstep(0.22, 0.50, noised(at * 0.9 + h1 * 50.0, 1024).x);
     if (two) {
@@ -93,15 +93,6 @@ fn painted_number(kind: i32, label: f32, size: vec2f, at: vec3f, n_: vec3f, fp: 
     }
     let ink = mark_line(q, letter, rank, many, f);
     paint_.a = max(ink.x * (1.0 - worn), 0.10 * ink.z);
-    if (h1.y > 0.89) {
-        // Painted over: an old number in white, a patch of grey that does not quite hide it, the new one.
-        let old = mark_line((q - vec2f(0.34, 0.16)) / 0.84, letter, max((rank * 7u + 311u) % 9973u, 1u), min(many, 4), f / 0.84).x * 0.42 * (1.0 - worn);
-        let e = min(min(q.x + 0.16, long.x + 0.10 - q.x), min(q.y + 0.18, 0.96 - q.y)) + 0.05 * noised(at * 1.7, 1024).x;
-        let patch_ = 0.80 * clamp(e / max(f, 0.03) + 0.5, 0.0, 1.0);
-        var col = mix(vec3f(0.50, 0.49, 0.45), vec3f(0.066, 0.070, 0.079), patch_);
-        let hid = old + patch_ * (1.0 - old);
-        return vec4f(mix(col, red, paint_.a), hid + paint_.a * (1.0 - hid));
-    }
     return paint_;
 }
 fn told_way(w: f32) -> i32 { return i32(round(w * 65535.0)); }
