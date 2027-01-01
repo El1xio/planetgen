@@ -1,0 +1,4 @@
+# Le Biais : un pont en diagonale entre deux pieds opposés, l'un bas, l'autre dressé en tour
+# portique
+a = pierre(union([fut(12, 12, 1.8, 0, 30, 6, 6), extrude2d([(1.8, 0), (24, 0), (36, 12), (46.2, 12), (46.2, 24), (24, 24), (12, 12), (1.8, 12)], 12, 30), xz([(36, 0), (48, 0), (48, 48), (36, 36)], 12, 24) | intersect(fut(12, 12, 1.8, 0, 60, 42, 18))])) | cut(toit(extrude2d([(3.4, 1.8), (23.2, 1.8), (35.2, 13.8), (35.2, 22.2), (24.8, 22.2), (12.8, 10.2), (3.4, 10.2)], 27.6, 60))) | cut(sombre(bo(40.5, 43.5, 11, 14.4, 6, 36)))
+n = plaques(union([extrude2d([(x, 3), (x + 1.5, 3), (x + 9.5, 11), (x + 8, 11)], 27.4, 29.4) for x in [13, 16, 19]]))

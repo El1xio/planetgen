@@ -54,6 +54,9 @@ struct Args {
     /// point under the camera or at --lat/--lon.
     #[arg(long)]
     altitude: Option<f64>,
+    /// With --altitude, in a city: stand so many metres under its floor (36: its lower streets).
+    #[arg(long)]
+    sous: Option<f64>,
     #[arg(long, allow_negative_numbers = true)]
     lat: Option<f64>,
     #[arg(long, allow_negative_numbers = true)]
@@ -401,6 +404,9 @@ pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> anyhow::Result<()>
                 view.ground = Some(cam);
                 render_to_image(&gpu, &mut renderer, &preset, &view, 64)?;
                 renderer.settle_ground(&gpu.device);
+            }
+            if let Some(down) = args.sous {
+                renderer.rest_on(Some(renderer.ground_elevation() - down));
             }
             // (From high over a city it is the globe that is drawn: with its patch there, as in the application.)
             if preset.is_city_world() && cam.altitude > 20_000.0 && detail > 0 {

@@ -1,0 +1,2 @@
+# Losange : plan en losange à 45 degrés, ceinturé d'une fente, la pointe abattue d'un seul plan
+a = pierre(extrude2d([(0, 0), (22.2, 0), (25.3, 1.3), (48, 24), (25.8, 24), (22.7, 22.7)], 0, 48)) | cut(pierre(xz([(24, 48), (48, 24), (48, 99), (24, 99)], -1, 25))) | cut(toit(extrude2d([(7, 2), (21, 2), (21, 16)], 45.8, 99))) | cut(sombre(extrude2d([(-5, 2), (19, 26), (50, 26), (50, 22), (20, 22), (1.5, 3.5), (-5, -3)], 15.9, 18.1)))

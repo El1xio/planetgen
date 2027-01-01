@@ -8,7 +8,7 @@ use glam::{DVec3, Vec2, vec2};
 
 use super::plan::Quarter;
 use super::roofs::over;
-use crate::flora_city::{CITY_FORMS, CityMesh, Style, is_raised, is_small, natural};
+use crate::flora_city::{CITY_FORMS, CityMesh, Style, is_isle, is_raised, is_small, natural};
 use crate::ground::LOWEST;
 
 /// Width of the cells, metres; most of them a side (the greatest ports have wider ones).
@@ -31,10 +31,12 @@ const CLIMB: f64 = 100.0;
 pub const FEEL: f32 = 250.0;
 
 /// What a building fills, seen from above: from where to where in each cell, as parts of its height.
-/// shortcut: one span a cell, so what hangs over a terrace fills it; keep a list a cell if one wants to walk under.
+/// shortcut: one span a cell, so what hangs over a terrace fills it; the whole blocks of the town on a floor, where one walks
+/// under houses, have a list a cell: from where in `cells` each begins.
 struct Shape {
     n: usize,
     cells: Vec<[f32; 2]>,
+    firsts: Vec<u32>,
 }
 
 pub struct Solids(Vec<Shape>, Style);
@@ -50,7 +52,7 @@ impl Solids {
                 // (Its own statement: the lock is let go before the work.)
                 let next = left.lock().unwrap_or_else(|e| e.into_inner()).next();
                 let Some((kind, x)) = next else { break };
-                *x = Some(shape(meshes[kind], natural(CITY_FORMS[kind])[0], is_small(kind)));
+                *x = Some(if is_isle(kind) { storeys(meshes[kind], natural(CITY_FORMS[kind])[0]) } else { shape(meshes[kind], natural(CITY_FORMS[kind])[0], is_small(kind)) });
             }
         };
         std::thread::scope(|s| (0..HANDS).for_each(|_| drop(s.spawn(work))));
@@ -81,7 +83,51 @@ fn shape(m: &CityMesh, wide: f32, hangs: bool) -> Shape {
             }
         }
     }
-    Shape { n, cells }
+    Shape { n, cells, firsts: Vec::new() }
+}
+
+/// The same for a whole block: down through the middle of each cell, full from a face that looks up to the next that looks down.
+/// (What nobody can see has no face: a second roof under the first, a floor under a house.)
+fn storeys(m: &CityMesh, wide: f32) -> Shape {
+    let n = (wide * 2.0) as usize;
+    let mut met: Vec<Vec<(f32, bool)>> = vec![Vec::new(); n * n];
+    for t in m.i.chunks_exact(3) {
+        let p = [0, 1, 2].map(|k| glam::Vec3::from(m.v[t[k] as usize].pos));
+        let up = (p[1] - p[0]).cross(p[2] - p[0]);
+        if up.y.abs() < up.length() * 0.05 {
+            continue;
+        }
+        let q = p.map(|p| (vec2(p.x, p.z) + 0.5) * n as f32 - 0.5);
+        let (lo, hi) = (q[0].min(q[1]).min(q[2]).ceil().max(Vec2::ZERO), q[0].max(q[1]).max(q[2]).floor().min(Vec2::splat(n as f32 - 1.0)));
+        let whole = (q[1] - q[0]).perp_dot(q[2] - q[0]);
+        for y in lo.y as i32..=hi.y as i32 {
+            for x in lo.x as i32..=hi.x as i32 {
+                let c = vec2(x as f32, y as f32);
+                let [a, b] = [(c - q[0]).perp_dot(q[2] - q[0]) / whole, (q[1] - q[0]).perp_dot(c - q[0]) / whole];
+                if a >= -1e-4 && b >= -1e-4 && a + b <= 1.0 + 1e-4 {
+                    met[y as usize * n + x as usize].push((p[0].y + a * (p[1].y - p[0].y) + b * (p[2].y - p[0].y), up.y > 0.0));
+                }
+            }
+        }
+    }
+    let (mut cells, mut firsts) = (Vec::new(), vec![0]);
+    for l in &mut met {
+        l.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut top = None;
+        for &(y, up) in l.iter() {
+            match top {
+                None if up => top = Some(y),
+                Some(t) if !up => {
+                    cells.push([y, t]);
+                    top = None;
+                }
+                _ => {}
+            }
+        }
+        cells.extend(top.map(|t| [f32::NEG_INFINITY, t]));
+        firsts.push(cells.len() as u32);
+    }
+    Shape { n, cells, firsts }
 }
 
 /// One building near the camera.
@@ -158,23 +204,22 @@ impl Walls {
         (self.middle + (self.east * p.x as f64 + self.south * p.y as f64) / self.radius).normalize()
     }
 
-    /// What of a building fills a place: from where to where.
-    fn span(&self, w: &Wall, p: Vec2) -> Option<[f64; 2]> {
+    /// What of a building fills a place: from where to where, from the top down.
+    fn spans<'a>(&'a self, w: &'a Wall, p: Vec2) -> impl Iterator<Item = [f64; 2]> + 'a {
         let d = p - w.c;
         let q = vec2(d.dot(w.way), w.way.perp_dot(d)) / (2.0 * w.half);
-        if q.abs().max_element() >= 0.5 {
-            return None;
-        }
+        let inside = q.abs().max_element() < 0.5;
         let s = &self.solids.0[w.kind as usize];
         let cell = |x: f32| (((x + 0.5) * s.n as f32) as usize).min(s.n - 1);
-        let [low, top] = s.cells[cell(q.y) * s.n + cell(q.x)];
+        let c = cell(q.y) * s.n + cell(q.x);
+        let own = if s.firsts.is_empty() { c..c + 1 } else { s.firsts[c] as usize..s.firsts[c + 1] as usize };
         let deck = if is_raised(w.kind as usize, self.solids.1) { super::DECK as f64 } else { 0.0 };
-        (top >= low).then(|| [low, top].map(|y| w.foot + deck + y as f64 * (w.tall - deck)))
+        s.cells[if inside { own } else { 0..0 }].iter().filter(|[low, top]| top >= low).map(move |c| c.map(|y| w.foot + deck + y as f64 * (w.tall - deck)))
     }
 
     /// The building that keeps one from being at a place, the feet so high.
     fn shut(&self, p: Vec2, feet: f64) -> Option<&Wall> {
-        self.walls.iter().find(|w| self.span(w, p).is_some_and(|[low, top]| top > feet + STEP && low < feet + LOWEST + HEAD))
+        self.walls.iter().find(|w| self.spans(w, p).any(|[low, top]| top > feet + STEP && low < feet + LOWEST + HEAD))
     }
 
     /// The same, with room for the elbows.
@@ -184,7 +229,7 @@ impl Walls {
 
     /// The roof under one's feet, or a step over them.
     pub fn under(&self, p: Vec2, feet: f64) -> Option<f64> {
-        self.walls.iter().filter_map(|w| self.span(w, p)).map(|s| s[1]).filter(|top| *top <= feet + STEP).reduce(f64::max)
+        self.walls.iter().flat_map(|w| self.spans(w, p)).map(|s| s[1]).filter(|top| *top <= feet + STEP).reduce(f64::max)
     }
 
     /// From the middle, the feet at a height, to a place and a height: along the walls, not through them, down to
@@ -192,7 +237,7 @@ impl Walls {
     pub fn go(&self, feet: f64, to: Vec2, down_to: f64) -> Went {
         let mut p = Vec2::ZERO;
         if self.shut(p, feet).is_some() {
-            let top = self.walls.iter().filter_map(|w| self.span(w, p)).filter(|s| s[0] < feet + LOWEST + HEAD).map(|s| s[1]).fold(feet, f64::max);
+            let top = self.walls.iter().flat_map(|w| self.spans(w, p)).filter(|s| s[0] < feet + LOWEST + HEAD).map(|s| s[1]).fold(feet, f64::max);
             return if top - feet < CLIMB { Went { at: p, feet: top, inside: false } } else { Went { at: to, feet: down_to, inside: true } };
         }
         let steps = (((to.length() as f64).hypot(down_to - feet) / 0.4).ceil()).clamp(1.0, 4000.0);
@@ -237,7 +282,78 @@ const AROUND: [Vec2; 4] = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];
 
 #[cfg(test)]
 mod tests {
-    use super::super::plan::{Temper, near, plan};
+    /// From the street round each whole block one walks, by its lanes, its stairs and under its houses, down to its lower streets;
+    /// and out of them on all four sides.
+    #[test]
+    fn one_walks_down_into_the_lower_town() {
+        use super::*;
+        let style = Style::Steel(flora_city::Make::Floored);
+        for kind in flora_city::ISLES {
+            let forms = flora_city::meshes(CITY_FORMS[kind], style);
+            let [wide, tall] = natural(CITY_FORMS[kind]);
+            let s = storeys(&forms[0], wide);
+            // (Each floor there is room to stand on: cell, number of its span there; its height.)
+            let floors = |c: usize| {
+                let own = &s.cells[s.firsts[c] as usize..s.firsts[c + 1] as usize];
+                (0..own.len()).filter(move |&k| k == 0 || (own[k - 1][0] - own[k][1]) * tall > (LOWEST + HEAD) as f32).map(move |k| (k, own[k][1] * tall))
+            };
+            let n = s.n;
+            let mut seen = std::collections::HashSet::new();
+            let mut next: Vec<(usize, usize, f32)> = (0..n).flat_map(|k| [k, (n - 1) * n + k, k * n, k * n + n - 1]).flat_map(|c| floors(c).filter(|f| (f.1 - 90.0).abs() < 0.1).map(move |(k, y)| (c, k, y))).collect();
+            assert!(next.len() > 4 * n - 90, "{kind}: a street all round, {}", next.len());
+            while let Some((c, k, y)) = next.pop() {
+                if !seen.insert((c, k)) {
+                    continue;
+                }
+                let (x, z) = (c % n, c / n);
+                // (With room for the elbows.)
+                let shut = |c: usize| s.cells[s.firsts[c] as usize..s.firsts[c + 1] as usize].iter().any(|[low, top]| top * tall > y + STEP as f32 && low * tall < y + (LOWEST + HEAD) as f32);
+                if [(x.max(2) - 2, z), ((x + 2).min(n - 1), z), (x, z.max(2) - 2), (x, (z + 2).min(n - 1))].iter().any(|c| shut(c.1 * n + c.0)) {
+                    continue;
+                }
+                for c in [(x > 0).then(|| c - 1), (x + 1 < n).then(|| c + 1), (z > 0).then(|| c - n), (z + 1 < n).then(|| c + n)].into_iter().flatten() {
+                    next.extend(floors(c).filter(|f| (f.1 - y).abs() <= STEP as f32).map(|(k, y)| (c, k, y)));
+                }
+            }
+            let low = |c: usize| floors(c).any(|(k, y)| (y - 54.0).abs() < 0.3 && seen.contains(&(c, k)));
+            let doors = [|k: usize, _: usize| k, |k, n| (n - 1) * n + k, |k, n| k * n, |k, n| k * n + n - 1].map(|side: fn(usize, usize) -> usize| (0..n).filter(|&k| low(side(k, n))).count());
+            let all = (0..n * n).filter(|&c| low(c)).count();
+            println!("{kind}: {} m2 to walk on, {} of them below, {doors:?} half metres of lower streets on its sides", seen.len() / 4, all / 4);
+            assert!(all > 4 * 800 && doors.iter().all(|d| *d >= 18), "{kind}: {doors:?}");
+        }
+    }
+
+    /// Out of the lower streets of a whole block one comes into those of the next, or up against a wall: never over the void.
+    #[test]
+    fn lower_streets_meet_or_end() {
+        let p = Preset::from_code("ECP-00000002").unwrap();
+        let (r, t) = (crate::ground::radius(&p), Temper::of(&p));
+        let none = CityMesh::default();
+        let meshes: Vec<Option<[CityMesh; 3]>> = flora_city::all(Style::of(&p)).collect();
+        let solids = Arc::new(Solids::new(meshes.iter().map(|m| m.as_ref().map_or(&none, |m| &m[0])), Style::of(&p)));
+        let q = plan(&t, r, near(&t, r, DVec3::new(0.3, 0.2, 0.9).normalize(), 9_000.0)[0].1);
+        let isles: Vec<Square> = q.standing(Vec2::ZERO, 1e6).filter(|h| is_isle(h.3 as usize)).map(|h| h.0).collect();
+        let (mut on, mut ended) = (0, 0);
+        for s in isles.iter().step_by(isles.len() / 25 + 1) {
+            for way in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+                // (Their middle, from that of the side: 65 m in the plan of the blocks, cells 17 and 18 of 80.)
+                for side in [-66.0, 66.0] {
+                    let from = q.dir(s.c + way * 112.0 + way.perp() * side, r);
+                    let w = Walls::new(House::round(&q, from, r, 400.0).map(|h| (h, 0.0)), solids.clone(), from, r);
+                    let low = super::super::DECK as f64 - 36.0;
+                    assert!(w.under(Vec2::ZERO, low + 0.5).is_some_and(|f| (f - low).abs() < 0.3), "a lower street");
+                    let to = w.place(q.dir(s.c + way * 138.0 + way.perp() * side, r));
+                    let went = w.go(low + 0.05, to, low + 0.05);
+                    assert!(!went.inside && w.under(went.at, went.feet).is_some_and(|f| (f - low).abs() < STEP), "over the void, {} m on", went.at.length());
+                    if went.at.distance(to) < 2.0 { on += 1 } else { ended += 1 }
+                }
+            }
+        }
+        println!("{} whole blocks: {on} lower streets go on into the next, {ended} end at a wall", isles.len());
+        assert!(on > 20);
+    }
+
+    use super::super::plan::{Square, Temper, near, plan};
     use super::*;
     use crate::flora_city::{self, is_block};
     use planetgen_core::Preset;

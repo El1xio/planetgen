@@ -1,0 +1,2 @@
+# Étrave : proue à 45 degrés en plan, le toit monte d'un trait jusqu'à la pointe
+a = pierre(extrude2d([(1.8, 0), (36, 0), (12, 24), (1.8, 24), (0, 22.2), (0, 1.8)], 0, 99) | intersect(xz([(0, 0), (36, 0), (36, 60), (0, 24)], -1, 25))) | cut(sombre(bo(-1, 20, -1, 2.6, 15.9, 18.1))) | cut(sombre(bo(-1, 2.6, -1, 25, 15.9, 18.1)))

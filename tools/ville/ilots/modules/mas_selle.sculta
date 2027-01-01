@@ -1,0 +1,2 @@
+# La Selle : deux cornes inégales, un grand V à 45 degrés entre elles, une entaille de 12 m au creux
+a = pierre(xz([(0, 0), (60, 0), (60, 48), (48, 48), (24, 24), (12, 36), (0, 36)], 0, 36) | intersect(fut(60, 36, 2.4, 0, 48, 30, 18))) | cut(pierre(bo(18, 30, -1, 12, -1, 90))) | cut(toit(bo(50, 58, 7, 34, 45.6, 90))) | cut(toit(bo(2, 10.5, 2, 34, 33.6, 90))) | cut(sombre(bo(52.5, 55.5, -1, 5, 12, 90)))

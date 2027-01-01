@@ -1,0 +1,3 @@
+# La Grande Proue : une tour courte tranchée d'un seul plan en biais, du coin du pied à la tête
+a = pierre(fut(24, 24, 1.8, 0, 84, 12, 12) | intersect(loft([(0, [(0, 0), (48, 0), (0, 48)]), (24, [(0, 0), (48, 0), (0, 48)]), (84, [(0, 0), (22, 0), (0, 22)])]))) | cut(toit(extrude2d([(2, 2), (17, 2), (2, 17)], 81.6, 99)))
+m = antenne(5, 5, 81.6, 14)

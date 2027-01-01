@@ -123,7 +123,7 @@ def empreinte(nom, graine, style):
         # (Et les constantes de son fichier.)
         recette += "\n" + "\n".join(ast.get_source_segment(texte, n) for n in ast.parse(texte).body if isinstance(n, ast.Assign))
     # (De l'atelier, seulement ce qui écrit les maillages : pas les aperçus.)
-    ecrit = recettes_et_mots(lire("atelier.py"), "encode")
+    ecrit = recettes_et_mots(lire("assiette.py"), "encode")
     mots = "\n".join(recettes_et_mots(lire("grammaire.py"), m) for m in sorted({m.id for m in ast.walk(ast.parse(recette)) if isinstance(m, ast.Name)}))
     morceaux = [lire("kit.py"), lire("finish.py"), mots, ecrit, recette, style, dit_du_style(style), json.dumps(de(nom, style), sort_keys=True), str(graine)]
     if "peupler(" in recette:

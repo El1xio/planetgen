@@ -1,0 +1,2 @@
+# La Hache : un fer dressé plus haut que son manche, lèvre à 24 m en porte-à-faux, dos en grande pente à 45 degrés
+a = pierre(xz([(0, 0), (24, 0), (24, 24), (36, 24), (36, 60), (30, 66), (24, 66), (0, 42)], 0, 24) | intersect(fut(36, 24, 1.8, 0, 90, 18, 12))) | cut(toit(union([xz([(3, 43), (22, 62), (22, 90), (3, 90)], y, y + 2.6) for y in [4.6, 9, 13.4]]))) | cut(sombre(bo(20, 22.3, -1, 1.1, 4, 40)))

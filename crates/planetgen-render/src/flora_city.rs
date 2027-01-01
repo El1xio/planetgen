@@ -174,9 +174,22 @@ pub enum CityForm {
     LevelWall,
     LevelStair,
     LevelSeats,
+    // Of the town on a floor alone: whole blocks of 240 m, their houses, lanes, stairs and lower town in one mesh (tools/ville/ilots).
+    Isle1,
+    Isle2,
+    Isle3,
+    Isle4,
+    Isle5,
+    Isle6,
+    Isle7,
+    Isle8,
+    Isle9,
+    Isle10,
+    Isle11,
+    Isle12,
 }
 
-pub const CITY_KINDS: usize = 135;
+pub const CITY_KINDS: usize = 147;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -190,6 +203,7 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Slope3, Slope4, Slope5, Slope6, Tower19, Tower20, Tower21, Tower22, Tower23, Tower24, Mass9, Mass10,
         Star1, Star2, Star3, Star4, Star5, Star6, Star7, Star8,
         Slab1, Slab2, Slab3, Quay, Footbridge, Podium1, Podium2, Shops1, Shops2, Shops3, Monument1, Monument2, Monument3, Monument4, Bench, Kiosk, Station, LevelWall, LevelStair, LevelSeats,
+        Isle1, Isle2, Isle3, Isle4, Isle5, Isle6, Isle7, Isle8, Isle9, Isle10, Isle11, Isle12,
     ]
 };
 
@@ -200,12 +214,12 @@ impl CityForm {
 /// (By number, as the plan and the lists have them; the same in ground_city_sow.wgsl.)
 /// Whether it is a megablock of the crust, or a square.
 pub fn is_block(kind: usize) -> bool {
-    matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63..=75 | 95..=98) || is_slab(kind)
+    matches!(kind, 0..=3 | 20 | 24..=35 | 50..=55 | 63..=75 | 95..=98) || is_slab(kind) || is_isle(kind)
 }
 /// Whether it is one of the houses of the town on a floor: they stand on the floor, not down in the streets (`on_deck` in
 /// ground_city.wgsl).
 pub fn is_raised(kind: usize, style: Style) -> bool {
-    style == Style::Steel(Make::Floored) && !is_small(kind) && !is_slab(kind)
+    style == Style::Steel(Make::Floored) && !is_small(kind) && !is_slab(kind) && !is_isle(kind)
 }
 /// Whether it is small: ships, bridges, what hangs on walls or stands on the squares or the slab, the plates that hover.
 pub fn is_small(kind: usize) -> bool {
@@ -218,6 +232,11 @@ pub fn is_ware(kind: usize) -> bool {
 /// Whether it is a piece of the floor between the towers of affairs, level with the deck.
 pub fn is_slab(kind: usize) -> bool {
     matches!(kind, 115..=118)
+}
+/// Whether it is a whole block of the town on a floor, with its own ground: that lies `DECK` over the bottom of its box.
+pub const ISLES: std::ops::RangeInclusive<usize> = 135..=146;
+pub fn is_isle(kind: usize) -> bool {
+    ISLES.contains(&kind)
 }
 /// Whether it hovers beside a tower, for ships to set down on.
 pub fn is_plate(kind: usize) -> bool {
@@ -246,6 +265,7 @@ fn elder(kind: usize) -> CityForm {
         107..=114 => Starport,
         115..=118 => Plaza,
         119..=134 => Steps,
+        135..=146 => Plaza,
         50..=63 => [Works, Works, Works, Terrace, Terrace, Terrace, Lantern, Cascade, Deco, Arch, Cascade, Assembly, Shell, Terrace][kind - 50],
         _ => CITY_FORMS[cousin(kind)],
     }
@@ -254,6 +274,7 @@ fn elder(kind: usize) -> CityForm {
 /// Whether a style builds a kind at all.
 pub fn is_built(kind: usize, style: Style) -> bool {
     match kind {
+        135..=146 => style == Style::Steel(Make::Floored),
         _ if style == Style::Steel(Make::Floored) => style.makes(kind) || is_small(kind) || kind == 118,
         24..=45 | 76..=87 if style.borrows() => style.makes(kind),
         64..=75 | 99..=106 => style.has_more(),
@@ -383,6 +404,7 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Plate4 => [58.0, 20.0],
         CityForm::Plate5 => [80.0, 20.0],
         CityForm::Plate6 => [34.0, 14.0],
+        _ => [240.0, 240.0],
     }
 }
 
@@ -514,7 +536,7 @@ impl Style {
                 .map(|s| {
                     let whole = if *s == Style::Cleft { read("ville".into()) } else { None };
                     let families = FAMILIES.iter().filter_map(|f| read(format!("ville-{}-{f}", s.name())));
-                    whole.into_iter().chain(read(format!("ville-{}", s.name()))).chain(families).collect()
+                    whole.into_iter().chain(read(format!("ville-{}", s.name()))).chain(families).chain(read(format!("ville-{}-ilots", s.name()))).collect()
                 })
                 .collect()
         });
@@ -555,6 +577,10 @@ const FAMILIES: [&str; 6] = ["blocs", "tours", "quartiers", "gradins", "port", "
 const CORNER: usize = 14;
 
 fn packed(kind: u32, lod: u32, style: Style) -> Option<CityMesh> {
+    if is_isle(kind as usize) {
+        static ISLES: &[u8] = include_bytes!("assets/ville-plancher-ilots.bin");
+        return style.tried().iter().copied().chain([ISLES]).find_map(|p| found(p, kind, lod, style));
+    }
     style.tried().iter().chain(style.packs()).find_map(|p| found(p, kind, lod, style))
 }
 
@@ -578,7 +604,13 @@ fn found(pack: &[u8], kind: u32, lod: u32, style: Style) -> Option<CityMesh> {
         let fold = (-z).max(0.0);
         let n = [x - fold.copysign(x), y - fold.copysign(y), z];
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        Vertex { pos, normal: n.map(|x| x / l), part: [c[12] as f32, c[13] as f32 / 255.0], uv: [u + q(6) / 65535.0 * long, v + q(8) / 65535.0 * tall] }
+        let mut part = [c[12] as f32, c[13] as f32 / 255.0];
+        if is_isle(kind as usize) && c[12] != 42 {
+            // (Two lights in one byte, nine steps each, squared: the sky, and the lamps of the block, told with its matter.)
+            let (sky, lamps) = (c[13] / 27, c[13] / 3 % 9);
+            part = [part[0] + lamps as f32 / 8.0 * 0.45, (sky as f32 / 8.0).powi(2)];
+        }
+        Vertex { pos, normal: n.map(|x| x / l), part, uv: [u + q(6) / 65535.0 * long, v + q(8) / 65535.0 * tall] }
     };
     if squeezed {
         let (v, i) = loosened(&pack[body..end], corners, indices);
@@ -677,7 +709,7 @@ pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
     let forms = [0, 1, 2].map(|lod| [(kind, style), (stand, style), (kind, first), (elder, style), (kind, Style::Cleft), (elder, Style::Cleft)].into_iter().find_map(|(kind, style)| packed(kind as u32, lod, style)).unwrap_or_else(|| panic!("no {kind:?} in the packs: tools/ville/generer.py tout")));
     let mut forms = if stands_alone(kind as usize) && style != Style::Steel(Make::Floored) { footed(forms, natural(kind)[1]) } else { forms };
     // (Nothing is sown on the ports nor on small things.)
-    for m in forms.iter_mut().filter(|_| !is_small(kind as usize) && kind != CityForm::Starport) {
+    for m in forms.iter_mut().filter(|_| !is_small(kind as usize) && !is_isle(kind as usize) && kind != CityForm::Starport) {
         narrow(m, natural(kind));
     }
     if style == Style::Steel(Make::Floored) && is_ware(kind as usize) {
@@ -749,7 +781,7 @@ fn round(mut p: Vec<[f32; 2]>, most: usize) -> Vec<[f32; 2]> {
     let turn = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     p.dedup();
-    let mut half = |points: &mut dyn Iterator<Item = [f32; 2]>| {
+    let half = |points: &mut dyn Iterator<Item = [f32; 2]>| {
         let mut h: Vec<[f32; 2]> = Vec::new();
         for q in points {
             while h.len() > 1 && turn(h[h.len() - 2], h[h.len() - 1], q) <= 1e-9 {
@@ -957,6 +989,8 @@ mod tests {
             129 => [3500, 400, 40],
             130 | 131 => [4500, 600, 70],
             132..=134 => [3500, 450, 90],
+            // (A hundred houses each.)
+            135..=146 => [105_000, 13_000, 4_000],
             _ => [1600, 230, 24],
         }
     }
@@ -1038,10 +1072,10 @@ mod tests {
             let (mut area, mut twice) = (0.0, 0.0);
             // (On a starport, by its size: three centimetres, and two of one matter do not show.)
             let vast = kind == CityForm::Starport;
-            let fine = if vast { 0.03 } else { natural(kind)[0] * 1e-4 };
+            let fine = if is_isle(kind as usize) { 0.01 } else if vast { 0.03 } else { natural(kind)[0] * 1e-4 };
             // (Nor on a town's one floor, where a pavement folds over itself in a corner.)
             let alike = vast || style == Style::Steel(Make::Floored);
-            let matter = |k: usize| if alike { m.v[m.i[k * 3] as usize].part[0] } else { 0.0 };
+            let matter = |k: usize| if alike { m.v[m.i[k * 3] as usize].part[0].round() } else { 0.0 };
             for (k, (p, _)) in triangles(kind, m).into_iter().enumerate().filter(|(_, (p, _))| p.iter().any(|p| p[1] > 0.01)) {
                 let f = cross(sub(p[1], p[0]), sub(p[2], p[0]));
                 area += len(f);

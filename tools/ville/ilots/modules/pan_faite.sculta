@@ -1,0 +1,2 @@
+# Faîte fendu : deux versants à 45 degrés glissés le long d'une faille, l'un s'avance sur le voisin
+a = pierre(union([xz([(0, 0), (24, 0), (24, 48), (0, 24)], 0, 24) | intersect(fut(40, 24, 1.8, -1, 99, 20, 12)), xz([(23.9, 0), (36, 0), (36, 12), (48, 24), (48, 36), (24, 60), (23.9, 60)], 12, 36) | intersect(fut(40, 24, 1.8, -1, 99, 28, 24))])) | cut(sombre(bo(21.5, 23.9, -1, 40, 18, 99))) | cut(toit(xz([(28, 53.7), (43, 38.7), (43, 90), (28, 90)], 16, 21)))

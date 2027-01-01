@@ -1,0 +1,2 @@
+# La Cale : un coin trapu à pan incliné, une seule tranchée décentrée le fend jusqu'au nez
+a = pierre(xz([(0, 0), (24, 0), (24, 6), (12, 18), (0, 18)], 0, 12) | intersect(fut(24, 12, 1.8, 0, 18, 12, 6))) | cut(toit(xz([(9, 15.6), (11, 15.6), (25, 1.6), (25, 40), (9, 40)], 6.4, 9.2)))

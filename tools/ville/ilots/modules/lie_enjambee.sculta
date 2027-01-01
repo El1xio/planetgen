@@ -1,0 +1,5 @@
+# L'Enjambée : un pas au-dessus du vide, tout le bâtiment monte en biais d'un pied bas à un pied haut
+# portique
+a = pierre(xz([(0, 0), (12, 0), (12, 12), (24, 24), (36, 24), (36, 0), (48, 0), (48, 54), (36, 54), (12, 30), (0, 30)], 0, 24) | intersect(fut(48, 24, 2.4, 0, 54, 24, 12))) | cut(toit(bo(1.8, 10.5, 3, 21, 28.2, 90))) | cut(toit(bo(37.5, 46.2, 3, 21, 51.6, 90))) | cut(sombre(xz([(15, 31.2), (33, 49.2), (33, 80), (15, 80)], 14, 20))) | cut(sombre(bo(40.5, 43.5, -1, 2.4, 6, 48)))
+n = plaques(union([xz([(15, 31.4), (33, 49.4), (33, 51), (15, 33)], y, y + .9) for y in [15.2, 17.5]]))
+c = trappe(42, 8, 6, 7, 51.6)

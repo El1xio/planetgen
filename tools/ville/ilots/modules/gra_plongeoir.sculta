@@ -1,0 +1,2 @@
+# Le Plongeoir : une longue halle basse en toit de 45 degrés, dont le bout en coin s'avance à 12 m au-dessus du voisin
+a = pierre(xz([(0, 0), (36, 0), (36, 12), (48, 12), (48, 36), (0, 36)], 0, 24) | intersect(yz([(0, 0), (24, 0), (24, 36), (18, 36), (0, 18)], -1, 50)) | intersect(extrude2d([(1.8, 0), (36, 0), (48, 12), (48, 22.2), (46.2, 24), (1.8, 24), (0, 22.2), (0, 1.8)], 0, 90))) | cut(sombre(union([yz([(3, 19.4), (17, 33.4), (17, 60), (3, 60)], x, x + 3) for x in [6, 11, 16]])))

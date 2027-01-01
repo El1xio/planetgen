@@ -1,0 +1,2 @@
+# Angle : tout un coin abattu en trois dimensions, du sommet au pan coupé du pied
+a = pierre(fut(36, 36, 1.8, 0, 48, 18, 18)) | cut(pierre(extrude2d([(7, 41), (41, 7), (41, 41)], -1, 12))) | cut(pierre(loft([(12, [(7, 41), (41, 7), (41, 41)]), (52, [(-33, 41), (41, -33), (41, 41)])]))) | cut(sombre(xz([(12, 39.4), (25.5, 20.3), (25.5, 99), (12, 99)], -2, 2) | rot(0, 0, 45)))

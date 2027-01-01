@@ -4,18 +4,18 @@
 
 struct Batch { at: vec4f, what: vec4u, tone: vec4f, lane: vec4f }
 struct Quarter { a: vec4f, b: vec4f, c: vec4f }
-struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 689>, giants: array<vec4f, 41> }
+struct Plan { quarters: array<Quarter, 72>, foot: vec4f, count: vec4f, spots: array<vec4f, 64>, fades: array<vec4u, 749>, giants: array<vec4f, 41> }
 fn giant_table(i: i32) -> vec4f { return P.giants[i]; }
 
 @group(3) @binding(0) var<storage, read> sites: array<vec4u>;
 @group(3) @binding(1) var<storage, read> batches: array<Batch>;
 @group(3) @binding(2) var<storage, read> seen: array<u32>;
 @group(3) @binding(3) var<uniform> P: Plan;
-@group(3) @binding(4) var<storage, read_write> fades: array<Args, 689>;
+@group(3) @binding(4) var<storage, read_write> fades: array<Args, 749>;
 
 const BATCHES: u32 = 7000u;
 // First list of the other models of speeders, two to each (town.rs).
-const SPEEDERS: u32 = 675u;
+const SPEEDERS: u32 = 735u;
 
 // (As flora_city::is_block, without the squares, and is_small.)
 fn is_block(kind: i32) -> bool { return kind < 4 || (kind > 23 && kind < 36) || (kind > 49 && kind < 56) || (kind > 62 && kind < 76) || (kind > 94 && kind < 99) || (kind > 114 && kind < 119); }
@@ -173,7 +173,7 @@ fn sow_city(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) k:
     let h = floor_at(q);
     if (h < 1.0 || built_at(q, r.x) < 0.5 || (lift == 0.0 && cleft_at(q, 60.0) > 0.45 + 0.1 * r.y) || (lift != 0.0 && cleft_at(q, 60.0) > 0.4)) { return; }
     // (One the camera would be in draws aside, unless it is kept out of it.)
-    if (P.count.w < 0.5 && !is_block(kind) && !is_small(kind) && kind != 20 && kind != 88 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
+    if (P.count.w < 0.5 && kind < 135 && !is_block(kind) && !is_small(kind) && kind != 20 && kind != 88 && away < wide * 0.55 && G.eye.y < h + tall * 1.02 && G.eye.y > h + lift - 5.0) { return; }
     // (The one with a long stem, in the town on a floor: only that stem.)
     let hull = select(vec2f(0.6, 0.42), vec2f(0.25, 0.64), floored() && kind == 91);
     if (is_plate(kind) && away < wide * hull.x && G.eye.y > h + lift - 2.0 && G.eye.y < h + lift + hull.y * tall) { return; }

@@ -1,0 +1,2 @@
+# L'Épaule : petite tour à front incliné, adossée à une épaule basse qui tombe de côté
+a = pierre(fut(12, 12, 1.5, 0, 36, 6, 6)) | cut(pierre(xz([(6, 18), (18, 6), (18, 60), (6, 60)], -1, 13))) | cut(pierre(yz([(-6, 12), (6, 36), (6, 60), (-6, 60)], -1, 13))) | cut(sombre(bo(4.6, 7, 7.4, 9.2, 19, 32)))

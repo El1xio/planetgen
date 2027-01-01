@@ -1,0 +1,15 @@
+# L'Éperon : une petite proue à deux pans de 45 degrés, au nez taillé, qui se loge au creux du Chevron
+# (ab : coins abattus, sauf les pointes `v` et les creux ; de : plan rentré de e ; dx, dy : tout ce qui est au-dessus d'une ligne de toit baissée de e)
+def vec(p, i, j) = [(p[j][0] - p[i][0]) / hypot(p[j][0] - p[i][0], p[j][1] - p[i][1]), (p[j][1] - p[i][1]) / hypot(p[j][0] - p[i][0], p[j][1] - p[i][1])]
+def tourne(p, i) = vec(p, i - 1, i)[0] * vec(p, i, (i + 1) % len(p))[1] - vec(p, i - 1, i)[1] * vec(p, i, (i + 1) % len(p))[0]
+def ab(p, c, v=[]) = [(p[i][0] + s*c*vec(p, i, j)[0], p[i][1] + s*c*vec(p, i, j)[1]) for i in range(len(p)) for (s, j) in ([(0, i - 1)] if tourne(p, i) < .01 or len([k for k in v if k == i]) > 0 else [(1, i - 1), (1, (i + 1) % len(p))])]
+def bis(p, i, e) = e / (1 + vec(p, i - 1, i)[0] * vec(p, i, (i + 1) % len(p))[0] + vec(p, i - 1, i)[1] * vec(p, i, (i + 1) % len(p))[1])
+def de(p, e) = [(p[i][0] - bis(p, i, e) * (vec(p, i - 1, i)[1] + vec(p, i, (i + 1) % len(p))[1]), p[i][1] + bis(p, i, e) * (vec(p, i - 1, i)[0] + vec(p, i, (i + 1) % len(p))[0])) for i in range(len(p))]
+def dx(t, e=0, y0=-9, y1=99) = xz([(q[0], q[1] - e) for q in t] + [(t[-1][0], 200), (t[0][0], 200)], y0, y1)
+def dy(t, e=0, x0=-9, x1=99) = yz([(q[0], q[1] - e) for q in t] + [(t[-1][0], 200), (t[0][0], 200)], x0, x1)
+def re(x0, x1, y0, y1) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+def bac(p, t, e=1.8) = toit(extrude2d(ab(de(p, e), 1), 0, 199) | intersect(t))
+_p = [(0, 12), (12, 0), (24, 12), (24, 24), (0, 24)]
+_t = [(-9, 6), (12, 48), (33, 48)]
+a = pierre(extrude2d(ab(_p, 1.8, [1]), 0, 48)) | cut(pierre(dy(_t))) | cut(bac(re(0, 24, 12, 24), bo(-9, 99, -9, 99, 45.8, 99))) | cut(sombre(bo(10.8, 13.2, -9, 15, 30, 99)))
+c = coffre(17.6, 18, 7, 7, 45.8, 4)

@@ -1,0 +1,2 @@
+# La Grande Mâchoire : une gueule de 36 m ouverte au ciel, sa langue à 45 degrés, deux joues inégales
+a = pierre(fut(60, 48, 2.4, 0, 48, 30, 24) | intersect(yz([(0, 0), (48, 0), (48, 36), (36, 48), (12, 48), (0, 36)], 0, 60))) | cut(pierre(yz([(-1, -1), (12, -1), (12, 12), (30, 30), (30, 90), (-1, 90)], 12, 48))) | cut(pierre(yz([(-1, 11), (0, 12), (18, 30), (30, 30), (30, 90), (-1, 90)], 47, 61))) | cut(toit(bo(2, 58, 32, 35.5, 45.6, 90))) | cut(sombre(bo(16, 44, 29, 31.1, 37, 39.5)))

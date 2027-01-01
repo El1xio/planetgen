@@ -1,0 +1,3 @@
+# Le Menhir : une pierre dressée aveugle, taillée à grands pans, la tête tranchée, une seule fente à plat
+a = pierre(loft([(0, pans(36, 36, 2.4, 18, 18)), (24, pans(36, 36, 2.4, 18, 18)), (48, pans(24, 30, 6, 18, 18)), (108, pans(15, 24, 5, 18, 18))]) | intersect(yz([(0, 0), (36, 0), (36, 78), (21, 108), (0, 108)], 0, 36))) | cut(sombre(bo(-1, 37, -1, 6.1, 84, 86.4))) | cut(toit(bo(12.5, 23.5, 11, 18.8, 105.6, 130)))
+m = antenne(21, 14, 105.6, 16)

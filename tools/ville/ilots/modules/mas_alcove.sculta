@@ -1,0 +1,3 @@
+# L'Alcôve : une haute tour creusée d'une niche ouverte au ciel, deux cornes en biais, une épaule à deux pour un
+a = pierre(yz([(0, 0), (36, 0), (36, 24), (24, 48), (21, 120), (3, 138), (0, 138)], 0, 24) | intersect(loft([(0, pans(24, 36, 2.4, 12, 18)), (48, pans(24, 36, 2.4, 12, 18)), (138, pans(18, 36, 2.4, 12, 18))]))) | cut(sombre(bo(8, 16, -1, 7, 24, 150))) | cut(pierre(bo(8, 16, -1, 40, 114, 150)))
+p = montants(bo(11.2, 12.8, 2, 7.5, 23.5, 113))

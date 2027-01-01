@@ -1,0 +1,18 @@
+# La Fourche : deux cornes inégales autour d'une encoche de 12 m, un col en pente les relie
+# (ab : coins abattus, sauf les pointes `v` et les creux ; de : plan rentré de e ; dx, dy : tout ce qui est au-dessus d'une ligne de toit baissée de e)
+def vec(p, i, j) = [(p[j][0] - p[i][0]) / hypot(p[j][0] - p[i][0], p[j][1] - p[i][1]), (p[j][1] - p[i][1]) / hypot(p[j][0] - p[i][0], p[j][1] - p[i][1])]
+def tourne(p, i) = vec(p, i - 1, i)[0] * vec(p, i, (i + 1) % len(p))[1] - vec(p, i - 1, i)[1] * vec(p, i, (i + 1) % len(p))[0]
+def ab(p, c, v=[]) = [(p[i][0] + s*c*vec(p, i, j)[0], p[i][1] + s*c*vec(p, i, j)[1]) for i in range(len(p)) for (s, j) in ([(0, i - 1)] if tourne(p, i) < .01 or len([k for k in v if k == i]) > 0 else [(1, i - 1), (1, (i + 1) % len(p))])]
+def bis(p, i, e) = e / (1 + vec(p, i - 1, i)[0] * vec(p, i, (i + 1) % len(p))[0] + vec(p, i - 1, i)[1] * vec(p, i, (i + 1) % len(p))[1])
+def de(p, e) = [(p[i][0] - bis(p, i, e) * (vec(p, i - 1, i)[1] + vec(p, i, (i + 1) % len(p))[1]), p[i][1] + bis(p, i, e) * (vec(p, i - 1, i)[0] + vec(p, i, (i + 1) % len(p))[0])) for i in range(len(p))]
+def dx(t, e=0, y0=-9, y1=99) = xz([(q[0], q[1] - e) for q in t] + [(t[-1][0], 200), (t[0][0], 200)], y0, y1)
+def dy(t, e=0, x0=-9, x1=99) = yz([(q[0], q[1] - e) for q in t] + [(t[-1][0], 200), (t[0][0], 200)], x0, x1)
+def re(x0, x1, y0, y1) = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+def bac(p, t, e=1.8) = toit(extrude2d(ab(de(p, e), 1), 0, 199) | intersect(t))
+_p = [(0, 0), (36, 0), (36, 24), (24, 24), (24, 12), (12, 12), (12, 24), (0, 24)]
+_h = [(-9, 24), (12, 66), (33, 66)]
+_s = [(12, 48), (24, 24)]
+_d = [(-9, 36), (12, 36), (33, 15)]
+a = pierre(extrude2d(ab(_p, 1.8), 0, 66)) | cut(pierre(dy(_h, 0, -9, 12))) | cut(pierre(dx(_s))) | cut(pierre(dy(_d, 0, 24, 99))) | cut(bac(re(0, 12, 12, 24), bo(-9, 99, -9, 99, 63.8, 99))) | cut(bac(re(24, 36, 0, 24), dy(_d, 2))) | cut(sombre(union([bo(-1, 37, -1, 1.1, 15, 17.6), bo(-1, 1.1, -1, 13, 15, 17.6)])))
+c = coffre(30, 6, 7, 7, 34, 4.5)
+m = antenne(6, 20, 63.8, 13)

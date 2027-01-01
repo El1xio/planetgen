@@ -1,0 +1,2 @@
+# La Dalle mordue : une dalle de 60 m, un angle parti, l'autre coupé à 45 degrés, et un long pan qui descend
+a = pierre(extrude2d([(2, 0), (34, 0), (36, 2), (36, 24), (58, 24), (60, 26), (60, 46), (58, 48), (24, 48), (0, 24), (0, 2)], 0, 30) | intersect(yz([(0, 0), (48, 0), (48, 30), (18, 30), (0, 12)], 0, 60))) | cut(toit(extrude2d([(2, 20), (34.5, 20), (34.5, 26), (58, 26), (58, 46), (24.8, 46), (2, 23.2)], 27.6, 60))) | cut(sombre(bo(26, 53, 39, 42, 22, 60)))

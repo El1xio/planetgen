@@ -1,0 +1,3 @@
+# La Souche : bloc bas à pan coupé, tout le toit n'est qu'une grille en biais
+a = pierre(extrude2d([(1.8, 0), (22.2, 0), (24, 1.2), (13.2, 12), (1.8, 12), (0, 10.2), (0, 1.8)], 0, 12)) | cut(toit(extrude2d([(2.2, 1.8), (20.4, 1.8), (12.4, 10.2), (2.2, 10.2)], 9.6, 20)))
+n = pierre(union([box(60, 1.5, 2, z0=9.4, at=(0, y, 0)) | rot(0, 0, 45) for y in [-12, -8, -4, 0, 4]]) | intersect(extrude2d([(2.2, 1.8), (20.4, 1.8), (12.4, 10.2), (2.2, 10.2)], 9, 20)))

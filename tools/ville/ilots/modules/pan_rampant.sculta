@@ -1,0 +1,3 @@
+# Rampant : dos en étrave, puis un seul plan à 45 degrés qui attend le dessous en pente d'un voisin
+a = pierre(extrude2d([(12, 0), (34.2, 0), (36, 1.8), (36, 22.2), (34.2, 24), (12, 24), (0, 12.6), (0, 11.4)], 0, 99) | intersect(xz([(0, 0), (36, 0), (36, 12), (0, 48)], -1, 25))) | cut(toit(xz([(13.5, 32), (30, 15.5), (30, 60), (13.5, 60)], 4.5, 12)))
+n = plaques(union([xz([(13.4, 31.5), (30.1, 14.8), (30.1, 17.1), (13.4, 33.8)], y, y + 1.1) for y in [6, 8.2, 10.4]]))

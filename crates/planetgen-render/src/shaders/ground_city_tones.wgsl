@@ -317,6 +317,14 @@ fn canyon_lit(deep: f32) -> vec3f { return town_fill(0.0) * 1.1 * exp(-max(deep 
 // (No projectors on the buildings: rows of cones and pools were ugly by night.)
 fn town_lit(up_: f32, seen: f32) -> vec3f { return town_fill(max(up_, 0.0)) * (0.45 + 0.55 * seen); }
 
+// The whole blocks of the town on a floor (`is_isle` of flora_city.rs): what their own lamps give a corner goes with its matter
+// (`found`), 0.45 more at most. Those of passages and of the lower streets burn by day as well.
+var<private> isle_lit: f32 = 0.0;
+// How far from the open sky: under it the day drowns them. (And they are at the height of a shop, some metres over the street:
+// without this each light climbs its wall to the next corner of the mesh.)
+var<private> isle_shut: f32 = 0.0;
+fn isle_lamps() -> vec3f { return vec3f(1.0, 0.87, 0.70) * isle_lit * isle_lit * (0.55 * u.sun.w * isle_shut + 0.07 * city_night()); }
+
 // What the streets of the town on a floor throw about among their walls: no lamp's own, gone some storeys up.
 fn street_lit(high: f32) -> vec3f { return mix(vec3f(0.86, 0.93, 1.0), vec3f(1.0, 0.85, 0.66), 0.45) * 0.032 * exp(-max(high - 90.0, 0.0) / 9.0); }
 
@@ -354,10 +362,12 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         alb = mix(alb, vec3f(0.80, 0.84, 0.89), 0.8 * cover);
     }
     let down = max(82.0 - high, 0.0);
-    let shaft = select(sky_down(down, 5700.0), 1.0 / (1.0 + down * 0.010), flat_);
+    // (The light baked into a whole block knows its own streets.)
+    let isle = i.look.x >= 1350.0;
+    let shaft = select(select(sky_down(down, 5700.0), 1.0 / (1.0 + down * 0.010), flat_), 1.0, isle);
     let open = sky_part * a.g * shaft;
     let nl = dot(N, G.sun.xyz);
-    var col = alb * greyed(around(N, L)) * open * 1.12;
+    var col = alb * greyed(around(N, L)) * open * 1.12 + alb * isle_lamps();
     let lit = i.look.w * smoothstep(-100.0, 20.0, high);
     if (nl > 0.0 && lit > 0.0 && L.sun.r > 1e-5) {
         let s = lit * shade_in(3, i.at + N * 0.4, N).x;
@@ -453,7 +463,12 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     var id = i32(i.part.x + 0.5) - 30;
     // What the program lays on the buildings (town/dress.rs): copings of the matter of their wall, four tenths under
     // its number; metalwork as much over it. Plain pieces all, without windows nor relief.
-    let set_ = i.part.x - round(i.part.x);
+    let isle = kind > 134;
+    // (Under the street and in the passages nothing is quite black.)
+    isle_lit = select(0.0, clamp((i.part.x - f32(id + 30)) / 0.45, 0.24 * max(smoothstep(91.0, 84.0, i.model.y), smoothstep(0.10, 0.0, i.part.y)), 1.0), isle && id < 12);
+    isle_lit *= exp(-0.5 * max(i.model.y - 96.0, 0.0) / 9.0);
+    isle_shut = 1.0 - 0.85 * smoothstep(0.04, 0.35, i.part.y);
+    let set_ = select(i.part.x - round(i.part.x), 0.0, isle);
     let laid = abs(set_) > 0.33;
     // (And real panes, in the windows of town/fronts.rs.)
     let pane = set_ > 0.33 && id == 6;
@@ -1031,7 +1046,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     let down = max(82.0 - high, 0.0);
     // (In a street hardly any is left 300 metres down; the great wells let it in as far as they are wide.)
     let reach = 62.0 + 0.55 * gap;
-    let shaft = select(sky_down(down, reach * reach), 1.0 / (1.0 + down * 0.010), flat_ && !below);
+    let shaft = select(select(sky_down(down, reach * reach), 1.0 / (1.0 + down * 0.010), flat_ && !below), 1.0, isle);
     let sky_here = select(sky_part, min((0.62 * (1.0 - 0.75 * under_ledge) + 0.35 * ledge) * mix(1.9, 1.0, smoothstep(110.0, 330.0, deep)), 1.5), below);
     let open = sky_here * a.g * ao_leaf * shaft;
     // (A sun that grazes the wall would draw nothing but noise out of the relief.)
@@ -1115,6 +1130,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     }
 
     // ------------------------------------------------ the city's own light
+    col += alb * isle_lamps() * a.g;
     if (floored() && night > 0.0 && !ship) {
         col += alb * street_lit(high) * night * a.g * (0.35 + 0.65 * open);
     }

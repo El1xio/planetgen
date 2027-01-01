@@ -1,0 +1,2 @@
+# Le Prisme : triangle en plan, tête coupée d'un seul trait, une fente à l'arête
+a = pierre(extrude2d([(0, 0), (24, 0), (24, 1.5), (13.5, 12), (10.5, 12), (0, 1.5)], 0, 30)) | cut(pierre(xz([(12, 30), (24, 18), (40, 18), (40, 60), (12, 60)], -1, 13))) | cut(sombre(bo(11.2, 12.8, 9, 13, 5, 40)))

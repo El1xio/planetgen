@@ -157,6 +157,20 @@ Le test `stands_on_its_floor` vérifie le plan et dit où voir une terrasse, des
 Les néons des rainures (`neons` dans `recettes_acier_da.py`) sont posés seuls sur les tours et les grandes masses : la plus longue rainure libre d'une face, deux faces au plus.
 Leur teinte et leur force, de jour et de nuit, sont dans `town_shine` (`ground_city_towns.wgsl`, codes 5 à 7).
 
+### Les îlots en relief
+
+Un tiers environ de la ville au plancher est fait d'îlots de 240 m, chacun d'un seul tenant (sortes 135 à 146, `Isle1`..`Isle12`) : une centaine de bâtiments emboîtés, des terrasses, des ruelles
+serrées, des passages sous les maisons, et des descentes qui mènent à une ville basse, 36 m plus bas. Tout est tiré par des règles, à partir d'un numéro (`ilots/`) :
+
+- `plan.py` : le plan d'un îlot (relief, ruelles, `descentes.py`, place des bâtiments en haut et en bas). `REGLE.md` : ce que respectent les 50 formes de `modules/` ; `formes.py` les taille
+  (sculta) dans `formes.npz`, à relancer si l'une change.
+- `sol.py` : la géométrie, à partir des vides de chaque colonne de 3 m. `atelier_ilot.py` (Blender) : devantures, portes, lumières, et la lumière cuite, celle du ciel et celle des lampes à part.
+- `python ilots/faire.py [0 1 ...]` refait tout ou quelques îlots (45 s chacun) et le paquet `ville-plancher-ilots.bin`. Pour en avoir d'autres, supprimer les `plan-N.pkl` de
+  `target/ville/ilots` et changer les graines.
+
+Pour que les îlots se raccordent, une rue de 6 m fait le tour de chacun au niveau 0, et les rues basses sortent toujours aux mêmes endroits (`PORTES`), pareils une fois l'îlot tourné. `isles` (`town/plan/floored.rs`)
+les pose en groupes entre les avenues ; là où un îlot n'a pas de voisin, sa rue basse finit sur un mur. `storeys` (`town/walls.rs`) permet de marcher sous les maisons ; trois tests vérifient qu'on
+descend partout à pied et qu'aucune rue basse ne donne sur le vide. Les lampes se règlent dans `isle_lamps` (`ground_city_tones.wgsl`). Pour voir la ville basse : `planetgen.exe rendu ECP-...@lat,lon,1.8,cap --sous 36`.
 
 ## Ajouter une sorte
 

@@ -1,0 +1,2 @@
+# La Grande Voile : un pied qui s'étale, un pan qui se redresse jusqu'à une lame de 9 m
+a = pierre(xz([(0, 0), (36, 0), (36, 12), (24, 24), (12, 48), (9, 120), (0, 120)], 0, 24) | intersect(yz([(0, 0), (24, 0), (24, 102), (6, 120), (0, 120)], 0, 36)) | intersect(fut(36, 24, 1.8, 0, 120, 18, 12))) | cut(sombre(xz([(40, 9), (33, 12), (22, 21), (9.5, 46), (6, 124), (40, 124)], 10, 14)))

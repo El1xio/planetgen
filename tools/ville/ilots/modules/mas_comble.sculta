@@ -1,0 +1,2 @@
+# Le Comble : un long pan à deux pour un, fendu d'une gorge de 12 m où l'on vient se loger
+a = pierre(xz([(0, 0), (48, 0), (48, 12), (24, 60), (6, 60), (0, 54)], 0, 36) | intersect(fut(48, 36, 2.4, 0, 60, 24, 18))) | cut(pierre(bo(24, 60, 12, 24, -1, 90))) | cut(toit(bo(8, 19, 2, 34, 57.6, 90))) | cut(sombre(bo(20, 26, 16.5, 19.5, 6, 90)))

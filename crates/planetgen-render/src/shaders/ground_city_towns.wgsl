@@ -695,6 +695,8 @@ fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32,
         if (floored()) {
             // (Windows from afar, and lines of light: by day a pane that has the sky in it and a lamp behind, by night the lamp.)
             let c = town_hue(which, own) + 0.08;
+            // (On the ceiling of a passage, in the whole blocks: a lamp, day and night.)
+            if (kind > 134 && N.y < -0.5) { return mix(vec3f(dot(c, vec3f(0.3, 0.5, 0.2))), c, 0.35) * (0.55 * u.sun.w * eye_of_day() + 0.45 * night); }
             let nv = clamp(dot(N, v), 0.02, 1.0);
             let pane_ = city_seen(reflect(-v, N), L, 0.15) * (0.10 + 0.90 * pow(1.0 - nv, 5.0));
             return pane_ * eye_of_day() + mix(vec3f(dot(c, vec3f(0.3, 0.5, 0.2))), c, 0.45) * 0.016 * u.sun.w * eye_of_day() + c * 0.62 * night;

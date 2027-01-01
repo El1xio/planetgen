@@ -59,6 +59,7 @@ fn room(kind: usize) -> [u32; LODS] {
         56..=59 => [200, 1_000, 4_000, 8_000],
         61 | 62 => [100, 400, 2_000, 4_000],
         88 => [40, 100, 400, 800],
+        135..=146 => [40, 200, 800, 3_000],
         89..=94 => [100, 600, 3_000, 1],
         4..=10 | 21 => [500, 4_000, 20_000, 40_000],
         11..=13 => [100, 400, 2_000, 4_000],
@@ -84,6 +85,7 @@ fn passing(kind: usize) -> [u32; LODS] {
         20 => [300, 2_500, 10_000, 10_000],
         36..=49 | 56..=62 | 76..=87 | 99..=106 => [100, 500, 2_500, 2_500],
         88 => [40, 60, 200, 200],
+        135..=146 => [40, 100, 300, 300],
         89..=94 => [40, 200, 200, 0],
         115..=118 => [150, 1_000, 5_000, 5_000],
         119..=131 => [60, 400, 400, 0],
@@ -240,7 +242,7 @@ impl Town {
         let decks = std::sync::Arc::new(decks::Decks::new(|k| all[k].as_ref().map(|f| &f[0]), style));
         for (kind, forms) in all.iter().enumerate().filter_map(|(k, f)| f.as_ref().map(|f| (k, f))) {
             lamps.add(kind, &forms[0]);
-            if !flora_city::is_raised(kind, style) {
+            if !flora_city::is_raised(kind, style) && !flora_city::is_isle(kind) {
                 mouths.add(kind, style, &forms[0]);
             }
         }
@@ -252,7 +254,7 @@ impl Town {
             for _ in 0..hands {
                 s.spawn(|| loop {
                     let Some((forms, form)) = rough.lock().expect("a building").next() else { break };
-                    if let Some(f) = forms.as_mut().filter(|_| rounds::takes(form) && !flora_city::is_raised(form as usize, style)) {
+                    if let Some(f) = forms.as_mut().filter(|_| rounds::takes(form) && !flora_city::is_isle(form as usize) && !flora_city::is_raised(form as usize, style)) {
                         rounds::smooth(&mut f[0], form, style);
                     }
                 });
@@ -274,6 +276,9 @@ impl Town {
                         }
                         let mut from = f[0].i.len();
                         // (The houses of the town on a floor have windows and doors of their own, at their own size.)
+                        if flora_city::is_isle(form as usize) {
+                            continue;
+                        }
                         if dress::takes(form) && !flora_city::is_raised(form as usize, style) {
                             dress::dress(&mut f[0], form, style);
                             let dressed = f[0].i.len();

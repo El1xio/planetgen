@@ -1,0 +1,3 @@
+# La Traversée : une lame haute coupée en biais tranche un long socle ; deux terrasses à 12 m, de part et d'autre
+a = pierre(union([fut(48, 24, 1.8, 0, 12, 24, 12), yz([(0, 0), (36, 0), (36, 60), (30, 60), (0, 30)], 24, 36) | intersect(fut(12, 36, 1.5, 0, 90, 30, 18))])) | cut(toit(bo(1.8, 23, 1.8, 22.2, 9.9, 14))) | cut(toit(bo(37, 46.2, 1.8, 22.2, 9.9, 14))) | cut(sombre(yz([(5, 32.5), (28.5, 56), (28.5, 80), (5, 80)], 28.4, 31.6))) | cut(sombre(bo(28.9, 31.1, 33, 40, 9, 51)))
+t = trappe(8, 16, 7, 7, 9.9, 1.4)

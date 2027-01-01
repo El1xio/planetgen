@@ -1,0 +1,2 @@
+# Le Contrefort : un fût étroit à tête taillée et sa contre-fiche mince qui descend jusqu'au sol
+a = pierre(union([xz([(0, 0), (12, 0), (12, 36), (0, 48)], 12, 24) | intersect(fut(12, 12, 1.8, -1, 60, 6, 18)), yz([(0, 0), (13, 0), (13, 32), (0, 6)], 3, 9)])) | cut(sombre(yz([(1.5, 7.5), (11, 26.5), (11, 50), (1.5, 50)], 5.2, 6.8)))

@@ -1,0 +1,2 @@
+# Le Menton : un prisme penché en avant dont le dessous à 45 degrés (de 24 à 36 m) se couche sur un genou
+a = pierre(xz([(0, 0), (24, 0), (24, 24), (36, 36), (36, 60), (12, 60), (0, 36)], 0, 24) | intersect(fut(36, 24, 1.8, 0, 90, 18, 12))) | cut(pierre(yz([(6, 60), (24, 42), (30, 42), (30, 90), (6, 90)], -1, 40))) | cut(sombre(xz([(-5, 29), (1.4, 29), (14, 54.2), (14, 90), (-5, 90)], 4.9, 7.1)))

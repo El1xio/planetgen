@@ -1,0 +1,2 @@
+# Dévers : une tour couchée à 2 pour 1 sur sa voisine, coiffée d'une pente qui monte vers le vide
+a = pierre(xz([(0, 0), (24, 0), (36, 24), (36, 60), (12, 36), (12, 24)], 0, 24) | intersect(fut(36, 24, 1.8, -1, 99, 18, 12))) | cut(toit(xz([(15, 36.9), (33, 54.9), (33, 90), (15, 90)], 1.8, 22.2))) | cut(sombre(bo(33, 40, 13.85, 16.15, 27, 51)))

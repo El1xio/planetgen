@@ -121,7 +121,7 @@ const HORIZON: usize = DISTANT + KINDS;
 const UNDERFOOT: usize = HORIZON + KINDS;
 const LISTS: usize = UNDERFOOT + flora::SMALL.len();
 /// Lists there is room for: those, or the ones of a city (town.rs). As in the shaders.
-const MOST_LISTS: usize = 690;
+const MOST_LISTS: usize = 920;
 const _: () = assert!(LISTS <= MOST_LISTS && town::LISTS <= MOST_LISTS);
 const ROOM_UNDERFOOT: [u32; flora::SMALL.len()] = [70_000, 14_000, 14_000, 20_000, 24_000];
 const ROOM_CAVES: u32 = 48;

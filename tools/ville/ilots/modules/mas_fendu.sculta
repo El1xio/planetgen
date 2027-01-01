@@ -1,0 +1,3 @@
+# Le Fendu : une montagne à 45 degrés tranchée en deux, une moitié plus basse, et une gorge de 12 m entre elles
+a = pierre(union([xz([(0, 0), (24, 0), (24, 54), (18, 54), (0, 36)], 0, 48), xz([(36, 0), (60, 0), (60, 18), (42, 36), (36, 36)], 0, 48), bo(23, 37, 36, 48, 0, 24)]) | intersect(fut(60, 48, 2.4, 0, 54, 30, 24))) | cut(pierre(extrude2d([(12, -1), (48, -1), (48, 0), (36, 12), (24, 12), (12, 0)], -1, 90)))
+s = sombre(bo(28.5, 31.5, 35.8, 36.2, 3, 21))
