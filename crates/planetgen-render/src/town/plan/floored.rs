@@ -1252,6 +1252,9 @@ fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, plates: Vec<Built>, lane
     put(quays, 900.0, 7_000, PAVEMENT, false);
     put(plates, 3000.0, 9_600, told(1), false);
     let (people, things): (Vec<Built>, Vec<Built>) = p.wares.into_iter().partition(|b| PEOPLE.contains(&b.kind));
+    // (The stairs of the rifts are of the matter of the floor they lead to, and seen from as far as the quays.)
+    let (stairs, things): (Vec<Built>, Vec<Built>) = things.into_iter().partition(|b| b.kind == STAIR);
+    put(stairs, 900.0, 7_000, PAVEMENT, false);
     put(things, 700.0, 2_600, told(1), false);
     put(people, 700.0, 1_100, told(0), false);
     q.batches.extend(lanes);
