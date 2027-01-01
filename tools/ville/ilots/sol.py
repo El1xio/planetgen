@@ -75,7 +75,7 @@ def solide(V):
     return S
 
 
-def marches(T, xy, z, m=STONE):
+def marches(T, xy, z, m=DECK):
     """Une maille en pente raide : des marches de 30 cm, le dessus et le devant de chacune."""
     selon_x = abs(z[1] - z[0]) > abs(z[3] - z[0])
     a, b = z[0], (z[1] if selon_x else z[3])
@@ -136,10 +136,11 @@ def terrain(p, V, B, fin):
                         ci, cj = max(ci, min(h0, hi[i])), max(cj, min(h1, hi[j]))
                     # Un garde-corps là où l'on tomberait.
                     if fin and hi[0] == CIEL and g != "fond" and V[v][u][-1][0].max() < lo.min() - 2.4 and not plein(x, y, lo.min() + 1) and not plein(u, v, lo.min() - 1.5) and not plein(u, v, lo.min() + 1):
-                        z, e = float(min(lo[i], lo[j])), .28
-                        lo3 = (3 * x + (3 - e if dx > 0 else 0), 3 * y + (3 - e if dy > 0 else 0), z - .1)
-                        hi3 = (3 * x + (e if dx < 0 else 3), 3 * y + (e if dy < 0 else 3), float(max(lo[i], lo[j])) + 1.1)
-                        T.boite(lo3, hi3, TRIM, ("-z",))
+                        # (Il suit la pente des marches.)
+                        I, J = ((np.array((*xy[k], lo[k])), np.array((*xy[k], lo[k])) - (.28 * dx, .28 * dy, 0)) for k in (i, j))
+                        for q in ((I[0], J[0]), (J[1], I[1]), (I[1], I[0]), (J[0], J[1])):
+                            T.quad([q[0] - (0, 0, .1), q[1] - (0, 0, .1), q[1] + (0, 0, 1.1), q[0] + (0, 0, 1.1)], TRIM)
+                        T.quad([q + (0, 0, 1.1) for q in (I[0], J[0], J[1], I[1])], TRIM)
     return T
 
 

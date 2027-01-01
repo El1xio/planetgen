@@ -8,7 +8,7 @@ use glam::{DVec3, Vec2, vec2};
 
 use super::plan::Quarter;
 use super::roofs::over;
-use crate::flora_city::{CITY_FORMS, CityMesh, Style, is_isle, is_raised, is_small, natural};
+use crate::flora_city::{CITY_FORMS, CityMesh, Make, Style, is_isle, is_raised, is_small, natural};
 use crate::ground::LOWEST;
 
 /// Width of the cells, metres; most of them a side (the greatest ports have wider ones).
@@ -31,8 +31,8 @@ const CLIMB: f64 = 100.0;
 pub const FEEL: f32 = 250.0;
 
 /// What a building fills, seen from above: from where to where in each cell, as parts of its height.
-/// shortcut: one span a cell, so what hangs over a terrace fills it; the whole blocks of the town on a floor, where one walks
-/// under houses, have a list a cell: from where in `cells` each begins.
+/// shortcut: one span a cell, so what hangs over a terrace fills it; the whole blocks of the town on a floor and its stairs, where
+/// one walks under what is above, have a list a cell: from where in `cells` each begins.
 struct Shape {
     n: usize,
     cells: Vec<[f32; 2]>,
@@ -52,7 +52,7 @@ impl Solids {
                 // (Its own statement: the lock is let go before the work.)
                 let next = left.lock().unwrap_or_else(|e| e.into_inner()).next();
                 let Some((kind, x)) = next else { break };
-                *x = Some(if is_isle(kind) { storeys(meshes[kind], natural(CITY_FORMS[kind])[0]) } else { shape(meshes[kind], natural(CITY_FORMS[kind])[0], is_small(kind)) });
+                *x = Some(if is_isle(kind) || kind == 133 && style == Style::Steel(Make::Floored) { storeys(meshes[kind], natural(CITY_FORMS[kind])[0]) } else { shape(meshes[kind], natural(CITY_FORMS[kind])[0], is_small(kind)) });
             }
         };
         std::thread::scope(|s| (0..HANDS).for_each(|_| drop(s.spawn(work))));
@@ -321,6 +321,29 @@ mod tests {
             println!("{kind}: {} m2 to walk on, {} of them below, {doors:?} half metres of lower streets on its sides", seen.len() / 4, all / 4);
             assert!(all > 4 * 800 && doors.iter().all(|d| *d >= 18), "{kind}: {doors:?}");
         }
+    }
+
+    /// Up the stairs of a rift, from a terrace to the next.
+    #[test]
+    fn one_climbs_out_of_a_rift() {
+        let style = Style::Steel(Make::Floored);
+        let s = storeys(&flora_city::meshes(CITY_FORMS[133], style)[0], 20.0);
+        let mut solids: Vec<Shape> = (0..133).map(|_| Shape { n: 1, cells: vec![[1.0, 0.0]], firsts: vec![] }).collect();
+        solids.push(s);
+        let wall = Wall { c: Vec2::ZERO, half: 10.0, way: Vec2::X, foot: 0.0, tall: 31.2, kind: 133 };
+        let w = Walls { middle: DVec3::Y, east: DVec3::X, south: DVec3::Z, radius: 1e6, walls: vec![wall], solids: Arc::new(Solids(solids, style)) };
+        // (Its back, where it comes out, is at -y here.)
+        let way = [vec2(-7.8, 6.0), vec2(-7.8, 2.2), vec2(7.8, 2.2), vec2(7.8, -2.2), vec2(-7.8, -2.2), vec2(-7.8, 2.2), vec2(7.8, 2.2), vec2(7.8, -2.2), vec2(-7.8, -2.2), vec2(-7.8, -4.0)];
+        let mut feet = 0.0;
+        for l in way.windows(2) {
+            for k in 0..=80 {
+                let p = l[0].lerp(l[1], k as f32 / 80.0);
+                let now = w.under(p, feet).unwrap_or(0.0);
+                assert!(now > feet - 0.7 && w.tight(p, now).is_none(), "at {p}, {feet} then {now}");
+                feet = now;
+            }
+        }
+        assert!((feet - 30.0).abs() < 0.1, "{feet}");
     }
 
     /// Out of the lower streets of a whole block one comes into those of the next, or up against a wall: never over the void.

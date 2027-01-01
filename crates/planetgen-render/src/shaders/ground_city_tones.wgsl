@@ -393,7 +393,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         if (high < 0.0) { col += alb * canyon_lit(deep) * 0.6 * night; }
     }
     if (night > 0.0 && id == 7 && !small && high > 0.0 && city_style() == 0) { col += cleft_light(i.part.y * 0.8, N, high, own, 0.0) * (alb * 1.3 + 0.022) * night * 1.4; }
-    if (night > 0.0 && high > 0.0 && !small && !(of_port && flat_)) { col += alb * town_lit(N.y, i.part.y * a.g) * night; }
+    if (night > 0.0 && high > 0.0 && !small && !((of_port || floored() && i.tone.y > 0.9) && flat_)) { col += alb * town_lit(N.y, i.part.y * a.g) * night; }
     else if (night > 0.0 && high > 0.0 && !small) {
         // (Floors and quays: all that `house` lights them with, or they go black where this takes over.)
         col += alb * town_fill(N.y) * a.g * night;
@@ -439,7 +439,8 @@ fn speeder_flash(own: vec2f, side: f32) -> vec3f {
     return select(vec3f(0.03, 0.16, 1.0), vec3f(1.0, 0.03, 0.02), left && speeder_model(own.x) == 6) * lit_;
 }
 
-fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec4f {
+fn house(i_: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec4f {
+    var i = i_;
     mist_at = turned / 6.2831853;
     let rel = i.at - G.eye.xyz;
     let dist = length(rel);
@@ -468,6 +469,12 @@ fn house(i: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> vec
     isle_lit = select(0.0, clamp((i.part.x - f32(id + 30)) / 0.45, 0.24 * max(smoothstep(91.0, 84.0, i.model.y), smoothstep(0.10, 0.0, i.part.y)), 1.0), isle && id < 12);
     isle_lit *= exp(-0.5 * max(i.model.y - 96.0, 0.0) / 9.0);
     isle_shut = 1.0 - 0.85 * smoothstep(0.04, 0.35, i.part.y);
+    if (isle && id == 5 && N.y > 0.75) {
+        // (Its ground is the pavement of the town, without a seam: the light of its own lamps ends before its edge. Paler in the lower town.)
+        own = vec2f(0.24, 0.9);
+        i.tone.y = 1.0 + 1.6 * smoothstep(84.0, 66.0, i.model.y);
+        isle_lit *= max(smoothstep(120.0, 112.0, max(abs(i.model.x), abs(i.model.z))), smoothstep(84.0, 80.0, i.model.y));
+    }
     let set_ = select(i.part.x - round(i.part.x), 0.0, isle);
     let laid = abs(set_) > 0.33;
     // (And real panes, in the windows of town/fronts.rs.)
@@ -746,6 +753,8 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         a = vec4f(0.5, 1.0, 0.1, 1.0);
         b = vec4f(0.5, 0.5, 0.0, grain3(vec3f(floor(uv / 4.0), own.y * 41.0)).x);
     }
+    // (The ground of a whole block and the fronts of its steps have no slots of glass.)
+    if (isle && id == 5) { a.a = 0.0; }
     a.g *= shut_in;
     a.r = clamp(a.r + stains * (1.0 - a.a), 0.0, 1.0);
     behind = vec4f(0.0);
