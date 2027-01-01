@@ -107,7 +107,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
     }
     if let Some([lat, lon, m, heading]) = a.place {
         let (la, lo) = (lat.to_radians(), lon.to_radians());
-        let mut g = GroundCam { dir: [la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()], altitude: m, heading: heading.to_radians(), tilt: 0.0 };
+        let mut g = GroundCam { dir: [la.cos() * lo.sin(), la.sin(), la.cos() * lo.cos()], altitude: m, heading: heading.to_radians(), tilt: 0.0, small: planetgen_render::smaller(&app.preset) };
         g.lean(0.0);
         app.view.ground = Some(g);
     }
@@ -172,7 +172,7 @@ pub fn run(a: &Args) -> anyhow::Result<()> {
         let mut shoot = None;
         if let (Some(n), Some((k, _, ended))) = (acts.as_mut(), act) {
             if *n % 6 == 0 || ended.is_some() {
-                eprintln!("{n:4} {k} : {}", app.plate_state());
+                eprintln!("{n:4} {k} ({:.2} s) : {}", t0.elapsed().as_secs_f32(), app.plate_state());
             }
             shoot = ended.map(|i| path.with_file_name(format!("{}-{:02}.png", path.file_stem().unwrap_or_default().to_string_lossy(), i + 1)));
             *n += 1;

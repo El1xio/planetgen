@@ -885,15 +885,15 @@ impl Generator {
     }
 
     fn ground_shared(&self) -> GroundShared {
-        GroundShared { pipes: self.ground.clone(), hd: self.hd.clone(), relief_bgl: self.relief_bgl.clone() }
+        GroundShared { pipes: self.ground.clone(), hd: self.hd.clone(), relief_bgl: self.relief_bgl.clone(), materials: self.materials.clone() }
     }
 
     /// The work that compiles what `start_ground_patch` needs for `preset`, for a thread of its
     /// own: seconds, the first time on a machine.
     pub fn ground_preparation(&self, device: &wgpu::Device, preset: &Preset) -> impl FnOnce() + Send + 'static {
-        let (shared, device, biota, simulated) = (self.ground_shared(), device.clone(), preset.biota(), preset.simulation() > 0.0);
+        let (shared, device, biota, simulated, bare) = (self.ground_shared(), device.clone(), preset.biota(), preset.simulation() > 0.0, preset.has_bare_ground());
         move || {
-            shared.passes(&device, biota, simulated);
+            if bare { shared.bare_passes(&device, simulated) } else { shared.passes(&device, biota, simulated) };
         }
     }
 
@@ -904,12 +904,17 @@ impl Generator {
         u.v[26][3] = if on { 1.0 } else { 0.0 };
         // The grid of the planet around it, whatever the patch's own size.
         u.hd[1] = geology::RESOLUTION as f32;
+        let bare = ground && preset.has_bare_ground();
+        if bare {
+            // (Free in all its passes but that one, `bare_make`.)
+            u.v[8][3] = f32::from(u8::from(body_class(preset) == BodyClass::Arid && preset.atmosphere.enabled));
+        }
         let sim = self.simulation(device, queue, preset, geology::RESOLUTION, (&rv.0, &rv.1), u.v[26][3]);
         let air = if ground { self.climate_of_ground(device, queue, preset) } else { self.climate(device, queue, preset) };
         let mut job = self.begin(device, u, spec.size, 1, (&rv.0, &rv.1), sim.as_ref(), air.as_ref());
-        if ground && air.is_some() {
+        if ground && air.is_some() || bare {
             let shared = self.ground_shared();
-            (job.materials, job.relief) = shared.passes(device, preset.biota(), sim.is_some());
+            (job.materials, job.relief) = if bare { shared.bare_passes(device, sim.is_some()) } else { shared.passes(device, preset.biota(), sim.is_some()) };
             let pipes = shared.pipes(device);
             // Thirty metres on the Earth, in texels; hardly four where the rock itself is modelled.
             let rocky = preset.biota() == PROVENCE;
@@ -1296,6 +1301,8 @@ struct GroundPipes {
     calanques: [OnceLock<wgpu::ComputePipeline>; 2],
     relief_hd: wgpu::ComputePipeline,
     materials: Variants,
+    /// The worlds without a living ground: smooth relief, simulated one.
+    bare: [OnceLock<wgpu::ComputePipeline>; 2],
     smooth: wgpu::ComputePipeline,
     carve: wgpu::ComputePipeline,
 }
@@ -1305,9 +1312,24 @@ struct GroundShared {
     pipes: Arc<OnceLock<GroundPipes>>,
     hd: Arc<OnceLock<Hd>>,
     relief_bgl: wgpu::BindGroupLayout,
+    /// The usual materials pass, whose bindings the one of the bare worlds has.
+    materials: wgpu::ComputePipeline,
 }
 
 impl GroundShared {
+    /// Materials and relief for a world without a living ground.
+    fn bare_passes(&self, device: &wgpu::Device, simulated: bool) -> (wgpu::ComputePipeline, wgpu::ComputePipeline) {
+        let pipes = self.pipes(device);
+        let make = || {
+            let (entry_point, source, like) = if simulated { ("materials_hd", SHADER_HD, &self.hd(device).materials) } else { ("materials_main", SHADER, &self.materials) };
+            let source = bare(source);
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("planetgen bare ground"), source: wgpu::ShaderSource::Wgsl(source.as_str().into()) });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("bare ground"), bind_group_layouts: &[Some(&like.get_bind_group_layout(0))], ..Default::default() });
+            crate::pipelines::compute(device, &format!("ground-bare-{entry_point}"), &source, &module, Some(&layout), entry_point)
+        };
+        (pipes.bare[simulated as usize].get_or_init(make).clone(), if simulated { &pipes.relief_hd } else { &pipes.relief }.clone())
+    }
+
     fn hd(&self, device: &wgpu::Device) -> &Hd {
         self.hd.get_or_init(|| Hd::new(device))
     }
@@ -1335,6 +1357,32 @@ impl GroundShared {
         (materials, pipes.calanques[simulated as usize].get_or_init(make).clone())
     }
 }
+
+/// The materials of a world without a living ground, as its ground view reads them: the colours it has
+/// from orbit, and in place of the normal what the ground is made of; the slope that normal stands for
+/// goes with the material (the dunes seen from orbit are in it, and not in the heights).
+fn bare(source: &str) -> String {
+    let source = source.replace("\r\n", "\n");
+    let (surface, material) = ("i32(id.z), m.surface);", "i32(id.z), m.material);");
+    debug_assert!(source.contains(surface) && source.contains(material));
+    exact(&source.replace(surface, "i32(id.z), bare_make(id, n, m.surface.xyz));").replace(material, "i32(id.z), vec4f(m.material.xy, bare_slope(id, n, m.surface.xyz)));")) + BARE
+}
+
+/// Steep ground is rock; where there is air, the wind heaps sand on some of the plains.
+const BARE: &str = "
+fn bare_make(id: vec3u, n: u32, normal: vec3f) -> vec4f {
+    let d = field_dir(id.z, (vec2f(id.xy) + 0.5) / f32(n));
+    let steep = smoothstep(0.02, 0.10, 1.0 - dot(normal, d));
+    let sand = g.v[8].w * smoothstep(0.05, 0.35, fbm(d * 23.0 + g.v[5].zxy, 5, 2.1, 0.55)) * (1.0 - steep);
+    return vec4f(0.0, 0.0, sand, mix(0.30, 1.0, steep));
+}
+// Along the axes the normal was worked out on.
+fn bare_slope(id: vec3u, n: u32, normal: vec3f) -> vec2f {
+    let d = field_dir(id.z, (vec2f(id.xy) + 0.5) / f32(n));
+    let t1 = normalize(cross(select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(d.y) > 0.99), d));
+    return -vec2f(dot(normal, t1), dot(normal, cross(d, t1))) / max(dot(normal, d), 0.05);
+}
+";
 
 fn exact(source: &str) -> String {
     let source = source.replace("fn height_at(", "fn height_nearest(").replace("height_at(", "height_between(");
@@ -1389,7 +1437,7 @@ impl GroundPipes {
                     cache: None,
                 })
             });
-            GroundPipes { smooth, carve, relief: a.join().expect("relief"), calanques: Default::default(), relief_hd: b.join().expect("relief hd"), materials: std::array::from_fn(|_| OnceLock::new()) }
+            GroundPipes { smooth, carve, relief: a.join().expect("relief"), calanques: Default::default(), relief_hd: b.join().expect("relief hd"), materials: std::array::from_fn(|_| OnceLock::new()), bare: Default::default() }
         })
     }
 }
@@ -1525,6 +1573,17 @@ mod tests {
         use wgpu::naga::{front::wgsl, valid};
         for v in [0, variant(TROPICAL), variant(DESERT - 1), variant(DESERT), variant(ARID - 1), variant(ARID), variant(GRASS - 1), variant(GRASS), variant(COLD - 1), variant(COLD), variant(BIOTAS.len() as u32)] {
             let text = living_source(v);
+            let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+            if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
+                panic!("{}", e.emit_to_string(&text));
+            }
+        }
+    }
+
+    #[test]
+    fn bare_shaders_are_valid() {
+        use wgpu::naga::{front::wgsl, valid};
+        for text in [bare(SHADER), bare(SHADER_HD)] {
             let m = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
             if let Err(e) = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m) {
                 panic!("{}", e.emit_to_string(&text));

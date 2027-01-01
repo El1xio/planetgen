@@ -782,6 +782,12 @@ impl Preset {
         self.is_living() || self.code.to_ascii_uppercase().starts_with("SHS-") && self.atmosphere.enabled && !self.is_city_world() && !self.gas.enabled && self.liquid.emission <= 0.0
     }
 
+    /// Solid ground without a climate of its own: moons, deserts, ices, lava. One walks on it as the
+    /// view from orbit has it, without plants.
+    pub fn has_bare_ground(&self) -> bool {
+        !self.gas.enabled && !self.stellar.enabled && !self.is_city_world() && !self.has_living_ground()
+    }
+
     /// The flora of the worlds that belong to a single one (monobiomes.wgsl, flora.rs), 0 for
     /// the others. Read from the code's prefix: no setting to store, so that every code and
     /// file made before has it too.

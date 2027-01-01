@@ -264,7 +264,7 @@ derrière elles. Seul l'aspect de l'eau en dépend : ni les côtes, ni le relief
 
 ![Le même monde habitable depuis 400 km, puis au ras du sol : savane, forêt boréale, aube](docs/images/sol.png)
 
-Sur les mondes habitables, la molette descend sans coupure de l'orbite à 1,80 m du sol, et « Se poser » y va tout seul. Le terrain est recalculé autour de
+Sur tous les mondes solides (lunes, déserts, glaces et laves compris), la molette descend sans coupure de l'orbite à 1,80 m du sol, et « Se poser » y va tout seul. Le terrain est recalculé autour de
 la caméra, de plus en plus fin, et la vue se penche vers l'horizon en approchant.
 
 - **Végétation par climat** : conifères, feuillus, géants tropicaux, acacias et buissons, là où le biome les place, aux

@@ -246,9 +246,10 @@ impl Town {
         }
         // (Those above look for flat roofs and tips, and the lamps for the first of equal corners: only then are the rounds made
         // round. One bumps into those; then come handrails and ladders, and what stands before the shops.)
+        let hands = std::thread::available_parallelism().map_or(8, |n| n.get());
         let rough = std::sync::Mutex::new(all.iter_mut().zip(CITY_FORMS));
         std::thread::scope(|s| {
-            for _ in 0..8 {
+            for _ in 0..hands {
                 s.spawn(|| loop {
                     let Some((forms, form)) = rough.lock().expect("a building").next() else { break };
                     if let Some(f) = forms.as_mut().filter(|_| rounds::takes(form) && !flora_city::is_raised(form as usize, style)) {
@@ -263,7 +264,7 @@ impl Town {
         let bare = std::sync::Mutex::new(all.iter_mut().zip(CITY_FORMS).zip(&mut added));
         let plots = std::sync::Mutex::new(Vec::new());
         std::thread::scope(|s| {
-            for _ in 0..8 {
+            for _ in 0..hands {
                 s.spawn(|| loop {
                     let Some(((forms, form), added)) = bare.lock().expect("a building").next() else { break };
                     if let Some(f) = forms {

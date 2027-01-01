@@ -32,8 +32,9 @@ mod types;
 mod variants;
 use planetgen_render::{GROUND_BELOW, GroundCam, Layer, Legend, Programs, Renderer, View, axis_tilt, detail_patch, spin_angle};
 
-/// Nearer than this (planet radii) the ground of a living world is made ready.
-const PREPARE_BELOW: f32 = 2.5;
+/// Nearer than this (planet radii) the ground of a world is made ready: well before one gets there, so that
+/// the way down never waits for it.
+const PREPARE_BELOW: f32 = 12.0;
 /// Turn of the camera on itself with the right button, radians per point.
 const LOOK_SPEED: f32 = 0.002;
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -94,7 +95,7 @@ struct Args {
     /// Calque affiché, par sa place dans le menu (0 : aucun).
     #[arg(long = "calque", alias = "layer", value_parser = layer)]
     layer: Option<Layer>,
-    /// Vol à tant de mètres du sol (mondes vivants).
+    /// Vol à tant de mètres du sol (tous les mondes solides).
     #[arg(long)]
     altitude: Option<f64>,
     /// Code d'une planète, seule (avec --mode planete).
@@ -2095,7 +2096,7 @@ impl App {
             g.glide(&self.preset, -d.x as f64 * m, d.y as f64 * m);
         } else if response.dragged_by(egui::PointerButton::Secondary) {
             g.heading += d.x as f64 * 0.005;
-            self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, std::f64::consts::PI) - GroundCam::natural_tilt(g.altitude);
+            self.lean = (g.tilt - d.y as f64 * 0.005).clamp(0.0, std::f64::consts::PI) - g.natural_tilt();
             self.lean_left = 0.0;
             g.lean(self.lean);
         }
@@ -2145,7 +2146,7 @@ impl App {
         if self.flight.is_some() {
             return;
         }
-        // The living worlds let one down to their ground, made ready as one comes near.
+        // All but the giants and the stars let one down to their ground, made ready as one comes near.
         let lands = planetgen_render::can_land(&self.preset);
         let ready = lands && self.view.camera.distance < PREPARE_BELOW && self.renderer.prepare_ground(&rs.device, &rs.queue, &self.generator, &self.preset);
         let closest = if ready { GROUND_BELOW * 0.99 } else if lands { GROUND_BELOW } else { 1.15 };
@@ -2321,7 +2322,7 @@ impl App {
                 ui.toggle_value(&mut self.gallery.open, "Une planète par type")
                     .on_hover_text("Une planète de chaque type, à ouvrir d'un clic, et la liste des types habitables, que tu choisis");
                 let lands = !flat && self.planet.is_some() && !self.dirty && planetgen_render::can_land(&self.preset);
-                let hint = if lands { "Descend jusqu'au sol, à hauteur d'homme, dans un bel endroit de cette planète (un autre à chaque clic). ZQSD pour marcher, clic droit pour regarder autour" } else { "On ne peut se poser que sur un monde habitable" };
+                let hint = if lands { "Descend jusqu'au sol, à hauteur d'homme, dans un bel endroit de cette planète (un autre à chaque clic). ZQSD pour marcher, clic droit pour regarder autour" } else { "Ni les géantes ni les étoiles n'ont de sol où se poser" };
                 if ui.add_enabled(lands, egui::Button::new("Se poser")).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
                     self.set_down = true;
                 }

@@ -66,7 +66,7 @@ impl App {
     /// itself to how it stands at such a height.
     fn recount(&mut self, g: &mut GroundCam, by: f64) {
         g.altitude = (g.altitude + by).max(LOWEST);
-        let lean = g.tilt - GroundCam::natural_tilt(g.altitude);
+        let lean = g.tilt - g.natural_tilt();
         self.lean_left += lean - self.lean;
         self.lean = lean;
     }
@@ -222,6 +222,6 @@ impl App {
             Perch::Plate(plate) => { let q = plate.place(DVec3::from(g.dir)); format!("sur la plateforme, en {:.1} {:.1}", q.x, q.y) }
             Perch::Roof => "sur un toit".into(),
         });
-        format!("oeil {eye:.2}, altitude {:.2}, inclinaison {:.3}, obstacle à {:?}, {}", g.map_or(0.0, |g| g.altitude), g.map_or(0.0, |g| g.tilt), self.solid_away.map(|d| d.round()), at.unwrap_or("en l'air".into()))
+        format!("distance {:.4}, oeil {eye:.2}, altitude {:.2}, inclinaison {:.3}, obstacle à {:?}, {}", self.view.camera.distance, g.map_or(0.0, |g| g.altitude), g.map_or(0.0, |g| g.tilt), self.solid_away.map(|d| d.round()), at.unwrap_or("en l'air".into()))
     }
 }

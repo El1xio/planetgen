@@ -187,7 +187,7 @@ impl Seeker {
         let (from, to) = (q.dir(p, self.radius), q.dir(c, self.radius));
         let east = DVec3::Y.cross(from).normalize_or(DVec3::X);
         let heading = (to - from).dot(east).atan2((to - from).dot(from.cross(east)));
-        GroundCam { dir: from.to_array(), altitude: eye as f64, heading, tilt: (far as f64).atan2((eye - 0.45 * high) as f64) }
+        GroundCam { dir: from.to_array(), altitude: eye as f64, heading, tilt: (far as f64).atan2((eye - 0.45 * high) as f64), small: (6.371e6 / self.radius).max(1.0) }
     }
 
     /// The nearest place where the city stands: one may be over the sea.

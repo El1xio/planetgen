@@ -156,6 +156,14 @@ pub struct GroundCam {
     /// straight up.
     pub heading: f64,
     pub tilt: f64,
+    /// How much smaller than the Earth the world is: from high up the view changes by what fills it,
+    /// not by the metres, so that leaving the orbit shows on no world.
+    pub small: f64,
+}
+
+/// How many times smaller than the Earth a world is, at least 1.
+pub fn smaller(p: &Preset) -> f64 {
+    (6.371e6 / radius(p)).max(1.0)
 }
 
 /// Local east, up and north at a planet-fixed direction.
@@ -176,7 +184,7 @@ impl GroundCam {
         // The top of the screen.
         let up = fixed(Vec3::Y);
         let heading = up.dot(east).atan2(up.dot(north));
-        GroundCam { dir: dir.to_array(), altitude: (eye.length() as f64 - 1.0) * radius(p), heading, tilt: 0.0 }
+        GroundCam { dir: dir.to_array(), altitude: (eye.length() as f64 - 1.0) * radius(p), heading, tilt: 0.0, small: smaller(p) }
     }
 
     /// Yaw, pitch and distance of the orbit camera above the same point.
@@ -187,11 +195,22 @@ impl GroundCam {
 
     /// How far the camera leans by itself at an altitude: straight down from orbit, towards the
     /// horizon near the ground.
-    pub fn natural_tilt(altitude: f64) -> f64 {
+    pub fn natural_tilt(&self) -> f64 {
+        let altitude = self.counted();
         let t = ((altitude / 150.0).ln() / (400_000.0f64 / 150.0).ln()).clamp(0.0, 1.0);
         // On foot, straight ahead.
         let foot = 1.0 - smooth(2f64.ln(), 90f64.ln(), altitude.max(1.0).ln());
         72f64.to_radians() * (1.0 - t * t * (3.0 - 2.0 * t)) + 13f64.to_radians() * foot
+    }
+
+    /// The altitude the look goes by: the true one near the ground, that of as large a view of the Earth
+    /// where the orbit begins.
+    fn counted(&self) -> f64 {
+        if self.small <= 1.0 {
+            return self.altitude;
+        }
+        let top = (GROUND_BELOW as f64 - 1.0) * 6.371e6 / self.small;
+        self.altitude * self.small.powf(smooth(1000f64.ln(), top.ln().max(7.5), self.altitude.max(1.0).ln()))
     }
 
     /// Moves over the ground, metres to the right and ahead of the view.
@@ -214,7 +233,7 @@ impl GroundCam {
     pub fn rise(&mut self, p: &Preset, view: &View, factor: f64, lean: &mut f64) -> bool {
         self.altitude = (self.altitude * factor).max(lowest(p));
         if factor > 1.0 {
-            let k = smooth(90_000.0, 300_000.0, self.altitude);
+            let k = smooth(90_000.0, 300_000.0, self.counted());
             let (yaw, pitch, distance) = self.to_orbit(p, view);
             let mut above = *view;
             above.camera = Camera { yaw, pitch, distance, gaze: None, ..view.camera };
@@ -229,12 +248,12 @@ impl GroundCam {
 
     /// Leans the camera, `extra` radians further than it does by itself.
     pub fn lean(&mut self, extra: f64) {
-        self.tilt = (Self::natural_tilt(self.altitude) + extra).clamp(0.0, std::f64::consts::PI);
+        self.tilt = (self.natural_tilt() + extra).clamp(0.0, std::f64::consts::PI);
     }
 
     /// Field of view, wider near the ground.
     pub fn fov(&self) -> f64 {
-        let t = ((self.altitude / 1500.0).ln() / (300_000.0f64 / 1500.0).ln()).clamp(0.0, 1.0);
+        let t = ((self.counted() / 1500.0).ln() / (300_000.0f64 / 1500.0).ln()).clamp(0.0, 1.0);
         (52.0 + (32.0 - 52.0) * t * t * (3.0 - 2.0 * t)).to_radians()
     }
 
@@ -259,9 +278,18 @@ pub fn radius(p: &Preset) -> f64 {
     1000.0 * if p.physical.radius_km > 0.0 { p.physical.radius_km } else { 6371.0 * p.size.max(0.1) } as f64
 }
 
+/// How far over the ground the eye is at an altitude, when the ground stands `over` the sphere the orbit
+/// goes by (planet radii).
+fn from_afar(altitude: f64, over: f64) -> f64 {
+    let begins = altitude.max(0.05);
+    // (Within bounds, so that it always falls with the altitude: some worlds rise higher than the orbit.)
+    let share = (1.0 - over / begins).clamp(0.35, 3.0);
+    altitude * share.powf(smooth(0.005f64.ln(), 0.05f64.ln(), altitude.max(1e-9).ln()))
+}
+
 /// How much the view is that from orbit: 0 near the ground, 1 from high up.
 fn far_look(cam: &GroundCam) -> f64 {
-    smooth(5f64.ln(), 150f64.ln(), (cam.altitude / 1000.0).max(1e-3).ln())
+    smooth(5f64.ln(), 150f64.ln(), (cam.counted() / 1000.0).max(1e-3).ln())
 }
 
 /// How much of the care the pictures from near the ground get (fs_composite).
@@ -278,7 +306,11 @@ pub(crate) fn foot(cam: &GroundCam) -> f32 {
 /// Metres per unit of height: real ones near the ground, those of the look from orbit above.
 fn per_height(p: &Preset, cam: &GroundCam) -> f64 {
     let real = planetgen_core::facts(p).km_per_height as f64 * 1000.0 * if p.is_city_world() { LEVELLED } else { 1.0 };
-    real + (p.terrain.displacement as f64 * radius(p) - real) * far_look(cam)
+    let shown = p.terrain.displacement as f64 * radius(p);
+    // (Where next to nothing weighs the real ones are larger than what is seen from orbit: a bare world
+    // keeps the shape it had from there, or the ground would swell as one comes down.)
+    let real = if p.has_bare_ground() { real.min(shown) } else { real };
+    real + (shown - real) * far_look(cam)
 }
 
 /// Height the look from orbit takes for the surface on a world without a sea, above its sea level
@@ -309,7 +341,8 @@ fn half_size(p: &Preset, level: usize) -> f64 {
     (if up_close(p) { CLOSER } else { FINEST }) * WIDER.powi(level as i32)
 }
 fn levels(p: &Preset) -> usize {
-    LEVELS + up_close(p) as usize
+    // (None wider than the world itself: it would fold over.)
+    (2..LEVELS + up_close(p) as usize).take_while(|&k| half_size(p, k) < 0.9 * radius(p)).last().map_or(2, |k| k + 1)
 }
 
 /// `Preset::biota`, or the number of the city worlds.
@@ -319,7 +352,7 @@ fn kin(p: &Preset) -> u32 {
 
 /// Whether the ground view can show this world.
 pub fn can_land(p: &Preset) -> bool {
-    p.has_living_ground() || p.is_city_world()
+    p.has_living_ground() || p.is_city_world() || p.has_bare_ground()
 }
 
 fn smooth(a: f64, b: f64, x: f64) -> f64 {
@@ -434,7 +467,7 @@ struct Programs {
 
 struct Pipes {
     /// By `variant`, compiled when needed.
-    programs: [OnceLock<Programs>; 2 + BIOTAS.len() + 1 - TROPICAL as usize],
+    programs: [OnceLock<Programs>; BARREN + 1],
     /// Pipeline layouts: lit by the shadows, bare, compute, the same with the streets of a city,
     /// the first with its map, the first with the picture its plumes are drawn over, the first with the one the mist is laid on.
     layouts: [wgpu::PipelineLayout; 7],
@@ -652,12 +685,21 @@ impl Ground {
         self.streets = None;
     }
 
+    /// How high the eye is, metres above the sea. The altitude is that over the ground low down, and as
+    /// from orbit that over the sphere where the orbit begins: the ground must be no nearer and no
+    /// farther when the low flight takes over.
+    fn eye_height(&self, p: &Preset, cam: &GroundCam) -> f64 {
+        let r = radius(p);
+        let over = self.elevation - datum(p) * per_height(p, cam);
+        self.elevation + from_afar(cam.altitude / r, over / r) * r
+    }
+
     /// The camera the other layers see (planet radii, world space).
     pub fn camera(&self, p: &Preset, view: &View, cam: &GroundCam) -> Camera {
         let spin = spin_angle(p, view);
         let world = |v: DVec3| tilt_fwd(p, yrot(v.as_vec3(), spin));
         let (_, up, fwd) = cam.axes();
-        let r = 1.0 + (self.elevation + cam.altitude - datum(p) * per_height(p, cam)) / radius(p);
+        let r = 1.0 + (self.eye_height(p, cam) - datum(p) * per_height(p, cam)) / radius(p);
         let eye = world(DVec3::from(cam.dir)).normalize() * r as f32;
         Camera { gaze: Some([eye, world(fwd).normalize(), world(up).normalize()]), distance: r as f32, fov_y: cam.fov() as f32, ..view.camera }
     }
@@ -991,18 +1033,32 @@ impl Ground {
         if self.asked != Some((v, city)) {
             self.asked = Some((v, city));
             let (pipes, own, queue) = (self.pipes.clone(), device.clone(), queue.clone());
+            if let Some(style) = city {
+                let (pipes, own, queue) = (pipes.clone(), own.clone(), queue.clone());
+                self.under_way.push(std::thread::spawn(move || {
+                    pipes.get_or_init(|| Pipes::new(&own, &queue)).town(&own, &queue, style);
+                }));
+            }
             self.under_way.push(std::thread::spawn(move || {
-                let pipes = pipes.get_or_init(|| Pipes::new(&own, &queue));
-                if let Some(style) = city {
-                    pipes.town(&own, &queue, style);
-                }
-                pipes.programs(&own, v);
+                pipes.get_or_init(|| Pipes::new(&own, &queue)).programs(&own, v);
             }));
             self.under_way.push(std::thread::spawn(generator.ground_preparation(device, p)));
         }
         // (One that failed counts as done: the work is then tried again on landing.)
         self.under_way.retain(|t| !t.is_finished());
         self.under_way.is_empty()
+    }
+
+    /// Compiles in a thread what most worlds need, before one is come near to: the first time a new
+    /// version of the program does it, it takes tens of seconds.
+    pub fn warm(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let (pipes, own, queue) = (self.pipes.clone(), device.clone(), queue.clone());
+        std::thread::spawn(move || {
+            let pipes = pipes.get_or_init(|| Pipes::new(&own, &queue));
+            for v in [0, (flora::CITY + 1 - TROPICAL) as usize, BARREN] {
+                pipes.programs(&own, v);
+            }
+        });
     }
 
     /// The textures its picture is finished with.
@@ -1020,7 +1076,7 @@ impl Ground {
         let dir = DVec3::from(cam.dir).normalize();
         let (right, up, fore) = cam.axes();
         let ty = (cam.fov() * 0.5).tan();
-        Sees { eye: dir * (radius(p) + self.elevation + cam.altitude), right: right * ty * aspect, up: up * ty, fore }
+        Sees { eye: dir * (radius(p) + self.eye_height(p, cam)), right: right * ty * aspect, up: up * ty, fore }
     }
 
     /// `jitter`: how far the picture is shifted, in clip space.
@@ -1043,7 +1099,7 @@ impl Ground {
         // x east, z south: right-handed with y up.
         let (t1, t2) = (e, -n);
         let local = |v: DVec3| DVec3::new(v.dot(t1), v.dot(anchor), v.dot(t2));
-        let h = self.elevation + cam.altitude;
+        let h = self.eye_height(p, cam);
         // dir - anchor is exact in double precision.
         let eye = local(dir - anchor) * r + local(dir) * h;
         let (right, up, fwd) = cam.axes();
@@ -1538,8 +1594,10 @@ impl Ground {
         let each = TILE * TILE * 6;
         // (The look from orbit stands taller than the real relief.)
         let taller = (u.up[3] as f64 / (planetgen_core::facts(p).km_per_height as f64 * 1000.0).max(1.0)).max(1.0);
+        // (Where little weighs, the land stands higher than `HIGH`.)
+        let high = HIGH.max(planetgen_core::facts(p).km_per_height as f64 * 1200.0);
         for level in 0..grids {
-            for k in tiles_in_view(&u, level, taller, town.is_some()).into_iter().filter(|_| !flags.contains('L')) {
+            for k in tiles_in_view(&u, level, taller, high, town.is_some()).into_iter().filter(|_| !flags.contains('L')) {
                 pass.draw_indexed(k * each..(k + 1) * each, 0, level..level + 1);
             }
         }
@@ -1553,9 +1611,9 @@ impl Ground {
 /// The parts of the shaders (land, trees, plants) of a `variant`.
 /// The tiles of a fine grid that may show, nearest first: those behind the camera and those a
 /// finer grid covers are left out. (The same grids as `vs_land`.)
-fn tiles_in_view(u: &Uniforms, level: u32, taller: f64, city: bool) -> Vec<u32> {
+fn tiles_in_view(u: &Uniforms, level: u32, taller: f64, high: f64, city: bool) -> Vec<u32> {
     let (side, across) = (GRID, GRID / TILE);
-    let (low, high) = (LOW * taller - if city { town::ABYSS } else { 0.0 }, HIGH * taller);
+    let (low, high) = (LOW * taller - if city { town::ABYSS } else { 0.0 }, high * taller);
     let half = side as f64 * 0.5;
     let r = u.t1[3] as f64;
     let eye = DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64);
@@ -1615,7 +1673,7 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     // (Caves and arches only where one comes down to eye height.)
     let near = if with_caves(variant) { [CAVES, CLOSE, CAVES_LIT, CAVES, CLOSE, DIG] } else { [FAR, "", "", FAR, "", ""] };
     let [a, b, c, d, e, f] = near;
-    let city = variant as u32 + TROPICAL > flora::CITY;
+    let city = of_city(variant);
     let [plan, streets, houses, lots] = if city { CITY_PLAN } else { NO_CITY };
     let mut land = vec![shared, own, a, b, c, SHADE, MATTERS, plan, streets, LAND];
     let mut trees = vec![shared, own, a, b, c, SHADE, TONES, OCEAN_TONES, tones, plan, houses, TREES];
@@ -1647,9 +1705,48 @@ fn with_caves(variant: usize) -> bool {
     variant as u32 + TROPICAL == planetgen_core::PROVENCE + 1
 }
 
+/// The variant of the worlds without a living ground, after that of the cities.
+const BARREN: usize = BIOTAS.len() + 3 - TROPICAL as usize;
+
+/// Whether a variant is that of the cities.
+fn of_city(variant: usize) -> bool {
+    variant as u32 + TROPICAL == flora::CITY + 1
+}
+
+/// The ground of the usual worlds without life: no grass, no plants, no water but its seas, and lava
+/// that glows. Written in for them alone: the shaders of the others stay the very same.
+fn barren(text: &str) -> String {
+    let mut text = text.replace("\r\n", "\n");
+    for (a, b) in [
+        ("struct Soil {", concat!(include_str!("shaders/ground_bare.wgsl"), "\n// The heat of the lava where `soil_at` last looked, how much of a sea of it, and the slopes the look from orbit has there.\nvar<private> ember: f32;\nvar<private> melt: f32;\nvar<private> lean: vec2f;\nfn lean_axes(d: vec3f) -> mat2x3f {\n    let t1 = normalize(cross(select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(d.y) > 0.99), d));\n    return mat2x3f(t1, cross(d, t1));\n}\nstruct Soil {")),
+        ("o.make += left * vec4f(0.0, 0.5, 0.0, 0.2);", "o.make += left * vec4f(0.0, 0.0, 0.0, 0.3);"),
+        ("o.mat += left * vec4f(textureSampleLevel(material_tex, lin, d, lod).r, 0.0, 0.5, 10.0);", "let whole = textureSampleLevel(surface_tex, lin, d, lod).xyz;\n        o.mat += left * vec4f(textureSampleLevel(material_tex, lin, d, lod).rg, -(whole * lean_axes(d)) / max(dot(whole, d), 0.05));"),
+        ("    if (urban()) {\n        // (Its fields", "    ember = o.mat.y * step(1e-4, u.planet.z);\n    melt = o.mat.x * step(1e-4, u.planet.z);\n    let sloped = lean_axes(dir_at(q)) * o.mat.zw;\n    lean = vec2f(dot(sloped, G.t1.xyz), dot(sloped, G.t2.xyz));\n    o.mat = vec4f(o.mat.x, 0.0, -1.0, -40.0);\n    if (u.planet.z > 0.0) { o.mat.x = 0.0; }\n    if (urban()) {\n        // (Its fields"),
+        ("    let soil = soil_at(q, fp);\n    let stream", "    let soil = soil_at(q, fp);\n    let plates = lava_skin(dir_at(q), fp / G.t1.w, melt);\n    let heat = ember * (1.0 - 0.62 * smoothstep(-0.15, 0.40, plates.x));\n    let slopes = lean;\n    let stream"),
+        ("let far_g = big.yz * (G.t2.w / G.up.w);", "let far_g = slopes;"),
+        ("var wet = select(0.0, 1.0, h <= 0.0);", "var wet = select(0.0, 1.0, h <= 0.0 && u.planet.z <= 0.0);"),
+        ("var alb = soil.albedo;", "var alb = soil.albedo * mix(1.0, plates.y, 1.0 - smoothstep(0.05, 0.35, heat));\n    if (near < 1.0) { alb *= mix(hollows(q, soil.albedo, soil.texel, fp), vec3f(1.0), max(near, step(1e-4, u.planet.z))); }"),
+        // (Without air the shade is black: steep triangles lit one by one would be so many holes.)
+        ("if (!up_close() && near > 0.0) {\n        let real = ", "if (false) {\n        let real = "),
+        ("let gaps = smoothstep(", "let gaps = 0.0 * smoothstep("),
+        // (No lichen nor moss on the stones, no green shade round them.)
+        ("(0.35 + 1.6 * light_), crust * 0.55);", "(0.35 + 1.6 * light_), 0.0);"),
+        ("(0.34 + high * 0.55), moss * 0.75 * on);", "(0.34 + high * 0.55), 0.0);"),
+        ("mix(vec3f(1.0), vec3f(0.50, 0.57, 0.42), i.tone.w", "mix(vec3f(1.0), vec3f(1.0), i.tone.w"),
+        // (As in planet.wgsl, broken up by the grain of the ground near by.)
+        ("    if (mono == GLASS) { col += glass_shine", "    if (heat > 0.0) {\n        let hot = clamp(heat * (1.0 + 0.5 * near * mott), 0.0, 1.0);\n        col += blackbody(mix(0.5, 1.0, hot) * u.thermal.x) * u.planet.z * pow(hot, 2.4) * 1.8 + blackbody(u.thermal.x * 0.72) * u.planet.z * heat * heat * 0.3;\n    }\n    if (mono == GLASS) { col += glass_shine"),
+    ] {
+        text = text.replace(a, b);
+    }
+    text
+}
+
 /// Which programs a world has: 0 for all but the wet tropical ones, the deserts, the arid
 /// lands and the grasslands, each of which has its own.
 fn variant(p: &Preset) -> usize {
+    if p.has_bare_ground() {
+        return BARREN;
+    }
     (kin(p) + 1).saturating_sub(TROPICAL) as usize
 }
 
@@ -1659,11 +1756,14 @@ fn source(parts: &[&str], variant: usize) -> String {
     if variant == 0 {
         return text;
     }
+    if variant == BARREN {
+        return barren(&text);
+    }
     // The one world it is for, known to the compiler: it leaves the others out.
     let which = "fn biota() -> i32 { return i32(G.flora.x + 0.5); }";
     debug_assert!(text.contains(which));
     let mut text = text.replace(which, &format!("fn biota() -> i32 {{ return {}; }}", TROPICAL as usize + variant - 1));
-    if variant as u32 + TROPICAL > flora::CITY {
+    if of_city(variant) {
         // What only a city does with the ground, written in for it alone: even idle, a line more in
         // these shaders can shift the relief of the other worlds. Between the buildings it lies out of
         // sight; one lands on a square of the plan, at the height of the deck.
@@ -1694,7 +1794,7 @@ fn source(parts: &[&str], variant: usize) -> String {
         // (Each of them in one of its three shaders.)
         debug_assert!(found > 0);
     }
-    if variant as u32 + TROPICAL <= COLD || variant as u32 + TROPICAL > flora::CITY {
+    if variant as u32 + TROPICAL <= COLD || of_city(variant) {
         return text;
     }
     // The cold lands keep some of their ice and of their warm ground clear of snow.
@@ -1974,7 +2074,7 @@ struct Wear {
 /// How much of the mountains' own relief a world takes. (The one walked on at eye height has its rock
 /// modelled already; table mountains are flat.)
 fn strength(p: &Preset) -> f32 {
-    if up_close(p) || p.is_city_world() { 0.0 } else if p.biota() == TEPUIS { 0.35 } else { 1.0 }
+    if up_close(p) || p.is_city_world() || p.has_bare_ground() { 0.0 } else if p.biota() == TEPUIS { 0.35 } else { 1.0 }
 }
 
 /// The grids of a patch, from the widest valleys to the finest ravines it can hold. Each spreads past
@@ -2109,9 +2209,14 @@ impl Casts {
     }
 }
 
+/// What a thread has compiled; its failure is that of the whole.
+fn made<T>(thread: std::thread::ScopedJoinHandle<T>) -> T {
+    thread.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+}
+
 impl Programs {
     fn new(device: &wgpu::Device, [lit, bare, wild, streets, mapped, over, misty]: &[wgpu::PipelineLayout; 7], variant: usize) -> Self {
-        let city = variant as u32 + TROPICAL > flora::CITY;
+        let city = of_city(variant);
         let compute = if city { streets } else { wild };
         let [land, trees, plants] = parts(variant);
         let mut texts = [land, trees, plants].map(|p| source(&p, variant)).to_vec();
@@ -2170,46 +2275,68 @@ impl Programs {
                     cache,
                 })
             };
-            Programs {
-                land: render("ground land", if city { mapped } else { lit }, &land_m, "vs_land", "fs_land", true, &[]),
-                tree: render("ground plants", lit, &tree_m, "vs_plant", if city { "fs_house" } else { "fs_plant" }, true, &plant_buffers),
-                stand: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "", true, &plant_buffers)),
-                fade: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_fade", true, &plant_buffers)),
-                leafy: city.then(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_leafy", true, &plant_buffers)),
-                green: city.then(|| render("greens", lit, &tree_m, "vs_plant", "fs_plant", true, &plant_buffers)),
-                beacon: city.then(|| render("tower lamps", lit, &tree_m, "vs_beacon", "fs_beacon", true, &[Some(beacons::LAYOUT), plant_buffers[1].clone()])),
-                plume: city.then(|| {
-                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                        label: Some("plumes"),
-                        layout: Some(over),
-                        vertex: wgpu::VertexState { module: &tree_m, entry_point: Some("vs_plume"), compilation_options: Default::default(), buffers: &[Some(plumes::LAYOUT), plant_buffers[1].clone()] },
-                        fragment: Some(wgpu::FragmentState { module: &tree_m, entry_point: Some("fs_plume"), compilation_options: Default::default(), targets: &[Some(plumes::OVER)] }),
-                        primitive: Default::default(),
-                        depth_stencil: None,
-                        multisample: Default::default(),
-                        multiview_mask: None,
-                        cache,
+            // (All at once: one after the other, those of a city take more than a minute the first time.)
+            let (render, compute_p) = (&render, &compute_p);
+            std::thread::scope(|s| {
+                let land = s.spawn(|| render("ground land", if city { mapped } else { lit }, &land_m, "vs_land", "fs_land", true, &[]));
+                let tree = s.spawn(|| render("ground plants", lit, &tree_m, "vs_plant", if city { "fs_house" } else { "fs_plant" }, true, &plant_buffers));
+                let stand = city.then(|| s.spawn(|| render("ground plants", lit, &tree_m, "vs_plant", "", true, &plant_buffers)));
+                let fade = city.then(|| s.spawn(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_fade", true, &plant_buffers)));
+                let leafy = city.then(|| s.spawn(|| render("ground plants", lit, &tree_m, "vs_plant", "fs_leafy", true, &plant_buffers)));
+                let green = city.then(|| s.spawn(|| render("greens", lit, &tree_m, "vs_plant", "fs_plant", true, &plant_buffers)));
+                let beacon = city.then(|| s.spawn(|| render("tower lamps", lit, &tree_m, "vs_beacon", "fs_beacon", true, &[Some(beacons::LAYOUT), plant_buffers[1].clone()])));
+                let plume = city.then(|| {
+                    s.spawn(|| {
+                        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                            label: Some("plumes"),
+                            layout: Some(over),
+                            vertex: wgpu::VertexState { module: &tree_m, entry_point: Some("vs_plume"), compilation_options: Default::default(), buffers: &[Some(plumes::LAYOUT), plant_buffers[1].clone()] },
+                            fragment: Some(wgpu::FragmentState { module: &tree_m, entry_point: Some("fs_plume"), compilation_options: Default::default(), targets: &[Some(plumes::OVER)] }),
+                            primitive: Default::default(),
+                            depth_stencil: None,
+                            multisample: Default::default(),
+                            multiview_mask: None,
+                            cache,
+                        })
                     })
-                }),
-                mist: mist_m.as_ref().map(|m| {
-                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                        label: Some("mist"),
-                        layout: Some(misty),
-                        vertex: wgpu::VertexState { module: m, entry_point: Some("vs_mist"), compilation_options: Default::default(), buffers: &[] },
-                        fragment: Some(wgpu::FragmentState { module: m, entry_point: Some("fs_mist"), compilation_options: Default::default(), targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())] }),
-                        primitive: Default::default(),
-                        depth_stencil: None,
-                        multisample: Default::default(),
-                        multiview_mask: None,
-                        cache,
+                });
+                let mist = mist_m.as_ref().map(|m| {
+                    s.spawn(move || {
+                        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                            label: Some("mist"),
+                            layout: Some(misty),
+                            vertex: wgpu::VertexState { module: m, entry_point: Some("vs_mist"), compilation_options: Default::default(), buffers: &[] },
+                            fragment: Some(wgpu::FragmentState { module: m, entry_point: Some("fs_mist"), compilation_options: Default::default(), targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())] }),
+                            primitive: Default::default(),
+                            depth_stencil: None,
+                            multisample: Default::default(),
+                            multiview_mask: None,
+                            cache,
+                        })
                     })
-                }),
-                shadows: ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| render("plant shadows", bare, &tree_m, vs, "fs_shadow", false, &cast_buffers)),
-                sow: compute_p(if city { "sow_city" } else { "sow" }),
-                sow_far: (!city).then(|| compute_p("sow_far")),
-                sound: compute_p("sound"),
-                dig: with_caves(variant).then(|| ["survey", "dig"].map(compute_p)),
-            }
+                });
+                let shadows = ["vs_shadow_0", "vs_shadow_1", "vs_shadow_2", "vs_shadow_3"].map(|vs| s.spawn(|| render("plant shadows", bare, &tree_m, vs, "fs_shadow", false, &cast_buffers)));
+                let sow = s.spawn(|| compute_p(if city { "sow_city" } else { "sow" }));
+                let sow_far = (!city).then(|| s.spawn(|| compute_p("sow_far")));
+                let sound = s.spawn(|| compute_p("sound"));
+                let dig = with_caves(variant).then(|| ["survey", "dig"].map(|e| s.spawn(move || compute_p(e))));
+                Programs {
+                    land: made(land),
+                    tree: made(tree),
+                    stand: stand.map(made),
+                    fade: fade.map(made),
+                    leafy: leafy.map(made),
+                    green: green.map(made),
+                    beacon: beacon.map(made),
+                    plume: plume.map(made),
+                    mist: mist.map(made),
+                    shadows: shadows.map(made),
+                    sow: made(sow),
+                    sow_far: sow_far.map(made),
+                    sound: made(sound),
+                    dig: dig.map(|d| d.map(made)),
+                }
+            })
         })
     }
 }
@@ -2386,6 +2513,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_low_flight_begins_where_the_orbit_ends() {
+        for over in [-0.2, -0.02, 0.0, 0.01, 0.03] {
+            assert!((from_afar(0.055, over) - (0.055 - over).min(0.165)).abs() < 1e-9);
+            assert_eq!(from_afar(0.001, over), 0.001);
+            let all: Vec<f64> = (0..400).map(|k| from_afar(0.06 * 0.98f64.powi(k), over)).collect();
+            assert!(all.windows(2).all(|w| w[1] < w[0]));
+        }
+        assert!(from_afar(0.05, 0.2) > 0.0);
+    }
+
+    #[test]
+    fn a_bare_world_has_its_own_lines() {
+        use wgpu::naga::{front::wgsl, valid};
+        let mut all: Vec<String> = parts(BARREN).iter().map(|p| source(p, BARREN)).collect();
+        assert!(all[0].contains("let heat = ember * (1.0") && all[0].contains("soil.albedo * mix(1.0, plates.y") && all[0].contains("let far_g = slopes;") && all[0].contains("if (heat > 0.0)") && all[0].contains("h <= 0.0 && u.planet.z") && all[0].contains("0.0 * smoothstep"));
+        assert!(all.iter().all(|t| t.contains("ember = o.mat.y") && t.contains("o.mat.x, 0.0, -1.0, -40.0)") && t.contains("let whole =") && t.contains("vec4f(0.0, 0.0, 0.0, 0.3)")));
+        assert!(["1.6 * light_), 0.0);", "0.55), 0.0);", "vec3f(1.0), vec3f(1.0), i.tone.w"].iter().all(|line| all.iter().any(|t| t.contains(line))));
+        all.push(mist_source(BARREN));
+        for text in &all {
+            let m = wgsl::parse_str(text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(text)));
+            valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{}", e.emit_to_string(text)));
+        }
+    }
+
+    /// On a small world as on a large one, the view does not jump where the low flight takes over.
+    #[test]
+    fn leaving_the_orbit_does_not_show() {
+        for km in [250.0, 1700.0, 6371.0, 12_000.0] {
+            let mut p = Preset::default();
+            p.physical.radius_km = km;
+            let mut view = View::default();
+            view.camera.distance = GROUND_BELOW * 0.999;
+            let mut g = GroundCam::from_orbit(&p, &view);
+            g.lean(0.0);
+            assert!(g.tilt < 0.02 && (g.fov() as f32 - view.camera.fov_y).abs() < 0.02 && far_look(&g) > 0.98, "{km} km: {g:?}");
+            let mut last = g.counted();
+            while g.altitude > LOWEST {
+                g.altitude *= 0.9;
+                assert!(g.counted() < last);
+                last = g.counted();
+            }
+            assert!((0..levels(&p)).all(|k| half_size(&p, k) < 1.2 * radius(&p)));
+        }
+    }
+
     /// What is written into the shaders of a city is there (a change of the shared ones could lose it).
     #[test]
     fn a_city_has_its_own_lines() {
@@ -2428,7 +2601,7 @@ mod tests {
     fn rising_comes_back_to_the_orbit_view() {
         let p = Preset::default();
         let view = View::default();
-        let mut g = GroundCam { dir: [0.6, 0.3, 0.74], altitude: 200.0, heading: 2.0, tilt: 1.0 };
+        let mut g = GroundCam { dir: [0.6, 0.3, 0.74], altitude: 200.0, heading: 2.0, tilt: 1.0, small: 1.0 };
         let mut lean = -0.4;
         let mut n = 0;
         while g.rise(&p, &view, 1.15, &mut lean) {
@@ -2446,7 +2619,7 @@ mod tests {
     #[test]
     fn gliding_goes_where_it_says() {
         let p = Preset::default();
-        let mut g = GroundCam { dir: [0.0, 0.0, 1.0], altitude: 500.0, heading: 0.0, tilt: 0.0 };
+        let mut g = GroundCam { dir: [0.0, 0.0, 1.0], altitude: 500.0, heading: 0.0, tilt: 0.0, small: 1.0 };
         g.glide(&p, 0.0, 10_000.0);
         assert!((g.dir[1].asin() * radius(&p) - 10_000.0).abs() < 1.0 && g.heading.abs() < 1e-6);
     }

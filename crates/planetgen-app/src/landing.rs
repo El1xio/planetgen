@@ -75,7 +75,7 @@ impl App {
         let wrap = |a: f64| (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
         let Some(mut g) = self.view.ground else {
             // From orbit: over the place, then down to where the ground view takes over.
-            let above = GroundCam { dir: d.dir.to_array(), altitude: 1.0, heading: 0.0, tilt: 0.0 };
+            let above = GroundCam { dir: d.dir.to_array(), altitude: 1.0, heading: 0.0, tilt: 0.0, small: 1.0 };
             let (yaw, pitch, _) = above.to_orbit(&self.preset, &View { ..self.view });
             let (turn, rise) = (wrap((yaw - self.view.camera.yaw) as f64), (pitch - self.view.camera.pitch) as f64);
             let ready = self.renderer.prepare_ground(&rs.device, &rs.queue, &self.generator, &self.preset);
@@ -116,7 +116,7 @@ impl App {
         g.dir = (at + (d.dir - at) * k).normalize().to_array();
         g.heading += wrap(d.heading - g.heading) * (1.0 - (-dt * 1.1).exp());
         if let Some((_, tilt)) = d.stop.filter(|s| g.altitude < s.0 * 6.0) {
-            self.lean += (tilt - GroundCam::natural_tilt(g.altitude) - self.lean) * (1.0 - (-dt * 1.8).exp());
+            self.lean += (tilt - g.natural_tilt() - self.lean) * (1.0 - (-dt * 1.8).exp());
         }
         g.lean(if d.stop.is_some() { self.lean } else { 0.0 });
         self.view.ground = Some(g);

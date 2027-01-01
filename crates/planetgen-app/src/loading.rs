@@ -96,6 +96,7 @@ impl eframe::App for Launch {
         if let Stage::Ready(app) = &mut self.stage {
             if waiting {
                 app.crash_notice = crash::previous();
+                app.renderer.warm_ground(&rs.device, &rs.queue);
             }
         }
         self.frame(root, &rs);

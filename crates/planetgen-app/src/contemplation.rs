@@ -393,7 +393,7 @@ impl App {
         self.descent = None;
         self.renderer.stand_on(None);
         if let Some(g) = &self.view.ground {
-            self.lean = g.tilt - GroundCam::natural_tilt(g.altitude);
+            self.lean = g.tilt - g.natural_tilt();
         }
         if self.bare != c.was_bare {
             self.set_bare(ctx, c.was_bare);
@@ -532,7 +532,7 @@ impl App {
                 g.heading += bend * (k - done);
                 g.glide(p, 0.0, long * (k - done));
                 g.altitude = (from.altitude.ln() + (up / from.altitude).ln() * smooth(t / (secs * 0.42))).exp();
-                g.tilt = mix(from.tilt, GroundCam::natural_tilt(up) + 0.06, smooth(t / (secs * 0.5)));
+                g.tilt = mix(from.tilt, GroundCam { altitude: up, ..g }.natural_tilt() + 0.06, smooth(t / (secs * 0.5)));
                 c.done = k;
                 t >= secs
             }
@@ -568,7 +568,7 @@ impl App {
             Shot::Leave => {
                 // (The altitude counts from the deck again, little by little, then from the ground.)
                 c.roof = c.roof.filter(|_| g.altitude < 3000.0).map(|_| c.roof_from * (1.0 - smooth(t / 6.0)));
-                let lean = from.tilt - GroundCam::natural_tilt(from.altitude);
+                let lean = from.tilt - from.natural_tilt();
                 self.lean = lean * (1.0 - smooth(t / 5.0));
                 let low = g.rise(p, &self.view, (dt * 1.35 * smooth(t / 3.5)).exp(), &mut self.lean);
                 if !low {

@@ -7,7 +7,7 @@ use glam::{Mat4, Vec2, Vec3};
 use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
 
 pub use town::{DECK, decks::Plate, roofs::{Perch, Rooftops}, seek::{Found, Offer, Seeker, Sought}, walls::{FEEL, Walls}};
-pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, up_close};
+pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, smaller, up_close};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
 const PLANET_CITY_WGSL: &str = include_str!("shaders/planet_city.wgsl");
@@ -1324,6 +1324,13 @@ impl Renderer {
             return false;
         }
         self.ground.prepare(device, queue, generator, preset)
+    }
+
+    /// Gets the commonest grounds ready in the background, as the program starts.
+    pub fn warm_ground(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if device.limits().max_sampled_textures_per_shader_stage >= GROUND_TEXTURES {
+            self.ground.warm(device, queue);
+        }
     }
 
     /// Whether a still low view grows finer yet with each frame drawn.

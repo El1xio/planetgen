@@ -376,7 +376,7 @@ pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> anyhow::Result<()>
             _ => None,
         };
         if let Some(alt) = altitude {
-            anyhow::ensure!(planetgen_render::can_land(&preset), "{} n'est pas un monde habitable : pas de vue au sol", preset.name);
+            anyhow::ensure!(planetgen_render::can_land(&preset), "{} n'a pas de sol où se poser", preset.name);
             let mut cam = planetgen_render::GroundCam::from_orbit(&preset, &view);
             if lat.is_some() || lon.is_some() {
                 let (la, lo) = (lat.unwrap_or(0.0).to_radians(), lon.unwrap_or(0.0).to_radians());
@@ -384,7 +384,7 @@ pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> anyhow::Result<()>
             }
             cam.altitude = alt.max(planetgen_render::lowest(&preset));
             cam.heading = heading.map_or(cam.heading, f64::to_radians);
-            cam.tilt = args.lean.map_or(planetgen_render::GroundCam::natural_tilt(cam.altitude), f64::to_radians);
+            cam.tilt = args.lean.map_or(cam.natural_tilt(), f64::to_radians);
             let t = Instant::now();
             renderer.update_ground(&gpu.device, &gpu.queue, &generator, &preset, &cam, detail.min(2048), u32::MAX, 0.0);
             view.ground = Some(cam);

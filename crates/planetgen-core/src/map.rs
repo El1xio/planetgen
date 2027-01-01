@@ -295,12 +295,14 @@ impl MapMaker {
             let i = ((y.clamp(0, h as i32 - 1) as u32 * w + x.rem_euclid(w as i32) as u32) * 4) as usize;
             (px[i], px[i + 1], (px[i + 2] - level) * unit)
         };
+        // (A bare world may be ice all over, and have no sea level to stand above.)
+        let (frozen, lowest) = if preset.has_bare_ground() { (f32::INFINITY, if preset.liquid.level < -0.4 { f32::NEG_INFINITY } else { 0.015 }) } else { (0.5, 0.015) };
         let mut best: Option<(f64, i32, i32)> = None;
         for y in 40..h as i32 - 40 {
             let lat = (0.5 - (y as f64 + 0.5) / h as f64) * PI;
             for x in 0..w as i32 {
                 let (wet, ice, e) = at(x, y);
-                if wet > 0.2 || ice > 0.5 || e < 0.015 {
+                if wet > 0.2 || ice > frozen || e < lowest {
                     continue;
                 }
                 let (mut sea, mut frost, mut top) = (0.0f64, 0.0f64, 0.0f32);
