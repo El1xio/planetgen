@@ -416,13 +416,13 @@ def dalle3(k, p, s):
 
 # ---- Les scènes de rue (sculta/plancher/rue_*, taillées par rue.py : voir out/ecumenopolis-plancher/source) ----
 
-def peindre(k, q):
+def peindre(k, q, corps_a=0):
     """Une scène, un objet par pièce : ceux d'acier, puis les peints, `peint_<code>_<n>`, dont la matière est dite par STREET_PAINTS
-    (flora_city.rs). Leur uv : des mètres depuis leur milieu et leur pied ; une image (codes 59 à 63) va d'un bord à l'autre."""
+    (flora_city.rs). `corps_a` : où cacher le corps d'une scène qui flotte. Leur uv : des mètres depuis leur milieu et leur pied ; une image (codes 59 à 63) va d'un bord à l'autre."""
     acier = [x for n, x in q.items() if n.startswith("acier")]
     with k.heap("body"):
         # (Il faut un corps au générateur, même là où tout est peint.)
-        k.box(-.1, .1, -.1, .1, 0, .004, TRIM)
+        k.box(-.1, .1, -.1, .1, corps_a, corps_a + .004, TRIM)
     with laid(k), kept(k):
         for x in acier:
             pose(k, x, True)
@@ -460,7 +460,7 @@ def kiosque(k, p, s):
 
 def boutiques1(k, p, s):
     """Le panneau volant des avenues."""
-    peindre(k, forme("plancher/rue_volant", k.lod))
+    peindre(k, forme("plancher/rue_volant", k.lod), .38)
 
 
 def boutiques2(k, p, s):
