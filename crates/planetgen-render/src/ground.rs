@@ -514,6 +514,8 @@ struct Pipes {
     uniforms: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     waves: Mutex<Waves>,
+    /// What shines near by in a city (town/glows.rs).
+    glows: wgpu::Buffer,
     looks: Looks,
     /// The buildings of the city worlds, made when one is flown over, and anew for one of another style.
     town: Mutex<Option<Arc<Town>>>,
@@ -1372,6 +1374,7 @@ impl Ground {
             let (right, up, fore) = cam.axes();
             let ty = (cam.fov() * 0.5).tan();
             let look = town::Look { anchor, t1: e, t2: -n, dir: DVec3::from(cam.dir).normalize(), eye: DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64), right, up, fore, open: glam::DVec2::new(ty * aspect as f64, ty), sun: DVec3::new(u.sun[0] as f64, u.sun[1] as f64, u.sun[2] as f64), altitude: cam.altitude, elevation: self.city_level(), told: self.stand.is_some() || self.rest.is_some() || self.solid.is_some(), plate: self.plate, walls: self.walls.clone(), solid: self.solid.is_some_and(|d| d > 0.0) };
+            s.light(queue, &pipes.glows, town.expect("town"), &look);
             let seen = s.see(queue, town.expect("town"), &look.framed(), self.landing);
             (s, if plants { seen } else { 0 })
         });
@@ -1781,7 +1784,7 @@ fn source(parts: &[&str], variant: usize) -> String {
             // (Only the plants of the towns to come go through fs_plant there: town/greens.rs.)
             ("    if (part > 19.5) { turn_shade(i.pos.xy); return house(i, uv_x, uv_y, at_x, at_y); }\n", ""),
             ("leaf = city_leaf(tint);", "leaf = i.tone.rgb;"),
-            ("    if (foggy(mono)) { let at", "    col += alb * mix(u.city.rgb, vec3f(1.0, 0.85, 0.66), 0.5) * city_night() * 0.018 * open;\n    if (foggy(mono)) { let at"),
+            ("    if (foggy(mono)) { let at", "    col += alb * lamps_on(i.at, n, vec3f(0.0), 0.0);\n    if (foggy(mono)) { let at"),
             ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21 || kind > 23)"),
             ("array<Args, 47>", "array<Args, 690>"),
             ("array<vec4u, 47>", "array<vec4u, 690>"),
@@ -1899,6 +1902,7 @@ impl Arrays {
         entries.push(wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(grain) });
         entries.push(wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(heights) });
         entries.push(wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(shops) });
+        entries.push(wgpu::BindGroupEntry { binding: 15, resource: pipes.glows.as_entire_binding() });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
         Arrays { size, city: town.map(|t| t.style), tex, bg }
     }
@@ -2355,7 +2359,7 @@ impl Pipes {
         let array = |filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ground"),
-            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(10, wgpu::ShaderStages::FRAGMENT, array(true)), entry(11, wgpu::ShaderStages::FRAGMENT, array(true)), entry(12, wgpu::ShaderStages::FRAGMENT, array(true)), entry(13, wgpu::ShaderStages::FRAGMENT, array(true)), entry(14, wgpu::ShaderStages::FRAGMENT, array(true))],
+            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(10, wgpu::ShaderStages::FRAGMENT, array(true)), entry(11, wgpu::ShaderStages::FRAGMENT, array(true)), entry(12, wgpu::ShaderStages::FRAGMENT, array(true)), entry(13, wgpu::ShaderStages::FRAGMENT, array(true)), entry(14, wgpu::ShaderStages::FRAGMENT, array(true)), entry(15, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None })],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("plant shadows"),
@@ -2468,6 +2472,7 @@ impl Pipes {
             uniforms,
             layout,
             waves: Mutex::new(Waves::new(device)),
+            glows: buffer("city lights", town::glows::SIZE, U::STORAGE | U::COPY_DST),
             looks: Looks::new(device, queue),
             town: Mutex::new(None),
             total,

@@ -482,7 +482,7 @@ fn dull_lit(i: PlantOut, n: vec3f, N: vec3f, alb: vec3f, L: Light, night: f32, o
     var c = alb * around(n, L) * open;
     let nl = dot(n, G.sun.xyz);
     if (nl > 0.0 && L.sun.r > 1e-5) { c += alb / PI * L.sun * nl * i.look.w * tree_shade(i.at + N * 0.4 + G.sun.xyz * 0.3, N); }
-    return c + alb * mix(u.city.rgb, vec3f(1.0, 0.85, 0.66), 0.5) * night * 0.018;
+    return c + alb * lamps_on(i.at, n, vec3f(0.0), 0.0);
 }
 
 // Whether a pixel falls between two leaves: fs_leafy (ground_city_tones.wgsl) heeds it.
@@ -699,7 +699,7 @@ fn town_shine(i: PlantOut, N: vec3f, v: vec3f, own: vec2f, fw: vec2f, dist: f32,
             if (kind > 134 && N.y < -0.5) { return mix(vec3f(dot(c, vec3f(0.3, 0.5, 0.2))), c, 0.35) * (0.55 * u.sun.w * eye_of_day() + 0.45 * night); }
             let nv = clamp(dot(N, v), 0.02, 1.0);
             let pane_ = city_seen(reflect(-v, N), L, 0.15) * (0.10 + 0.90 * pow(1.0 - nv, 5.0));
-            return pane_ * eye_of_day() + mix(vec3f(dot(c, vec3f(0.3, 0.5, 0.2))), c, 0.45) * 0.016 * u.sun.w * eye_of_day() + c * 0.62 * night;
+            return pane_ * eye_of_day() + mix(vec3f(dot(c, vec3f(0.3, 0.5, 0.2))), c, 0.45) * 0.016 * u.sun.w * eye_of_day() + c * select(0.62, 3.0, kind == 134) * night;
         }
         // (Sheets of it laid on the decks of the steel towns: work light, not a signal.)
         return (town_hue(which, own) + 0.08) * strong * 0.95 * select(1.0, 0.30, of_steel() && N.y > 0.7);
@@ -749,11 +749,3 @@ fn town_lamp(own: vec2f, night: f32) -> vec3f {
     return mix(vec3f(1.0, 0.66, 0.36), vec3f(0.86, 0.94, 1.0), step(0.55, fract(own.y * 9.7))) * (0.06 * u.sun.w + 0.42 * night);
 }
 
-// What signs and shop windows throw on the walls round them, low down.
-fn town_glow(n: vec3f, alb: vec3f, open: f32, high: f32, own: vec2f, night: f32) -> vec3f {
-    if (night <= 0.0) { return vec3f(0.0); }
-    let a = town_hue(select(10, 0, to_come()), own);
-    let b = select(vec3f(1.0, 0.74, 0.48), vec3f(1.0, 0.66, 0.34), to_come());
-    let side = clamp(0.5 + 0.5 * n.x * cos(own.y * 6.28) + 0.5 * n.z * sin(own.y * 6.28), 0.0, 1.0);
-    return alb * mix(b, a, side * 0.7 * (1.0 - 0.8 * max(n.y, 0.0))) * open * night * 0.013 * exp(-max(high - 60.0, 0.0) / 120.0);
-}

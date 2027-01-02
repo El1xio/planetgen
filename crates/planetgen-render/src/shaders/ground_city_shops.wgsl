@@ -322,7 +322,6 @@ fn ware(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, L: Light, own
     let foot = smoothstep(0.0, 1.3, i.model.y - select(DECK_AT, 0.0, i.model.y < DECK_AT * 0.5));
     let above = (0.22 + 0.78 * smoothstep(-0.6, 1.0, n.y)) * (0.45 + 0.55 * foot);
     var col = dull_lit(i, n, N, alb * above, L, night, 0.35 + 0.65 * open);
-    col += alb * vec3f(1.0, 0.84, 0.64) * night * 0.020 * above;
     col += city_seen(reflect(-v, n), L, rough) * (shine + (1.0 - shine) * pow(1.0 - nv, 5.0)) * polish * (0.35 + 0.65 * open);
     let nl = dot(n, G.sun.xyz);
     if (nl > 0.0 && L.sun.r > 1e-5 && polish > 0.05) { col += L.sun * i.look.w * tree_shade(i.at + N * 0.4 + G.sun.xyz * 0.3, N) * glint_of(n, v, G.sun.xyz, max(rough * rough, 0.03), vec3f(shine)) * 0.5; }

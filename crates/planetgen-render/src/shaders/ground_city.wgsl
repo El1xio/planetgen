@@ -143,7 +143,9 @@ fn lower_lights() -> f32 { return u.city.w * u.sun.w * mix(0.75, 1.0, smoothstep
 
 // The glow that wells up from the lowest quarters (city_tint.wgsl): of the mist, and of the walls it lights.
 fn eye_of_day() -> f32 { return smoothstep(-0.10, 0.20, G.sun.y); }
-fn welling() -> f32 { return mix(WELL_NIGHT, WELL_DAY, eye_of_day()); }
+fn welling() -> f32 { return mix(WELL_NIGHT, WELL_DAY, eye_of_day()) * unseen_lamps(); }
+// (Under the town on a floor there is nothing but what one sees shine: no glow of lamps nobody finds.)
+fn unseen_lamps() -> f32 { return select(1.0, 0.0, floored()); }
 fn wall_welling(deep: f32) -> f32 { return 4.5 * welling() * smoothstep(20.0, 500.0, deep) * exp(-deep / 2600.0); }
 fn well_hue(deep: f32) -> vec3f { return well_of(city_style(), deep); }
 // (The same in the mist seen from kilometres away, at its simplest: its mean on the way down.)
@@ -234,7 +236,7 @@ fn abyss_air(col: vec3f, rel: vec3f, dist: f32, deep: f32, L: Light) -> vec3f {
                 let w = abs(G.up.xyz);
                 let n = net_at(select(select(p.xy, p.yz, w.x > w.z), p.xz, w.y > max(w.x, w.z)), net, dist * t * u.screen.z);
                 let here = left * exp(-abs(mist_to(z) - mist_to(a)) * dist / abs(fall));
-                let dark = sky * 0.010 * exp(-z / 420.0) + ember_at(z) * pale * lamps * 0.00030;
+                let dark = sky * 0.010 * exp(-z / 420.0) + ember_at(z) * pale * lamps * 0.00030 * unseen_lamps();
                 out += here * (n.x * dark + min(n.y, 1.6) * ember_at(z) * lamps * 0.35 * exp(-z / 1500.0));
                 left *= 1.0 - 0.9 * n.x;
             }
@@ -252,7 +254,7 @@ fn abyss_air(col: vec3f, rel: vec3f, dist: f32, deep: f32, L: Light) -> vec3f {
             // (Everywhere a little, more over the busy quarters.)
             let fine = textureSampleLevel(fluff, soft, (at - G.up.xyz * d * 0.45) / 1300.0 + 0.67, 0.0).g;
             let up_ = well * (0.22 + 0.5 * smoothstep(0.30, 0.70, spot) + 1.3 * smoothstep(0.42, 0.85, fine) * smoothstep(0.30, 0.65, big + 0.3 * spot)) * smoothstep(150.0, 1100.0, d) * exp(-d / 3200.0);
-            let source = sky * vec3f(1.05, 0.98, 0.92) * 0.070 * exp(-d / 230.0) + lamps * (ember_at(d) * pale * glow + well_hue(d) * up_);
+            let source = sky * vec3f(1.05, 0.98, 0.92) * 0.070 * exp(-d / 230.0) + lamps * (ember_at(d) * pale * glow * unseen_lamps() + well_hue(d) * up_);
             out += left * (1.0 - through) * source;
         }
         left *= through;

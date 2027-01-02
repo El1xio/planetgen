@@ -177,9 +177,9 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
         // (Over the steel a grey mist that floodlights whiten from place to place, one bank in five green or amber.)
         let k = textureSampleLevel(fluff, soft, mid / 5200.0 + 0.61, 0.0);
         let hue = mix(vec3f(0.36, 0.50, 0.60), mix(vec3f(0.24, 0.62, 0.54), vec3f(0.72, 0.60, 0.36), step(0.5, k.b)), smoothstep(0.62, 0.78, k.g) * 0.6);
-        light += hue * lamps * (0.010 + 0.040 * smoothstep(0.52, 0.80, k.r)) * exp(-hm / 420.0);
+        light += hue * lamps * (0.0035 + 0.014 * smoothstep(0.52, 0.80, k.r)) * exp(-hm / 420.0);
     }
-    light += mix(embers(), rose, 0.45 * C.more.w) * lamps * (0.0085 + 0.0028 * C.more.z + 0.0035 * C.more.w) * exp(-hm / mix(170.0, 260.0, C.more.w)) + e * vec3f(0.0010, 0.0024, 0.0046) * smoothstep(0.04, -0.18, mus) * (1.0 - 0.85 * exp(-hm / 170.0));
+    light += mix(embers(), rose, 0.45 * C.more.w) * lamps * (0.0085 + 0.0028 * C.more.z + 0.0035 * C.more.w) * exp(-hm / mix(170.0, 260.0, C.more.w)) + e * vec3f(0.0003, 0.0008, 0.0015) * smoothstep(0.04, -0.18, mus) * (1.0 - 0.85 * exp(-hm / 170.0));
     return Smog(light, left, far);
 }
 
@@ -189,7 +189,7 @@ fn smog_along(ro: vec3f, rd: vec3f, l: vec3f, t1: f32, e: vec3f, a: Air, open: f
 // overhead, that drowns the stars. How high that air reaches, how bright it is where it is thick, how
 // much of it hides the stars and the galaxy.
 const DOME_H: f32 = 1700.0;
-const DOME_GLOW: f32 = 0.0085;
+const DOME_GLOW: f32 = 0.0050;
 const DOME_VEIL: f32 = 11.0;
 
 // (Blue light as strong as that of the other towns would pass for day over the glass, rose for a sunset over the racks.)
@@ -499,7 +499,7 @@ fn fs_veil(in: ScreenOut) -> Both {
         // By night, a sky of deep blue.
         let violet = mix(vec3f(1.0), vec3f(2.3, 0.85, 1.25), C.more.w);
         let dark = smoothstep(0.04, -0.18, mus) * (1.0 - exp(-min(t_air, 60000.0) / 22000.0)) * mix(1.0, smog.left, 0.8);
-        seen_.light += e * vec3f(0.0005, 0.0011, 0.0024) * violet * dark * select(1.0, 0.45 * mix(1.0, 0.2, smoothstep(1200.0, 6000.0, C.up.w)), on_ground) * (0.55 + 1.1 * exp(-6.0 * max(dot(r.rd, r.up), 0.0)));
+        seen_.light += e * vec3f(0.00016, 0.00036, 0.0008) * violet * dark * select(1.0, 0.45 * mix(1.0, 0.2, smoothstep(1200.0, 6000.0, C.up.w)), on_ground) * (0.55 + 1.1 * exp(-6.0 * max(dot(r.rd, r.up), 0.0)));
         col = Veil(mix(high.left, seen_.left, near), mix(high.light, seen_.light, near));
     } else {
         col = high;
