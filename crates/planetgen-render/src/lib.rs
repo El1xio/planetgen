@@ -1329,6 +1329,11 @@ impl Renderer {
         self.ground.picked(device)
     }
 
+    /// Draws an outline round what was picked last, from the next picture on.
+    pub fn outline(&mut self, what: Option<&Picked>) {
+        self.ground.outline(what);
+    }
+
     /// Waits for the height of the ground under the last frame's camera (still pictures).
     pub fn settle_ground(&mut self, device: &wgpu::Device) {
         self.ground.settle(device);
@@ -2073,6 +2078,7 @@ impl Renderer {
                     plumes: Some(&plumes),
                 });
                 self.finish.draw(device, queue, encoder, target, self.programs.output, [width, height], &self.programs.layout0, &planet_bg, &t.hdr_view, &looks, sees, self.ground.cloud_base(), ground::foot(cam), near, bytemuck::bytes_of(&frame), self.ground_busy, finish_wild::Depth { view: &t.depth_view, near: self.ground.near_plane(preset, cam) as f32 }, mist.as_ref(), town);
+                self.ground.draw_outline(device, encoder, target, self.programs.output);
                 clock::stop(encoder);
                 return;
             }

@@ -167,6 +167,8 @@ pub struct Picked {
     pub away: f32,
     /// What it gives there, as the picture was before it is exposed: 1 is a white of daylight, or near it.
     pub luminance: f32,
+    /// Where it stands, metres from the anchor of that picture.
+    pub(crate) home: [f32; 2],
 }
 
 /// How much of it a setting is for.
@@ -184,9 +186,17 @@ impl Picked {
     /// From what the shaders wrote of the pixels round the pointer (`fs_pick`), a square `side` wide: the middle one, unless a
     /// lamp of a tower, some pixels wide at most, is beside.
     pub(crate) fn of(pixels: &[[f32; 4]], side: usize, luminance: f32) -> Option<Self> {
-        let lamp = pixels.iter().find(|p| p[3] > 0.5 && p[0] as usize == TOWER_LAMPS);
+        let kind = |p: &[f32; 4]| (p[0] as usize).checked_sub(1).map(|k| k / ROWS);
+        let lamp = pixels.iter().find(|p| kind(p) == Some(TOWER_LAMPS));
         let p = lamp.or(pixels.get(side / 2 * side + side / 2))?;
-        (p[3] > 0.5 && (p[0] as usize) < KINDS && (p[1] as usize) < ROWS).then(|| Picked { kind: p[0] as usize, row: p[1] as usize, away: p[2] * 1000.0, luminance })
+        let kind = kind(p).filter(|k| *k < KINDS)?;
+        Some(Picked { kind, row: (p[0] as usize - 1) % ROWS, away: p[1], luminance, home: [p[2], p[3]] })
+    }
+
+    /// What an outline is drawn by (outline.wgsl): the first number of its kind, and where it stands. The ground and the
+    /// lamps of the towers have none.
+    pub(crate) fn outlined(&self) -> Option<[f32; 4]> {
+        (!self.alone()).then(|| [(self.kind * ROWS + 1) as f32, ROWS as f32, self.home[0], self.home[1]])
     }
 
     fn alone(&self) -> bool {
@@ -348,9 +358,9 @@ mod tests {
 
     #[test]
     fn the_small_lamps_are_easy_to_hit() {
-        let mut px = vec![[36.0, 30.0, 0.2, 1.0]; 9];
-        assert_eq!(Picked::of(&px, 3, 0.5), Some(Picked { kind: 36, row: 30, away: 200.0, luminance: 0.5 }));
-        px[0] = [TOWER_LAMPS as f32, 0.0, 0.3, 1.0];
+        let mut px = vec![[(36 * ROWS + 30 + 1) as f32, 200.0, 5.0, -7.0]; 9];
+        assert_eq!(Picked::of(&px, 3, 0.5), Some(Picked { kind: 36, row: 30, away: 200.0, luminance: 0.5, home: [5.0, -7.0] }));
+        px[0] = [(TOWER_LAMPS * ROWS + 1) as f32, 300.0, 0.0, 0.0];
         assert_eq!(Picked::of(&px, 3, 0.5).unwrap().kind, TOWER_LAMPS);
         assert_eq!(Picked::of(&[[0.0; 4]; 9], 3, 0.0), None);
     }

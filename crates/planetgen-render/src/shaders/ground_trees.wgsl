@@ -784,18 +784,31 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     return vec4f(by_hand(col, hand_at(HAND_PLANTS + kind, i32(part + 0.5))), max(dist * 1e-3, 1e-6));
 }
 
-// What is under the pointer (touches.rs): its kind, its matter, how far, km.
+// What is under the pointer (touches.rs).
+struct PickOut {
+    @builtin(position) pos: vec4f,
+    @location(0) at: vec3f,
+    @location(1) part: vec2f,
+    @location(2) uv: vec2f,
+    @location(3) @interpolate(flat) look: f32,
+    @location(4) @interpolate(flat) home: vec2f,
+}
+@vertex
+fn vs_pick(i: PlantIn) -> PickOut {
+    let o = vs_plant(i);
+    return PickOut(o.pos, o.at, o.part, o.uv, o.look.x, i.at.xz);
+}
 @fragment
-fn fs_pick(i: PlantOut) -> @location(0) vec4f {
+fn fs_pick(i: PickOut) -> @location(0) vec4f {
     let dx = dpdx(i.uv);
     let dy = dpdy(i.uv);
-    let kind = i32(floor(i.look.x / 10.0));
-    let away = length(i.at - G.eye.xyz) * 1e-3;
-    if (i.part.x > 19.5) { return vec4f(f32(kind), f32(hand_row(i.part)), away, 1.0); }
+    let kind = i32(floor(i.look / 10.0));
+    let away = length(i.at - G.eye.xyz);
+    if (i.part.x > 19.5) { return told(kind, hand_row(i.part), away, i.home); }
     if (i.part.x > 9.5) {
         let tile = floor(i.uv.x * 0.5);
         if (textureSampleGrad(looks, soft, vec2f(i.uv.x - 2.0 * tile, i.uv.y), i32(tile), dx, dy).a < leaf_cut(lod_of(dx, dy))) { discard; }
-        return vec4f(f32(HAND_PLANTS + kind), 1.0, away, 1.0);
+        return told(HAND_PLANTS + kind, 1, away, i.home);
     }
-    return vec4f(f32(HAND_PLANTS + kind), f32(i32(i.part.x + 0.5)), away, 1.0);
+    return told(HAND_PLANTS + kind, i32(i.part.x + 0.5), away, i.home);
 }

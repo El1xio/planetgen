@@ -77,5 +77,5 @@ fn fs_beacon(i: LampOut) -> @location(0) vec4f {
 @fragment
 fn fs_pick_beacon(i: LampOut) -> @location(0) vec4f {
     if (dot(i.corner, i.corner) > 1.0) { discard; }
-    return vec4f(f32(HAND_TOWER_LAMPS), 0.0, i.dist * 1e-3, 1.0);
+    return told(HAND_TOWER_LAMPS, 0, i.dist, vec2f(0.0));
 }

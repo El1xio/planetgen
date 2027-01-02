@@ -527,5 +527,5 @@ fn fs_pick_land(in: LandOut) -> @location(0) vec4f {
         if (max(d.x, d.y) < side * 0.5 * s) { discard; }
     }
     let sea = in.level >= 32u || (!up_close() && macro_relief(in.q).x <= 0.0);
-    return vec4f(f32(HAND_LAND), select(0.0, 1.0, sea), length(in.rel) * 1e-3, 1.0);
+    return told(HAND_LAND, select(0, 1, sea), length(in.rel), vec2f(0.0));
 }

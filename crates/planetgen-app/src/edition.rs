@@ -37,6 +37,8 @@ pub(crate) struct Edition {
     /// What was approved here, and what the pictures show now.
     kept: Touches,
     shown: Option<Touches>,
+    /// Whether the chosen object has its outline.
+    outlined: bool,
     /// What GitHub does not have yet.
     waiting: BTreeSet<String>,
     sending: Option<mpsc::Receiver<Sent>>,
@@ -82,7 +84,7 @@ impl Edition {
         let trouble = kept.as_ref().err().cloned();
         let kept = kept.unwrap_or_default();
         let waiting = file.and_then(|f| std::fs::read_to_string(waiting_file(&f)).ok()).unwrap_or_default().lines().filter(|k| kept.0.contains_key(*k)).map(str::to_string).collect();
-        Edition { on: false, asked: None, chosen: None, opened: 0, kept, shown: None, waiting, sending: None, trouble, capture }
+        Edition { on: false, asked: None, chosen: None, opened: 0, kept, shown: None, outlined: false, waiting, sending: None, trouble, capture }
     }
 
     /// Sends what waits, aside: the program goes on meanwhile.
@@ -170,6 +172,12 @@ impl super::App {
         } else if leave && self.edition.chosen.take().is_none() {
             self.edition.on = false;
         }
+        if self.edition.outlined != self.edition.chosen.is_some() {
+            self.edition.outlined = self.edition.chosen.is_some();
+            self.renderer.outline(self.edition.chosen.as_ref().map(|c| &c.what));
+            self.last_render = None;
+            ctx.request_repaint();
+        }
         // What is tried shows at once.
         let now = self.edition.now(&self.preset, ctx.input(|i| i.time));
         if self.edition.shown.as_ref() != Some(&now) {
@@ -203,6 +211,7 @@ impl super::App {
             return;
         };
         self.edition.opened += 1;
+        self.edition.outlined = false;
         let scope = Scope::Part;
         let touch = self.edition.kept.over_built_in().0.remove(&what.key(&self.preset, scope)).unwrap_or_default();
         self.edition.chosen = Some(Chosen { what, scope, bare: bare(&what, &touch), touch, at, since: ctx.input(|i| i.time) });

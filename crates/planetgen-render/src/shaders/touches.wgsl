@@ -2,7 +2,7 @@
 // For each kind of object and each of its matters: luminance, light by night, colour, warmth. Where nothing is set the
 // colours go through untouched, to the bit.
 
-@group(1) @binding(15) var<storage, read> hands: array<vec4f>;
+@group(1) @binding(16) var<storage, read> hands: array<vec4f>;
 
 const HAND_KINDS: i32 = 176;
 const HAND_ROWS: i32 = 96;
@@ -19,6 +19,9 @@ fn hand_row(part: vec2f) -> i32 {
     if (row == 54) { return HAND_BULBS + i32((u32(part.y + 0.5) >> 18u) & 31u); }
     return row;
 }
+
+// What is under the pointer: its kind and its matter in one number (0: nothing), how far, m, and where it stands.
+fn told(kind: i32, row: i32, away: f32, home: vec2f) -> vec4f { return vec4f(f32(kind * HAND_ROWS + row + 1), away, home); }
 
 fn by_hand(c: vec3f, h: vec4f) -> vec3f {
     if (h.x == 1.0 && h.z == 1.0 && h.w == 0.0) { return c; }

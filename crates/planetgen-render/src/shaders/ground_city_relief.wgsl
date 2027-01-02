@@ -10,7 +10,73 @@
 const OUT_TO: array<f32, 11> = array<f32, 11>(0.36, 0.70, 0.55, 0.46, 0.90, 0.02, 0.70, 0.0, 0.0, 0.90, 0.0);
 const IN_TO: array<f32, 11> = array<f32, 11>(1.00, 0.60, 0.90, 1.00, 0.45, 0.03, 0.90, 0.0, 0.0, 1.00, 0.0);
 
-fn height_of(t: f32) -> f32 { return t * 1.9 - 1.0; }
+// (The walls of the Monoliths are cut deeper than they were cast: `MATTER.z`.)
+var<private> deeper: f32 = 1.0;
+fn height_of(t: f32) -> f32 { return (t * 1.9 - 1.0) * deeper; }
+
+// ---------------------------------------------------------------- the matter of the Monoliths
+
+// How much of it: x: the skin of the steel seen from some steps to a hundred metres, y: its grain from close by, z: how much
+// deeper what is cut in the walls is, w: how far the great plates lie in or out, and how deep their joints are.
+const MATTER: vec4f = vec4f(0.30, 1.6, 1.0, 1.6);
+
+// Its lines. x: 0: great plates, over the lines cast in the walls; 1: those lines alone, cut deeper where they are; 2: great plates
+// in their stead (`plain_case`). y, z: how wide and how high a plate is, w: half the width of a joint. Metres.
+const LINES: vec4f = vec4f(1.0, 9.0, 15.0, 0.035);
+const PLATES_IN: f32 = 0.07;
+
+// The lines of the tiles 0 to 3 (tools/ville/matieres/dessins_acier.py), from a corner to the other, metres; and where those of each begin.
+const CAST_FROM: array<i32, 5> = array<i32, 5>(0, 3, 13, 20, 22);
+const CAST_LINES: array<vec4f, 22> = array<vec4f, 22>(
+    vec4f(2.4, 0.0, 2.4, 24.0), vec4f(21.2, 0.0, 21.2, 24.0), vec4f(16.8, 17.9, 21.2, 17.9),
+    vec4f(10.7, 0.0, 10.7, 8.0), vec4f(29.3, 8.0, 29.3, 16.0), vec4f(5.3, 24.0, 5.3, 32.0), vec4f(26.0, 2.4, 26.0, 7.2), vec4f(26.0, 2.34, 30.4, 2.34),
+    vec4f(30.4, 0.8, 30.4, 2.4), vec4f(22.0, 26.4, 22.0, 31.2), vec4f(17.8, 26.34, 22.0, 26.34), vec4f(17.8, 24.8, 17.8, 26.4), vec4f(25.2, 20.2, 30.8, 20.2),
+    vec4f(4.0, 0.0, 4.0, 16.0), vec4f(18.0, 0.0, 18.0, 16.0), vec4f(22.0, 0.0, 22.0, 9.5), vec4f(18.0, 9.5, 22.0, 9.5), vec4f(9.0, 21.0, 15.0, 21.0),
+    vec4f(9.0, 21.0, 9.0, 32.0), vec4f(29.4, 16.0, 29.4, 32.0),
+    vec4f(12.0, 4.0, 12.0, 8.0), vec4f(12.0, 20.0, 12.0, 24.0));
+// How far the nearest of them is; `p`: metres on the tile.
+fn cast_line(id: i32, p: vec2f) -> f32 {
+    let q = p - floor(p / TILE_SIDE[id]) * TILE_SIDE[id];
+    var d = 9.0;
+    for (var k = CAST_FROM[id]; k < CAST_FROM[id + 1]; k++) {
+        let l = CAST_LINES[k];
+        let e = max(max(l.xy - q, q - l.zw), vec2f(0.0));
+        d = min(d, max(e.x, e.y));
+    }
+    return d;
+}
+// The case of a tile, without its lines: a bare one in the place of each that has any (of the tiles 1, 2 and 4).
+fn plain_case(id: i32, pick: vec2f) -> vec2f {
+    let k = i32(pick.x) + i32(pick.y) * select(4, 3, id == 4);
+    if (id == 1 && (k == 1 || k == 3 || k == 7 || k == 12 || k == 14)) { return vec2f(0.0); }
+    if (id == 2) { return vec2f(1.0, 0.0); }
+    if (id == 4 && (k == 1 || k == 3 || k == 4 || k == 6 || k == 7)) { return vec2f(0.0); }
+    return pick;
+}
+
+// How deep the wall is cut at `p`, metres, nought or below. Plates: columns cut at uneven heights, all of one tone, each up to
+// 3 cm further in than the next. `soft_`: metres over which an edge turns. (`p`: on the wall, or on the tile for its own lines.)
+fn joint_of(d: f32, soft_: f32) -> f32 {
+    // (Thinner than a pixel, it is shallower instead.)
+    return smoothstep(LINES.w + soft_, LINES.w, d) * select(1.0, min(1.0, 3.0 * LINES.w / soft_), LINES.x > 0.5);
+}
+fn plates_at(p: vec2f, own: vec2f, soft_: f32, id: i32) -> f32 {
+    if (LINES.x == 1.0) { return -0.055 * joint_of(cast_line(id, p), soft_); }
+    let side_ = LINES.yz;
+    let col = floor(p.x / side_.x);
+    let c = grain3(vec3f(col, own * 149.0));
+    let y = p.y / side_.y + c.x;
+    let row = floor(y);
+    let h = grain3(vec3f(col, row, own.x * 83.0 + 5.0));
+    let x = p.x - col * side_.x;
+    let e = (y - row) * side_.y;
+    // (Both plates of a joint must agree on it: each joint is told by the column, or the row, on its right or over it.)
+    let of_x = grain3(vec3f(select(col, col + 1.0, x > 0.5 * side_.x), own * 61.0)).x;
+    let of_y = grain3(vec3f(col, select(row, row + 1.0, e > 0.5 * side_.y), own.y * 47.0)).x;
+    // (In the stead of the old lines all the upright ones are there: none that lies ends in the middle of nowhere.)
+    let gap = max(joint_of(min(x, side_.x - x), soft_) * step(select(0.34, -1.0, LINES.x == 2.0), of_x), joint_of(min(e, side_.y - e), soft_) * step(0.34, of_y));
+    return -(0.030 * h.x + 0.040 * gap);
+}
 
 // How u and v change along the wall, a metre, in the axes of the world: `uv_x`, `at_x`: from one pixel to the next.
 struct Axes { u: vec3f, v: vec3f }

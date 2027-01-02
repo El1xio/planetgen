@@ -411,7 +411,7 @@ fn street_ground(q: vec2f, p: vec3f, rel: vec3f, n0: vec3f, soil: Soil, L0: Ligh
     var afar_ = vec3f(0.0);
     if (mist_ > 0.0) {
         let tau = mist_to(deep) * min(dist / max(deep + G.eye.w, 1.0), 6.0);
-        afar_ = (L.sky * 0.050 * exp(-deep / 460.0) + lower_lights() * (ember_at(deep) * 0.0006 + well_hue(deep) * afar_welling(deep))) * (1.0 - exp(-tau));
+        afar_ = (L.sky * 0.050 * exp(-deep / 460.0) + lower_lights() * (ember_at(deep) * 0.0006 * unseen_lamps() + well_hue(deep) * afar_welling(deep))) * (1.0 - exp(-tau));
     }
     if (beyond < 1.0 && !misty) {
         // Where the point lies on the lattice of the city, metres: it runs along the streets.
@@ -458,10 +458,9 @@ fn street_ground(q: vec2f, p: vec3f, rel: vec3f, n0: vec3f, soil: Soil, L0: Ligh
             let h = lot_hash(vec2<i32>(a.cell.x >> 4u, a.cell.y >> 4u) + vec2<i32>(select(0, 9000, s.x < s.y)), 733u);
             let ember = mix(u.city.rgb, vec3f(1.0, 0.52, 0.20), 0.55);
             let hue = select(ember, u.city2.rgb, h.x > 0.80);
-            col += alb * hue * (pool * 1.6 + 0.12) * night * 0.07 * (0.4 + 1.2 * h.y);
+            col += alb * hue * pool * 1.6 * night * 0.07 * (0.4 + 1.2 * h.y);
             let bead = exp(-(across * across) / (0.02 + fp * fp)) * exp(-pow((fract(along / 6.0) - 0.5) * 6.0, 2.0) / (0.03 + fp * fp));
             col += hue * bead * night * 0.35 * smoothstep(6.0, 1.5, fp);
-            col += hue * mist * night * 0.006;
         }
     }
     if (!misty) { col = abyss_air(col * smoothstep(900.0, 200.0, deep), rel, dist, deep, L); }

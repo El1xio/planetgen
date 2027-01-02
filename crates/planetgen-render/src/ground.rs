@@ -520,6 +520,8 @@ struct Pipes {
     uniforms: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     waves: Mutex<Waves>,
+    /// What shines near by in a city (town/glows.rs).
+    glows: wgpu::Buffer,
     looks: Looks,
     /// The buildings of the city worlds, made when one is flown over, and anew for one of another style.
     town: Mutex<Option<Arc<Town>>>,
@@ -595,6 +597,11 @@ pub(crate) struct Ground {
     /// Where in the picture something is asked about, and the answer on its way.
     pick: Option<[f32; 2]>,
     picked: Option<wgpu::Buffer>,
+    /// The object outlined (`Picked::outlined`) and the anchor it is told from; the whole picture as objects, and the
+    /// program that draws the line.
+    outlined: Option<([f32; 4], DVec3)>,
+    objects: Option<[wgpu::Texture; 2]>,
+    outliner: Option<wgpu::RenderPipeline>,
     pipes: Arc<OnceLock<Pipes>>,
     /// The programs asked for ahead of need, and the threads at work on them (`prepare`).
     asked: Option<(usize, Option<Style>)>,
@@ -663,7 +670,7 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { touches: Touches::load(), told_hands: None, pick: None, picked: None, pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, basins: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), solid: None, walls: Vec::new(), asked_walls: Vec::new(), feet: Default::default(), seen: None, quiet: 0, asked_cam: None, heard_cam: None, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
+        Ground { touches: Touches::load(), told_hands: None, pick: None, picked: None, outlined: None, objects: None, outliner: None, pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, basins: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), solid: None, walls: Vec::new(), asked_walls: Vec::new(), feet: Default::default(), seen: None, quiet: 0, asked_cam: None, heard_cam: None, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
     }
 
     /// Whether that changes anything.
@@ -696,6 +703,49 @@ impl Ground {
         let pixels: Vec<[f32; 4]> = (0..PICKED as usize).flat_map(|y| bytemuck::pod_collect_to_vec::<u8, [f32; 4]>(&bytes[y * 256..][..PICKED as usize * 16])).collect();
         let [r, g, b] = [0, 1, 2].map(|k| touches::half(u16::from_le_bytes([bytes[PICKED as usize * 256 + 2 * k], bytes[PICKED as usize * 256 + 2 * k + 1]])));
         Picked::of(&pixels, PICKED as usize, 0.2126 * r + 0.7152 * g + 0.0722 * b)
+    }
+
+    /// The object to draw an outline round, of the last picture that was asked about.
+    pub fn outline(&mut self, what: Option<&Picked>) {
+        self.outlined = what.and_then(Picked::outlined).zip(self.anchor);
+        self.objects = None;
+    }
+
+    /// Draws it over the finished picture, of the format `output`.
+    pub fn draw_outline(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, output: wgpu::TextureFormat) {
+        // (Far away the anchor moves, and the object is out of sight.)
+        let (Some((own, anchor)), Some([seen, _])) = (self.outlined, &self.objects) else { return };
+        if self.anchor != Some(anchor) {
+            return;
+        }
+        let line = self.outliner.get_or_insert_with(|| {
+            let module = device.create_shader_module(wgpu::include_wgsl!("shaders/outline.wgsl"));
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("outline"),
+                layout: None,
+                vertex: wgpu::VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers: &[] },
+                fragment: Some(wgpu::FragmentState { module: &module, entry_point: None, compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: output, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::COLOR })] }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        let own = crate::buffer_init(device, "outline", bytemuck::bytes_of(&own), wgpu::BufferUsages::UNIFORM);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("outline"),
+            layout: &line.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&seen.create_view(&Default::default())) }, wgpu::BindGroupEntry { binding: 1, resource: own.as_entire_binding() }],
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("outline"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+            ..Default::default()
+        });
+        pass.set_pipeline(line);
+        pass.set_bind_group(0, &bg, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     /// Another planet: its patches go.
@@ -1420,6 +1470,7 @@ impl Ground {
             let (right, up, fore) = cam.axes();
             let ty = (cam.fov() * 0.5).tan();
             let look = town::Look { anchor, t1: e, t2: -n, dir: DVec3::from(cam.dir).normalize(), eye: DVec3::new(u.eye[0] as f64, u.eye[1] as f64, u.eye[2] as f64), right, up, fore, open: glam::DVec2::new(ty * aspect as f64, ty), sun: DVec3::new(u.sun[0] as f64, u.sun[1] as f64, u.sun[2] as f64), altitude: cam.altitude, elevation: self.city_level(), told: self.stand.is_some() || self.rest.is_some() || self.solid.is_some(), plate: self.plate, walls: self.walls.clone(), solid: self.solid.is_some_and(|d| d > 0.0) };
+            s.light(queue, &pipes.glows, town.expect("town"), &look);
             let seen = s.see(queue, town.expect("town"), &look.framed(), self.landing);
             (s, if plants { seen } else { 0 })
         });
@@ -1653,15 +1704,22 @@ impl Ground {
             // The sea, a sheet apart (vs_land).
             pass.draw_indexed(pipes.grid_count..pipes.grid_count + 64 * 64 * 6, 0, 32..32 + grids);
         }
-        let Some(at) = self.pick.take() else { return };
+        let at = self.pick.take();
+        if at.is_none() && self.outlined.is_none() {
+            return;
+        }
         drop(pass);
-        // All of it once more, as kinds and matters, on the few pixels round the pointer.
+        // All of it once more, as kinds and matters: on the few pixels round the pointer, or all over for the outline.
         let picks = pipes.picks(device, variant(p));
+        let whole = [hdr.texture().width(), hdr.texture().height()].map(|s| s as f32);
+        let size = if at.is_some() { wgpu::Extent3d { width: PICKED, height: PICKED, depth_or_array_layers: 1 } } else { hdr.texture().size() };
         let target = |format, usage| {
-            let size = wgpu::Extent3d { width: PICKED, height: PICKED, depth_or_array_layers: 1 };
             device.create_texture(&wgpu::TextureDescriptor { label: Some("pick"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage, view_formats: &[] })
         };
-        let (seen, own) = (target(wgpu::TextureFormat::Rgba32Float, wgpu::TextureUsages::COPY_SRC), target(DEPTH_FORMAT, wgpu::TextureUsages::empty()));
+        let [seen, own] = match self.objects.take().filter(|o| o[0].size() == size) {
+            Some(kept) => kept,
+            None => [target(wgpu::TextureFormat::Rgba32Float, wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING), target(DEPTH_FORMAT, wgpu::TextureUsages::empty())],
+        };
         let (seen_view, own_view) = (seen.create_view(&Default::default()), own.create_view(&Default::default()));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("pick"),
@@ -1669,8 +1727,11 @@ impl Ground {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &own_view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
             ..Default::default()
         });
-        let whole = [hdr.texture().width(), hdr.texture().height()].map(|s| s as f32);
-        let corner = [0, 1].map(|k| (at[k].clamp(0.0, 1.0) * whole[k]).floor().min(whole[k] - 1.0) - (PICKED / 2) as f32);
+        let corner = match at {
+            Some(at) => [0, 1].map(|k| (at[k].clamp(0.0, 1.0) * whole[k]).floor().min(whole[k] - 1.0) - (PICKED / 2) as f32),
+            // (Without the jitter of the picture, or the line would tremble.)
+            None => [0.5 * jitter[0] as f32 * whole[0], -0.5 * jitter[1] as f32 * whole[1]],
+        };
         pass.set_viewport(-corner[0], -corner[1], whole[0], whole[1], 0.0, 1.0);
         pass.set_bind_group(0, planet_bg, &[]);
         pass.set_bind_group(1, &arrays.bg, &[]);
@@ -1712,6 +1773,10 @@ impl Ground {
             pass.draw_indexed(pipes.grid_count..pipes.grid_count + 64 * 64 * 6, 0, 32..32 + grids);
         }
         drop(pass);
+        if at.is_none() {
+            self.objects = Some([seen, own]);
+            return;
+        }
         let to = device.create_buffer(&wgpu::BufferDescriptor { label: Some("pick"), size: 256 * (PICKED + 1) as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         encoder.copy_texture_to_buffer(
             seen.as_image_copy(),
@@ -1902,7 +1967,7 @@ fn source(parts: &[&str], variant: usize) -> String {
             // (Only the plants of the towns to come go through fs_plant there: town/greens.rs.)
             ("    if (part > 19.5) { turn_shade(i.pos.xy); return house(i, uv_x, uv_y, at_x, at_y); }\n", ""),
             ("leaf = city_leaf(tint);", "leaf = i.tone.rgb;"),
-            ("    if (foggy(mono)) { let at", "    col += alb * mix(u.city.rgb, vec3f(1.0, 0.85, 0.66), 0.5) * city_night() * 0.018 * open;\n    if (foggy(mono)) { let at"),
+            ("    if (foggy(mono)) { let at", "    col += alb * lamps_on(i.at, n, vec3f(0.0), 0.0);\n    if (foggy(mono)) { let at"),
             ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21 || kind > 23)"),
             ("array<Args, 47>", "array<Args, 690>"),
             ("array<vec4u, 47>", "array<vec4u, 690>"),
@@ -2020,7 +2085,8 @@ impl Arrays {
         entries.push(wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(grain) });
         entries.push(wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(heights) });
         entries.push(wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(shops) });
-        entries.push(wgpu::BindGroupEntry { binding: 15, resource: pipes.hands.as_entire_binding() });
+        entries.push(wgpu::BindGroupEntry { binding: 15, resource: pipes.glows.as_entire_binding() });
+        entries.push(wgpu::BindGroupEntry { binding: 16, resource: pipes.hands.as_entire_binding() });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
         Arrays { size, city: town.map(|t| t.style), tex, bg }
     }
@@ -2498,8 +2564,8 @@ impl Picks {
             let plant_buffers = [Some(MESH), Some(EACH)];
             Picks {
                 land: render(&layouts[if city { 4 } else { 0 }], &land_m, "vs_land", "fs_pick_land", false, &[]),
-                stands: render(&layouts[0], &tree_m, "vs_plant", "fs_pick", city, &plant_buffers),
-                greens: city.then(|| render(&layouts[0], &tree_m, "vs_plant", "fs_pick", false, &plant_buffers)),
+                stands: render(&layouts[0], &tree_m, "vs_pick", "fs_pick", city, &plant_buffers),
+                greens: city.then(|| render(&layouts[0], &tree_m, "vs_pick", "fs_pick", false, &plant_buffers)),
                 beacons: city.then(|| render(&layouts[0], &tree_m, "vs_beacon", "fs_pick_beacon", false, &[Some(beacons::LAYOUT), Some(EACH)])),
             }
         })
@@ -2524,7 +2590,7 @@ impl Pipes {
         let array = |filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ground"),
-            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(10, wgpu::ShaderStages::FRAGMENT, array(true)), entry(11, wgpu::ShaderStages::FRAGMENT, array(true)), entry(12, wgpu::ShaderStages::FRAGMENT, array(true)), entry(13, wgpu::ShaderStages::FRAGMENT, array(true)), entry(14, wgpu::ShaderStages::FRAGMENT, array(true)), entry(15, wgpu::ShaderStages::VERTEX_FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None })],
+            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(10, wgpu::ShaderStages::FRAGMENT, array(true)), entry(11, wgpu::ShaderStages::FRAGMENT, array(true)), entry(12, wgpu::ShaderStages::FRAGMENT, array(true)), entry(13, wgpu::ShaderStages::FRAGMENT, array(true)), entry(14, wgpu::ShaderStages::FRAGMENT, array(true)), entry(15, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }), entry(16, wgpu::ShaderStages::VERTEX_FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None })],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("plant shadows"),
@@ -2639,6 +2705,7 @@ impl Pipes {
             uniforms,
             layout,
             waves: Mutex::new(Waves::new(device)),
+            glows: buffer("city lights", town::glows::SIZE, U::STORAGE | U::COPY_DST),
             looks: Looks::new(device, queue),
             town: Mutex::new(None),
             total,

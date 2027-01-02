@@ -601,7 +601,7 @@ impl Quarter {
         (self.at + (self.x * p.x as f64 + self.z * p.y as f64) / radius).normalize()
     }
     /// All that is put up within `reach` of a point: its square, how high it hangs, its height, kind and dice.
-    fn sown(&self, p: Vec2, reach: f32) -> impl Iterator<Item = (Square, f32, f32, u8, u32)> + '_ {
+    pub(super) fn sown(&self, p: Vec2, reach: f32) -> impl Iterator<Item = (Square, f32, f32, u8, u32)> + '_ {
         self.batches.iter().filter(move |b| b.what[2] == 0 && vec2(b.at[0], b.at[1]).distance(p) < b.at[2] + reach).flat_map(move |b| {
             let o = vec2(b.at[0], b.at[1]);
             self.sites[b.what[0] as usize..(b.what[0] + b.what[1]) as usize].iter().filter_map(move |s| {
