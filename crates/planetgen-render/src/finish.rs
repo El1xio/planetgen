@@ -209,6 +209,14 @@ impl Finish {
         [halton(k, 2), halton(k, 3)]
     }
 
+    /// Something changed in a still view: its frames are gathered anew.
+    pub fn anew(&mut self) {
+        self.before = None;
+        // (What was seen before counts for little, or the change would take half a second to show.)
+        self.worth = self.worth.min(3);
+        self.still = 0;
+    }
+
     /// Whether a still view has not yet all its frames.
     pub fn settling(&self) -> bool {
         self.before.is_some() && self.still < STILL

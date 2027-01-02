@@ -49,14 +49,15 @@ fn vs_beacon(i: LampIn) -> LampOut {
     let day = smoothstep(-0.05, 0.25, G.sun.y);
     // (The steady ones are not lit by day.)
     let strong = (BEACON_NIGHT * night + BEACON_DAY * u.sun.w * day * step(0.5, i.corner.z)) * on * less;
-    o.light = vec3f(1.0, 0.035, 0.015) * strong;
+    let hand = hand_at(HAND_TOWER_LAMPS, 0);
+    o.light = by_hand(vec3f(1.0, 0.035, 0.015) * strong, hand);
     // (A little before what it stands on: the far meshes are not as fine as the one it was placed on.)
     rel *= 1.0 - min((2.0 + 1.5 * pixel) / max(far, 1.0), 0.2);
     let side = normalize(G.right.xyz);
     let over = normalize(cross(G.right.xyz, G.fore.xyz));
     let p = rel + (side * i.corner.x + over * i.corner.y) * wide;
     // (Out: no disc at all, what is behind shows.)
-    o.pos = select(vec4f(0.0, 0.0, 0.0, 0.0), G.view_proj * vec4f(p, 1.0), strong > 1e-4 && far > 3.0);
+    o.pos = select(vec4f(0.0, 0.0, 0.0, 0.0), G.view_proj * vec4f(p, 1.0), strong * hand.x > 1e-4 && far > 3.0);
     o.dist = far;
     return o;
 }
@@ -71,4 +72,10 @@ fn fs_beacon(i: LampOut) -> @location(0) vec4f {
     // (Whiter at its heart; told to the picture as a spark: it comes and goes, settle_city in finish.rs.)
     let heart = smoothstep(0.45, 0.0, r);
     return vec4f(i.light * (1.0 + heart * vec3f(1.0, 3.0, 2.5)), min(-i.dist * 1e-3, -1e-6) - 100.0);
+}
+
+@fragment
+fn fs_pick_beacon(i: LampOut) -> @location(0) vec4f {
+    if (dot(i.corner, i.corner) > 1.0) { discard; }
+    return vec4f(f32(HAND_TOWER_LAMPS), 0.0, i.dist * 1e-3, 1.0);
 }

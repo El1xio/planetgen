@@ -236,6 +236,9 @@ fn vs_shine(i: PuffIn, what: i32) -> PuffOut {
     let strong = smoothstep(select(420.0, 110.0, what == 6), select(280.0, 60.0, what == 6), length(lamp)) * (1.0 - sight.y);
     if (strong <= 0.0 || (what == 5 && city_night() <= 0.0)) { return o; }
     o.sun = lamp;
+    // (As its lamp is set by hand: a projector, a suspensor, a globe.)
+    let own = array<i32, 3>(7, 10, 6)[what - 5];
+    o.sky = by_hand(array<vec3f, 3>(vec3f(0.92, 0.96, 1.0), vec3f(0.12, 0.42, 1.0), vec3f(1.0, 0.60, 0.27))[what - 5], hand_at(i32(floor(i.look.x / 10.0)), HAND_BULBS + own));
     o.matter = vec4f(strong, 0.0, 0.0, f32(what));
     // A square round the ball that holds it; all of the picture for who stands in it.
     let long = SHINE_FAR[what - 5];
@@ -284,7 +287,7 @@ fn shine(i: PuffOut) -> vec4f {
         let down = -q.y / SHINE_FAR.y;
         if (down < -0.05 || down > 1.0) { discard; }
         let g = exp(-dot(q.xz, q.xz) / (w * w)) * (1.0 - down) * (1.0 - down) * smoothstep(-0.05, 0.03, down);
-        return vec4f(vec3f(0.12, 0.42, 1.0) * g * i.matter.x * lit * 0.07, 0.0);
+        return vec4f(i.sky * g * i.matter.x * lit * 0.07, 0.0);
     }
     let to = p - lamp;
     let d = length(to);
@@ -299,7 +302,7 @@ fn shine(i: PuffOut) -> vec4f {
         let fall = clamp(1.0 - d / SHINE_FAR.z, 0.0, 1.0);
         // (Not on the globe itself.)
         let on = (0.25 + 0.75 * facing_) * fall * fall / (0.6 + d * d) * smoothstep(0.34, 0.42, d);
-        return vec4f(vec3f(1.0, 0.60, 0.27) * i.matter.x * (air * 0.0036 * lit + on * 0.050 * night), 0.0);
+        return vec4f(i.sky * i.matter.x * (air * 0.0036 * lit + on * 0.050 * night), 0.0);
     }
     let flat2 = max(1.0 - rd.y * rd.y, 1e-4);
     let t = dot(lamp.xz, rd.xz) / flat2;
@@ -321,5 +324,5 @@ fn shine(i: PuffOut) -> vec4f {
     let r = length(to.xz) / max(wide, 0.05);
     let on = exp(-1.8 * r * r) * smoothstep(1.7, 1.0, r) * step(to.y, -0.1) * facing_ * smoothstep(-SHINE_FAR.x - 3.0, -SHINE_FAR.x + 2.0, to.y) * i.matter.x;
     let dark = clamp(night / max(u.city.w * u.sun.w, 1e-4), 0.0, 1.0);
-    return vec4f(vec3f(0.92, 0.96, 1.0) * night * (air * 0.0025 * i.matter.x + on * 0.0022), -2.6 * on * dark);
+    return vec4f(i.sky * night * (air * 0.0025 * i.matter.x + on * 0.0022), -2.6 * on * dark);
 }

@@ -17,6 +17,8 @@ use planetgen_core::{
 
 mod crash;
 mod headless;
+mod edition;
+mod envoi;
 mod flight;
 mod contemplation;
 mod landing;
@@ -305,6 +307,8 @@ struct App {
     view: View,
     /// The window of the light set by hand (lights.rs), and what the disk holds of it.
     lights_open: bool,
+    /// What the key K changes for good (edition.rs).
+    edition: edition::Edition,
     lights_kept: Option<planetgen_render::Lights>,
     /// What is looked for in a city (recherche.rs).
     search: recherche::Search,
@@ -610,6 +614,7 @@ impl App {
             preset,
             view: View { lights: a.lights.unwrap_or_else(|| if a.screenshot.is_none() { lights::load() } else { Default::default() }), ..View::default() },
             lights_open: a.lights.is_some(),
+            edition: edition::Edition::new(a.screenshot.is_some()),
             lights_kept: None,
             search: Default::default(),
             resolution: 2048,
@@ -1793,6 +1798,7 @@ impl App {
             }
         }
         self.search_key(&ctx);
+        self.edition_key(&ctx);
         if !self.bare {
             self.side_panels(&ctx, root);
         } else if self.preset.gas.enabled || self.preset.stellar.enabled {
@@ -1976,6 +1982,7 @@ impl App {
                 }
                 self.last_render = Some(key);
             }
+            self.edition_picked(&ctx, &rs.device);
             let vp = self.viewport.as_ref().expect("viewport");
 
             let response = ui.add(egui::Image::new((vp.id, avail)).sense(egui::Sense::click_and_drag()));
@@ -2017,6 +2024,8 @@ impl App {
             if !self.bare {
                 self.search_panel(&ctx, &rs, response.rect);
             }
+            self.edition_click(&ctx, &response);
+            self.edition_window(&ctx, response.rect);
             self.key_hints(ui, response.rect);
             if let Some(g) = self.view.ground.filter(|_| !self.bare) {
                 let tall = g.altitude + self.renderer.ground_elevation();
@@ -2029,7 +2038,7 @@ impl App {
             }
             if self.sky.is_some() && !low {
                 self.body_clicks(&ctx, &response, pointed);
-            } else if response.double_clicked() {
+            } else if response.double_clicked() && !self.edition.on {
                 self.view.ground = None;
                 self.view.camera.recentre();
                 self.view.camera.distance = framing_distance(&self.preset);

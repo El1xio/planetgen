@@ -781,5 +781,21 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4f {
     let night = night_life(mono);
     if (night > 0.0) { col += alb * u.bio.rgb * night * 0.012; col += plant_glow(mono, kind, part, i.part.y, tint, i.model) * night; }
     if (foggy(mono)) { let at = locate(i.at); col = mix(col, fog_light(L), fog_bank(mono, rel, at.z, lattice(at.xy))); }
-    return vec4f(col, max(dist * 1e-3, 1e-6));
+    return vec4f(by_hand(col, hand_at(HAND_PLANTS + kind, i32(part + 0.5))), max(dist * 1e-3, 1e-6));
+}
+
+// What is under the pointer (touches.rs): its kind, its matter, how far, km.
+@fragment
+fn fs_pick(i: PlantOut) -> @location(0) vec4f {
+    let dx = dpdx(i.uv);
+    let dy = dpdy(i.uv);
+    let kind = i32(floor(i.look.x / 10.0));
+    let away = length(i.at - G.eye.xyz) * 1e-3;
+    if (i.part.x > 19.5) { return vec4f(f32(kind), f32(hand_row(i.part)), away, 1.0); }
+    if (i.part.x > 9.5) {
+        let tile = floor(i.uv.x * 0.5);
+        if (textureSampleGrad(looks, soft, vec2f(i.uv.x - 2.0 * tile, i.uv.y), i32(tile), dx, dy).a < leaf_cut(lod_of(dx, dy))) { discard; }
+        return vec4f(f32(HAND_PLANTS + kind), 1.0, away, 1.0);
+    }
+    return vec4f(f32(HAND_PLANTS + kind), f32(i32(i.part.x + 0.5)), away, 1.0);
 }

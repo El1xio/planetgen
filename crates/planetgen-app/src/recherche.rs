@@ -219,7 +219,7 @@ impl App {
             return;
         }
         let planet = self.mode == crate::Mode::Planet;
-        let keys = [(true, "F2  masquer l'interface"), (true, "F3  lumière"), (planet && self.preset.is_city_world(), "X  rechercher"), (planet, "ZQSD  se déplacer")];
+        let keys = [(true, "F2  masquer l'interface"), (true, "F3  lumière"), (planet && self.preset.is_city_world(), "X  rechercher"), (planet, "K  changer un objet"), (planet, "ZQSD  se déplacer")];
         let text = keys.iter().filter(|k| k.0).map(|k| k.1).collect::<Vec<_>>().join("\n");
         let at = view.right_bottom() - egui::vec2(10.0, 8.0);
         for (shift, color) in [(1.0, egui::Color32::from_black_alpha(150)), (0.0, egui::Color32::from_gray(150))] {

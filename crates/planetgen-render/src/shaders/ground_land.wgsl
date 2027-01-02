@@ -148,7 +148,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         c = mix(old, c, near * smoothstep(60.0, 25.0, fp));
         let night = city_night() * smoothstep(20.0, 60.0, fp);
         c += city_tint(soil.mat.w, soil.mat.y) * soil.mat.y * night * 0.075;
-        return vec4f(c, max(dist * 1e-3, 1e-6));
+        return vec4f(by_hand(c, hand_at(HAND_LAND, 0)), max(dist * 1e-3, 1e-6));
     }
     // Fields coarser than the ground (far away) carry their water in the material alone.
     var wet = select(0.0, 1.0, h <= 0.0);
@@ -206,7 +206,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let dd = ndh * ndh * (a2 - 1.0) + 1.0;
         if (!inside) { col += L.sun * shade * min(a2 / (PI * dd * dd), 220.0) * (0.02 + 0.98 * pow(1.0 - max(dot(v, hv), 0.0), 5.0)) * max(dot(n, G.sun.xyz), 0.0) * 0.11 / max(nv, 0.3); }
         col = mix(col, foam_light(n, up_l, foam.z, shade, L), foam.x * near);
-        return vec4f(col, max(dist * 1e-3, 1e-6));
+        return vec4f(by_hand(col, hand_at(HAND_LAND, 1)), max(dist * 1e-3, 1e-6));
     }
     // Ponds and marsh pools lie above the sea, at the level of the ground.
     let pool = smoothstep(0.42, 0.5, soil.mat.x + min(soil.mat.x * 4.0, 1.0) * (0.25 * wave_at(lp + 9.0, 32.0).x + 0.12 * wave_at(lp + 9.0, 8.0).x)) * near * smoothstep(0.25, 0.1, length(big.yz));
@@ -261,7 +261,7 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
         let night = night_life(mono);
         if (night > 0.0) { col += sea_glow(mono, lp, soil.make.x * wet, foam.x * wet, smoothstep(0.0, 0.30, length(gl))) * night * (1.0 - ice); }
         if (foggy(mono)) { col = mix(col, fog_light(L), fog_bank(mono, in.rel, max(h, 0.0), lp)); }
-    return vec4f(col, max(dist * 1e-3, 1e-6));
+    return vec4f(by_hand(col, hand_at(HAND_LAND, select(0, 1, wet > 0.5))), max(dist * 1e-3, 1e-6));
     }
 
     // The look from orbit exaggerates the slopes; coming down, they get their own back.
@@ -513,5 +513,19 @@ fn fs_land(in: LandOut) -> @location(0) vec4f {
     let night = night_life(mono);
     if (night > 0.0) { col += alb * u.bio.rgb * night * 0.012; col += ground_glow(lp, soil, fp) * night * (1.0 - snow) * (1.0 - cliff); }
     if (foggy(mono)) { col = mix(col, fog_light(L), fog_bank(mono, in.rel, max(h, 0.0), lp)); }
-    return vec4f(col, max(dist * 1e-3, 1e-6));
+    return vec4f(by_hand(col, hand_at(HAND_LAND, 0)), max(dist * 1e-3, 1e-6));
+}
+
+// What is under the pointer (touches.rs).
+@fragment
+fn fs_pick_land(in: LandOut) -> @location(0) vec4f {
+    let level = in.level & 31u;
+    if (level > 0u) {
+        let side = sheet_side(in.level);
+        let s = G.base.w * f32(1u << (level - 1u)) * (grid_side() / side);
+        let d = abs(in.q - grid_centre(s));
+        if (max(d.x, d.y) < side * 0.5 * s) { discard; }
+    }
+    let sea = in.level >= 32u || (!up_close() && macro_relief(in.q).x <= 0.0);
+    return vec4f(f32(HAND_LAND), select(0.0, 1.0, sea), length(in.rel) * 1e-3, 1.0);
 }

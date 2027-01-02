@@ -17,6 +17,7 @@ use planetgen_core::streams::{KEPT, RIM, Survey};
 use crate::basins::{Basins, Ready};
 use crate::finish::Sees;
 use crate::flora::{self, Flora, KINDS};
+use crate::touches::{self, Picked, Touches};
 use crate::{beacons, plumes};
 use crate::flora_city::{CityForm, Style};
 use crate::town::{self, Streets, Town};
@@ -62,6 +63,7 @@ const NO_TROPIC: &str = include_str!("shaders/ground_no_tropic.wgsl");
 const NO_TROPIC_SOW: &str = include_str!("shaders/ground_no_tropic_sow.wgsl");
 const NO_TROPIC_TONES: &str = include_str!("shaders/ground_no_tropic_tones.wgsl");
 const LAND: &str = include_str!("shaders/ground_land.wgsl");
+const TOUCHES: &str = include_str!("shaders/touches.wgsl");
 const SHADE: &str = include_str!("shaders/ground_shade.wgsl");
 const PLANTS: &str = include_str!("shaders/ground_plants.wgsl");
 const CASTS: &str = include_str!("shaders/ground_casts.wgsl");
@@ -468,6 +470,10 @@ struct Programs {
 struct Pipes {
     /// By `variant`, compiled when needed.
     programs: [OnceLock<Programs>; BARREN + 1],
+    /// The same, to tell what is under the pointer.
+    picks: [OnceLock<Picks>; BARREN + 1],
+    /// What is set by hand (touches.rs).
+    hands: wgpu::Buffer,
     /// Pipeline layouts: lit by the shadows, bare, compute, the same with the streets of a city,
     /// the first with its map, the first with the picture its plumes are drawn over, the first with the one the mist is laid on.
     layouts: [wgpu::PipelineLayout; 7],
@@ -583,6 +589,12 @@ struct Arrays {
 }
 
 pub(crate) struct Ground {
+    /// What is set by hand, and the world whose table the shaders have (None: to be written anew).
+    touches: Touches,
+    told_hands: Option<String>,
+    /// Where in the picture something is asked about, and the answer on its way.
+    pick: Option<[f32; 2]>,
+    picked: Option<wgpu::Buffer>,
     pipes: Arc<OnceLock<Pipes>>,
     /// The programs asked for ahead of need, and the threads at work on them (`prepare`).
     asked: Option<(usize, Option<Style>)>,
@@ -651,7 +663,38 @@ pub(crate) struct Ground {
 impl Ground {
     pub fn new() -> Self {
         let (tell, heard) = std::sync::mpsc::channel();
-        Ground { pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, basins: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), solid: None, walls: Vec::new(), asked_walls: Vec::new(), feet: Default::default(), seen: None, quiet: 0, asked_cam: None, heard_cam: None, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
+        Ground { touches: Touches::load(), told_hands: None, pick: None, picked: None, pipes: Default::default(), asked: None, under_way: Vec::new(), arrays: None, stock: None, streets: None, slots: [None; LAYERS], job: None, basins: None, serial: 0, maps: [const { None }; SHADOWS], mist: None, tick: 0, anchor: None, laid: None, elevation: 0.0, known: false, heard_height: 0.0, stand: None, level: 0.0, adrift: 0.0, rest: None, plate: None, asked_plate: None, floors: Vec::new(), solid: None, walls: Vec::new(), asked_walls: Vec::new(), feet: Default::default(), seen: None, quiet: 0, asked_cam: None, heard_cam: None, reading: Reading::Idle, asked_at: None, asked_radius: 1.0, standing: None, landing: false, shown: false, heard, tell }
+    }
+
+    /// Whether that changes anything.
+    pub fn set_touches(&mut self, t: Touches) -> bool {
+        let other = t != self.touches;
+        if other {
+            self.touches = t;
+            self.told_hands = None;
+        }
+        other
+    }
+
+    /// Asks what the next picture shows there, 0 to 1 from its top left corner.
+    pub fn pick(&mut self, at: [f32; 2]) {
+        self.pick = Some(at);
+        self.picked = None;
+    }
+
+    /// The answer, once that picture is on its way to the GPU: waits for it. None: nothing there, or no ground was drawn.
+    pub fn picked(&mut self, device: &wgpu::Device) -> Option<Picked> {
+        self.pick = None;
+        let buffer = self.picked.take()?;
+        let (tell, heard) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tell.send(r.is_ok());
+        });
+        device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        heard.recv().ok().filter(|ok| *ok)?;
+        let bytes = buffer.slice(..).get_mapped_range().ok()?;
+        let pixels: Vec<[f32; 4]> = (0..PICKED as usize).flat_map(|y| bytemuck::pod_collect_to_vec::<u8, [f32; 4]>(&bytes[y * 256..][..PICKED as usize * 16])).collect();
+        Picked::of(&pixels, PICKED as usize)
     }
 
     /// Another planet: its patches go.
@@ -1341,6 +1384,10 @@ impl Ground {
         self.pipes.get().expect("pipelines").waves.lock().unwrap_or_else(|e| e.into_inner()).update(queue, encoder, Weather::of(p), view.time);
         let (pipes, arrays, stock) = (self.pipes.get().expect("pipelines"), self.arrays.as_ref().expect("arrays"), self.stock.as_ref().expect("stock"));
         let programs = pipes.programs(device, variant(p));
+        if self.told_hands.as_deref() != Some(touches::world(p)) {
+            queue.write_buffer(&pipes.hands, 0, bytemuck::cast_slice(&self.touches.table(touches::world(p))));
+            self.told_hands = Some(touches::world(p).into());
+        }
         queue.write_buffer(&pipes.uniforms, 0, bytemuck::bytes_of(&u));
         let town = p.is_city_world().then(|| pipes.town(device, queue, Style::of(p)));
         let town = town.as_deref();
@@ -1605,6 +1652,72 @@ impl Ground {
             // The sea, a sheet apart (vs_land).
             pass.draw_indexed(pipes.grid_count..pipes.grid_count + 64 * 64 * 6, 0, 32..32 + grids);
         }
+        let Some(at) = self.pick.take() else { return };
+        drop(pass);
+        // All of it once more, as kinds and matters, on the few pixels round the pointer.
+        let picks = pipes.picks(device, variant(p));
+        let target = |format, usage| {
+            let size = wgpu::Extent3d { width: PICKED, height: PICKED, depth_or_array_layers: 1 };
+            device.create_texture(&wgpu::TextureDescriptor { label: Some("pick"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage, view_formats: &[] })
+        };
+        let (seen, own) = (target(wgpu::TextureFormat::Rgba32Float, wgpu::TextureUsages::COPY_SRC), target(DEPTH_FORMAT, wgpu::TextureUsages::empty()));
+        let (seen_view, own_view) = (seen.create_view(&Default::default()), own.create_view(&Default::default()));
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("pick"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &seen_view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &own_view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
+            ..Default::default()
+        });
+        let whole = [hdr.texture().width(), hdr.texture().height()].map(|s| s as f32);
+        let corner = [0, 1].map(|k| (at[k].clamp(0.0, 1.0) * whole[k]).floor().min(whole[k] - 1.0) - (PICKED / 2) as f32);
+        pass.set_viewport(-corner[0], -corner[1], whole[0], whole[1], 0.0, 1.0);
+        pass.set_bind_group(0, planet_bg, &[]);
+        pass.set_bind_group(1, &arrays.bg, &[]);
+        pass.set_bind_group(2, &stock.shadow_bg, &[]);
+        if plants {
+            pass.set_pipeline(&picks.stands);
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            for list in (0..5).flat_map(ranked) {
+                pass.set_vertex_buffer(1, stock.plants.slice(firsts[list] as u64 * 48..));
+                pass.draw_indexed_indirect(&stock.args, list as u64 * 20);
+            }
+            if let (Some(t), Some((s, _))) = (town, &streets) {
+                for (list, room) in t.fades.iter().enumerate().filter(|(_, f)| f[1] > 0) {
+                    pass.set_vertex_buffer(1, stock.plants.slice(room[0] as u64 * 48..));
+                    pass.draw_indexed_indirect(&s.fades, list as u64 * 20);
+                }
+            }
+        }
+        if let (Some(g), Some(green)) = (greens, &picks.greens) {
+            pass.set_pipeline(green);
+            g.draw(&mut pass, &pipes.flora_vertices, &pipes.flora_indices, false);
+        }
+        if let (true, Some(beacon), Some(t)) = (plants, &picks.beacons, town) {
+            pass.set_pipeline(beacon);
+            t.beacons.draw(&mut pass, &stock.plants, &t.firsts);
+        }
+        pass.set_pipeline(&picks.land);
+        if let Some((s, _)) = &streets {
+            pass.set_bind_group(3, &s.map.bg, &[]);
+        }
+        pass.set_index_buffer(pipes.grid_indices.slice(..), wgpu::IndexFormat::Uint32);
+        for level in 0..grids {
+            for k in tiles_in_view(&u, level, taller, high, town.is_some()) {
+                pass.draw_indexed(k * each..(k + 1) * each, 0, level..level + 1);
+            }
+        }
+        if up_close(p) {
+            pass.draw_indexed(pipes.grid_count..pipes.grid_count + 64 * 64 * 6, 0, 32..32 + grids);
+        }
+        drop(pass);
+        let to = device.create_buffer(&wgpu::BufferDescriptor { label: Some("pick"), size: 256 * PICKED as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        encoder.copy_texture_to_buffer(
+            seen.as_image_copy(),
+            wgpu::TexelCopyBufferInfo { buffer: &to, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None } },
+            seen.size(),
+        );
+        self.picked = Some(to);
     }
 }
 
@@ -1675,8 +1788,8 @@ fn parts(variant: usize) -> [Vec<&'static str>; 3] {
     let [a, b, c, d, e, f] = near;
     let city = of_city(variant);
     let [plan, streets, houses, lots] = if city { CITY_PLAN } else { NO_CITY };
-    let mut land = vec![shared, own, a, b, c, SHADE, MATTERS, plan, streets, LAND];
-    let mut trees = vec![shared, own, a, b, c, SHADE, TONES, OCEAN_TONES, tones, plan, houses, TREES];
+    let mut land = vec![shared, own, a, b, c, SHADE, MATTERS, plan, streets, TOUCHES, LAND];
+    let mut trees = vec![shared, own, a, b, c, SHADE, TOUCHES, TONES, OCEAN_TONES, tones, plan, houses, TREES];
     if city {
         land.push(CITY_MAPPED);
         trees.push(beacons::SHADER);
@@ -1899,6 +2012,7 @@ impl Arrays {
         entries.push(wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(grain) });
         entries.push(wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(heights) });
         entries.push(wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(shops) });
+        entries.push(wgpu::BindGroupEntry { binding: 15, resource: pipes.hands.as_entire_binding() });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ground"), layout: &pipes.layout, entries: &entries });
         Arrays { size, city: town.map(|t| t.style), tex, bg }
     }
@@ -2214,6 +2328,14 @@ fn made<T>(thread: std::thread::ScopedJoinHandle<T>) -> T {
     thread.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
+/// A corner of a mesh, and one of those it is drawn for.
+const MESH: wgpu::VertexBufferLayout = wgpu::VertexBufferLayout {
+    array_stride: 40,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 6 => Float32x2],
+};
+const EACH: wgpu::VertexBufferLayout = wgpu::VertexBufferLayout { array_stride: 48, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4] };
+
 impl Programs {
     fn new(device: &wgpu::Device, [lit, bare, wild, streets, mapped, over, misty]: &[wgpu::PipelineLayout; 7], variant: usize) -> Self {
         let city = of_city(variant);
@@ -2234,12 +2356,6 @@ impl Programs {
         let plants_m = module("ground plants", &texts[2]);
         let mist_m = texts.get(3).map(|t| module("mist", t));
         planetgen_core::pipelines::with_cache(device, &format!("ground-{variant}"), &texts.concat(), |cache| {
-            let mesh = wgpu::VertexBufferLayout {
-                array_stride: 40,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 6 => Float32x2],
-            };
-            let each = wgpu::VertexBufferLayout { array_stride: 48, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4] };
             let hdr = [Some(HDR_FORMAT.into())];
             let render = |label, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, vs, fs: &str, shown: bool, buffers: &[Option<wgpu::VertexBufferLayout>]| {
                 // (Of a building, solid all round, the back is never seen.)
@@ -2263,8 +2379,8 @@ impl Programs {
                 })
             };
             let number = wgpu::VertexBufferLayout { array_stride: 4, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![3 => Uint32] };
-            let cast_buffers = [Some(mesh.clone()), Some(number)];
-            let plant_buffers = [Some(mesh), Some(each)];
+            let cast_buffers = [Some(MESH), Some(number)];
+            let plant_buffers = [Some(MESH), Some(EACH)];
             let compute_p = |entry_point| {
                 device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some(entry_point),
@@ -2341,7 +2457,52 @@ impl Programs {
     }
 }
 
+/// What draws the kinds and the matters round the pointer, instead of the colours.
+struct Picks {
+    land: wgpu::RenderPipeline,
+    stands: wgpu::RenderPipeline,
+    greens: Option<wgpu::RenderPipeline>,
+    beacons: Option<wgpu::RenderPipeline>,
+}
+
+/// Side of the square it is looked for in, pixels: a lamp is a few wide.
+const PICKED: u32 = 9;
+
+impl Picks {
+    fn new(device: &wgpu::Device, layouts: &[wgpu::PipelineLayout; 7], variant: usize) -> Self {
+        let city = of_city(variant);
+        let [land, trees, _] = parts(variant).map(|p| source(&p, variant));
+        let [land_m, tree_m] = [&land, &trees].map(|text| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("pick"), source: wgpu::ShaderSource::Wgsl(text.as_str().into()) }));
+        planetgen_core::pipelines::with_cache(device, &format!("pick-{variant}"), &(land + &trees), |cache| {
+            let render = |layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, vs, fs, solid: bool, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("pick"),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState { module, entry_point: Some(vs), compilation_options: Default::default(), buffers },
+                    fragment: Some(wgpu::FragmentState { module, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::TextureFormat::Rgba32Float.into())] }),
+                    primitive: wgpu::PrimitiveState { cull_mode: solid.then_some(wgpu::Face::Back), ..Default::default() },
+                    depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Greater), stencil: Default::default(), bias: Default::default() }),
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache,
+                })
+            };
+            let plant_buffers = [Some(MESH), Some(EACH)];
+            Picks {
+                land: render(&layouts[if city { 4 } else { 0 }], &land_m, "vs_land", "fs_pick_land", false, &[]),
+                stands: render(&layouts[0], &tree_m, "vs_plant", "fs_pick", city, &plant_buffers),
+                greens: city.then(|| render(&layouts[0], &tree_m, "vs_plant", "fs_pick", false, &plant_buffers)),
+                beacons: city.then(|| render(&layouts[0], &tree_m, "vs_beacon", "fs_pick_beacon", false, &[Some(beacons::LAYOUT), Some(EACH)])),
+            }
+        })
+    }
+}
+
 impl Pipes {
+    fn picks(&self, device: &wgpu::Device, variant: usize) -> &Picks {
+        self.picks[variant].get_or_init(|| Picks::new(device, &self.layouts, variant))
+    }
+
     fn programs(&self, device: &wgpu::Device, variant: usize) -> &Programs {
         self.programs[variant].get_or_init(|| Programs::new(device, &self.layouts, variant))
     }
@@ -2355,7 +2516,7 @@ impl Pipes {
         let array = |filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ground"),
-            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(10, wgpu::ShaderStages::FRAGMENT, array(true)), entry(11, wgpu::ShaderStages::FRAGMENT, array(true)), entry(12, wgpu::ShaderStages::FRAGMENT, array(true)), entry(13, wgpu::ShaderStages::FRAGMENT, array(true)), entry(14, wgpu::ShaderStages::FRAGMENT, array(true))],
+            entries: &[entry(0, all, uniform), entry(1, all, array(true)), entry(2, all, array(true)), entry(3, all, array(true)), entry(4, all, array(false)), entry(5, all, array(true)), entry(6, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(7, all, array(true)), entry(8, all, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }), entry(9, all, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(10, wgpu::ShaderStages::FRAGMENT, array(true)), entry(11, wgpu::ShaderStages::FRAGMENT, array(true)), entry(12, wgpu::ShaderStages::FRAGMENT, array(true)), entry(13, wgpu::ShaderStages::FRAGMENT, array(true)), entry(14, wgpu::ShaderStages::FRAGMENT, array(true)), entry(15, wgpu::ShaderStages::VERTEX_FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None })],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("plant shadows"),
@@ -2437,6 +2598,8 @@ impl Pipes {
         let both = [&grid[..], &flat[..]].concat();
         Pipes {
             programs: std::array::from_fn(|_| Default::default()),
+            picks: std::array::from_fn(|_| Default::default()),
+            hands: buffer("touches", touches::BYTES, U::STORAGE | U::COPY_DST),
             layouts: [lit, bare, compute, planned, mapped, over, under_mist],
             sight,
             misty,

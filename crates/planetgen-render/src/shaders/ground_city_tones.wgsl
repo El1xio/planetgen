@@ -330,6 +330,15 @@ fn street_lit(high: f32) -> vec3f { return mix(vec3f(0.86, 0.93, 1.0), vec3f(1.0
 
 // A building kilometres off, a wall a few pixels wide, and there are tens of thousands of them: the
 // mean of all that `house` shows, one look at the texture, one at the widest map of the shadows.
+// What is set by hand (touches.wgsl): all its light, or that of the town alone.
+fn hand_of(i: PlantOut) -> vec4f { return hand_at(i32(floor(i.look.x / 10.0)), hand_row(i.part)); }
+fn touched(c: vec4f, i: PlantOut) -> vec4f { return vec4f(by_hand(c.rgb, hand_of(i)), c.a); }
+fn lit_by_hand(unlit: vec3f, lit: vec3f, i: PlantOut) -> vec3f {
+    let gain = hand_of(i).y;
+    if (gain == 1.0) { return lit; }
+    return unlit + (lit - unlit) * gain;
+}
+
 fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0: i32, own: vec2f, deep: f32, small: bool, grown: bool) -> vec4f {
     let N = normalize(i.normal);
     let L = city_light();
@@ -382,6 +391,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         let coat = pane_coat(own);
         col += city_seen(reflect(rel / dist, N), L, 0.15) * (coat + (1.0 - coat) * pow(1.0 - nv, 5.0)) * a.a * open;
     }
+    let unlit = col;
     let night = city_night();
     let power = u.city.w * u.sun.w;
     if (deep > 70.0 && !small) { 
@@ -407,6 +417,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         // (Far enough for windows_lit to show its points of light.)
         col += windows_lit(uv, a.a, 0.5, floor(own * 64.0), own, max(fu, 1.0), max(fv, 1.8), clamp(share, 0.0, 0.95), clamp(night / max(power, 1e-4), 0.0, 1.0)) * strong * power;
     }
+    col = lit_by_hand(unlit, col, i);
     if (deep > 0.0 && dist < 7000.0) { col = abyss_air(col, rel, dist, deep, L); } else if (deep > 0.0) {
         // (Further off the mist at its simplest, of the same mean.)
         let tau = mist_to(deep) * min(dist / max(deep + G.eye.w, 1.0), 6.0);
@@ -1139,6 +1150,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     }
 
     // ------------------------------------------------ the city's own light
+    let unlit = col;
     col += alb * isle_lamps() * a.g;
     if (floored() && night > 0.0 && !ship) {
         col += alb * street_lit(high) * night * a.g * (0.35 + 0.65 * open);
@@ -1273,6 +1285,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         // (Too far for its bar to be seen: all its top flashes.)
         if (kind == 14 && speeder_model(own.x) > 5) { col += speeder_flash(own, i.model.z) * small_ * smoothstep(0.2, 0.9, N.y) * (0.12 * u.sun.w + 0.5 * on); }
     }
+    col = lit_by_hand(unlit, col, i);
     return vec4f(abyss_air(max(col, vec3f(0.0)), rel, dist, deep, L), far.w);
 }
 
@@ -1285,7 +1298,7 @@ fn fs_house(i: PlantOut) -> @location(0) vec4f {
     let at_x = dpdx(i.at);
     let at_y = dpdy(i.at);
     turn_shade(i.pos.xy);
-    return house(i, uv_x, uv_y, at_x, at_y);
+    return touched(house(i, uv_x, uv_y, at_x, at_y), i);
 }
 
 // The squares of the towns with trees, close by: their crowns are cut out. (Only these: to drop pixels at all costs
@@ -1299,7 +1312,7 @@ fn fs_leafy(i: PlantOut) -> @location(0) vec4f {
     turn_shade(i.pos.xy);
     let c = house(i, uv_x, uv_y, at_x, at_y);
     if (cut_out) { discard; }
-    return c;
+    return touched(c, i);
 }
 
 // A building that passes from one of its meshes to the next (put_up in ground_city_sow.wgsl): some of
@@ -1318,5 +1331,5 @@ fn fs_fade(i: PlantOut) -> @location(0) vec4f {
     if ((turned / 6.2831853 < t) != next) { discard; }
     var one = i;
     one.look.w = fract(code) * 2.0;
-    return house(one, uv_x, uv_y, at_x, at_y);
+    return touched(house(one, uv_x, uv_y, at_x, at_y), i);
 }

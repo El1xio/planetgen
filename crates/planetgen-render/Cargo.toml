@@ -13,3 +13,5 @@ bytemuck.workspace = true
 anyhow.workspace = true
 image.workspace = true
 flate2 = "1"
+serde.workspace = true
+serde_json.workspace = true

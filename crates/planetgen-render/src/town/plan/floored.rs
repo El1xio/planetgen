@@ -166,6 +166,10 @@ pub(crate) fn sized(kind: usize) -> Option<[f32; 2]> {
     HOUSES.iter().find(|h| h.kind as usize == kind).map(size_of)
 }
 
+/// The name of any of its houses.
+pub(super) fn any_name(kind: u8) -> Option<&'static str> {
+    HOUSES.iter().find(|h| h.kind == kind).map(|h| h.name)
+}
 /// The name of one that is worth looking for.
 pub(super) fn name(kind: u8) -> Option<&'static str> {
     HOUSES.iter().find(|h| h.kind == kind && matches!(h.class, Class::Tower | Class::Great)).map(|h| h.name)

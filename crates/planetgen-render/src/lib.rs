@@ -7,6 +7,7 @@ use glam::{Mat4, Vec2, Vec3};
 use planetgen_core::{Conveyor, Generator, Seas, NOISE_WGSL, PatchSpec, PatchTextures, PlanetTextures, Preset, seed_offset};
 
 pub use town::{DECK, decks::Plate, roofs::{Perch, Rooftops}, seek::{Found, Offer, Seeker, Sought}, walls::{FEEL, Walls}};
+pub use touches::{FILE as TOUCHES_FILE, Picked, Scope, Touch, Touches, world};
 pub use ground::{GROUND_BELOW, GroundCam, LOWEST, can_land, lowest, radius, smaller, up_close};
 
 const PLANET_WGSL: &str = include_str!("shaders/planet.wgsl");
@@ -35,6 +36,7 @@ mod finish_city;
 mod finish_wild;
 mod ground;
 pub mod flora_city;
+mod touches;
 mod town;
 mod looks;
 mod plumes;
@@ -1309,6 +1311,22 @@ impl Renderer {
         let Some([heights, _, material]) = self.planet_views.as_ref() else { return false };
         self.ground_busy = self.ground.update(device, queue, generator, preset, [heights, material], cam, size, rows, dt);
         self.ground_busy
+    }
+
+    /// What is set by hand on the objects of the ground view, from the next picture on.
+    pub fn set_touches(&mut self, t: Touches) {
+        if self.ground.set_touches(t) {
+            self.finish.anew();
+        }
+    }
+
+    /// Asks what the next picture shows at a place, 0 to 1 from its top left corner: `picked` tells, once it is submitted.
+    pub fn pick(&mut self, at: [f32; 2]) {
+        self.ground.pick(at);
+    }
+
+    pub fn picked(&mut self, device: &wgpu::Device) -> Option<Picked> {
+        self.ground.picked(device)
     }
 
     /// Waits for the height of the ground under the last frame's camera (still pictures).

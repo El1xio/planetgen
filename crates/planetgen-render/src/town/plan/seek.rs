@@ -75,6 +75,58 @@ fn model(kind: u8) -> Option<String> {
     })
 }
 
+/// What one of its buildings is called, or anything else that stands or flies there.
+pub(crate) fn name_of(p: &Preset, kind: u8) -> String {
+    let floor = Style::of(p) == Style::Steel(crate::flora_city::Make::Floored);
+    if let Some(name) = floored::any_name(kind).filter(|_| floor).map(str::to_string).or_else(|| model(kind)) {
+        return name;
+    }
+    match kind {
+        14 => "Voitures volantes",
+        15 => "Barges volantes",
+        16 => "Mâts",
+        17 | 119 => "Passerelles",
+        18 => "Rails",
+        19 => "Statues",
+        PLAZA => "Places",
+        22 => "Corniches",
+        23 => "Marches",
+        50 | 51 => "Blocs du port et hangars",
+        52 => "Cuves",
+        53 | 54 | 95..=98 => "Logements en gradins",
+        55 | 63 => "Parcs",
+        WATCH => "Tour de contrôle",
+        POWER => "Centrale électrique",
+        STACKS => "Cheminées d'usine",
+        BELFRY => "Beffroi",
+        HIVE => "Étrave ou ruche",
+        PALACE => "Palais",
+        ARENA => "Arène",
+        STARPORT | 107..=114 => "Astroport",
+        89..=94 => "Plates-formes volantes",
+        115..=118 => "Dalle piétonne",
+        floored::FLYER if floor => "Panneaux volants",
+        120 | 121 if floor => "Passants",
+        127 if floor => "Câbles et lampes de ruelle",
+        128 if floor => "Panneaux de secteur",
+        132 if floor => "Portes et passages",
+        134 if floor => "Lampadaires",
+        123..=131 if floor => "Scènes de rue",
+        120 | 121 => "Podiums",
+        122..=124 => "Boutiques de l'esplanade",
+        125..=128 => "Monuments",
+        129 => "Bancs",
+        130 => "Kiosques",
+        131 => "Stations",
+        132 => "Murs de la dalle",
+        133 => "Escaliers",
+        134 => "Gradins",
+        135..=146 => return format!("Îlot en relief {}", kind - 134),
+        _ => return format!("Mégabloc {}", match kind { 64.. => kind - 47, 24.. => kind - 19, _ => kind + 1 }),
+    }
+    .into()
+}
+
 impl Seeker {
     /// None if the world is no city.
     pub fn of(p: &Preset) -> Option<Seeker> {
