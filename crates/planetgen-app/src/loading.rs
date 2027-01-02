@@ -38,6 +38,7 @@ impl Launch {
     /// Starts loading, for a window or an off-screen capture.
     pub fn start(ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> anyhow::Result<Self> {
         crate::system_view::install_fonts(ctx);
+        crate::no_quit_key(ctx);
         let (tell, heard) = channel();
         let (ctx, rs) = (ctx.clone(), rs.clone());
         std::thread::Builder::new().name("chargement".into()).spawn(move || {

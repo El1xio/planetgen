@@ -5,7 +5,8 @@
 //! - a native crash (a driver, a DLL): the same, with a `crash-DATE.dmp` minidump;
 //! - a process that ended with no chance to say anything (killed while frozen, out of memory):
 //!   the journal of the session, kept on disk as it runs, is found by the next launch and
-//!   becomes `crash-DATE-arret-brutal.txt`.
+//!   becomes `crash-DATE-arret-brutal.txt`;
+//! - a session that closed as it should: its journal, `derniere-session.txt`, the last one only.
 //!
 //! Every report holds the exact codes of the system and planet on screen.
 
@@ -203,7 +204,8 @@ pub fn end_session() {
     let Some(mut g) = journal_in_crash() else { return };
     if let Some((f, path)) = g.as_mut().and_then(|j| j.session.take()) {
         drop(f);
-        let _ = std::fs::remove_file(path);
+        // Kept until the next one: an app that closes by itself leaves that, at least.
+        let _ = std::fs::rename(&path, path.with_file_name("derniere-session.txt"));
     }
 }
 
