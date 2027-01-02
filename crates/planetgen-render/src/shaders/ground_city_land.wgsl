@@ -445,7 +445,7 @@ fn street_ground(q: vec2f, p: vec3f, rel: vec3f, n0: vec3f, soil: Soil, L0: Ligh
         let nv = clamp(dot(n, v), 0.0, 1.0);
         let f = 0.03 + 0.35 * pow(1.0 - nv, 5.0) * (1.0 - t.b);
         let strip = sky_towards(vec3f(0.0, 1.0, 0.0), L);
-        col += dot(strip, vec3f(0.33)) * vec3f(0.86, 1.0, 1.16) * f * 0.12 * t.g;
+        col += strip * f * 0.12 * t.g;
         // Mist lies down there: what little light comes in, it holds.
         let mist = 0.35 * smoothstep(60.0, 900.0, dist);
         col = mix(col, mix(L.sky, L.sun * 0.030, 0.4) * 0.30, mist * 0.5);

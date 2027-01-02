@@ -70,7 +70,7 @@ fn steel_made(id: i32, own: vec2f, tone: vec3f) -> Made {
 
 // ---------------------------------------------------------------- the town on one floor (10)
 
-// Its sky, less blue than elsewhere: the light in the shade of so much grey steel is nearly grey.
+// Its steel keeps little of the hue of the rock.
 const SKY_GREY: f32 = 0.70;
 fn greyed(c: vec3f) -> vec3f { return select(c, mix(c, vec3f(dot(c, vec3f(0.30, 0.55, 0.15))), SKY_GREY), floored()); }
 

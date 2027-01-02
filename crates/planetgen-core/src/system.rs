@@ -2093,7 +2093,7 @@ impl StarSystem {
             p = p.faulted();
         }
         let st = &self.star;
-        p.star.color = light_color(st);
+        p.star.color = light_color(st, p.is_city_world());
         p.star.direction = SYSTEM_LIGHT;
         let mut r = Rng::new(p.seed ^ b.id.wrapping_mul(0x2545_f491), 0xd2e5);
         let star_kg = st.mass_sun * SUN_MASS_KG;
@@ -2250,9 +2250,10 @@ struct Formation {
 }
 
 /// Colour of a star's light on its worlds, softened as an eye (or a camera) adapts to it: red
-/// dwarfs light their worlds orange, not blood red.
-pub fn light_color(star: &StarInfo) -> Rgb {
-    srgb(star.color.map(|v| 0.45 + 0.55 * v))
+/// dwarfs light their worlds orange, not blood red. City worlds (`exact`) get
+/// the very light of the star: that of a black body, without what `blackbody` adds for the classes to read apart.
+pub fn light_color(star: &StarInfo, exact: bool) -> Rgb {
+    srgb(if exact { star.color.map(|v| v.powf(1.0 / 1.5)) } else { star.color.map(|v| 0.45 + 0.55 * v) })
 }
 
 /// Brightness of the starlight on a body receiving `insolation` (Earth = 1), as the renderer
@@ -2290,6 +2291,15 @@ pub fn role_label(sys: &StarSystem, b: &Body) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A city world is lit by the black body its star is, the others by a softened colour.
+    #[test]
+    fn cities_get_the_light_of_their_star() {
+        let red = [1.0, 0.25, 0.04];
+        let st = StarInfo { color: red.map(|v: f32| v.powf(1.5)), ..StarInfo::default() };
+        let near = |c: Rgb| c.linear().iter().zip(red).all(|(a, b)| (a - b).abs() < 0.01);
+        assert!(near(light_color(&st, true)) && !near(light_color(&st, false)));
+    }
 
     fn same(a: &str, b: &str) {
         for (k, (x, y)) in a.lines().zip(b.lines()).enumerate() {

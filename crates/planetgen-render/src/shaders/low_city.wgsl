@@ -797,7 +797,5 @@ fn fs_expose(in: ScreenOut) -> @location(0) vec4f {
     let was = aces(col * u.sun_color.w * 0.5);
     let lit = col * u.sun_color.w * open;
     let shown = mix(was, mix(agx(lit * 0.74), aces(lit * 0.49), 0.60), near);
-    // Warm in the light, blue-grey in the shade.
-    let tone = luma3(shown);
-    return vec4f(shown * mix(vec3f(1.0), mix(vec3f(0.955, 1.0, 1.045), mix(vec3f(0.985, 1.0, 1.015), vec3f(1.030, 1.004, 0.945), s.a), smoothstep(0.03, 0.45, tone)), near), 1.0);
+    return vec4f(shown, 1.0);
 }

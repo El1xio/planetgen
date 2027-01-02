@@ -58,8 +58,8 @@ fn city_seen(r: vec3f, L: Light, rough: f32) -> vec3f {
     // (As sky_towards in ground_land.wgsl.)
     var up = (L.sun + L.sky) * mix(mix(vec3f(0.8), sky_tint(), 0.35), sky_tint() * vec3f(0.55, 0.6, 0.7), pow(clamp(r.y, 0.0, 1.0), 0.45)) * 0.16 * u.atm2.y;
     let d = max(dot(r, G.sun.xyz), 0.0);
-    let halo = L.sun * vec3f(0.60, 0.46, 0.30) * (0.30 * pow(d, mix(40.0, 5.0, rough)) + 0.05 * d);
-    up = mix(up, dot(up, vec3f(0.30, 0.45, 0.25)) * vec3f(0.90, 1.0, 1.13), 0.35);
+    let halo = L.sun * 0.46 * (0.30 * pow(d, mix(40.0, 5.0, rough)) + 0.05 * d);
+    up = mix(up, dot(up, vec3f(0.30, 0.45, 0.25)) * star_white(), 0.35);
     // (Towers stand in the lower sky, unevenly.)
     let turn = atan2(r.z, r.x);
     let rim = 0.10 + 0.07 * sin(turn * 9.0) * sin(turn * 23.0 + 1.0) + 0.05 * sin(turn * 57.0);
@@ -158,13 +158,8 @@ fn windows_lit(uv: vec2f, glass: f32, id: f32, place: vec2f, own: vec2f, fu: f32
     return out;
 }
 
-// The light there: shadows of the city are blue-grey, whatever the air of the world is.
-fn city_light() -> Light {
-    let l = light_at(vec3f(0.0, 1.0, 0.0));
-    // (Gold of an evening: more of it than the clear air of the open country gives.)
-    let low = smoothstep(0.42, 0.05, G.sun.y);
-    return Light(l.sun * mix(vec3f(1.05, 1.0, 0.93), vec3f(1.38, 0.86, 0.46), low), mix(l.sky, dot(l.sky, vec3f(0.30, 0.45, 0.25)) * mix(vec3f(0.82, 0.99, 1.24), vec3f(0.89, 1.0, 1.15), low), 0.85));
-}
+// The light there: that of its star, and what the air of the world makes of it. Never tinted for looks.
+fn city_light() -> Light { return light_at(vec3f(0.0, 1.0, 0.0)); }
 
 // Still water in a basin: next to black, a mirror; lit from the bottom by night.
 fn basin(i: PlantOut, v: vec3f, dist: f32, L: Light, night: f32) -> vec3f {
@@ -439,7 +434,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     let shaft = select(select(sky_down(down, 5700.0), 1.0 / (1.0 + down * 0.010), flat_), 1.0, isle);
     let open = sky_part * a.g * shaft;
     let nl = dot(N, G.sun.xyz);
-    var col = alb * greyed(around(N, L)) * open * 1.12 + alb * isle_lamps();
+    var col = alb * around(N, L) * open * 1.12 + alb * isle_lamps();
     let lit = i.look.w * smoothstep(-100.0, 20.0, high);
     if (nl > 0.0 && lit > 0.0 && L.sun.r > 1e-5) {
         let s = lit * shade_in(3, i.at + N * 0.4, N).x;
@@ -448,7 +443,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         let hv = normalize(G.sun.xyz - rel / dist);
         col += L.sun * s * nl * 0.05 * pow(max(dot(N, hv), 0.0), 24.0) * (0.3 + 3.0 * a.a);
     }
-    if (of_steel() && id < 9) { col += greyed(city_seen(reflect(rel / dist, N), L, 0.45)) * vec3f(0.060, 0.068, 0.078) * open * select(1.0, 0.45, floored() && flat_ && i.tone.y > 0.9); }
+    if (of_steel() && id < 9) { col += city_seen(reflect(rel / dist, N), L, 0.45) * vec3f(0.060, 0.068, 0.078) * open * select(1.0, 0.45, floored() && flat_ && i.tone.y > 0.9); }
     if (of_glass() && a.a > 0.02) {
         let nv = clamp(-dot(N, rel) / dist, 0.02, 1.0);
         let coat = pane_coat(own);
@@ -1218,7 +1213,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     let many = max(vec3f(open), ((open * (2.0404 * am - 0.3324) + (0.6417 - 4.7951 * am)) * open + (2.7552 * am + 0.6903)) * open);
     var col = base / PI * L.sun * nl * shade * mix(1.0, a.g * ao_leaf, 0.35);
     // (Of the sun on the walls high up, a little comes all the way down.)
-    let round = greyed(around(nn, L)) + L.sun * max(G.sun.y, 0.0) * vec3f(0.60, 0.54, 0.45) * 0.05 * smoothstep(90.0, 40.0, high) * mix(1.0, shaft, step(high, 0.0));
+    let round = around(nn, L) + L.sun * max(G.sun.y, 0.0) * 0.027 * smoothstep(90.0, 40.0, high) * mix(1.0, shaft, step(high, 0.0));
     col += (base + select(0.55, 0.16, id == 7) * alb * metal) * round * many;
 
     // Mirrors: sharp glass, dull metal, polished floors.
@@ -1243,7 +1238,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     }
     let r = reflect(-v, facing);
     let shown = clamp(pow(nv + open, exp2(-16.0 * dull - 1.0)) - 1.0 + open, 0.0, 1.0);
-    col += greyed(city_seen(r, L, dull)) * mirror_of(f0, dull, nv) * shown * select(1.0, 0.45, paved) * select(1.0, 1.65, id == 7);
+    col += city_seen(r, L, dull) * mirror_of(f0, dull, nv) * shown * select(1.0, 0.45, paved) * select(1.0, 1.65, id == 7);
     // (Dust takes most of the glare off a floor; off so dark a pavement nearly all, or it is white against the sun.)
     if (shade > 0.0) { col += L.sun * shade * glint_of(ns, v, G.sun.xyz, rough2, f0) * select(select(select(1.0, 0.42, of_steel()), 0.30, id == 5), 0.08, paved); }
     if (shade > 0.0 && id == 7) {

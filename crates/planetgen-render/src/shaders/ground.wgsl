@@ -481,6 +481,9 @@ fn sky_tint() -> vec3f {
 
 struct Light { sun: vec3f, sky: vec3f }
 
+// What white paper looks like under the star, of a brightness of one.
+fn star_white() -> vec3f { return u.sun_color.rgb / max(dot(u.sun_color.rgb, vec3f(0.30, 0.45, 0.25)), 1e-3); }
+
 // Sunlight reaching the ground around p, and the light of the sky.
 fn light_at(up_l: vec3f) -> Light {
     let e = u.sun.w * u.sun_color.rgb;
@@ -509,8 +512,9 @@ fn light_at(up_l: vec3f) -> Light {
 // shadow the colour of the air.
 fn all_round(n: vec3f, L: Light, sky: f32) -> vec3f {
     let grey = dot(L.sky, vec3f(0.30, 0.45, 0.25));
-    let above = mix(L.sky, vec3f(grey), 0.5) * sky;
-    let below = L.sun * vec3f(0.60, 0.54, 0.45) * 0.105 * max(G.sun.y, 0.0) * closeness();
+    // (In a city the pale part of the sky is of the colour of the star, and its grey walls send back what they get.)
+    let above = mix(L.sky, grey * select(vec3f(1.0), star_white(), urban()), 0.5) * sky;
+    let below = L.sun * select(vec3f(0.60, 0.54, 0.45), vec3f(0.54), urban()) * 0.105 * max(G.sun.y, 0.0) * closeness();
     return mix(below + above * 0.30, above + below * 0.35, smoothstep(-0.9, 0.9, n.y));
 }
 

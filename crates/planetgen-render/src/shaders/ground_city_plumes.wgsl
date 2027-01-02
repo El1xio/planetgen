@@ -142,7 +142,7 @@ fn vs_plume(i: PuffIn) -> PuffOut {
     o.sun = L.sun * sunny;
     // (In the dust of the forges the sky has their colour.)
     let grey = dot(L.sky, vec3f(0.30, 0.45, 0.25));
-    o.sky = mix(L.sky, select(vec3f(grey), grey * vec3f(1.20, 0.98, 0.76), city_style() == 3), select(0.45, 0.95, city_style() == 3));
+    o.sky = mix(L.sky, select(grey * star_white(), grey * vec3f(1.20, 0.98, 0.76), city_style() == 3), select(0.45, 0.95, city_style() == 3));
     // By night the town lights it from under, less and less higher up; at the mouth the fire of the stack.
     let night = city_night();
     o.town = mix(u.city.rgb, vec3f(1.0, 0.62, 0.32), 0.45) * night * (0.010 * exp(-(v.y + rise) / 300.0) + 0.0018);

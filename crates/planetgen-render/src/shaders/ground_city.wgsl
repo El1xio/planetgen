@@ -207,7 +207,7 @@ fn abyss_air(col: vec3f, rel: vec3f, dist: f32, deep: f32, L: Light) -> vec3f {
         if (fall > 0.0) { t0 = up_; t1 = end_; } else { t1 = up_; }
     }
     let lamps = lower_lights();
-    let sky = (L.sky + L.sun * 0.05 * max(G.sun.y, 0.0)) * vec3f(0.92, 0.98, 1.05);
+    let sky = (L.sky + L.sun * 0.05 * max(G.sun.y, 0.0));
     // (Seen with day in one's eyes, ember is but a warm brown.)
     let pale = mix(vec3f(1.0), vec3f(0.70, 0.95, 1.5), 0.6 * eye_of_day());
     let well = welling();

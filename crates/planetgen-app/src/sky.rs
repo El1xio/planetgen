@@ -62,6 +62,8 @@ pub struct Sky {
     suns: Vec<Sun>,
     /// Colour of all their light together, as the system gives it to the body.
     mixed: Rgb,
+    /// Whether it gets the very colour of its stars (`light_color`).
+    exact: bool,
     /// The point the worlds go round: the star, or the centre of mass of the close pair.
     origin: DVec3,
     /// Starlight received now (Earth = 1), from all the stars.
@@ -303,7 +305,8 @@ impl Sky {
             eclipse,
             insolation: suns.iter().map(|s| s.flux).sum::<f64>().max(1e-12),
             suns,
-            mixed: light_color(&sys.star),
+            mixed: light_color(&sys.star, preset.is_city_world()),
+            exact: preset.is_city_world(),
             origin: place(rel([0.0; 3])),
             yaw,
             nudge,
@@ -333,7 +336,7 @@ impl Sky {
         p.star.intensity *= (main.flux / self.insolation).max(1e-3) as f32;
         if p.star.color == self.mixed {
             if let Some(s) = sys.star_info(main.id) {
-                p.star.color = light_color(s);
+                p.star.color = light_color(s, self.exact);
             }
         }
     }
@@ -352,7 +355,7 @@ impl Sky {
             let d = b.pos.normalize();
             v * uncovered(radius.asin(), (b.radius / b.pos.length()).min(1.0).asin(), d.cross(dir).length().atan2(d.dot(dir)))
         });
-        let base = sys.star_info(main.id).map(|s| light_color(s).linear())?;
+        let base = sys.star_info(main.id).map(|s| light_color(s, self.exact).linear())?;
         let whole = main.flux.max(self.insolation * 1e-3);
         let mut color = [0.0f32; 3];
         for s in self.suns[1..].iter().filter(|s| at(s.id).is_some_and(|b| b.pos.normalize().dot(dir) > 0.995)) {
@@ -360,7 +363,7 @@ impl Sky {
             // A far companion's light is softened as planetshine is: seen at night, as
             // hundreds of full moons, and nothing by day.
             let soft = q.max(q.powf(0.3) / (1.0 + q.powf(0.3))) * clear;
-            let own = sys.star_info(s.id).map(|s| light_color(s).linear())?;
+            let own = sys.star_info(s.id).map(|s| light_color(s, self.exact).linear())?;
             for k in 0..3 {
                 color[k] += soft as f32 * own[k] / base[k].max(1e-3);
             }
