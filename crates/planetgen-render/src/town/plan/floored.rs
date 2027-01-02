@@ -127,6 +127,16 @@ const GATE: u8 = 132;
 const STAIR: u8 = 133;
 const STAIRS_APART: f32 = 320.0;
 
+/// The golden statues of Malitia (`STATUES` in flora_city.rs, tools/ville/sortes.py): their names, in the order of their kinds.
+const MALITIAS: [&str; 3] = ["La Sentinelle", "L'Appel", "Le Linceul"];
+const MALITIA: u8 = *crate::flora_city::STATUES.start() as u8;
+/// Which of them go where: down the avenues, where they cross, on the boulevards and by the stairs, seen from all round; with their
+/// back to a wall.
+const AHEAD: [u8; 2] = [0, 1];
+const BACKED: [u8; 3] = [2, 2, 1];
+/// Most of them in a quarter.
+const MOST_STATUES: usize = 1500;
+
 /// Side of a cell of the floor, metres; its levels under the city's, and what is open.
 const CELL: f32 = 20.0;
 const DROP: f32 = 30.0;
@@ -166,10 +176,16 @@ pub(crate) fn sized(kind: usize) -> Option<[f32; 2]> {
     HOUSES.iter().find(|h| h.kind as usize == kind).map(size_of)
 }
 
+/// The name of a statue.
+pub(super) fn statue(kind: u8) -> Option<&'static str> {
+    MALITIAS.get(kind.checked_sub(MALITIA)? as usize).copied()
+}
+
 /// The name of any of its houses.
 pub(super) fn any_name(kind: u8) -> Option<&'static str> {
     HOUSES.iter().find(|h| h.kind == kind).map(|h| h.name)
 }
+
 /// The name of one that is worth looking for.
 pub(super) fn name(kind: u8) -> Option<&'static str> {
     HOUSES.iter().find(|h| h.kind == kind && matches!(h.class, Class::Tower | Class::Great)).map(|h| h.name)
@@ -743,6 +759,97 @@ impl Piler {
         own.chain(self.boulevards.iter().map(|&(b, lo, hi)| (Avenue { d: b.d - b.half + WALK, half: WALK, ..b }, lo, hi))).collect()
     }
 
+    /// A statue `tall` metres high that looks to `out`, if there is room for it and to walk round it, and no other close by.
+    fn raise(&mut self, which: u8, c: Vec2, out: Vec2, tall: f32, apart: f32) -> bool {
+        let kind = MALITIA + which;
+        let [wide, high] = natural(kind);
+        let wide = wide * tall / high;
+        let near = |b: &Built, by: f32| b.s.c.distance(c) < b.s.half + wide * 0.5 + by;
+        if !self.bare(c, wide + 2.4) || self.wares.iter().any(|b| b.kind >= MALITIA && near(b, apart) || b.kind == BRIDGE && near(b, 2.0) && tall > b.lift - DECK - 3.0) {
+            return false;
+        }
+        let seed = self.d.next() as u32;
+        self.wares.push(Built { s: Square { c, half: wide * 0.5, way: -out.perp() }, tall, lift: DECK, kind, seed, zone: 0, rim: 0.0 });
+        self.taken.add(Plot::at(c, Vec2::splat(wide + 1.0)));
+        true
+    }
+
+    /// The statues of Malitia, from a woman's height and half again to giants of forty metres: before who lands, where avenues cross, down
+    /// their middle and along their walls, on the boulevards, at the head of stairs, in the old streets.
+    fn statues(&mut self, places: &[Place], most: usize) {
+        let from = self.wares.len();
+        let of = |p: &mut Piler, some: &[u8]| some[p.d.below(some.len())];
+        for q in places {
+            let to = (q.view - q.stand).normalize_or(Vec2::X);
+            let (which, tall) = (self.d.below(MALITIAS.len()) as u8, self.d.range(5.0, 7.5));
+            // (As large as there is room for, and as near the middle of what one sees.)
+            let _ = [tall, 3.8, 2.8].iter().any(|&tall| {
+                [0.0, 0.2, -0.2, 0.4, -0.4, 0.65, -0.65].iter().any(|&turn| {
+                    let way = to.rotate(Vec2::from_angle(turn));
+                    [20.0, 16.0, 24.0, 12.0, 30.0].iter().any(|far| self.raise(which, q.stand + way * *far, -way, tall, 30.0))
+                })
+            });
+        }
+        // (Under the lowest of the skylanes, 25 m up, all but those that stand aside of them.)
+        for (k, a) in self.avenues.clone().iter().enumerate() {
+            for b in &self.avenues.clone()[..k] {
+                let l = a.n.perp_dot(b.n);
+                if l.abs() > 0.5 {
+                    let c = vec2(a.d * b.n.y - b.d * a.n.y, b.d * a.n.x - a.d * b.n.x) / l;
+                    let (which, tall) = (of(self, &AHEAD), (a.half.min(b.half) * 0.75).clamp(8.0, 21.0));
+                    self.raise(which, c, a.n.perp(), tall, 60.0);
+                }
+            }
+        }
+        for a in self.avenues.clone() {
+            let Some((lo, hi)) = self.ground.chord(a.n * a.d, a.n.perp()) else { continue };
+            let mut s = lo + self.d.range(60.0, 300.0);
+            while s < hi - 40.0 {
+                let (which, tall) = (of(self, &AHEAD), (a.half * self.d.range(0.35, 0.6)).clamp(6.0, 19.0));
+                let out = a.n.perp() * if self.d.chance(0.5) { 1.0 } else { -1.0 };
+                self.raise(which, a.n * a.d + a.n.perp() * s, out, tall, 60.0);
+                s += self.d.range(240.0, 520.0);
+            }
+        }
+        for (b, lo, hi) in self.boulevards.clone() {
+            let mut s = lo + self.d.range(80.0, 500.0);
+            while s < hi - 60.0 {
+                let (which, tall) = (of(self, &AHEAD), self.d.range(30.0, 42.0));
+                self.raise(which, b.n * (b.d - b.half + 23.0) + b.n.perp() * s, b.n, tall, 120.0);
+                s += self.d.range(420.0, 900.0);
+            }
+        }
+        let stairs: Vec<Square> = self.wares.iter().filter(|b| b.kind == STAIR).map(|b| b.s).collect();
+        for s in stairs {
+            let (up, which) = (-s.way.perp(), of(self, &AHEAD));
+            for side in [-1.0, 1.0] {
+                self.raise(which, s.c + up * 16.0 + s.way * 8.0 * side, up, 6.0, if side < 0.0 { 25.0 } else { 6.0 });
+            }
+        }
+        for (a, lo, hi) in self.walks() {
+            let mut s = lo + self.d.range(20.0, 160.0);
+            while s < hi - 20.0 {
+                let side = if self.d.chance(0.5) { 1.0 } else { -1.0 };
+                let (which, tall) = (of(self, &BACKED), self.d.range(3.4, 5.2));
+                self.raise(which, a.n * (a.d + side * (a.half - 3.2)) + a.n.perp() * s, -a.n * side, tall, 40.0);
+                s += self.d.range(110.0, 260.0);
+            }
+        }
+        let mut old: Vec<Vec2> = self.old.values().flatten().copied().collect();
+        old.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        for _ in 0..if old.is_empty() { 0 } else { old.len() / 12 } {
+            if self.wares.len() - from >= most {
+                break;
+            }
+            let c = old[self.d.below(old.len())];
+            let (out, which, tall) = (turned(Vec2::X, self.d.below(4)), of(self, &BACKED), self.d.range(2.8, 4.2));
+            // (Against the wall of the street on that side, if it has one.)
+            if let Some(far) = (4..12).find(|i| !self.bare(c - out * *i as f32, tall * 0.9)) {
+                self.raise(which, c - out * (far as f32 - 1.4), out, tall, 90.0);
+            }
+        }
+    }
+
     /// Lamps, scenes and people, most of them in the old streets.
     fn life(&mut self, many: usize) {
         let mut old: Vec<Vec2> = self.old.values().flatten().copied().collect();
@@ -825,7 +932,8 @@ impl Piler {
 
     /// Signs that hover over the avenues, read by who comes along them, clear of the bridges.
     fn flyers(&mut self, most: usize) {
-        let bridges: Vec<Vec2> = self.wares.iter().filter(|b| b.kind == BRIDGE).map(|b| b.s.c).collect();
+        // (Clear of the statues too.)
+        let bridges: Vec<(Vec2, f32)> = self.wares.iter().filter(|b| b.kind == BRIDGE || b.kind >= MALITIA).map(|b| (b.s.c, if b.kind == BRIDGE { 16.0 } else { b.s.half + 6.0 })).collect();
         let mut spots: Vec<(Vec2, Vec2)> = Vec::new();
         for (a, lo, hi) in self.walks() {
             let mut s = lo + self.d.range(20.0, FLYERS_APART.1);
@@ -837,7 +945,7 @@ impl Piler {
         // (Thinned out evenly if there is no room for all.)
         let every = spots.len().div_ceil(most.max(1)).max(1);
         for (c, way) in spots.into_iter().step_by(every) {
-            if most > 0 && bridges.iter().all(|b| b.distance(c) > 16.0) {
+            if most > 0 && bridges.iter().all(|b| b.0.distance(c) > b.1) {
                 let high = self.d.range(FLYERS_HIGH.0, FLYERS_HIGH.1);
                 self.ware(FLYER, c, way, high);
             }
@@ -1167,6 +1275,10 @@ pub(super) fn plan(t: &Temper, radius: f64, n: Number) -> Quarter {
     // What is left of the room goes to the streets.
     let used = p.houses.len() + p.isles.len() + tiles.len() + quays.len();
     p.bridges();
+    // (With dice of their own: what is laid out after them stays as it was, but where they stand.)
+    let usual = std::mem::replace(&mut p.d, dice(t, n, 71));
+    p.statues(&places, MOST_STATUES.min(SITES.saturating_sub(used + p.wares.len() + 3400)));
+    p.d = usual;
     let room = SITES.saturating_sub(used + p.wares.len() + 3400);
     p.life(room.min(24_000));
 
@@ -1279,6 +1391,11 @@ fn pack(p: Piler, tiles: Vec<Built>, quays: Vec<Built>, plates: Vec<Built>, lane
     // (The stairs of the rifts are of the matter of the floor they lead to, and seen from as far as the quays.)
     let (stairs, things): (Vec<Built>, Vec<Built>) = things.into_iter().partition(|b| b.kind == STAIR);
     put(stairs, 900.0, 7_000, PAVEMENT, false);
+    // (The great statues are seen from as far as they show.)
+    let (statues, things): (Vec<Built>, Vec<Built>) = things.into_iter().partition(|b| b.kind >= MALITIA);
+    let (giants, statues): (Vec<Built>, Vec<Built>) = statues.into_iter().partition(|b| b.tall > 12.0);
+    put(giants, 1800.0, 8_000, told(1), false);
+    put(statues, 900.0, 2_600, told(1), false);
     put(things, 700.0, 2_600, told(1), false);
     put(people, 700.0, 1_100, told(0), false);
     q.batches.extend(lanes);
@@ -1442,7 +1559,7 @@ mod tests {
                 println!("   plates {hovering:?} for {towers} towers");
                 assert!(towers < 20 || (towers / 8..towers * 2).contains(&hovering.iter().sum()));
                 // Every house has its number, from 1 on, and none has that of another.
-                let mut told: Vec<(u32, u32)> = q.batches.iter().filter(|b| b.what[2] == 0 && b.tone[1] == told(0)[1] && { let k = (q.sites[b.what[0] as usize][3] >> 24) as u8; k >= ISLE_KINDS.0 || HOUSES.iter().any(|h| h.kind == k) }).map(|b| {
+                let mut told: Vec<(u32, u32)> = q.batches.iter().filter(|b| b.what[2] == 0 && b.tone[1] == told(0)[1] && { let k = (q.sites[b.what[0] as usize][3] >> 24) as u8; (ISLE_KINDS.0..=ISLE_KINDS.1).contains(&k) || HOUSES.iter().any(|h| h.kind == k) }).map(|b| {
                     let kinds = || q.sites[b.what[0] as usize..][..b.what[1] as usize].iter().map(|s| (s[3] >> 24) as u8);
                     assert!(b.what[1] == 1 || kinds().all(|k| k < ISLE_KINDS.0), "{code}: whole blocks together");
                     (b.tone[2] as u32, kinds().map(numbers_of).sum())
@@ -1517,6 +1634,26 @@ mod tests {
                 // Those that hover are over the avenues, in no house.
                 let flyers: Vec<Vec2> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == FLYER).map(|b| b.0.c).collect();
                 assert!(flyers.len() > 20 && flyers.iter().all(|c| !houses.iter().flat_map(|h| &h.0).any(|p| p.grown(2.2).holds(*c))), "{code}: {} signs that hover", flyers.len());
+                // Statues of each model, in no house nor over an opening, under the skylanes or aside of them.
+                let statues: Vec<_> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 >= MALITIA).collect();
+                for k in 0..MALITIAS.len() as u8 {
+                    let own: Vec<_> = statues.iter().filter(|b| b.3 == MALITIA + k).collect();
+                    let tall = own.iter().map(|b| b.2).fold(0.0, f32::max);
+                    println!("   {} of {}, up to {tall:.0} m", own.len(), MALITIAS[k as usize]);
+                    for low in [0.0, 12.0, 25.0] {
+                        let Some(b) = own.iter().find(|b| (low..low + 12.9).contains(&b.2)) else { continue };
+                        let place = |p: Vec2| { let d = q.dir(p, r); (d.y.asin().to_degrees(), d.x.atan2(d.z).to_degrees()) };
+                        let out = b.0.way.perp();
+                        let (from, to) = (place(b.0.c + out.rotate(Vec2::from_angle(0.35)) * b.2 * 1.5), place(b.0.c));
+                        println!("      {:.0} m: {code}@{:.6},{:.6},{:.1},{:.0}", b.2, from.0, from.1, (b.2 * 0.3).max(1.8), ((to.1 - from.1) * to.0.to_radians().cos()).atan2(to.0 - from.0).to_degrees());
+                    }
+                }
+                println!("   {} places of {} with a statue in sight", q.places.iter().filter(|l| statues.iter().any(|b| b.0.c.distance(l.stand) < 32.0)).count(), q.places.len());
+                assert!(statues.len() > 100 && statues.len() <= MOST_STATUES + 200, "{code}: {} statues", statues.len());
+                for b in &statues {
+                    let own = Plot::at(b.0.c, Vec2::splat(b.0.half * 2.0));
+                    assert!(own.corners().iter().all(|c| (under(*c) - DECK).abs() < 0.3) && !houses.iter().flat_map(|h| &h.0).any(|p| p.meets(&own)), "{code}: a statue in the way at {}", b.0.c);
+                }
                 // Signs a little everywhere in the streets, never close together.
                 let signs: Vec<Vec2> = q.standing(Vec2::ZERO, 1e6).filter(|b| b.3 == LAME).map(|b| b.0.c).collect();
                 assert!(signs.len() as f32 > all as f32 * CELL * CELL / 1e6 * 5.0, "{code}: {} signs", signs.len());

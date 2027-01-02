@@ -69,7 +69,7 @@ fn spot_of(row: i32, which: i32, foot: f32, size: vec2f, lean: f32, at: vec3f, n
 // The paint there is on a house (in a whole block, on that of its houses which is there: its number is so much after the first): its colour, how much it hides. `label`: what `labelled` (ground_city_sow.wgsl) made of its letter
 // and its number; `size`: how wide and how tall it stands over its first metres; `fp`: a pixel, metres.
 fn painted_number(kind: i32, label: f32, size: vec2f, at: vec3f, n_: vec3f, fp: f32) -> vec4f {
-    let block = kind > 134;
+    let block = kind > 134 && kind < 147;
     let told_ = u32(label * 16777216.0);
     let code = select(((told_ & 0xfffffu) * UNSTIRRED) & 0xfffffu, (told_ * UNSTIRRED_BLOCK) & 0xffffffu, block);
     var rank = code & select(0xffffu, 0xfffffu, block);

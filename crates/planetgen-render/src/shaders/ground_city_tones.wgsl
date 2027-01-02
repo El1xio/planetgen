@@ -539,7 +539,7 @@ fn house(i_: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> ve
     var id = i32(i.part.x + 0.5) - 30;
     // What the program lays on the buildings (town/dress.rs): copings of the matter of their wall, four tenths under
     // its number; metalwork as much over it. Plain pieces all, without windows nor relief.
-    let isle = kind > 134;
+    let isle = kind > 134 && kind < 147;
     // (Where none of its lamps reaches it is dark.)
     isle_lit = select(0.0, clamp((i.part.x - f32(id + 30)) / 0.45, 0.0, 1.0), isle && id < 12);
     // (On a wall only what the pavement sends back: no pane lights the wall it is in.)
@@ -561,7 +561,7 @@ fn house(i_: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> ve
     if (metalwork) { id = 8; }
     if (pane) { id = 3; }
     // (Metres under the deck. The small things carry theirs, tens of metres, with their number.)
-    let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88 && kind < 95 || kind > 118 && kind < 135;
+    let small = kind >= 14 && kind <= 19 || kind == 22 || kind == 23 || kind > 88 && kind < 95 || kind > 118 && kind < 135 || kind > 146;
     let deep = select(DECK_AT - i.model.y, floor(i.tone.w) * 10.0 + select(-1.0, 90.0, i.tone.w >= 1.0) - i.model.y, small);
     // How wide the gap is it stands on: streets, or the great wells.
     let gap = select(select(24.0, floor(i.tone.w) * 10.0, i.tone.w >= 1.0), 60.0, small);

@@ -187,9 +187,13 @@ pub enum CityForm {
     Isle10,
     Isle11,
     Isle12,
+    // Of the same town: the golden statues of the goddess Malitia (tools/ville/sculta/malitia), one to a phase: dawn, day, night.
+    Malitia1,
+    Malitia2,
+    Malitia3,
 }
 
-pub const CITY_KINDS: usize = 147;
+pub const CITY_KINDS: usize = 150;
 
 pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
     use CityForm::*;
@@ -204,6 +208,7 @@ pub const CITY_FORMS: [CityForm; CITY_KINDS] = {
         Star1, Star2, Star3, Star4, Star5, Star6, Star7, Star8,
         Slab1, Slab2, Slab3, Quay, Footbridge, Podium1, Podium2, Shops1, Shops2, Shops3, Monument1, Monument2, Monument3, Monument4, Bench, Kiosk, Station, LevelWall, LevelStair, LevelSeats,
         Isle1, Isle2, Isle3, Isle4, Isle5, Isle6, Isle7, Isle8, Isle9, Isle10, Isle11, Isle12,
+        Malitia1, Malitia2, Malitia3,
     ]
 };
 
@@ -227,7 +232,12 @@ pub fn is_small(kind: usize) -> bool {
 }
 /// Whether it is set on that floor: footbridges, podiums, shops, monuments (`is_ware` in ground_city_sow.wgsl).
 pub fn is_ware(kind: usize) -> bool {
-    matches!(kind, 119..=134)
+    matches!(kind, 119..=134) || is_statue(kind)
+}
+/// Whether it is a statue of Malitia, in the town on a floor.
+pub const STATUES: std::ops::RangeInclusive<usize> = 147..=149;
+pub fn is_statue(kind: usize) -> bool {
+    STATUES.contains(&kind)
 }
 /// Whether it is a piece of the floor between the towers of affairs, level with the deck.
 pub fn is_slab(kind: usize) -> bool {
@@ -264,7 +274,7 @@ fn elder(kind: usize) -> CityForm {
         95..=98 => Terrace,
         107..=114 => Starport,
         115..=118 => Plaza,
-        119..=134 => Steps,
+        119..=134 | 147..=149 => Steps,
         135..=146 => Plaza,
         50..=63 => [Works, Works, Works, Terrace, Terrace, Terrace, Lantern, Cascade, Deco, Arch, Cascade, Assembly, Shell, Terrace][kind - 50],
         _ => CITY_FORMS[cousin(kind)],
@@ -274,7 +284,7 @@ fn elder(kind: usize) -> CityForm {
 /// Whether a style builds a kind at all.
 pub fn is_built(kind: usize, style: Style) -> bool {
     match kind {
-        135..=146 => style == Style::Steel(Make::Floored),
+        135..=149 => style == Style::Steel(Make::Floored),
         _ if style == Style::Steel(Make::Floored) => style.makes(kind) || is_small(kind) || kind == 118,
         24..=45 | 76..=87 if style.borrows() => style.makes(kind),
         64..=75 | 99..=106 => style.has_more(),
@@ -404,6 +414,10 @@ pub fn natural(kind: CityForm) -> [f32; 2] {
         CityForm::Plate4 => [58.0, 20.0],
         CityForm::Plate5 => [80.0, 20.0],
         CityForm::Plate6 => [34.0, 14.0],
+        // (STATUES in sortes.py.)
+        CityForm::Malitia1 => [11.7, 26.4],
+        CityForm::Malitia2 => [15.9, 23.0],
+        CityForm::Malitia3 => [7.6, 19.0],
         _ => [240.0, 240.0],
     }
 }
@@ -715,7 +729,9 @@ pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
     }
     if style == Style::Steel(Make::Floored) && is_ware(kind as usize) {
         for v in forms.iter_mut().flat_map(|m| &mut m.v).filter(|v| v.part[0] == 42.0) {
-            if let Some((of, tint)) = ((v.part[1] * 85.0).round() as usize).checked_sub(17).and_then(|k| STREET_PAINTS.get(k)) {
+            let code = (v.part[1] * 85.0).round() as usize;
+            // (The first paint of a statue is its gold.)
+            if let Some((of, tint)) = if is_statue(kind as usize) && code == 17 { Some(&(18, 0)) } else { code.checked_sub(17).and_then(|k| STREET_PAINTS.get(k)) } {
                 // (Under the open sky: 48 of 63.)
                 v.part = [44.0 + *of as f32, (48 + (tint << 18)) as f32];
             }
@@ -991,6 +1007,7 @@ mod tests {
             129 => [3500, 400, 40],
             130 | 131 => [4500, 600, 70],
             132..=134 => [3500, 1400, 140],
+            147..=149 => [5000, 3000, 1300],
             // (A hundred houses each.)
             135..=146 => [105_000, 13_000, 4_000],
             _ => [1600, 230, 24],

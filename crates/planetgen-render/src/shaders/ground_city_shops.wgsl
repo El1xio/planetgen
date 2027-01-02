@@ -179,6 +179,24 @@ fn shop_small(n: i32, c: vec2f, lod: f32) -> vec3f {
     return shop_lin(textureSampleLevel(shops, soft, (vec2f(f32(k & 3), f32(3 - (k >> 2u))) + clamp(c, vec2f(rim), vec2f(1.0 - rim))) / 4.0, 2 * TRADES + 2 + 3 * (n >> 4u), lod).rgb);
 }
 
+// The gold of the statues of Malitia: polished flats, each with its own piece of sky and town in it. It makes no light: by night it
+// shows what the lamps around give it.
+fn golden(i: PlantOut, n: vec3f, v: vec3f, L: Light, open: f32) -> vec3f {
+    let gold = vec3f(0.95, 0.60, 0.17);
+    let grain = noised(i.model * 3.1, 1024).x;
+    let rough = 0.34 + 0.07 * grain;
+    let f = gold + (1.0 - gold) * pow(1.0 - clamp(dot(n, v), 0.02, 1.0), 5.0);
+    // (Dull in its folds, and a little everywhere: a mirror alone would be black where nothing shines in it.)
+    let dull = gold * (0.26 + 0.04 * grain);
+    var col = dull * around(n, L) * (0.25 + 0.75 * open) + city_seen(reflect(-v, n), L, rough) * f * (0.20 + 0.80 * open);
+    let nl = dot(n, G.sun.xyz);
+    if (nl > 0.0 && L.sun.r > 1e-5) {
+        col += L.sun * i.look.w * tree_shade(i.at + n * 0.4 + G.sun.xyz * 0.3, n) * (dull / PI * nl + glint_of(n, v, G.sun.xyz, rough * rough, gold) * 0.5);
+    }
+    let lamps = lamps_on(i.at, n, v, 0.16);
+    return col + dull * lamps + gold / 0.045 * lamp_shine;
+}
+
 fn ware(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, L: Light, own: vec2f, night: f32) -> vec3f {
     let kind = i32(i.part.x + 0.5) - 44;
     let code = u32(i.part.y + 0.5);
@@ -208,6 +226,7 @@ fn ware(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, L: Light, own
         let bad = select(1.0, step(0.25, fract(sin(floor(u.cam.w * 12.0) * 12.9898) * 43758.5)), fract(own.y * 31.0 + f32(key) * 0.37) > 0.92);
         return (WARE_LAMPS[tint % 6] + 0.08) * lit * 1.1 * bad;
     }
+    if (kind == 18) { return golden(i, N, v, L, open); }
     var alb = vec3f(0.0);
     if (tint == 24) { alb = shop_name(trade, vec2f(0.03, 0.5), 3.0) * 0.55 + 0.01; }
     else if (tint == 25) { alb = WARE_TINTS[array<i32, 14>(1, 6, 16, 11, 1, 3, 17, 7, 19, 9, 4, 8, 20, 5)[(trade * 5 + shop_named) % 14]]; }

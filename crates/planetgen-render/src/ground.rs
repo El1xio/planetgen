@@ -1532,7 +1532,9 @@ impl Ground {
         let shows = |k: usize, list: usize| if town.is_some() {
             // (Speeders and what stands on the squares are too small for the wide maps.)
             let (kind, lod) = town::list_of(list);
-            if crate::flora_city::is_small(kind) && !crate::flora_city::is_plate(kind) && !crate::flora_city::is_ware(kind) { lod == 1 && k < 2 || lod == 2 && k == 1 } else { lod < 4 || k == 3 }
+            // (Each map asks for a round of its own, for each list: those of a statue end where one would no longer tell.)
+            if crate::flora_city::is_statue(kind) { lod == 1 && k < 2 || lod == 2 && (k == 1 || k == 2) }
+            else if crate::flora_city::is_small(kind) && !crate::flora_city::is_plate(kind) && !crate::flora_city::is_ware(kind) { lod == 1 && k < 2 || lod == 2 && k == 1 } else { lod < 4 || k == 3 }
         } else if list >= UNDERFOOT { k == 0 && u.near[2] > 0 } else { list < HORIZON && match k {
             0 => cam.altitude > 160.0 || !(far_list(list) || list >= DISTANT),
             1 => cam.altitude > 600.0 || list < DISTANT,
@@ -1969,8 +1971,8 @@ fn source(parts: &[&str], variant: usize) -> String {
             ("leaf = city_leaf(tint);", "leaf = i.tone.rgb;"),
             ("    if (foggy(mono)) { let at", "    col += alb * lamps_on(i.at, n, vec3f(0.0), 0.0);\n    if (foggy(mono)) { let at"),
             ("(kind < 14 || kind > 19)", "(kind < 14 || kind == 20 || kind == 21 || kind > 23)"),
-            ("array<Args, 47>", "array<Args, 690>"),
-            ("array<vec4u, 47>", "array<vec4u, 690>"),
+            ("array<Args, 47>", "array<Args, 920>"),
+            ("array<vec4u, 47>", "array<vec4u, 920>"),
             ("bad += 700.0 * city_shut(q);", "bad += 9000.0 * built_at(q, 0.5);"),
             ("probe[3] = to.y;", "probe[3] = to.y;\n    city_sound(top);"),
         ] {
@@ -2805,7 +2807,7 @@ mod tests {
         assert!(land.contains("sunk(q), e > 0.5") && land.contains("town_sun(cs") && land.contains("@group(3) @binding(0) var<uniform> chart"));
         assert!(trees.contains("@invariant pos") && trees.contains("i.look.w > 900.0") && trees.contains("kind == 20 || kind == 21 || kind > 23)"));
         assert!(plants.contains(&format!("const SPEEDERS: u32 = {}u;", town::SPEEDERS)));
-        assert!(plants.contains("array<vec4u, 690>") && plants.contains("array<Args, 690>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
+        assert!(plants.contains("array<vec4u, 920>") && plants.contains("array<Args, 920>") && plants.contains("city_sound(top);") && plants.contains("9000.0 * built_at"));
     }
 
     #[test]

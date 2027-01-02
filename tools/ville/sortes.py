@@ -178,6 +178,16 @@ for _n, (_nom, _large, _haut, _tri, _fin) in enumerate((
 )):
     SORTES[_nom] = dict(numero=115 + _n, large=_large, haut=_haut, toits=90 if _n < 4 else None, marche=True, **(dict(croute="air") if _nom == "passerelle" else {}), triangles=_tri, fin=_fin, params={})
 
+# The statues of Malitia, in the town on a floor alone (sculta/statues.py says their sizes, eight times a woman's; the same in `natural`
+# of flora_city.rs, in this order): the program sets each at the scale of its place.
+STATUES = (
+    ("sentinelle", 11.7, 26.4),
+    ("appel", 15.9, 23.0),
+    ("linceul", 7.6, 19.0),
+)
+for _n, (_nom, _large, _haut) in enumerate(STATUES):
+    SORTES[f"statue_{_nom}"] = dict(numero=147 + _n, large=_large, haut=_haut, toits=None, marche=True, facettes=True, triangles=(5000, 3000, 1300), fin=2.5, params={})
+
 # Those that must go from the widest, at their foot, to the finest (silhouette.py): all towers.
 TOURS = [n for n, s in SORTES.items() if s["numero"] < 107 and s["triangles"] in (TOUR, MASSIF) or n in ("nave", "tour_port")]
 

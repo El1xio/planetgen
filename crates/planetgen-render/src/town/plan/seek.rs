@@ -11,7 +11,7 @@ use planetgen_core::Preset;
 
 use super::*;
 use crate::GroundCam;
-use crate::flora_city::{CITY_KINDS, is_block, is_built, is_small};
+use crate::flora_city::{CITY_KINDS, is_block, is_built, is_small, is_statue};
 
 /// What one may look for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,6 +22,8 @@ pub enum Sought {
     /// Any of these kinds of buildings.
     Kinds(&'static [u8]),
     Model(u8),
+    /// The golden statues of Malitia, whichever.
+    Statues,
 }
 
 /// A line of the list one chooses from.
@@ -81,6 +83,9 @@ pub(crate) fn name_of(p: &Preset, kind: u8) -> String {
     if let Some(name) = floored::any_name(kind).filter(|_| floor).map(str::to_string).or_else(|| model(kind)) {
         return name;
     }
+    if let Some(name) = floored::statue(kind).filter(|_| floor) {
+        return format!("Statue de Malitia : {name}");
+    }
     match kind {
         14 => "Voitures volantes",
         15 => "Barges volantes",
@@ -139,7 +144,11 @@ impl Seeker {
         let (t, style) = (&self.t, self.t.style);
         let mut all = Vec::new();
         if t.floor {
-            return (0..CITY_KINDS as u8).filter_map(|k| Some(Offer { family: "Modèles de bâtiments", name: floored::name(k)?.into(), what: Sought::Model(k) })).collect();
+            let family = "Statues de Malitia";
+            let every = Offer { family, name: "Toutes les statues".into(), what: Sought::Statues };
+            let statues = (0..CITY_KINDS as u8).filter_map(|k| Some(Offer { family, name: floored::statue(k)?.into(), what: Sought::Model(k) }));
+            let houses = (0..CITY_KINDS as u8).filter_map(|k| Some(Offer { family: "Modèles de bâtiments", name: floored::name(k)?.into(), what: Sought::Model(k) }));
+            return std::iter::once(every).chain(statues).chain(houses).collect();
         }
         let mut offer = |there: bool, family, name: String, what| if there { all.push(Offer { family, name, what }) };
         let trade = |x: Trade| t.trades[x as usize] > 0.0;
@@ -194,8 +203,15 @@ impl Seeker {
     }
 
     /// The best one of a quarter: its middle on the plane, how high it goes over the floor, how much there is to see
-    /// around it, metres.
-    fn best(&self, what: Sought, q: &Quarter) -> Option<(Vec2, f32, f32)> {
+    /// around it, metres; for a statue, to where it looks.
+    fn best(&self, what: Sought, q: &Quarter) -> Option<((Vec2, f32, f32), Option<Vec2>)> {
+        if what == Sought::Statues || matches!(what, Sought::Model(k) if is_statue(k as usize)) {
+            let of = |k: u8| is_statue(k as usize) && (what == Sought::Statues || what == Sought::Model(k));
+            return q.standing(Vec2::ZERO, 1e6).filter(|h| of(h.3)).max_by(|a, b| a.2.total_cmp(&b.2)).map(|(s, lift, tall, ..)| ((s.c, lift + tall, s.half * 2.0), Some(s.way.perp())));
+        }
+        self.place_of(what, q).map(|b| (b, None))
+    }
+    fn place_of(&self, what: Sought, q: &Quarter) -> Option<(Vec2, f32, f32)> {
         let kind_of = |r: &Roof| (r.own >> 24) as u8;
         let highest = |of: &dyn Fn(u8) -> bool| q.roofs.iter().filter(|r| of(kind_of(r))).max_by(|a, b| a.tall.total_cmp(&b.tall));
         let one = |r: &Roof, wide: f32| (Vec2::from(r.at), r.tall, wide);
@@ -212,15 +228,17 @@ impl Seeker {
             }
             Sought::Esplanade => q.standing(Vec2::ZERO, 1e6).filter(|h| MONUMENTS.contains(&h.3)).min_by(|a, b| a.0.c.length().total_cmp(&b.0.c.length())).map(|(s, lift, tall, ..)| (s.c, lift + tall, 110.0)),
             Sought::Kinds(kinds) => highest(&|k| kinds.contains(&k)).map(|r| one(r, (r.size & 0xffff) as f32 * 0.1)),
+            Sought::Statues => None,
             Sought::Model(kind) => highest(&|k| k == kind).map(|r| one(r, (r.size & 0xffff) as f32 * 0.1)),
         }
     }
 
     /// Where it is seen best from: far enough to have it whole, from the side on which least stands in the way.
-    fn view(&self, q: &Quarter, (c, tall, wide): (Vec2, f32, f32)) -> GroundCam {
+    fn view(&self, q: &Quarter, (c, tall, wide): (Vec2, f32, f32), face: Option<Vec2>) -> GroundCam {
         let high = (tall - DECK).max(0.0);
-        let far = 1.35 * high.max(wide).max(90.0);
-        let eye = 0.55 * high + 0.25 * far;
+        // (A statue is seen by who stands before it, a little aside.)
+        let far = if face.is_some() { 1.7 * high.max(wide) } else { 1.35 * high.max(wide).max(90.0) };
+        let eye = if face.is_some() { (0.3 * high).max(1.8) } else { 0.55 * high + 0.25 * far };
         // (What rises over the lower half of the ray to it, or round the camera.)
         let seen: Vec<(Vec2, f32, f32)> = q.roofs.iter().filter(|r| !is_small((r.own >> 24) as usize) && r.tall > DECK + 20.0).map(|r| (Vec2::from(r.at), (r.size & 0xffff) as f32 * 0.05, r.tall - DECK)).collect();
         let wrong = |k: i32| {
@@ -236,7 +254,10 @@ impl Seeker {
             // (What stands in the next quarter is not known here.)
             (hidden + (p.length() / 6000.0 - 1.0).max(0.0), p)
         };
-        let p = (0..24).map(wrong).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(c, |w| w.1);
+        let p = match face {
+            Some(out) => c + out.rotate(Vec2::from_angle(0.35)) * far,
+            None => (0..24).map(wrong).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(c, |w| w.1),
+        };
         let (from, to) = (q.dir(p, self.radius), q.dir(c, self.radius));
         let east = DVec3::Y.cross(from).normalize_or(DVec3::X);
         let heading = (to - from).dot(east).atan2((to - from).dot(from.cross(east)));
@@ -281,7 +302,7 @@ impl Seeker {
                             let Some(q) = crate::town::try_plan(&self.t, self.radius, n) else { continue };
                             let Some(best) = self.best(what, &q) else { continue };
                             // shortcut: a tower over a canyon of the great rings (one in two thousand) is not drawn, yet told of; ask `giants` if it ever shows
-                            let at = q.dir(best.0, self.radius);
+                            let at = q.dir(best.0.0, self.radius);
                             if !built(at) {
                                 continue;
                             }
@@ -289,7 +310,7 @@ impl Seeker {
                             let (land, k, m) = apart(n);
                             let own = if matches!(what, Sought::Quarter(_)) { within(land, k.div_euclid(WARD), m.div_euclid(WARD)) } else { n };
                             if known.lock().unwrap_or_else(|e| e.into_inner()).insert(own) && many.fetch_add(1, Ordering::Relaxed) < MANY {
-                                tell(Found { at: at.to_array(), tall: best.1 - DECK, away: at.angle_between(here) * self.radius, view: self.view(&q, best) });
+                                tell(Found { at: at.to_array(), tall: best.0.1 - DECK, away: at.angle_between(here) * self.radius, view: self.view(&q, best.0, best.1) });
                             }
                         }
                     });
@@ -309,7 +330,7 @@ mod tests {
     /// On every style of city: all that is offered is found, stands where it is said to, and the camera looks at it.
     #[test]
     fn what_is_offered_is_found() {
-        for code in ["ECT-00000001", "ECI-00000002", "ECN-00000001", "ECM-00000001", "ECV-00000001", "ECF-00000001", "ECA-00000001"] {
+        for code in ["ECT-00000001", "ECI-00000002", "ECN-00000001", "ECM-00000001", "ECV-00000001", "ECF-00000001", "ECA-00000001", "ECP-00000001"] {
             let s = Seeker::of(&Preset::from_code(code).unwrap()).unwrap();
             let start = std::time::Instant::now();
             let offered = s.offered();

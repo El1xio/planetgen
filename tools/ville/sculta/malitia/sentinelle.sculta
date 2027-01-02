@@ -1,0 +1,93 @@
+# ===== outils du Lever : squelette + armure. Un os est dessine le long de -z (face vers -y), puis pose de a vers b ; u = direction du x local =====
+def _or(m) = m | move(0,0,_H) | flat() | mat("or",color=(1.0,0.72,0.25),metallic=1,roughness=0.3)
+def _sym(h) = h + [(-h[len(h)-1-i][0],h[len(h)-1-i][1]) for i in range(1,len(h)-1)]
+def _ls(l) = loft([(q[0],_sym(q[1])) for q in l])
+def _mi(p) = (-p[0],p[1],p[2])
+def _ve(a,b) = (b[0]-a[0],b[1]-a[1],b[2]-a[2])
+def _av(a,d,k) = (a[0]+d[0]*k,a[1]+d[1]*k,a[2]+d[2]*k)
+def _sc(a,b) = a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
+def _un(a) = _av((0,0,0),a,1/sqrt(_sc(a,a)))
+def _cr(a,b) = (a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])
+def _ph(d) = atan2(-d[1],-d[0]) if abs(d[0])+abs(d[1])>0.0001 else 0
+def _ro(p,t,u) = atan2(u[1]*cos(p)-u[0]*sin(p),(u[0]*cos(p)+u[1]*sin(p))*cos(t)-u[2]*sin(t))
+def _po(m,a,p,t,u) = m | rot(0,0,_ro(p,t,u)*180/pi) | rot(0,t*180/pi,0) | rot(0,0,p*180/pi) | move(a[0],a[1],a[2])
+def _o2(m,a,d,u) = _po(m,a,_ph(d),acos(-d[2]*0.999999),u)
+def os(m,a,b,u=(1,0,0)) = _o2(m,a,_un(_ve(a,b)),u)
+# articulation du milieu (coude, genou) : longueurs l et m, pliee du cote p
+def _pl(p,d) = _un(_av(p,d,-_sc(p,d)))
+def _ik(a,d,n,l,m,p) = _av(_av(a,d,(l*l-m*m+n*n)/(2*n)),_pl(p,d),sqrt(l*l-((l*l-m*m+n*n)/(2*n))**2))
+def pli(a,b,l,m,p) = _ik(a,_un(_ve(a,b)),sqrt(_sc(_ve(a,b),_ve(a,b))),l,m,p)
+# --- membres : 8 pans, de grands plans ---
+_bras = _ls([(-.305,[(0,-.032),(.026,-.022),(.036,0),(.026,.022),(0,.034)]),(-.09,[(0,-.050),(.038,-.034),(.054,0),(.038,.034),(0,.050)]),(.02,[(0,-.034),(.026,-.024),(.036,0),(.026,.024),(0,.034)])])
+_avb = _ls([(-.262,[(0,-.032),(.026,-.022),(.036,0),(.026,.022),(0,.030)]),(-.05,[(0,-.052),(.040,-.036),(.054,0),(.040,.040),(0,.062)]),(.035,[(0,-.020),(.018,-.014),(.026,0),(.020,.026),(0,.046)])])
+_cuis = _ls([(-.43,[(0,-.052),(.036,-.038),(.048,0),(.036,.034),(0,.046)]),(-.16,[(0,-.088),(.056,-.062),(.078,0),(.058,.058),(0,.082)]),(.02,[(0,-.080),(.052,-.058),(.076,0),(.058,.062),(0,.090)])])
+_grev = _ls([(-.41,[(0,-.046),(.030,-.030),(.038,.004),(.028,.034),(0,.044)]),(-.15,[(0,-.068),(.046,-.036),(.060,.012),(.044,.056),(0,.078)]),(.0,[(0,-.100),(.046,-.050),(.056,.004),(.038,.040),(0,.050)]),(.075,[(0,-.068),(.022,-.050),(.032,-.016),(.018,.010),(0,.014)])])
+# pied : cheville en (0,0,0.09), semelle z=0, pointe vers -y
+_pied = _ls([(0,[(0,-.195),(.046,-.120),(.044,.0),(.030,.055),(0,.070)]),(.035,[(0,-.180),(.044,-.110),(.042,0),(.030,.050),(0,.064)]),(.13,[(0,-.050),(.028,-.034),(.038,.004),(.028,.034),(0,.044)])])
+# mains gauches en moufle (paume -y, pouce +x). poing : bloc ferme sur une barre le long du x local, axe a (0,-.038,-.090)
+_poing = loft([_m8(.040,.024,-.036,-.150),_m8(.052,.042,-.034,-.122),_m8(.052,.042,-.032,-.062),_m8(.026,.018,0,.012)])
+_plate = main_(.25) | scale(1.08,1.08,1.08)
+# bras gauche complet : epaule s, poignet w, coude vers p, main m pointant vers f, pouce vers u
+def brasG(s,w,p,m,f,u) = [os(_bras,s,pli(s,w,.285,.25,p)),os(_avb,pli(s,w,.285,.25,p),w),os(m,w,_av(w,f,1),u)]
+def _mm(l) = [q | scale(-1,1,1) for q in l]
+def brasD(s,w,p,m,f,u) = _mm(brasG(_mi(s),_mi(w),_mi(p),m,_mi(f),_mi(u)))
+# idem mais c'est le poing qui serre une hampe au point g ; hampe dirigee selon u (vers le pouce)
+def _wg(g,f,u) = _av(_av(g,f,-.090),_cr(f,u),-.038)
+def _tg(s,g,p,f,u) = brasG(s,_wg(g,f,u),p,_poing,f,u)
+def tientG(s,g,p,f,u) = _tg(s,g,p,_pl(f,_un(u)),_un(u))
+def tientD(s,g,p,f,u) = _mm(tientG(_mi(s),_mi(g),_mi(p),_mi(f),_mi(u)))
+# jambe : hanche h, cheville c, genou vers p ; pied a part, pointe tournee de l
+def jambe(h,c,p,u=(1,0,0)) = [os(_cuis,h,pli(h,c,.42,.40,p),u),os(_grev,pli(h,c,.42,.40,p),c,u)]
+def pied(c,l) = _pied | rot(0,0,l) | move(c[0],c[1],c[2]-0.09)
+# --- cuirasse a arete centrale : z=0 a la taille, epaules a .33, cou a .42 ---
+_cuir = _ls([(-.10,[(0,-.135),(.108,-.098),(.154,0),(.104,.090),(0,.102)]),(0,[(0,-.108),(.082,-.078),(.116,0),(.080,.066),(0,.074)]),(.205,[(0,-.172),(.118,-.122),(.164,0),(.118,.102),(0,.104)]),(.325,[(0,-.116),(.108,-.084),(.172,.004),(.110,.094),(0,.108)]),(.385,[(0,-.066),(.060,-.046),(.090,.006),(.060,.062),(0,.078)]),(.43,[(0,-.064),(.050,-.044),(.068,.006),(.050,.054),(0,.068)])])
+# epauliere gauche, origine a l'articulation : deux grandes lames
+def _dem(w,d,z0,z1) = loft([(z0,[(-.045,-d*.72),(.0,-d),(w*.62,-d*.78),(w,0),(w*.62,d*.78),(0,d),(-.045,d*.72),(-.06,0)]),(z1,[(-.060,-d*.40),(-.01,-d*.5),(w*.35,-d*.4),(w*.55,0),(w*.35,d*.4),(-.01,d*.5),(-.060,d*.40),(-.075,0)])])
+_epau = union([_dem(.092,.088,-.135,.0),_dem(.118,.106,-.055,.075)])
+def epauG(s,a) = _epau | rot(0,-a,0) | move(s[0],s[1],s[2])
+def epauD(s,a) = _epau | scale(-1,1,1) | rot(0,a,0) | move(s[0],s[1],s[2])
+# buste incline : tourne de _Y autour de la verticale, penche de _L vers l'avant et de _K de cote, taille posee en _T
+def buste(m) = m | rot(0,0,_Y) | rot(_L,_K,0) | move(_T[0],_T[1],_T[2])
+def _r1(p,a) = (p[0]*cos(a)-p[1]*sin(a),p[0]*sin(a)+p[1]*cos(a),p[2])
+def _r2(p,a) = (p[0],p[1]*cos(a)-p[2]*sin(a),p[1]*sin(a)+p[2]*cos(a))
+def _r3(p,a) = (p[0]*cos(a)+p[2]*sin(a),p[1],p[2]*cos(a)-p[0]*sin(a))
+def bp(p) = _av(_r3(_r2(_r1(p,_Y*pi/180),_L*pi/180),_K*pi/180),_T,1)
+def _tronc(a,b) = union([_cuir,epauG((.178,.004,.332),a),epauD((-.178,.004,.332),b)])
+# --- jupe : tonnelet sous les plaques (z, rx, ry, cx, cy), 12 pans ; plaques a arete et pointe (haut en (0,0,0), pend vers -z) ---
+def _an2(z,rx,ry,cx,cy) = (z,[(cx+rx*cos(2*pi*(i+.5)/12),cy+ry*sin(2*pi*(i+.5)/12)) for i in range(12)])
+def jupe(l) = loft([_an2(q[0],q[1],q[2],q[3],q[4]) for q in l])
+def plaque(w,v,h,t=0.014,p=0.028) = sheet([[(-w,0,0),(0,-p*.5,0),(w,0,0)],[(-v,0,-h*.80),(0,-p,-h),(v,0,-h*.80)]],t=t)
+# autour des hanches, a l'angle a (0 = devant), evasee de inc degres
+def autour(m,a,rx,ry,z,inc) = m | rot(-inc,0,0) | rot(0,0,a) | move(rx*sin(a*pi/180),-ry*cos(a*pi/180),z)
+# --- chevelure : suit le buste (menton a .475 au-dessus de la taille) ; tresse sur l'epauliere droite et le plastron ---
+# cheveux du kit, plus larges dans le dos pour se voir sous la couronne
+_chv = _ls([(-.480,[(0,.090),(.040,.094),(.060,.110),(.044,.128),(0,.140)]),(-.360,[(0,.080),(.072,.084),(.104,.104),(.070,.140),(0,.156)]),(-.170,[(0,.050),(.078,.052),(.118,.080),(.084,.134),(0,.158)]),(-.050,[(0,.020),(.060,.022),(.092,.046),(.072,.108),(0,.134)]),(.070,[(0,0),(.062,0),(.085,.026),(.070,.102),(0,.130)]),(.150,[(0,-.050),(.060,-.048),(.083,.012),(.066,.100),(0,.126)]),(.184,[(0,-.101),(.050,-.076),(.077,.012),(.060,.094),(0,.116)]),(.244,[(0,-.028),(.022,-.016),(.034,.012),(.024,.048),(0,.058)])])
+def _hb(m) = buste(m | move(0,-.005,.475))
+_tres = tresse([(-.070,.045,.07),(-.125,.035,-.01),(-.140,-.19,-.03),(-.088,-.180,-.42)],.030)
+# lance de l'utilisateur, epaissie pour etre lue de loin ; du fer b vers la pointe h ; u = plan de la lame
+def lance_(b,d,u,l=2.35,k=1.35) = os(lance(l) | scale(k,k,1) | move(0,0,-l),_av(b,_un(d),l),b,u)
+# socle : bloc a angles coupes
+def _bl(w,d,c) = [(w-c,-d),(w,-d+c),(w,d-c),(w-c,d),(-w+c,d),(-w,d-c),(-w,-d+c),(-w+c,-d)]
+def bloc(w,d,c,z0,z1,t=1) = loft([(z0,_bl(w*t,d*t,c*t)),(z1,_bl(w,d,c))])
+def _pi(m) = m | move(0,0,_H) | flat() | mat("socle",color=(0.06,0.06,0.07),metallic=0.1,roughness=0.55)
+# ===== statue =====
+# LA SENTINELLE : colonne d'avenue. Droite, pieds joints, longue jupe de plaques jusqu'aux chevilles, lance plantee a son cote.
+_H = .70
+_L = 0
+_Y = 0
+_K = 0
+_T = (0,0,1.06)
+_h = (0,-.006,1.535)
+tete = _or(tete() | move(_h[0],_h[1],_h[2]))
+cheveux_ = _or(_hb(_chv))
+tresse_ = _or(_hb(_tres))
+couronne = _or(aureole(couronne_lever(.12)) | move(_h[0],_h[1],_h[2]))
+_sG = (.178,.004,1.392)
+lance = _or(lance_((-.50,-.13,0),(0,0,1),(1,0,0),2.6,1.5))
+_bD = tientD(_mi(_sG),(-.50,-.13,1.24),(-.5,.5,-1),(-.45,-1,.1),(0,0,1))
+_bG = brasG(_sG,(.272,-.03,.885),(.3,1,0),_poing,(.0,-.12,-1),(-.25,-1,0))
+corps = _or(union([_cuir | move(0,0,1.06),epauG(_sG,10),epauD(_mi(_sG),20),jupe([(.06,.185,.165,0,0),(.55,.175,.150,0,0),(1.00,.140,.105,0,0)]),pied((.075,-.06,.09),7),pied((-.075,-.06,.09),-7)] + _bG + _bD) | decimate(.68))
+plaques = _or(union([autour(plaque(.052,.085,.84),a,.150,.125,.99,5) for a in [-45,45,-90,90,-135,135,180]] + [autour(plaque(.060,.080,.92),0,.150,.128,1.0,5)]))
+plaques2 = _or(union([autour(plaque(.060,.088,.30),a,.150,.130,1.0,16) for a in [-26,26,-74,74,-122,122,180]]))
+assise = _or(bloc(.60,.40,.10,-.05,0))
+socle = _pi(union([bloc(.60,.40,.10,-.60,-.045,1.0),bloc(.72,.52,.12,-.70,-.52)]))

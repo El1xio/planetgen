@@ -48,11 +48,18 @@ def lire_glb(chemin, couleurs=False):
     for q in j["nodes"]:
         if "mesh" not in q:
             continue
-        if any(x in q for x in ("matrix", "rotation", "scale")):
-            sys.exit(f"{q['name']} : pièce déplacée par son nœud, à poser autrement (pas de inst).")
+        if "matrix" in q or min(q.get("scale", (1,))) <= 0:
+            sys.exit(f"{q['name']} : pièce déplacée par une matrice ou en miroir, à poser autrement (pas de inst).")
+        # (Deux pièces pareilles n'ont qu'un maillage : chacune l'a tourné et posé par son nœud.)
         dx, dy, dz = q.get("translation", (0, 0, 0))
+        (a, b, c, w), (sx, sy, sz) = q.get("rotation", (0, 0, 0, 1)), q.get("scale", (1, 1, 1))
+
+        def tourne(x, y, z):
+            x, y, z = x * sx, y * sy, z * sz
+            tx, ty, tz = 2 * (b * z - c * y), 2 * (c * x - a * z), 2 * (a * y - b * x)
+            return x + w * tx + b * tz - c * ty, y + w * ty + c * tx - a * tz, z + w * tz + a * ty - b * tx
         for p in j["meshes"][q["mesh"]]["primitives"]:
-            v, i = [(x + dx, -(z + dz), y + dy) for x, y, z in lus(p["attributes"]["POSITION"])], lus(p["indices"])
+            v, i = [(x + dx, -(z + dz), y + dy) for x, y, z in (tourne(*t) for t in lus(p["attributes"]["POSITION"]))], lus(p["indices"])
             m = j["materials"][p["material"]]
             nom = m["name"] + (":" + ",".join(f"{x:.3f}" for x in m.get("pbrMetallicRoughness", {}).get("baseColorFactor", (1, 1, 1))[:3]) if couleurs else "")
             out.setdefault(q["name"], []).append((nom, [tuple(v[e] for e in i[a:a + 3]) for a in range(0, len(i), 3)]))

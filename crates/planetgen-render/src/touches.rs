@@ -23,6 +23,7 @@ pub(crate) const BYTES: u64 = (KINDS * ROWS * 16) as u64;
 const LAND: usize = 150;
 const TOWER_LAMPS: usize = 151;
 const PLANTS: usize = 160;
+const _: () = assert!(crate::flora_city::CITY_KINDS <= LAND);
 /// The matter of the lamps of the shops and of the streets, told apart by their tint from this row on.
 const BULBS: usize = 64;
 
@@ -275,6 +276,7 @@ fn matter(row: usize) -> &'static str {
         59 => "Matière mate",
         60 => "Carrelage",
         61 => "Affiche",
+        62 => "Or",
         70 => "Globes chauds",
         71 => "Projecteurs",
         74 => "Suspenseurs bleus",

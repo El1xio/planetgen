@@ -402,6 +402,8 @@ def main():
             q = a["p"].reshape(-1, 3, 3).astype(float)
             f = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
             wrong = (a["n"].reshape(-1, 3, 3) * f[:, None]).sum(2).min(1) < 0
+            # (Those cut in plain facets, and meant to show it, keep each of them flat.)
+            wrong |= sort.get("facettes", False)
             a["n"].reshape(-1, 3, 3)[wrong] = (f / np.maximum(np.linalg.norm(f, axis=1, keepdims=True), 1e-9))[wrong][:, None]
         blobs[lod], corners, tris = encode(a, lod, sort, style["numero"])
         counts.append(tris)

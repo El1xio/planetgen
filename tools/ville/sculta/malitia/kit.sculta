@@ -1,0 +1,47 @@
+# Genere par kit.py. Metres, z en haut, la deesse regarde vers -y. Femme de 1,75 m.
+# --- couronnes : centre en (0,0,0), dans le plan xz, rayon exterieur 1, vide interieur 0.47, epaisseur e ---
+def _pt(a,s,r) = (s*cos(a) + r*sin(a), r*cos(a) - s*sin(a))
+def _ond(t) = 0.034*sin(2*pi*1.55*t + 0.5)*(0.45+0.55*t) - 0.016*0.45
+def _ray(a,w,g) = [_pt(a, g*_ond(i/6) - w*(1-i/6)**0.8, 0.53+0.47*i/6) for i in range(6)] + [_pt(a, g*_ond(1), 1)] + [_pt(a, g*_ond(1-i/6) + w*(i/6)**0.8, 1-0.47*i/6) for i in range(1,7)]
+def _droit(a,w) = [_pt(a,-w,0.52),_pt(a,0,1),_pt(a,w,0.52)]
+def _an(e) = extrude2d(circle2d(0.545,segs=32),-e/2,e/2,holes=[circle2d(0.47,segs=32)],plane="xz")
+def _o(k,e) = extrude2d(_ray(2*pi*k/32,0.052,1 if k<=16 else -1),-e*0.4,e*0.4,plane="xz")
+def _d(k,e) = extrude2d(_droit(2*pi*k/32,0.052),-e*0.4,e*0.4,plane="xz")
+def couronne_lever(e=0.06) = union([_an(e)] + [_o(k,e) for k in range(32)])
+def couronne_jour(e=0.06) = union([_an(e)] + [(_d(k,e) if k%2==0 else _o(k,e)) for k in range(32)])
+def couronne_nuit(e=0.06) = union([_an(e)] + [_d(k,e) for k in range(32)])
+# --- aureole : m = couronne_*(e) brute, dans le repere de tete() (memes rotation et deplacement) ; elle flotte derriere la tete, a peine plus haute, penchee de a degres vers l'avant, tenue par une petite barre ---
+def aureole(m,r=0.30,z=0.165,a=20) = union([m | scale(r,r,r) | rot(a,0,0) | move(0,0.20,z), sweep(regpoly2d(4,0.012),[(0,0.09,z-r*0.5+0.03),(0,0.16,z-r*0.5+0.02),(0,0.20+r*0.5*sin(a*pi/180),z-r*0.5*cos(a*pi/180))],scales=[1,1,1])])
+# --- tete : menton en z=0, sommet 0.222, cou jusqu'a -0.12, face lisse, ajouter cheveux() et tresse() ---
+def tete() = loft([
+ (-0.120,[(0.000,-0.046),(0.036,-0.032),(0.052,0.002),(0.036,0.036),(0.000,0.048),(-0.036,0.036),(-0.052,0.002),(-0.036,-0.032)]),
+ (-0.005,[(0.000,-0.050),(0.030,-0.036),(0.046,0.004),(0.034,0.046),(0.000,0.060),(-0.034,0.046),(-0.046,0.004),(-0.030,-0.036)]),
+ (0.005,[(0.000,-0.098),(0.030,-0.072),(0.054,-0.002),(0.040,0.056),(0.000,0.074),(-0.040,0.056),(-0.054,-0.002),(-0.030,-0.072)]),
+ (0.105,[(0.000,-0.112),(0.050,-0.076),(0.076,0.006),(0.056,0.084),(0.000,0.106),(-0.056,0.084),(-0.076,0.006),(-0.050,-0.076)]),
+ (0.170,[(0.000,-0.092),(0.046,-0.068),(0.072,0.010),(0.053,0.082),(0.000,0.102),(-0.053,0.082),(-0.072,0.010),(-0.046,-0.068)]),
+ (0.226,[(0.000,-0.030),(0.018,-0.020),(0.028,0.010),(0.020,0.040),(0.000,0.050),(-0.020,0.040),(-0.028,0.010),(-0.018,-0.020)])])
+# --- cheveux : meme repere que tete() (menton en z=0) ; calotte et masse libre jusqu'au milieu du dos (z=-0.45) ---
+def cheveux() = loft([
+ (-0.450,[(0.000,0.112),(0.012,0.113),(0.020,0.119),(0.012,0.127),(0.000,0.130),(-0.012,0.127),(-0.020,0.119),(-0.012,0.113)]),
+ (-0.340,[(0.000,0.085),(0.055,0.087),(0.080,0.105),(0.054,0.138),(0.000,0.152),(-0.054,0.138),(-0.080,0.105),(-0.055,0.087)]),
+ (-0.170,[(0.000,0.050),(0.066,0.052),(0.100,0.082),(0.074,0.132),(0.000,0.154),(-0.074,0.132),(-0.100,0.082),(-0.066,0.052)]),
+ (-0.050,[(0.000,0.020),(0.056,0.022),(0.082,0.046),(0.066,0.106),(0.000,0.130),(-0.066,0.106),(-0.082,0.046),(-0.056,0.022)]),
+ (0.070,[(0.000,0.000),(0.062,0.000),(0.083,0.026),(0.070,0.102),(0.000,0.130),(-0.070,0.102),(-0.083,0.026),(-0.062,0.000)]),
+ (0.150,[(0.000,-0.050),(0.060,-0.048),(0.083,0.012),(0.066,0.100),(0.000,0.126),(-0.066,0.100),(-0.083,0.012),(-0.060,-0.048)]),
+ (0.184,[(0.000,-0.101),(0.050,-0.076),(0.077,0.012),(0.060,0.094),(0.000,0.116),(-0.060,0.094),(-0.077,0.012),(-0.050,-0.076)]),
+ (0.244,[(0.000,-0.028),(0.022,-0.016),(0.034,0.012),(0.024,0.048),(0.000,0.058),(-0.024,0.048),(-0.034,0.012),(-0.022,-0.016)])])
+# --- tresse sur l'epaule DROITE (x negatif, car elle regarde vers -y), meme repere ; p = 4 points de bezier a ajuster pour qu'elle repose sur l'epaule et la poitrine ---
+def tresse(p=[(-0.07,0.05,0.07),(-0.10,0.01,-0.16),(-0.105,-0.15,-0.12),(-0.092,-0.135,-0.40)],r=0.027) = sweep(regpoly2d(4,r),bezier(p,segs=14),scales=[0.7,1.0,0.72,1.12,0.74,1.15,0.74,1.15,0.72,1.1,0.68,1.0,0.5,0.85,0.2])
+# --- membre : chemin de points, rayon r, facteurs scales le long du chemin, n pans ---
+def membre(p,r,s,n=8) = sweep(regpoly2d(n,r),p,scales=s)
+# --- main GAUCHE en moufle : poignet en (0,0,0), bout des doigts vers -z, paume vers -y, pouce vers +x, c = pliure ; main DROITE = la meme en miroir : | scale(-1,1,1) ou mirror(x) sans garder l'original ---
+def _m8(w,d,y,z) = (z,[(w,y-d*0.5),(w,y+d*0.5),(w*0.5,y+d),(-w*0.5,y+d),(-w,y+d*0.5),(-w,y-d*0.5),(-w*0.5,y-d),(w*0.5,y-d)])
+def main_(c=0.25) = union([loft([_m8(0.016,0.009,-0.1*c,-0.185),_m8(0.040,0.013,-0.02*c,-0.10),_m8(0.040,0.016,0,-0.05),_m8(0.025,0.018,0,0.01)]),loft([_m8(0.008,0.008,-0.02,-0.11),_m8(0.013,0.011,-0.012,-0.07),_m8(0.012,0.010,0,-0.02)]) | move(0.048,0,0)])
+# --- poing ferme, centre en (0,0,0), pour serrer une hampe verticale qui le traverse ; le poignet arrive par +y ---
+def poing() = loft([_m8(0.034,0.034,0,-0.045),_m8(0.044,0.042,0,-0.02),_m8(0.044,0.042,0,0.02),_m8(0.034,0.034,0,0.045)])
+# --- lance de Malitia (dessin de l'utilisateur) : debout, pointe du bas en z=0, pointe du haut en z=l, lame dans le plan xz, hampe de rayon 0.0059*l ---
+# mains sur la hampe entre 0.06*l et 0.80*l
+def _lame(g) = extrude2d([(g*x,z) for (x,z) in [(2.2,1702),(25,1478),(23.5,1471),(15.5,1461),(12,1420),(2,1420),(4,1467),(15.5,1477),(2,1638)]],-4,4,plane="xz")
+def _e8(k) = extrude2d([_pt(k*pi/4,-2.4,2.5),_pt(k*pi/4,0,17.5),_pt(k*pi/4,2.4,2.5)],-20,20,plane="xz") if k%2==0 else extrude2d([_pt(k*pi/4,x,z) for (x,z) in [(-2.2,2.5),(-0.9,7),(-2.3,11),(-0.3,14),(-0.8,18),(1.3,14.5),(-0.2,11),(1.5,7),(2.2,2.5)]],-20,20,plane="xz")
+def _fer() = extrude2d([(0,0),(23.5,65),(10,82),(-10,82),(-23.5,65)],-8,8,plane="xz") | cut(union([cyl(4,40,segs=8,axis=y)]+[_e8(k) for k in range(8)]) | move(0,0,60.5))
+def lance(l=2.35) = union([_lame(1),_lame(-1),_fer(),revolve([(0,78),(11.5,78),(11.5,83),(10,83),(10,1373),(13,1373),(13,1376),(12,1376),(12,1389),(13,1389),(13,1392),(27,1422),(27,1425),(0,1425)],segs=12)]) | scale(l/1704,l/1704,l/1704)

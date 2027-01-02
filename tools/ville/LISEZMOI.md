@@ -195,6 +195,13 @@ les pose en groupes entre les avenues, bord à bord ; là où un îlot n'a pas d
 Leur sol (matière DECK) est le pavé de la ville, un peu plus clair au fond (`isle` dans `house`, `ground_city_tones.wgsl`). `storeys` (`town/walls.rs`) permet de marcher sous les maisons ; trois tests vérifient qu'on
 descend partout à pied et qu'aucune rue basse ne donne sur le vide. Les lampes se règlent dans `isle_lamps` (`ground_city_tones.wgsl`). Pour voir la ville basse : `planetgen.exe rendu ECP-...@lat,lon,1.8,cap --sous 36`.
 
+### Les statues de Malitia
+
+Trois statues d'or, sortes 147 à 149, pour cette ville seulement : la Sentinelle, l'Appel, le Linceul. Les sources sont dans `sculta/malitia` (`kit.sculta` : couronnes,
+tête, cheveux, lance). `python tools/ville/sculta/statues.py` en fait les trois niveaux de détail et dit leurs mesures, à reporter dans `STATUES` (`sortes.py`) et dans
+`natural` (`flora_city.rs`) ; puis `generer.py --style plancher statue_…`. `facettes=True` garde chaque facette plate. L'or est `golden` (`ground_city_shops.wgsl`), sans
+lumière à lui. Où elles vont, de 2,8 à 42 m de haut : `statues` (`town/plan/floored.rs`).
+
 ## Ajouter une sorte
 
 Une ligne dans `sortes.py`, une fonction du même nom dans `recettes.py` :

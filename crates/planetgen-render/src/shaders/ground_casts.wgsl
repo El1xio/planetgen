@@ -19,8 +19,8 @@ struct Cast {
 @group(0) @binding(1) var<storage, read> sown: array<vec4u>;
 // The plants kept, list by list, by their number in it, and the draws made of them.
 @group(0) @binding(2) var<storage, read_write> kept: array<u32>;
-@group(0) @binding(3) var<storage, read_write> draws: array<Args, 690>;
-@group(2) @binding(0) var<storage, read_write> groups: array<u32, 2070>;
+@group(0) @binding(3) var<storage, read_write> draws: array<Args, 920>;
+@group(2) @binding(0) var<storage, read_write> groups: array<u32, 2760>;
 @group(1) @binding(0) var<uniform> c: Cast;
 
 // (Five words to a draw, read four by four.)

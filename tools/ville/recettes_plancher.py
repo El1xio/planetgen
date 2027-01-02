@@ -546,3 +546,24 @@ def plaque3(k, p, s):
 def plaque4(k, p, s):
     """Le Socle : une dalle épaisse à pans coupés, la quille en pointe de diamant."""
     planer(k, forme("plateforme_socle", k.lod))
+
+
+# ---- Les statues de la déesse Malitia (sculta/malitia, allégées par sculta/statues.py) : l'or, et la pierre sombre de leur socle ----
+
+def dorer(k, q):
+    peindre(k, {f"peint_{17 if x.f[0][1] == ENGINE else 47}_{i}": x for i, x in enumerate(q.values())})
+
+
+def statue_sentinelle(k, p, s):
+    """Colonne d'avenue, la lance plantée à son côté."""
+    dorer(k, forme("plancher/statue_sentinelle", k.lod))
+
+
+def statue_appel(k, p, s):
+    """Les mains au ciel."""
+    dorer(k, forme("plancher/statue_appel", k.lod))
+
+
+def statue_linceul(k, p, s):
+    """Adossée à sa dalle."""
+    dorer(k, forme("plancher/statue_linceul", k.lod))
