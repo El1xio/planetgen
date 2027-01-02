@@ -646,7 +646,8 @@ L'application écrit ses rapports dans `crashs/`, à côté de l'exécutable (`c
   mémoire, derniers évènements, codes exacts du système et de la planète ouverts) ;
 - **crash natif** (pilote, DLL, débordement de pile) : le même rapport, avec un minidump `crash-DATE.dmp` ;
 - **arrêt brutal** (processus tué, gel, mémoire épuisée) : le journal de la session, tenu sur le disque, devient
-  `crash-DATE-arret-brutal.txt` au lancement suivant.
+  `crash-DATE-arret-brutal.txt` au lancement suivant ;
+- **fermeture normale** : ce journal est gardé dans `derniere-session.txt`, pour une application qui se fermerait sans rien dire.
 
 Pour les essayer : `planetgen --test-crash panic|fil|gpu|natif|pile|brutal` (`PG_QUIET=1` : sans message à l'écran).
 
