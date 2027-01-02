@@ -88,9 +88,9 @@ pub fn of(m: &CityMesh, kind: usize, style: Style) -> Vec<Glow> {
         one.3 += area;
     }
     if kind == LAMP {
-        // (Its head is a slit: what counts is the light it throws down.)
-        let (at, area) = met.values().fold((Vec3::ZERO, 0.0), |s, g| (s.0 + g.0, s.1 + g.3));
-        return if area > 0.0 { vec![Glow { at: at / area, n: -Vec3::Y, hue: vec2(3.0, 3.0) }] } else { Vec::new() };
+        // (A strip up its front: thin, but made to light the street.)
+        let (at, n, area) = met.values().fold((Vec3::ZERO, Vec3::ZERO, 0.0), |s, g| (s.0 + g.0, s.1 + g.1, s.2 + g.3));
+        return if area > 0.0 { vec![Glow { at: at / area, n: n.normalize_or(Vec3::Z), hue: vec2(3.0, 3.0) }] } else { Vec::new() };
     }
     let mut all: Vec<Glow> = met.into_values().filter(|g| g.3 > 1e-4).map(|g| Glow { at: g.0 / g.3, n: g.1.normalize_or(Vec3::Y), hue: g.2 / std::f32::consts::PI }).collect();
     // (Near the floor first: that is where one walks.)
@@ -178,7 +178,7 @@ pub fn far<'a>(quarters: impl Iterator<Item = &'a Quarter>, glows: &[Vec<Glow>],
     // (What each building gives the streets: that of its sources that are no higher than a few storeys.)
     let gives: Vec<Vec2> = glows.iter().enumerate().map(|(kind, own)| {
         let floor = if is_raised(kind, style) || kind == LAMP { 0.0 } else { DECK };
-        own.iter().filter(|g| (-4.0..20.0).contains(&(g.at.y - floor))).map(|g| g.hue * if g.n.y < -0.5 { 2.0 } else { 0.5 }).sum::<Vec2>() * std::f32::consts::PI
+        own.iter().filter(|g| (-4.0..20.0).contains(&(g.at.y - floor))).map(|g| g.hue * if g.n.y < -0.5 || kind == LAMP { 1.0 } else { 0.5 }).sum::<Vec2>() * std::f32::consts::PI
     }).collect();
     let mut sum = vec![Vec2::ZERO; WIDE * WIDE];
     for q in quarters {
@@ -216,12 +216,12 @@ mod tests {
     }
 
     #[test]
-    fn street_lamps_shine_down_and_flats_light_no_street() {
+    fn street_lamps_shine_ahead_and_flats_light_no_street() {
         let style = Style::ALL[11];
         let m = &crate::flora_city::meshes(CITY_FORMS[LAMP], style)[0];
         let own = of(m, LAMP, style);
         assert_eq!(own.len(), 1);
-        assert!(own[0].at.y / size(LAMP, style)[1] > 0.8 && own[0].n.y < -0.9);
+        assert!((0.5..0.9).contains(&(own[0].at.y / size(LAMP, style)[1])) && own[0].n.z > 0.9);
         assert!(shine(style, false, 11).is_none());
     }
 }
