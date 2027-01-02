@@ -104,6 +104,7 @@ pub(crate) fn name_of(p: &Preset, kind: u8) -> String {
         ARENA => "Arène",
         STARPORT | 107..=114 => "Astroport",
         89..=94 => "Plates-formes volantes",
+        115..=118 if floor => "Plancher de la ville",
         115..=118 => "Dalle piétonne",
         floored::FLYER if floor => "Panneaux volants",
         120 | 121 if floor => "Passants",

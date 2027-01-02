@@ -32,7 +32,7 @@ Elle s'ouvre sur un système stellaire tiré au hasard (onglets en haut) :
   - "Mode capture" (ou F2) masque toute l'interface, les noms et les orbites, pour des captures d'écran propres.
     La souris et le clavier marchent toujours. F2 ou Échap pour revenir.
   - K, planète ouverte et près du sol : changer un objet pour de bon. Cliquez sur un bâtiment, un panneau, une lampe, un véhicule, le
-    sol, l'eau ou une plante : un petit menu règle sa luminance, son éclairage de nuit, sa couleur et sa chaleur, avec l'aperçu tout de
+    sol, l'eau ou une plante : un petit menu règle sa luminance, son éclairage de nuit, sa saturation et sa température (en kelvins), avec l'aperçu tout de
     suite. "Valider et envoyer" garde le réglage pour tous les objets de cette sorte, à côté du programme (reglages-objets.json), puis
     l'envoie sur GitHub ; "Annuler" remet tout. Si l'envoi échoue, c'est écrit en haut et rien n'est perdu : "Renvoyer" recommence.
     Ne se changent pas ainsi : le ciel, les nuages, la fumée, et la planète vue de l'espace. K ou Échap pour quitter.

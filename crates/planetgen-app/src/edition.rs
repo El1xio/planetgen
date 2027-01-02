@@ -18,6 +18,8 @@ struct Chosen {
     what: Picked,
     scope: Scope,
     touch: Touch,
+    /// What it would give where one clicked, were this setting not there.
+    bare: f32,
     at: egui::Pos2,
     /// Since when they blink.
     since: f64,
@@ -41,6 +43,12 @@ pub(crate) struct Edition {
     /// The last thing that went wrong, until something goes well.
     trouble: Option<String>,
     capture: bool,
+}
+
+/// (In the dark there is nothing to measure: the setting itself is shown then.)
+fn bare(what: &Picked, touch: &Touch) -> f32 {
+    let l = what.luminance / touch.luminance;
+    if l.is_finite() && l > 1e-4 { l } else { 1.0 }
 }
 
 /// The keys GitHub does not have yet, a line each.
@@ -197,7 +205,7 @@ impl super::App {
         self.edition.opened += 1;
         let scope = Scope::Part;
         let touch = self.edition.kept.over_built_in().0.remove(&what.key(&self.preset, scope)).unwrap_or_default();
-        self.edition.chosen = Some(Chosen { what, scope, touch, at, since: ctx.input(|i| i.time) });
+        self.edition.chosen = Some(Chosen { what, scope, bare: bare(&what, &touch), touch, at, since: ctx.input(|i| i.time) });
         ctx.request_repaint();
     }
 
@@ -235,7 +243,9 @@ impl super::App {
         };
         let (mut approve, mut cancel) = (false, false);
         let was = c.scope;
-        egui::Window::new("Changer en dur").id(egui::Id::unique(("edition", e.opened))).collapsible(false).resizable(false).default_pos(c.at + egui::vec2(24.0, 0.0)).show(ctx, |ui| {
+        // (On the side one did not click on: what is changed stays in sight.)
+        let corner = if c.at.x < view.center().x { view.right_top() - egui::vec2(400.0, 0.0) } else { view.left_top() + egui::vec2(12.0, 0.0) };
+        egui::Window::new("Changer en dur").id(egui::Id::unique(("edition", e.opened))).collapsible(false).resizable(false).default_pos(corner + egui::vec2(0.0, 70.0)).show(ctx, |ui| {
             ui.heading(&object);
             for &scope in c.what.scopes() {
                 ui.radio_value(&mut c.scope, scope, named(scope));
@@ -243,12 +253,16 @@ impl super::App {
             ui.small(format!("Vaut pour tous les objets de cette sorte, sur toutes les planètes {}.", planetgen_render::world(p)));
             ui.separator();
             let t = &mut c.touch;
-            super::slider_with(ui, &mut t.luminance, 0.0..=Touch::MOST, "Luminance", true);
-            if c.what.has_night(c.scope) {
-                super::slider_with(ui, &mut t.nuit, 0.0..=Touch::MOST, "Éclairage de nuit", true);
+            let mut given = t.luminance * c.bare;
+            super::slider_with(ui, &mut given, 0.0..=Touch::MOST * c.bare, "Luminance, là où vous avez cliqué", false);
+            if given != t.luminance * c.bare {
+                t.luminance = given / c.bare;
             }
-            super::slider_with(ui, &mut t.saturation, 0.0..=Touch::VIVID, "Couleur", true);
-            super::slider_with(ui, &mut t.chaleur, -1.0..=1.0, "Plus froid, plus chaud", true);
+            if c.what.has_night(c.scope) {
+                super::slider_with(ui, &mut t.nuit, 0.0..=Touch::MOST, "Éclairage de nuit (1 : inchangé)", false);
+            }
+            super::slider_with(ui, &mut t.saturation, 0.0..=Touch::VIVID, "Saturation (1 : inchangée)", false);
+            super::slider_with(ui, &mut t.temperature, Touch::KELVINS, "Température, K (6500 : inchangée)", false);
             ui.separator();
             ui.horizontal(|ui| {
                 approve = ui.button("Valider et envoyer").clicked();
@@ -260,6 +274,7 @@ impl super::App {
         });
         if c.scope != was {
             c.touch = e.kept.over_built_in().0.remove(&c.what.key(p, c.scope)).unwrap_or_default();
+            c.bare = bare(&c.what, &c.touch);
             c.since = ctx.input(|i| i.time);
         }
         if ctx.input(|i| i.time) - c.since < BLINK || e.sending.is_some() {
@@ -267,9 +282,9 @@ impl super::App {
         }
         if approve {
             let key = c.what.key(p, c.scope);
-            // (Hundredths are enough, and read well.)
-            let round = |v: f32| (v * 100.0).round() / 100.0;
-            let touch = Touch { nom: format!("{} : {}", planetgen_render::world(p), named(c.scope)), luminance: round(c.touch.luminance), nuit: round(c.touch.nuit), saturation: round(c.touch.saturation), chaleur: round(c.touch.chaleur) };
+            // (Thousandths are enough, and read well.)
+            let round = |v: f32| (v * 1000.0).round() / 1000.0;
+            let touch = Touch { nom: format!("{} : {}", planetgen_render::world(p), named(c.scope)), luminance: round(c.touch.luminance), nuit: round(c.touch.nuit), saturation: round(c.touch.saturation), temperature: c.touch.temperature.round() };
             let kept = Touches::file().ok_or_else(|| "dossier du programme introuvable".to_string()).and_then(|f| keep(&f, &key, &touch, &mut e.waiting));
             match kept {
                 Ok(all) => {

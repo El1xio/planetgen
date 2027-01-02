@@ -32,14 +32,16 @@ const BULBS: usize = 64;
 pub struct Touch {
     /// For who reads the file.
     pub nom: String,
+    /// So many times what it gives by itself, which depends on where it stands.
     pub luminance: f32,
     pub nuit: f32,
     pub saturation: f32,
-    pub chaleur: f32,
+    /// Of its light, kelvins: `WHITE` leaves it as it is.
+    pub temperature: f32,
 }
 impl Default for Touch {
     fn default() -> Self {
-        Touch { nom: String::new(), luminance: 1.0, nuit: 1.0, saturation: 1.0, chaleur: 0.0 }
+        Touch { nom: String::new(), luminance: 1.0, nuit: 1.0, saturation: 1.0, temperature: Self::WHITE }
     }
 }
 impl Touch {
@@ -47,17 +49,23 @@ impl Touch {
     pub const MOST: f32 = 5.0;
     /// The most of colour.
     pub const VIVID: f32 = 3.0;
+    pub const WHITE: f32 = 6500.0;
+    pub const KELVINS: std::ops::RangeInclusive<f32> = 2000.0..=15000.0;
 
     pub fn is_neutral(&self) -> bool {
-        [self.luminance, self.nuit, self.saturation, self.chaleur] == [1.0, 1.0, 1.0, 0.0]
+        [self.luminance, self.nuit, self.saturation, self.temperature] == [1.0, 1.0, 1.0, Self::WHITE]
     }
     fn sound(mut self) -> Self {
         let k = |v: f32, least: f32, most: f32, usual: f32| if v.is_finite() { v.clamp(least, most) } else { usual };
         self.luminance = k(self.luminance, 0.0, Self::MOST, 1.0);
         self.nuit = k(self.nuit, 0.0, Self::MOST, 1.0);
         self.saturation = k(self.saturation, 0.0, Self::VIVID, 1.0);
-        self.chaleur = k(self.chaleur, -1.0, 1.0, 0.0);
+        self.temperature = k(self.temperature, *Self::KELVINS.start(), *Self::KELVINS.end(), Self::WHITE);
         self
+    }
+    /// How much redder than white, in steps that look even: of 78 mireds each (`by_hand` in touches.wgsl).
+    fn warmth(&self) -> f32 {
+        (1e6 / self.temperature - 1e6 / Self::WHITE) / 78.0
     }
 }
 
@@ -122,12 +130,19 @@ impl Touches {
             };
             for k in kinds {
                 for c in &mut t[k * ROWS + rows.start..k * ROWS + rows.end] {
-                    *c = [c[0] * v.luminance, c[1] * v.nuit, c[2] * v.saturation, c[3] + v.chaleur];
+                    *c = [c[0] * v.luminance, c[1] * v.nuit, c[2] * v.saturation, c[3] + v.warmth()];
                 }
             }
         }
         t
     }
+}
+
+/// A number of half precision, as the picture holds them.
+pub(crate) fn half(bits: u16) -> f32 {
+    let (exp, frac) = ((bits >> 10 & 31) as i32, (bits & 1023) as f32);
+    let size = if exp == 0 { frac * 2f32.powi(-24) } else { (1.0 + frac / 1024.0) * 2f32.powi(exp - 15) };
+    if bits >> 15 == 1 { -size } else { size }
 }
 
 fn span(text: &str, most: usize) -> Option<std::ops::Range<usize>> {
@@ -150,6 +165,8 @@ pub struct Picked {
     row: usize,
     /// Metres from the eye.
     pub away: f32,
+    /// What it gives there, as the picture was before it is exposed: 1 is a white of daylight, or near it.
+    pub luminance: f32,
 }
 
 /// How much of it a setting is for.
@@ -166,10 +183,10 @@ pub enum Scope {
 impl Picked {
     /// From what the shaders wrote of the pixels round the pointer (`fs_pick`), a square `side` wide: the middle one, unless a
     /// lamp of a tower, some pixels wide at most, is beside.
-    pub(crate) fn of(pixels: &[[f32; 4]], side: usize) -> Option<Self> {
+    pub(crate) fn of(pixels: &[[f32; 4]], side: usize, luminance: f32) -> Option<Self> {
         let lamp = pixels.iter().find(|p| p[3] > 0.5 && p[0] as usize == TOWER_LAMPS);
         let p = lamp.or(pixels.get(side / 2 * side + side / 2))?;
-        (p[3] > 0.5 && (p[0] as usize) < KINDS && (p[1] as usize) < ROWS).then(|| Picked { kind: p[0] as usize, row: p[1] as usize, away: p[2] * 1000.0 })
+        (p[3] > 0.5 && (p[0] as usize) < KINDS && (p[1] as usize) < ROWS).then(|| Picked { kind: p[0] as usize, row: p[1] as usize, away: p[2] * 1000.0, luminance })
     }
 
     fn alone(&self) -> bool {
@@ -222,7 +239,7 @@ fn matter(row: usize) -> &'static str {
         31 => "Murs, deuxième sorte",
         32 => "Murs, troisième sorte",
         33 => "Murs, quatrième sorte",
-        34 => "Toits",
+        34 => "Toits et dalles",
         35 => "Sols pavés",
         36 => "Voûtes et vitres",
         37 => "Bronze",
@@ -306,7 +323,7 @@ mod tests {
 
     #[test]
     fn what_is_set_comes_back() {
-        let one = Touch { nom: "Tour 12 : murs".into(), luminance: 1.7, chaleur: -0.25, ..Default::default() };
+        let one = Touch { nom: "Tour 12 : murs".into(), luminance: 1.7, temperature: 3000.0, ..Default::default() };
         let all = Touches([("ECP/36/41".to_string(), one.clone())].into());
         assert_eq!(Touches::read(&all.write()), Some(all));
         // What makes no sense is brought back or left out, what is missing is as usual.
@@ -332,10 +349,17 @@ mod tests {
     #[test]
     fn the_small_lamps_are_easy_to_hit() {
         let mut px = vec![[36.0, 30.0, 0.2, 1.0]; 9];
-        assert_eq!(Picked::of(&px, 3), Some(Picked { kind: 36, row: 30, away: 200.0 }));
+        assert_eq!(Picked::of(&px, 3, 0.5), Some(Picked { kind: 36, row: 30, away: 200.0, luminance: 0.5 }));
         px[0] = [TOWER_LAMPS as f32, 0.0, 0.3, 1.0];
-        assert_eq!(Picked::of(&px, 3).unwrap().kind, TOWER_LAMPS);
-        assert_eq!(Picked::of(&[[0.0; 4]; 9], 3), None);
+        assert_eq!(Picked::of(&px, 3, 0.5).unwrap().kind, TOWER_LAMPS);
+        assert_eq!(Picked::of(&[[0.0; 4]; 9], 3, 0.0), None);
+    }
+
+    #[test]
+    fn halves_are_read() {
+        assert_eq!([0x3c00, 0xc000, 0x3555, 0x0001, 0].map(half), [1.0, -2.0, 0.333_251_95, 5.960_464_5e-8, 0.0]);
+        assert_eq!(Touch::default().warmth(), 0.0);
+        assert!(Touch { temperature: 3000.0, ..Default::default() }.warmth() > 2.0);
     }
 
     #[test]

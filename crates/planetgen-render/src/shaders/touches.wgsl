@@ -23,5 +23,7 @@ fn hand_row(part: vec2f) -> i32 {
 fn by_hand(c: vec3f, h: vec4f) -> vec3f {
     if (h.x == 1.0 && h.z == 1.0 && h.w == 0.0) { return c; }
     let grey = vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722)));
-    return max(mix(grey, c, h.z), vec3f(0.0)) * exp2(vec3f(0.6, 0.0, -0.6) * h.w) * h.x;
+    // (Warmer or colder, it gives as much light.)
+    let tint = exp2(vec3f(0.6, 0.0, -0.6) * h.w);
+    return max(mix(grey, c, h.z), vec3f(0.0)) * tint / dot(tint, vec3f(0.2126, 0.7152, 0.0722)) * h.x;
 }

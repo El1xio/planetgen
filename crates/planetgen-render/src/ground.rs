@@ -694,7 +694,8 @@ impl Ground {
         heard.recv().ok().filter(|ok| *ok)?;
         let bytes = buffer.slice(..).get_mapped_range().ok()?;
         let pixels: Vec<[f32; 4]> = (0..PICKED as usize).flat_map(|y| bytemuck::pod_collect_to_vec::<u8, [f32; 4]>(&bytes[y * 256..][..PICKED as usize * 16])).collect();
-        Picked::of(&pixels, PICKED as usize)
+        let [r, g, b] = [0, 1, 2].map(|k| touches::half(u16::from_le_bytes([bytes[PICKED as usize * 256 + 2 * k], bytes[PICKED as usize * 256 + 2 * k + 1]])));
+        Picked::of(&pixels, PICKED as usize, 0.2126 * r + 0.7152 * g + 0.0722 * b)
     }
 
     /// Another planet: its patches go.
@@ -1711,11 +1712,18 @@ impl Ground {
             pass.draw_indexed(pipes.grid_count..pipes.grid_count + 64 * 64 * 6, 0, 32..32 + grids);
         }
         drop(pass);
-        let to = device.create_buffer(&wgpu::BufferDescriptor { label: Some("pick"), size: 256 * PICKED as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let to = device.create_buffer(&wgpu::BufferDescriptor { label: Some("pick"), size: 256 * (PICKED + 1) as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         encoder.copy_texture_to_buffer(
             seen.as_image_copy(),
             wgpu::TexelCopyBufferInfo { buffer: &to, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None } },
             seen.size(),
+        );
+        // (And the light of the pixel itself.)
+        let middle = corner.map(|c| (c + (PICKED / 2) as f32) as u32);
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x: middle[0], y: middle[1], z: 0 }, ..hdr.texture().as_image_copy() },
+            wgpu::TexelCopyBufferInfo { buffer: &to, layout: wgpu::TexelCopyBufferLayout { offset: 256 * PICKED as u64, bytes_per_row: Some(256), rows_per_image: None } },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
         );
         self.picked = Some(to);
     }

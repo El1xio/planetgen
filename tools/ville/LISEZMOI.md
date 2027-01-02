@@ -53,10 +53,11 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 
 ## Régler un objet à la main (touche K)
 
-Dans le programme, K puis un clic sur un objet ouvre un petit menu : luminance, éclairage de nuit, couleur, chaleur. « Valider et envoyer » écrit
+Dans le programme, K puis un clic sur un objet ouvre un petit menu : luminance (mesurée à l'endroit du clic, avant exposition), éclairage de nuit, saturation, température en kelvins. « Valider et envoyer » écrit
 `reglages-objets.json` à côté du programme, puis en fait un commit de ce seul fichier sur `main` et l'envoie (jamais de force, sans toucher
 aux dossiers de travail : `envoi.rs`). Le fichier à la racine du dépôt est intégré au programme à la compilation ; celui d'à côté passe par-dessus.
 
+- Dans le fichier, `luminance`, `nuit` et `saturation` multiplient ce que l'objet donne déjà (1 : inchangé), parce qu'un objet n'a pas la même luminance partout ; `temperature` : 6500 K, inchangé.
 - Une ligne s'appelle `monde/sorte/matière` : `ECP/36/41`, les lampes (41) de la Tour 36 de la ville au plancher. `*` vaut pour toutes les sortes ou
   toutes les matières. Le réglage vaut pour tous les objets de cette sorte dans ce type de monde, pas pour un seul.
 - Sortes 0 à 146 : `CityForm` (`flora_city.rs`) ; 150 : le sol (matière 0) et l'eau (1) ; 151 : les balises rouges des tours ; à partir de 160 : les plantes.
