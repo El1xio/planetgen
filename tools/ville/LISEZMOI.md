@@ -53,7 +53,7 @@ reprend où il en était. `python tools/ville/essais.py` le vérifie, sans Blend
 
 ## Régler un objet à la main (touche K)
 
-Dans le programme, K puis un clic sur un objet ouvre un petit menu : luminance (mesurée à l'endroit du clic, avant exposition), éclairage de nuit, saturation, température en kelvins. « Valider et envoyer » écrit
+Dans le programme, K puis un clic sur un objet l'entoure d'un trait orange et ouvre un petit menu : luminance (mesurée à l'endroit du clic, avant exposition), éclairage de nuit, saturation, température en kelvins. « Valider et envoyer » écrit
 `reglages-objets.json` à côté du programme, puis en fait un commit de ce seul fichier sur `main` et l'envoie (jamais de force, sans toucher
 aux dossiers de travail : `envoi.rs`). Le fichier à la racine du dépôt est intégré au programme à la compilation ; celui d'à côté passe par-dessus.
 

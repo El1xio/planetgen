@@ -211,7 +211,9 @@ fn stand(i: PlantIn, deep: f32) -> array<vec3f, 2> {
 }
 
 @vertex
-fn vs_plant(i: PlantIn) -> PlantOut {
+fn vs_plant(i: PlantIn) -> PlantOut { return plant_out(i); }
+
+fn plant_out(i: PlantIn) -> PlantOut {
     let pn = stand(i, ABYSS);
     var o: PlantOut;
     o.at = pn[0];
@@ -795,7 +797,7 @@ struct PickOut {
 }
 @vertex
 fn vs_pick(i: PlantIn) -> PickOut {
-    let o = vs_plant(i);
+    let o = plant_out(i);
     return PickOut(o.pos, o.at, o.part, o.uv, o.look.x, i.at.xz);
 }
 @fragment
