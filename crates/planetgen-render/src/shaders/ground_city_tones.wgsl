@@ -387,6 +387,10 @@ fn lamps_in(seen: f32) -> f32 { return mix(0.15, 1.0, smoothstep(0.0, 0.5, seen)
 // Under closed roofs hardly any of the sky; the older towns keep a little of it for the light their walls throw about.
 fn least_sky() -> f32 { return select(0.12, 0.02, floored()); }
 
+// The pavement of the town on a floor: cleared of snow and frost, or it is white on a cold world, whatever its tone.
+// (The whole part of the tone is the tint: roofs are told from it by the rest alone.)
+fn cleared(tone: f32) -> bool { return floored() && fract(tone) > 0.9; }
+
 // A building kilometres off, a wall a few pixels wide, and there are tens of thousands of them: the
 // mean of all that `house` shows, one look at the texture, one at the widest map of the shadows.
 // What is set by hand (touches.wgsl): all its light, or that of the town alone.
@@ -422,7 +426,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     else if (G.lot_a.w > 0.02 && flat_ && (id == 4 || id == 5)) { alb = mix(alb, vec3f(0.068, 0.085, 0.035), G.lot_a.w * select(0.61, 0.29, id == 5)); }
     alb = mix(alb, vec3f(0.014, 0.018, 0.022), a.a);
     if (grown && high > 0.0) { alb = grown_of(i.model, own, N.y, max(fu, fv)).alb; }
-    if (flat_) {
+    if (flat_ && !cleared(i.tone.y)) {
         let at = locate(i.at);
         let d = dir_at(at.xy);
         var cover = old_frost(d, lattice(at.xy));
@@ -1156,7 +1160,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     var nn = normalize(n - bump);
     // Snow lies on what faces up.
     var snow = 0.0;
-    if (N.y > 0.25 && !ship) {
+    if (N.y > 0.25 && !ship && !cleared(i.tone.y)) {
         let at = locate(i.at);
         var cover = 0.0;
         if (may_snow(dir_at(at.xy))) { cover = seasonal_cover(dir_at(at.xy), at.z / G.up.w - datum()).x; }
