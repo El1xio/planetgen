@@ -202,6 +202,9 @@ tête, cheveux, lance). `python tools/ville/sculta/statues.py` en fait les trois
 `natural` (`flora_city.rs`) ; puis `generer.py --style plancher statue_…`. `facettes=True` garde chaque facette plate. L'or est `golden` (`ground_city_shops.wgsl`), sans
 lumière à lui. Où elles vont, de 2,8 à 42 m de haut : `statues` (`town/plan/floored.rs`).
 
+Les petites, d'un mètre soixante environ avec leur socle, sont des autels creusés dans les murs des ruelles, des passages et des rues basses des îlots, treize par îlot : `autel`, `percer` et
+`AUTELS` (`ilots/atelier_ilot.py`, qui dit aussi où ils sont). Leur ligne de lumière et leurs cierges sont de vraies sources (`ALTAR_LAMP`, `town/glows.rs`).
+
 ## Ajouter une sorte
 
 Une ligne dans `sortes.py`, une fonction du même nom dans `recettes.py` :

@@ -715,6 +715,9 @@ const STREET_PAINTS: [(u8, u32); 51] = [
     (17, 0), (17, 1), (10, 6), (10, 7),
 ];
 
+/// The matter of the lamps of the altars, once read.
+pub const ALTAR_LAMP: f32 = 54.0;
+
 /// The meshes of a form: near, middle, far. Where a style has none, those of the old form it stands for,
 /// then those of the first style.
 pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
@@ -726,6 +729,16 @@ pub fn meshes(kind: CityForm, style: Style) -> [CityMesh; 3] {
     // (Nothing is sown on the ports nor on small things.)
     for m in forms.iter_mut().filter(|_| !is_small(kind as usize) && !is_isle(kind as usize) && kind != CityForm::Starport) {
         narrow(m, natural(kind));
+    }
+    if is_isle(kind as usize) {
+        // (Of the altars in the walls of the whole blocks: the gold of the statue, the lamps. In half the light of the sky.)
+        for v in forms.iter_mut().flat_map(|m| &mut m.v).filter(|v| v.part[0] == 42.0) {
+            match (v.part[1] * 85.0).round() as i32 {
+                17 => v.part = [62.0, 24.0],
+                18 => v.part = [ALTAR_LAMP, 48.0],
+                _ => {}
+            }
+        }
     }
     if style == Style::Steel(Make::Floored) && is_ware(kind as usize) {
         for v in forms.iter_mut().flat_map(|m| &mut m.v).filter(|v| v.part[0] == 42.0) {
@@ -1008,8 +1021,8 @@ mod tests {
             130 | 131 => [4500, 600, 70],
             132..=134 => [3500, 1400, 140],
             147..=149 => [5000, 3000, 1300],
-            // (A hundred houses each.)
-            135..=146 => [105_000, 13_000, 4_000],
+            // (A hundred houses each, and the thirteen statues of their altars.)
+            135..=146 => [125_000, 13_000, 4_000],
             _ => [1600, 230, 24],
         }
     }
@@ -1051,7 +1064,7 @@ mod tests {
                 for v in &m.v {
                     assert!((len(v.normal) - 1.0).abs() < 1e-3, "{what}: normal {:?}", v.normal);
                     assert!(v.uv.iter().all(|x| x.is_finite() && x.abs() < 60.0), "{what}: uv {:?}", v.uv);
-                    let painted = style == Style::Steel(Make::Floored) && is_ware(kind as usize) && v.part[0] >= 44.0;
+                    let painted = style == Style::Steel(Make::Floored) && (is_ware(kind as usize) || is_isle(kind as usize)) && v.part[0] >= 44.0;
                     assert!(painted || (30.0..=43.0).contains(&v.part[0]) && (0.0..=1.0).contains(&v.part[1]), "{what}: part {:?}", v.part);
                     // (The packing would have flattened what leaves the box.)
                     assert!(v.pos[0].abs() < 0.49998 || edged, "{what}: out of its box {:?}", v.pos);

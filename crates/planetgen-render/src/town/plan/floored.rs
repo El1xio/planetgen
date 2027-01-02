@@ -135,7 +135,7 @@ const MALITIA: u8 = *crate::flora_city::STATUES.start() as u8;
 const AHEAD: [u8; 2] = [0, 1];
 const BACKED: [u8; 3] = [2, 2, 1];
 /// Most of them in a quarter.
-const MOST_STATUES: usize = 1500;
+const MOST_STATUES: usize = 1900;
 
 /// Side of a cell of the floor, metres; its levels under the city's, and what is open.
 const CELL: f32 = 20.0;
@@ -796,7 +796,7 @@ impl Piler {
                 let l = a.n.perp_dot(b.n);
                 if l.abs() > 0.5 {
                     let c = vec2(a.d * b.n.y - b.d * a.n.y, b.d * a.n.x - a.d * b.n.x) / l;
-                    let (which, tall) = (of(self, &AHEAD), (a.half.min(b.half) * 0.75).clamp(8.0, 21.0));
+                    let (which, tall) = (of(self, &AHEAD), self.d.range(6.5, (a.half.min(b.half) * 0.75).clamp(8.0, 21.0)));
                     self.raise(which, c, a.n.perp(), tall, 60.0);
                 }
             }
@@ -805,18 +805,18 @@ impl Piler {
             let Some((lo, hi)) = self.ground.chord(a.n * a.d, a.n.perp()) else { continue };
             let mut s = lo + self.d.range(60.0, 300.0);
             while s < hi - 40.0 {
-                let (which, tall) = (of(self, &AHEAD), (a.half * self.d.range(0.35, 0.6)).clamp(6.0, 19.0));
+                let (which, tall) = (of(self, &AHEAD), self.d.range(6.0, (a.half * 0.6).clamp(7.0, 19.0)));
                 let out = a.n.perp() * if self.d.chance(0.5) { 1.0 } else { -1.0 };
-                self.raise(which, a.n * a.d + a.n.perp() * s, out, tall, 60.0);
-                s += self.d.range(240.0, 520.0);
+                self.raise(which, a.n * a.d + a.n.perp() * s, out, tall, 45.0);
+                s += self.d.range(140.0, 340.0);
             }
         }
         for (b, lo, hi) in self.boulevards.clone() {
             let mut s = lo + self.d.range(80.0, 500.0);
             while s < hi - 60.0 {
-                let (which, tall) = (of(self, &AHEAD), self.d.range(30.0, 42.0));
-                self.raise(which, b.n * (b.d - b.half + 23.0) + b.n.perp() * s, b.n, tall, 120.0);
-                s += self.d.range(420.0, 900.0);
+                let (which, tall) = (of(self, &AHEAD), self.d.range(6.5, 42.0));
+                self.raise(which, b.n * (b.d - b.half + 23.0) + b.n.perp() * s, b.n, tall, 90.0);
+                s += self.d.range(240.0, 560.0);
             }
         }
         let stairs: Vec<Square> = self.wares.iter().filter(|b| b.kind == STAIR).map(|b| b.s).collect();

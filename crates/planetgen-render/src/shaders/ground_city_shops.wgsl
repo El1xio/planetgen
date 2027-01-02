@@ -194,7 +194,8 @@ fn golden(i: PlantOut, n: vec3f, v: vec3f, L: Light, open: f32) -> vec3f {
         col += L.sun * i.look.w * tree_shade(i.at + n * 0.4 + G.sun.xyz * 0.3, n) * (dull / PI * nl + glint_of(n, v, G.sun.xyz, rough * rough, gold) * 0.5);
     }
     let lamps = lamps_on(i.at, n, v, 0.16);
-    return col + dull * lamps + gold / 0.045 * lamp_shine;
+    // (`isle_lamps`: on an altar alone, from above and before it.)
+    return col + dull * lamps + gold / 0.045 * lamp_shine + gold * isle_lamps() * 0.22 * max(0.5 * n.y + 0.9 * dot(n, v) - 0.15, 0.08);
 }
 
 fn ware(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, L: Light, own: vec2f, night: f32) -> vec3f {

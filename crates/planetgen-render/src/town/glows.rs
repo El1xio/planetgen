@@ -6,7 +6,7 @@
 use glam::{DVec3, Vec2, Vec3, vec2, vec3};
 
 use super::{DECK, SETTLED, plan::{Quarter, floored}};
-use crate::flora_city::{CITY_FORMS, CityMesh, Style, is_isle, is_plate, is_raised, is_small, natural};
+use crate::flora_city::{ALTAR_LAMP, CITY_FORMS, CityMesh, Style, is_isle, is_plate, is_raised, is_small, natural};
 
 /// Squares a side, how large they are, metres, and how many sources each knows: the same in ground_city_tones.wgsl.
 const SIDE: usize = 48;
@@ -60,8 +60,7 @@ fn size(kind: usize, style: Style) -> [f32; 2] {
 
 /// The sources of a building: its lit sheets, those near one another and facing the same way taken together.
 pub fn of(m: &CityMesh, kind: usize, style: Style) -> Vec<Glow> {
-    // (The light of the whole blocks is baked into them.)
-    if is_isle(kind) || is_plate(kind) || matches!(kind, 14 | 15) {
+    if is_plate(kind) || matches!(kind, 14 | 15) {
         return Vec::new();
     }
     let [wide, tall] = size(kind, style);
@@ -70,8 +69,9 @@ pub fn of(m: &CityMesh, kind: usize, style: Style) -> Vec<Glow> {
     for t in m.i.chunks_exact(3) {
         let v = [0, 1, 2].map(|k| &m.v[t[k] as usize]);
         let part = v[0].part[0];
-        let lamp = (part - 41.0).abs() < 0.1;
-        if !lamp && (part - 42.0).abs() > 0.1 {
+        // (The light of the whole blocks is baked into them, but that of their altars.)
+        let lamp = part == if is_isle(kind) { ALTAR_LAMP } else { 41.0 };
+        if !lamp && (is_isle(kind) || (part - 42.0).abs() > 0.1) {
             continue;
         }
         let Some(hue) = shine(style, lamp, (v[0].part[1] * 85.0).round() as i32) else { continue };
@@ -97,7 +97,7 @@ pub fn of(m: &CityMesh, kind: usize, style: Style) -> Vec<Glow> {
     let floor = if is_raised(kind, style) { 0.0 } else { DECK };
     let worth = |g: &Glow| g.hue.max_element() / (1.0 + ((g.at.y - floor - 6.0) / 25.0).powi(2));
     // (On the squares lamps are small and made to light the ground: far stronger than what one can bear to show of them.)
-    if kind == 20 || is_small(kind) {
+    if kind == 20 || is_small(kind) || is_isle(kind) {
         all.iter_mut().filter(|g| g.hue.max_element() < 1.0).for_each(|g| g.hue *= (g.hue.max_element() * 8.0).clamp(0.02, 1.2) / g.hue.max_element().max(1e-4));
     }
     all.retain(|g| worth(g) > 0.01);
@@ -204,6 +204,16 @@ pub fn far<'a>(quarters: impl Iterator<Item = &'a Quarter>, glows: &[Vec<Glow>],
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_whole_block_has_its_lit_altars() {
+        let style = Style::Steel(crate::flora_city::Make::Floored);
+        for kind in crate::flora_city::ISLES {
+            let m = &crate::flora_city::meshes(CITY_FORMS[kind], style)[0];
+            assert!(m.v.iter().any(|v| v.part[0] == 62.0), "{kind}: no gold");
+            assert!(of(m, kind, style).len() >= 12, "{kind}: unlit");
+        }
+    }
 
     #[test]
     fn a_lamp_is_known_where_it_shines() {

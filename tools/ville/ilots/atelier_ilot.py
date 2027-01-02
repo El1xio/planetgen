@@ -29,7 +29,7 @@ class Habits(sol.Tas):
 
     def __init__(self):
         super().__init__()
-        self.q, self.uv, self.code, self.fort = [], [], [], []
+        self.q, self.uv, self.code, self.fort, self.ors = [], [], [], [], []
 
     def lampe(self, q, uv, code, sorte):
         self.q.append(q)
@@ -108,8 +108,95 @@ def ligne(H, m, w):
     H.lampe(m.quad(-1.5, 1.5, w - .07, w + .07, .035), [(0, 0), (1, 0), (1, 1), (0, 1)], TUBE * 17 + LIGNE, "ligne")
 
 
+# Un autel de Malitia : une vraie niche dans le mur, à pans coupés en haut ; sa statue est celle des places, en petit (sculta/plancher).
+NICHE = [(-.62, .72), (.62, .72), (.62, 2.42), (.30, 2.74), (-.30, 2.74), (-.62, 2.42)]
+CREUX, OR, CIERGE = 1.05, 17, 18  # (les deux derniers : des codes que `meshes` change en or et en lampe, flora_city.rs)
+AUTELS = dict(allee=7, passage=4, bas=2)
+MALITIAS = ("linceul", "sentinelle", "linceul", "appel")
+
+
+def creusable(m):
+    """Un mur nu assez large et assez épais : rien derrière sa face jusqu'au fond de la niche."""
+    return m.plan(-.95, .95, .1, 3.0) and all(m.arbre.ray_cast(m.a(u, w, -.06), -m.n, CREUX + .1)[0] is None for u in (-.55, 0, .55) for w in (.8, 1.7, 2.6))
+
+
+def autel(H, m, nom):
+    k = len(NICHE)
+    f = lambda *c: [tuple(m.a(*q)) for q in c]
+    H.quad(f(*[(u, w, -CREUX) for u, w in (NICHE[0], NICHE[1], NICHE[2], NICHE[5])]), TRIM)
+    H.quad(f(*[(u, w, -CREUX) for u, w in (NICHE[5], NICHE[2], NICHE[3], NICHE[4])]), TRIM)
+    bord = [(u * 1.24, w + (.16 if w > 1 else 0)) for u, w in NICHE]
+    for i in range(k):
+        (a, b), (c, d) = NICHE[i], NICHE[(i + 1) % k]
+        H.quad(f((a, b, 0), (c, d, 0), (c, d, -CREUX), (a, b, -CREUX)), STONE)
+        if i:
+            # (Son encadrement, 6 cm devant le mur.)
+            (p, q), (r, s) = bord[i], bord[(i + 1) % k]
+            H.quad(f((a, b, .06), (p, q, .06), (r, s, .06), (c, d, .06)), TRIM)
+            H.quad(f((p, q, .06), (p, q, 0), (r, s, 0), (r, s, .06)), TRIM)
+            H.quad(f((c, d, .06), (c, d, 0), (a, b, 0), (a, b, .06)), TRIM)
+    m.boite(H, -.80, .80, .58, .72, .24, TRIM)
+    m.boite(H, -.55, .55, .0, .58, .12, STONE, ("haut", "bas"))
+    # Une ligne de lumière à fleur du plafond, près du bord : elle éclaire la statue de face.
+    feu = lambda q: H.lampe(q, [(0, 0), (1, 0), (1, 1), (0, 1)], CIERGE, "vitre")
+    feu(f((-.24, 2.735, -.20), (.24, 2.735, -.20), (.24, 2.735, -.08), (-.24, 2.735, -.08)))
+    # Des cierges sur la tablette.
+    for u, h in ((-.68, .16), (-.56, .09), (-.44, .13), (.48, .10), (.60, .18), (.71, .07)):
+        b, c = (u - .025, u + .025), (.10, .15)
+        for w0, w1, lit in ((.72, .72 + h, False), (.72 + h, .76 + h, True)):
+            for q in (f((b[0], w0, c[1]), (b[1], w0, c[1]), (b[1], w1, c[1]), (b[0], w1, c[1])), f((b[0], w0, c[0]), (b[0], w0, c[1]), (b[0], w1, c[1]), (b[0], w1, c[0])),
+                      f((b[1], w0, c[1]), (b[1], w0, c[0]), (b[1], w1, c[0]), (b[1], w1, c[1])), f((b[0], w1, c[1]), (b[1], w1, c[1]), (b[1], w1, c[0]), (b[0], w1, c[0])),
+                      f((b[1], w0, c[0]), (b[0], w0, c[0]), (b[0], w1, c[0]), (b[1], w1, c[0]))):
+                feu(q) if lit else H.quad(q, PLATES)
+    with open(os.path.join(ICI, "..", "sculta", "plancher", f"statue_{nom}-1.obj"), encoding="utf-8") as o:
+        lignes = o.read().splitlines()
+    P = np.array([l.split()[1:4] for l in lignes if l[:2] == "v "], float)
+    P[:, :2] -= (P[:, :2].min(0) + P[:, :2].max(0)) / 2
+    P *= min(1.72 / P[:, 2].max(), 1.0 / np.ptp(P[:, 0]), .97 / np.ptp(P[:, 1]))
+    P = [tuple(m.a(x, .72 + z, -CREUX / 2 - y)) for x, y, z in P]
+    for l in lignes:
+        if l[:6] == "usemtl":
+            dore = l.split()[1] == "ENGINE"
+        elif l[:2] == "f ":
+            a, b, c = (P[int(x.split("/")[0]) - 1] for x in l.split()[1:4])
+            if dore:
+                H.ors.append((a, b, c))
+            else:
+                H.quad((a, b, c, c), TRIM)
+
+
+def percer(t, m, murs):
+    """Les murs, moins l'ouverture de chaque niche : chaque triangle touché est recoupé le long des bords du trou."""
+    for mur in murs:
+        o, n, e = (np.array(x) for x in (mur.o, mur.n, mur.e))
+        d = (t - o) @ n
+        uw = np.stack([(t - o) @ e, t[:, :, 2] - o[2]], 2)
+        sens = np.cross(uw[:, 1] - uw[:, 0], uw[:, 2] - uw[:, 0])
+        vus = (abs(d) < .03).all(1) & (uw.min(1) < (.62, 2.74)).all(1) & (uw.max(1) > (-.62, .72)).all(1) & (sens > 1e-6)
+        neufs, mats = [], []
+        for q, r, k in zip(uw[vus], d[vus].mean(1), m[vus]):
+            reste = list(q)
+            for a, b in zip(NICHE, NICHE[1:] + NICHE[:1]):
+                cote = lambda p: (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+                dedans, dehors = [], []
+                for p, s in zip(reste, reste[1:] + reste[:1]):
+                    x, y = cote(p), cote(s)
+                    (dedans if x >= 0 else dehors).append(p)
+                    if (x >= 0) != (y >= 0):
+                        c = p + (s - p) * x / (x - y)
+                        dedans.append(c), dehors.append(c)
+                for i in range(1, len(dehors) - 1):
+                    neufs.append([o + e * u + n * r + (0, 0, w) for u, w in (dehors[0], dehors[i], dehors[i + 1])])
+                    mats.append(k)
+                reste = dedans
+                if len(reste) < 3:
+                    break
+        t, m = np.concatenate([t[~vus], np.array(neufs).reshape(-1, 3, 3)]), np.concatenate([m[~vus], np.array(mats, int)])
+    return t, m
+
+
 def habiller(p, V, arbre, R):
-    H, comptes = Habits(), {}
+    H, comptes, libres = Habits(), {}, []
     sorte, lignes = {}, {}
 
     def note(k):
@@ -135,14 +222,18 @@ def habiller(p, V, arbre, R):
                     if r < vit:
                         if raide < .7 and devanture(H, m, rang, b if b % 3 else HALL + h):
                             note("vitrines")
+                            continue
                     elif r < por:
                         if raide < .4 and l % 3 == 1 and porte(H, m):
                             note("portes")
+                            continue
                     elif r < lig + .1 and raide < .7:
                         # (Seulement longues : on les pose quand on connaît toutes leurs voisines.)
                         w = 5.2 if g == "bas" else 4.2
                         if m.plan(-1.5, 1.5, w - .4, w + .4):
                             lignes[d, round(z, 1), round(m.o.dot(m.n), 1), l] = (m, w)
+                    if g in AUTELS and raide < .2:
+                        libres.append((g, m))
                 # Au plafond d'un passage, ou d'une rue basse pas trop haute : un pavé de lumière.
                 if hi[0] < CIEL and (x + y) % (3 if g == "passage" else 4) == 0 and hi.min() - lo.max() < 13:
                     gr = g == "bas"
@@ -194,8 +285,20 @@ def habiller(p, V, arbre, R):
                 H.lampe([tuple(q + e * (i * .78) + Vector((0, 0, j * .43))) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))], [(i * .78, j * .43) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))], code, "vitre")
         faites.append(c)
         note("passerelles")
+    # Les autels, loin les uns des autres. (Leur propre hasard : le reste ne bouge pas.)
+    D = random.Random(R.random())
+    D.shuffle(libres)
+    autels, reste = [], dict(AUTELS)
+    for g, m in libres:
+        if reste[g] and all((m.o - q.o).length > 20 for q in autels) and creusable(m):
+            autel(H, m, MALITIAS[len(autels) % len(MALITIAS)])
+            reste[g] -= 1
+            autels.append(m)
+            note("autels")
     print("  posés :", comptes, flush=True)
-    return H
+    # (Où se mettre devant : POINTS du test `stands_on_its_floor`, puis la hauteur du sol.)
+    print("  autels :", *(f"{m.o.x + 3 * m.n.x:.1f},{m.o.y + 3 * m.n.y:.1f},{-m.n.x:.0f},{-m.n.y:.0f},{m.o.z:.1f}" for m in autels), flush=True)
+    return H, autels
 
 
 def matiere(nom, force):
@@ -304,6 +407,12 @@ def maille(t, m, H, feux, rayons):
     # (Deux lumières dans un octet, neuf crans chacune : `found` de flora_city.rs.)
     cran = lambda x: np.round(np.sqrt(np.clip(x, 0, 1)) * 8)
     a = [p, n, uv, mat, (cran(ciel) * 9 + cran(feu * 18)) * 3 / 255]
+    if H and H.ors:
+        o = np.asarray(H.ors, float)
+        nl = np.cross(o[:, 1] - o[:, 0], o[:, 2] - o[:, 0])
+        nl /= np.maximum(np.linalg.norm(nl, axis=1, keepdims=True), 1e-12)
+        o = o.reshape(-1, 3)
+        a = [np.concatenate(c) for c in zip(a, (o, np.repeat(nl, 3, 0), np.zeros((len(o), 2)), np.full(len(o), ENGINE), np.full(len(o), OR * 3 / 255)))]
     if H and len(H.q):
         six = [0, 1, 2, 0, 2, 3]
         q = np.asarray(H.q, float)
@@ -331,7 +440,8 @@ def main():
             tb, mb, _, (fen, fm) = sol.batiments(p, M, B, sol.solide(V), 12, True)
             t, m = np.concatenate([sol.recule(t, tb), tb]), np.concatenate([m, mb])
             arbre = BVHTree.FromPolygons(t.reshape(-1, 3).tolist(), np.arange(len(t) * 3).reshape(-1, 3).tolist())
-            H = habiller(p, V, arbre, random.Random(int(numero)))
+            H, autels = habiller(p, V, arbre, random.Random(int(numero)))
+            t, m = percer(t, m, autels)
             bouts = [(s * formes.VITRE[0], u * formes.VITRE[1]) for s, u in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
             for q, c in zip(fen, fm):
                 H.lampe(q.tolist(), bouts, int(c), "vitre")
@@ -354,6 +464,7 @@ def main():
         t, m = t[bon] - (COTE / 2, COTE / 2, 0), m[bon]
         if H:
             H.q = (np.asarray(H.q, float) - (COTE / 2, COTE / 2, 0)).tolist()
+            H.ors = (np.asarray(H.ors, float).reshape(-1, 3, 3) - (COTE / 2, COTE / 2, 0)).tolist()
         # (De loin, les mêmes lampes, qu'on n'y voit plus, éclairent encore.)
         feux = (H.q, H.fort) if lod == 0 else feux
         a = maille(t, m, H, feux, (160, 48, 48)[lod])

@@ -544,6 +544,8 @@ fn house(i_: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> ve
     isle_lit = select(0.0, clamp((i.part.x - f32(id + 30)) / 0.45, 0.0, 1.0), isle && id < 12);
     // (On a wall only what the pavement sends back: no pane lights the wall it is in.)
     isle_lit *= exp(-0.5 * max(i.model.y - 94.0, 0.0) / 1.5) * mix(0.65, 1.0, smoothstep(0.3, 0.7, abs(N.y)));
+    // (The gold of an altar has its own lamp just over it.)
+    if (isle && id == 32) { isle_lit = 1.0; }
     isle_shut = 1.0 - 0.85 * smoothstep(0.04, 0.35, i.part.y);
     if (isle && id == 5 && N.y > 0.75) {
         // (Its ground is the pavement of the town, without a seam: the light of its own lamps ends before its edge.)
