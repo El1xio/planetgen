@@ -313,12 +313,9 @@ fn grown_of(p: vec3f, own: vec2f, up: f32, fp: f32) -> Grown {
     return Grown(c, clump.yzw * mix(0.55, 0.10, flat_) + leaf.yzw * mix(0.45, 0.16, flat_) + blade.yzw * 0.12);
 }
 
-// Under the squares, on the walls of the canyons: what the town sends back dies away in a kilometre.
-fn canyon_lit(deep: f32) -> vec3f { return town_fill(0.0) * 1.1 * exp(-max(deep - 60.0, 0.0) / 650.0); }
-
 // The same on a wall or a roof, for a matter of albedo 1. `seen`: how open the place is.
 // (No projectors on the buildings: rows of cones and pools were ugly by night.)
-fn town_lit(up_: f32, seen: f32) -> vec3f { return town_fill(max(up_, 0.0)) * (0.45 + 0.55 * seen); }
+fn town_lit(up_: f32, seen: f32) -> vec3f { return town_fill(max(up_, 0.0)) * seen; }
 
 // The whole blocks of the town on a floor (`is_isle` of flora_city.rs): what their own lamps give a corner goes with its matter
 // (`found`), 0.45 more at most. Those of passages and of the lower streets burn by day as well.
@@ -328,8 +325,67 @@ var<private> isle_lit: f32 = 0.0;
 var<private> isle_shut: f32 = 0.0;
 fn isle_lamps() -> vec3f { return vec3f(1.0, 0.87, 0.70) * isle_lit * isle_lit * (0.55 * u.sun.w * isle_shut + 0.07 * city_night()); }
 
-// What the streets of the town on a floor throw about among their walls: no lamp's own, gone some storeys up.
-fn street_lit(high: f32) -> vec3f { return mix(vec3f(0.86, 0.93, 1.0), vec3f(1.0, 0.85, 0.66), 0.45) * 0.032 * exp(-max(high - 90.0, 0.0) / 9.0); }
+// What shines near by: street lamps, shop windows, signs, neons, each a source of its own (town/glows.rs). Nothing else
+// lights a town by night but them, its sky, and what its own windows and baked lamps show.
+struct Glow { at: vec4f, way: vec4f, hue: vec4f }
+struct Glows { from_: vec2f, count: u32, none: u32, cells: array<vec4u, 6912>, all: array<Glow, 3072>, far_from: vec4f, far: array<vec4u, 9216> }
+@group(1) @binding(15) var<storage, read> glows: Glows;
+// (How much each of them counts, `far` from the eye: further off what they give is told by its mean, `street_lit`.)
+fn one_by_one(far: f32) -> f32 { return 1.0 - smoothstep(210.0, 310.0, far); }
+// What they throw on a surface of albedo 1; and in `lamp_shine` what it mirrors of them, as rough as `rough2` (0: not asked).
+var<private> lamp_shine: vec3f = vec3f(0.0);
+fn lamps_on(at: vec3f, n: vec3f, v: vec3f, rough2: f32) -> vec3f {
+    lamp_shine = vec3f(0.0);
+    let k = city_night() * one_by_one(distance(at, G.eye.xyz));
+    if (k <= 0.0 || glows.count == 0u) { return vec3f(0.0); }
+    let l = locate(at);
+    let c = vec2i(floor((l.xy - glows.from_) / 16.0));
+    if (any(c < vec2i(0)) || any(c > vec2i(47))) { return vec3f(0.0); }
+    let here = vec3f(l.x, l.z - macro_height(l.xy), l.y);
+    var sum = vec3f(0.0);
+    for (var j = 0; j < 12; j++) {
+        let id = glows.cells[(c.y * 48 + c.x) * 3 + j / 4][j % 4];
+        if (id == 0u) { break; }
+        let g = glows.all[id - 1u];
+        let to = g.at.xyz - here;
+        let d2 = dot(to, to);
+        let left = 1.0 - d2 / (g.at.w * g.at.w);
+        if (left <= 0.0) { continue; }
+        let w = to / sqrt(max(d2, 1e-4));
+        // (A sheet of some metres: near it, its light grows no further.)
+        // (A street lamp, w of its way: made to throw its light wide.)
+        let ahead = max(-dot(w, g.way.xyz), 0.0);
+        let e = g.hue.rgb * mix(ahead, smoothstep(0.0, 0.45, ahead), g.way.w) * left * left / (d2 + 1.5);
+        sum += e * max(dot(n, w), 0.0);
+        if (rough2 > 0.0) { lamp_shine += e * PI * glint_of(n, v, w, rough2, vec3f(0.045)); }
+    }
+    lamp_shine *= k;
+    return sum * k;
+}
+
+// What the same sources give the streets where they are too far to be told one by one: their sum, in squares of 32 m, gone
+// some storeys up.
+fn street_lit(at: vec3f, high: f32, far: f32) -> vec3f {
+    let k = city_night() * (1.0 - one_by_one(far)) * exp(-abs(high - 90.0) / 9.0);
+    if (k < 1e-4) { return vec3f(0.0); }
+    let p = (locate(at).xy - glows.far_from.xy) / 32.0 - 0.5;
+    let c = vec2i(floor(p));
+    let edge = min(min(p.x, p.y), 190.0 - max(p.x, p.y));
+    if (edge <= 0.0) { return vec3f(0.0); }
+    let f = fract(p);
+    var sum = vec2f(0.0);
+    for (var j = 0; j < 4; j++) {
+        let o = vec2i(j & 1, j >> 1u);
+        let id = (c.y + o.y) * 192 + c.x + o.x;
+        let w = mix(1.0 - f, f, vec2f(o));
+        sum += unpack2x16unorm(glows.far[id / 4][id % 4]) * w.x * w.y;
+    }
+    return (vec3f(1.0, 0.78, 0.54) * sum.x + u.city2.rgb * sum.y) * 4.0 * k * smoothstep(0.0, 12.0, edge);
+}
+// How much of them comes where little of the sky does: they stand in the open.
+fn lamps_in(seen: f32) -> f32 { return mix(0.15, 1.0, smoothstep(0.0, 0.5, seen)); }
+// Under closed roofs hardly any of the sky; the older towns keep a little of it for the light their walls throw about.
+fn least_sky() -> f32 { return select(0.12, 0.02, floored()); }
 
 // A building kilometres off, a wall a few pixels wide, and there are tens of thousands of them: the
 // mean of all that `house` shows, one look at the texture, one at the widest map of the shadows.
@@ -347,7 +403,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     let quarter = mottled(lattice(locate(i.at).xy));
     let made = made_of(id, i.tone.rgb, own, quarter);
     var alb = made.alb * (0.36 + 1.28 * a.r);
-    let sky_part = max(i.part.y / (1.0 - 0.45 * (1.0 - i.part.y)), 0.12);
+    let sky_part = max(i.part.y / (1.0 - 0.45 * (1.0 - i.part.y)), least_sky());
     let dirt = clamp(0.52 * (1.0 - i.part.y) + smoothstep(85.0, 10.0, high) * select(0.55, 0.25, flat_), 0.0, 0.85) * select(1.0, 0.55, city_style() > 7);
     alb = mix(alb, alb * vec3f(0.42, 0.38, 0.35), dirt) * mix(vec3f(1.0), vec3f(1.14, 1.11, 1.05), smoothstep(180.0, 900.0, high));
     alb *= 1.0 + select(0.40, 0.12, of_steel()) * quarter;
@@ -391,17 +447,18 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
         // (Some levels lit, most of them dark, as long as they can be told apart.)
         let h = grain3(vec3f(floor(high / 36.0), own * 411.0)).x;
         let level = mix(1.0, 0.15 + 3.4 * h * h * h, smoothstep(26.0, 9.0, fv));
-        col += alb * ember_at(deep) * lower_lights() * 0.035 * level * smoothstep(70.0, 190.0, deep) * mix(1.0, 0.45, smoothstep(150.0, 2200.0, deep));
+        col += alb * ember_at(deep) * lower_lights() * unseen_lamps() * 0.035 * level * smoothstep(70.0, 190.0, deep) * mix(1.0, 0.45, smoothstep(150.0, 2200.0, deep));
         col += alb * well_hue(deep) * lower_lights() * wall_welling(deep);
-        if (high < 0.0) { col += alb * canyon_lit(deep) * 0.6 * night; }
     }
     if (night > 0.0 && id == 7 && !small && high > 0.0 && city_style() == 0) { col += cleft_light(i.part.y * 0.8, N, high, own, 0.0) * (alb * 1.3 + 0.022) * night * 1.4; }
     if (night > 0.0 && high > 0.0 && !small && !((of_port || floored() && i.tone.y > 0.9) && flat_)) { col += alb * town_lit(N.y, i.part.y * a.g) * night; }
     else if (night > 0.0 && high > 0.0 && !small) {
         // (Floors and quays: all that `house` lights them with, or they go black where this takes over.)
         col += alb * town_fill(N.y) * a.g * night;
-        if (floored()) { col += alb * street_lit(high) * a.g * (0.35 + 0.65 * open) * night; }
-        if (city_style() > 6) { col += town_glow(N, alb, a.g * i.part.y, high, own, night); }
+    }
+    if (night > 0.0 && high > 0.0) {
+        col += alb * lamps_on(i.at, N, vec3f(0.0), 0.0) * a.g * lamps_in(i.part.y);
+        if (!small) { col += alb * street_lit(i.at, high, dist) * a.g * lamps_in(i.part.y); }
     }
     if (night > 0.0 && a.a > 0.004 && high > 0.0) {
         let lights = lights_of(id, own, high);
@@ -413,7 +470,7 @@ fn house_afar(i: PlantOut, uv_x: vec2f, uv_y: vec2f, rel: vec3f, dist: f32, id0:
     if (deep > 0.0 && dist < 7000.0) { col = abyss_air(col, rel, dist, deep, L); } else if (deep > 0.0) {
         // (Further off the mist at its simplest, of the same mean.)
         let tau = mist_to(deep) * min(dist / max(deep + G.eye.w, 1.0), 6.0);
-        col = mix(L.sky * 0.050 * exp(-deep / 460.0) + lower_lights() * (ember_at(deep) * 0.0006 + well_hue(deep) * afar_welling(deep)), col, exp(-tau));
+        col = mix(L.sky * 0.050 * exp(-deep / 460.0) + lower_lights() * (ember_at(deep) * 0.0006 * unseen_lamps() + well_hue(deep) * afar_welling(deep)), col, exp(-tau));
     }
     return vec4f(max(col, vec3f(0.0)), max(dist * 1e-3, 1e-6));
 }
@@ -468,9 +525,10 @@ fn house(i_: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> ve
     // What the program lays on the buildings (town/dress.rs): copings of the matter of their wall, four tenths under
     // its number; metalwork as much over it. Plain pieces all, without windows nor relief.
     let isle = kind > 134;
-    // (Under the street and in the passages nothing is quite black.)
-    isle_lit = select(0.0, clamp((i.part.x - f32(id + 30)) / 0.45, 0.24 * max(smoothstep(91.0, 84.0, i.model.y), smoothstep(0.10, 0.0, i.part.y)), 1.0), isle && id < 12);
-    isle_lit *= exp(-0.5 * max(i.model.y - 96.0, 0.0) / 9.0);
+    // (Where none of its lamps reaches it is dark.)
+    isle_lit = select(0.0, clamp((i.part.x - f32(id + 30)) / 0.45, 0.0, 1.0), isle && id < 12);
+    // (On a wall only what the pavement sends back: no pane lights the wall it is in.)
+    isle_lit *= exp(-0.5 * max(i.model.y - 94.0, 0.0) / 1.5) * mix(0.65, 1.0, smoothstep(0.3, 0.7, abs(N.y)));
     isle_shut = 1.0 - 0.85 * smoothstep(0.04, 0.35, i.part.y);
     if (isle && id == 5 && N.y > 0.75) {
         // (Its ground is the pavement of the town, without a seam: the light of its own lamps ends before its edge.)
@@ -549,7 +607,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
 
     // ------------------------------------------------ its place on the tile
     // (Light thrown from wall to wall softens what was baked.)
-    let sky_part = max(i.part.y / (1.0 - 0.45 * (1.0 - i.part.y)), 0.12);
+    let sky_part = max(i.part.y / (1.0 - 0.45 * (1.0 - i.part.y)), least_sky());
     let flat_ = N.y > 0.75;
     // (Things that stand on the deck, and ships, have nothing to do with the canyons.)
     let high = select(i.model.y, 200.0, kind >= 14 && kind <= 19 || kind > 88 && kind < 95);
@@ -1190,8 +1248,11 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
 
     // ------------------------------------------------ the city's own light
     col += alb * isle_lamps() * a.g;
-    if (floored() && night > 0.0 && !ship) {
-        col += alb * street_lit(high) * night * a.g * (0.35 + 0.65 * open);
+    if (night > 0.0 && !ship && !below) {
+        let shiny = select(0.0, max(rough2, 0.12), paved || flat_ && of_steel());
+        col += (base + alb * metal * 0.5) * lamps_on(i.at, nn, v, shiny) * a.g * lamps_in(i.part.y);
+        col += lamp_shine * a.g * lamps_in(i.part.y) * (1.0 - snow);
+        if (!small) { col += alb * street_lit(i.at, high, dist) * a.g * lamps_in(i.part.y); }
     }
     if (deep > 70.0 && !ship) {
         // Down there the lamps never go out. An ember glow wells up, some levels are lit from end to end, most
@@ -1204,9 +1265,8 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         if (city_style() == 2 || city_style() > 6) { hue = mix(hue, select(vec3f(0.07, 0.34, 0.62), vec3f(0.70, 0.34, 0.12), level.w > 0.72), select(0.0, 0.85, level.x > select(0.45, 0.80, city_style() == 2))); }
         let busy = select(0.4, level.y * level.y * level.y * 2.6, below);
         let up_ = 0.55 + 0.45 * smoothstep(tall_, 0.0, e) * f32(below);
-        col += alb * hue * lamps * on * a.g * (0.010 + 0.075 * busy * smoothstep(90.0, 330.0, deep)) * up_ * (1.0 - 0.5 * under_ledge) * mix(1.0, 0.45, far_down);
+        col += alb * hue * lamps * unseen_lamps() * on * a.g * (0.010 + 0.075 * busy * smoothstep(90.0, 330.0, deep)) * up_ * (1.0 - 0.5 * under_ledge) * mix(1.0, 0.45, far_down);
         col += alb * well_hue(deep) * lamps * a.g * wall_welling(deep);
-        if (night > 0.0 && below) { col += alb * canyon_lit(deep) * a.g * (1.0 - 0.5 * under_ledge) * night; }
         if (glass > 0.004 && below) {
             let share = clamp((0.08 + 0.75 * level.z * level.z) * mix(1.0, 0.16, smoothstep(100.0, 1500.0, deep)), 0.0, 0.95);
             var lit = windows_lit(uv, glass, b.a, place, own, fu, fv, share, 1.0) * lamps * 0.17;
@@ -1236,13 +1296,14 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         let q = grain3(vec3f(floor(own * 91.0), 5.0));
         let ember = ember_at(0.0);
         let hue = mix(ember, u.city2.rgb, select(0.0, 0.75, q.x > 0.86));
-        if (!ship) { col += alb * hue * night * (0.020 * well * from_below * mix(0.35, 1.0, i.part.y * a.g) + 0.0008 * i.part.y); }
+        if (!ship) { col += alb * hue * night * unseen_lamps() * 0.020 * well * from_below * mix(0.35, 1.0, i.part.y * a.g); }
         if (night > 0.0 && !ship && !small && high > 0.0 && !(of_port && flat_)) { col += alb * town_lit(N.y, i.part.y * a.g) * a.g * night; }
         else if (night > 0.0 && !ship) { col += alb * town_fill(max(N.y, 0.0)) * a.g * night; }
         // The clefts, all bronze, are lit from inside: the mark of these cities.
         // (Not the benches and arches on the squares.)
         if (id == 7 && !small && !(kind == 20 && high > DECK_AT - 6.0) && city_style() == 0) { col += cleft_light(i.part.y, N, high, own, uv.x) * (alb * 1.3 + 0.022) * a.g * night; }
-        if (id == 5) {
+        // (None in that of the town on a floor: it has real ones.)
+        if (id == 5 && !floored()) {
             // The lamps let into the paving light it around them.
             let pool = textureSampleLevel(walls, soft, uv / size, 5, 6.0).a + 0.5 * textureSampleLevel(walls, soft, uv / size, 5, 7.0).a;
             col += alb * mix(u.city.rgb, vec3f(1.0, 0.80, 0.55), 0.6) * pool * night * 1.6;
@@ -1303,7 +1364,6 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
             col += house_ * (up * hue_ + along * hue2) * mix(0.5, 1.0, bold) * 0.75 * max(night, 0.42 * u.sun.w * bold);
         }
         if (ship && glass > 0.01) { col += glass * vec3f(1.0, 0.80, 0.50) * 0.02 * night; }
-        if (city_style() > 6 && !ship) { col += town_glow(nn, alb, a.g * i.part.y, high, own, night); }
         if (city_style() == 2 && !ship) { col += rack_glow(i, nn, alb, a.g, kind, high, own, night); }
     }
     if (ship) {

@@ -321,5 +321,5 @@ fn shine(i: PuffOut) -> vec4f {
     let r = length(to.xz) / max(wide, 0.05);
     let on = exp(-1.8 * r * r) * smoothstep(1.7, 1.0, r) * step(to.y, -0.1) * facing_ * smoothstep(-SHINE_FAR.x - 3.0, -SHINE_FAR.x + 2.0, to.y) * i.matter.x;
     let dark = clamp(night / max(u.city.w * u.sun.w, 1e-4), 0.0, 1.0);
-    return vec4f(vec3f(0.92, 0.96, 1.0) * night * (air * 0.0025 * i.matter.x + on * 0.0022), -2.6 * on * dark);
+    return vec4f(vec3f(0.92, 0.96, 1.0) * night * (air * 0.0025 * i.matter.x + on * 0.0090), -2.6 * on * dark);
 }

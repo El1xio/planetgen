@@ -6,6 +6,7 @@
 pub mod decks;
 mod dress;
 mod fronts;
+pub mod glows;
 mod signs;
 pub mod map;
 mod plan;
@@ -177,6 +178,8 @@ pub struct Town {
     pub beacons: Beacons,
     /// What its works breathe out.
     pub plumes: Plumes,
+    /// What shines on them, as sources of light: by kind.
+    pub glows: Vec<Vec<glows::Glow>>,
     /// What grows on them, near by.
     pub greens: Option<greens::Greens>,
     /// First index, count and base vertex, by kind x LODS + mesh.
@@ -300,6 +303,7 @@ impl Town {
                 forms.iter_mut().flatten().for_each(|m| signs::lettered(m, flora_city::natural(form)));
             }
         }
+        let glows = all.iter().enumerate().map(|(kind, f)| f.as_ref().map_or(Vec::new(), |f| glows::of(&f[0], kind, style))).collect();
         for (kind, forms) in all.into_iter().enumerate() {
             let Some(mut forms) = forms else {
                 parts.extend([(0, 0, 0); LODS]);
@@ -360,6 +364,7 @@ impl Town {
             solids,
             beacons: lamps.done(device, LODS),
             plumes: mouths.done(device, LODS),
+            glows,
             greens: greens::Greens::new(device, &plots.into_inner().expect("plots"), &firsts),
             parts,
             firsts,
@@ -480,6 +485,12 @@ pub struct Streets {
     pub fades: wgpu::Buffer,
     pub bg: wgpu::BindGroup,
     pub map: map::Map,
+    /// How often the quarters held have changed; for which of them, which frame and where the lights were last told: one by one
+    /// near by, then their sum further off.
+    changes: u32,
+    told: [std::cell::Cell<Option<(u32, DVec3, DVec3)>>; 2],
+    /// The hue of its cold lamps.
+    cold: [f32; 3],
 }
 
 /// The plan of a quarter; none if it failed (a panic is reported all the same).
@@ -505,7 +516,7 @@ impl Streets {
         let entries: Vec<_> = [&sites, &batches, &seen, &plan, &fades].into_iter().enumerate().map(|(k, b)| wgpu::BindGroupEntry { binding: k as u32, resource: b.as_entire_binding() }).collect();
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("streets"), layout, entries: &entries });
         let (tell, done) = mpsc::channel();
-        Streets { temper: Temper::of(p), radius, held: HashMap::new(), giants: plan::giants(&Temper::of(p)), free: (0..SLOTS).rev().collect(), asked: Vec::new(), failed: Vec::new(), done, tell, sites, batches, seen, plan, fades, bg, map: map::Map::new(device, p, radius) }
+        Streets { temper: Temper::of(p), radius, held: HashMap::new(), giants: plan::giants(&Temper::of(p)), free: (0..SLOTS).rev().collect(), asked: Vec::new(), failed: Vec::new(), done, tell, sites, batches, seen, plan, fades, bg, map: map::Map::new(device, p, radius), changes: 0, told: Default::default(), cold: p.city.light_cool.linear() }
     }
 
     /// Whether these are the streets of that world.
@@ -532,6 +543,7 @@ impl Streets {
         let roofs = std::mem::take(&mut quarter.roofs);
         let roofs = map::Roofs { count: roofs.len() as u32, buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("city roofs"), contents: bytemuck::cast_slice(&roofs), usage: wgpu::BufferUsages::VERTEX }) };
         let tint = self.map.tint(plan::tint(&self.temper, self.radius, n));
+        self.changes += 1;
         self.held.insert(n, Held { slot, quarter, roofs, tint });
     }
 
@@ -626,6 +638,26 @@ impl Streets {
     pub fn houses(&self, dir: DVec3, reach: f32) -> Vec<walls::House> {
         let far = 26_000.0 + reach as f64;
         self.held.values().map(|h| &h.quarter).filter(|q| q.at.distance(dir) * self.radius < far).flat_map(|q| walls::House::round(q, dir, self.radius, reach)).collect()
+    }
+
+    /// Tells the GPU what shines round a direction, in the frame of an anchor, once one has gone some way.
+    pub fn light(&self, queue: &wgpu::Queue, buffer: &wgpu::Buffer, town: &Town, l: &Look) {
+        let r = self.radius;
+        let due = |k: usize, most: f64, step: f64| {
+            let told = self.told[k].get().is_some_and(|t| t.0 == self.changes && t.1 == l.anchor && t.2.distance(l.dir) * r < step);
+            if told || l.altitude > most { return false; }
+            self.told[k].set(Some((self.changes, l.anchor, l.dir)));
+            true
+        };
+        let plane = |d: DVec3| { let k = r / d.dot(l.anchor); Vec2::new((d.dot(l.t1) * k) as f32, (d.dot(l.t2) * k) as f32) };
+        let near = || self.held.values().map(|h| &h.quarter).filter(|q| q.at.distance(l.dir) * r < 30_000.0);
+        // (From higher up they are too small to tell apart.)
+        if due(0, 400.0, 24.0) {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&glows::near(near(), &town.glows, town.style, self.cold, l.dir, r, &plane)));
+        }
+        if due(1, 9_000.0, 160.0) {
+            queue.write_buffer(buffer, glows::FAR_OFF, bytemuck::cast_slice(&glows::far(near(), &town.glows, town.style, l.dir, r, &plane)));
+        }
     }
 
     /// Finds which batches are in view and tells the GPU; how many.

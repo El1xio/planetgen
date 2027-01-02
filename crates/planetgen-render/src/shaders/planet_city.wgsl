@@ -101,7 +101,8 @@ fn city_shown(c: vec3f, mu: f32) -> vec3f {
     let k = (1.0 - smoothstep(60000.0, 330000.0, up));
     let red = mix(vec3f(1.0), vec3f(1.10, 0.96, 0.84), smoothstep(0.42, 0.05, mu) * smoothstep(-0.10, 0.02, mu));
     // (And in its clefts the glow of the depths, as abyss_air in ground_city.wgsl shows it, from as far as they are seen.)
-    let well = max(clefts, chasm) * u.city.w * u.sun.w * 0.20 * mix(WELL_NIGHT, WELL_DAY, smoothstep(-0.10, 0.20, mu)) * well_of(i32(chart.rock.w + 0.5), 1200.0);
+    // (None under the town on a floor: `unseen_lamps`.)
+    let well = select(1.0, 0.0, chart.rock.w > 9.5) * max(clefts, chasm) * u.city.w * u.sun.w * 0.20 * mix(WELL_NIGHT, WELL_DAY, smoothstep(-0.10, 0.20, mu)) * well_of(i32(chart.rock.w + 0.5), 1200.0);
     // (Down in its streets hangs the blue of the air.)
     let air = charted * k * u.sun.w * vec3f(0.0011, 0.0014, 0.0034) * smoothstep(-0.12, 0.25, mu);
     // (What its lamps send back to its roofs, as town_from_afar in ground_city_land.wgsl has it.)
