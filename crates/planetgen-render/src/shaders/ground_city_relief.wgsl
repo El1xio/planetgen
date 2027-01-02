@@ -18,11 +18,11 @@ fn height_of(t: f32) -> f32 { return (t * 1.9 - 1.0) * deeper; }
 
 // How much of it: x: the skin of the steel seen from some steps to a hundred metres, y: its grain from close by, z: how much
 // deeper what is cut in the walls is, w: how far the great plates lie in or out, and how deep their joints are.
-const MATTER: vec4f = vec4f(0.30, 1.6, 1.0, 1.0);
+const MATTER: vec4f = vec4f(0.30, 1.6, 1.0, 1.6);
 
 // Its lines. x: 0: great plates, over the lines cast in the walls; 1: those lines alone, cut deeper where they are; 2: great plates
 // in their stead (`plain_case`). y, z: how wide and how high a plate is, w: half the width of a joint. Metres.
-const LINES: vec4f = vec4f(1.0, 9.0, 15.0, 0.022);
+const LINES: vec4f = vec4f(1.0, 9.0, 15.0, 0.035);
 const PLATES_IN: f32 = 0.07;
 
 // The lines of the tiles 0 to 3 (tools/ville/matieres/dessins_acier.py), from a corner to the other, metres; and where those of each begin.
