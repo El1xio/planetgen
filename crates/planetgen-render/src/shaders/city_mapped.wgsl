@@ -86,5 +86,10 @@ fn town_above(d: vec3f, p: vec3f, seen: Mapped, fp: f32) -> vec3f {
     var snow = old_frost(d, p);
     if (may_snow(d)) { snow = max(snow, seasonal_cover(d, 0.0).x); }
     if (snow <= 0.0) { return c; }
-    return mix(c, vec3f(0.80, 0.84, 0.89), 0.8 * snow * smoothstep(0.03, 0.20, seen.high));
+    // (The pavement of the town on a floor is cleared, `cleared` in ground_city_tones.wgsl: told by its dark, 0.11 of the
+    // rock against 0.7 and more, as the sheets do not all have the same heights.)
+    let grey = vec3f(0.30, 0.55, 0.15);
+    let roofs = clamp((dot(seen.colour, grey) / max(dot(chart.rock.rgb, grey), 1e-3) - 0.14) / 0.46, 0.0, 1.0);
+    let on = select(smoothstep(0.03, 0.20, seen.high), roofs, chart.rock.w > 9.5);
+    return mix(c, vec3f(0.80, 0.84, 0.89), 0.8 * snow * on);
 }
