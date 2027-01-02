@@ -4,7 +4,8 @@
 //! clock alone (ground_city_plumes.wgsl). They let light through: drawn into the picture once the air of
 //! the city lies on it (finish_city.rs), each with the air before it.
 
-use crate::flora_city::{CITY_FORMS, CityForm, CityMesh, Style, natural};
+use crate::flora_city::{CITY_FORMS, CityForm, CityMesh, Make, Style, natural};
+use crate::town::{FLYER, own_size};
 
 pub const SHADER: &str = include_str!("shaders/ground_city_plumes.wgsl");
 
@@ -25,10 +26,15 @@ enum Breath {
     Flame = 3,
     /// What rises over the flame.
     Soot = 4,
+    /// Not smoke but light, of the signs that hover over the avenues (`shine` in the shader): the white cone of a projector
+    /// and its pool on the street, by night; the small jet of a suspensor; the warm glow of a globe.
+    Pool = 5,
+    Jet = 6,
+    Globe = 7,
 }
 impl Breath {
     fn puffs(self) -> u32 {
-        [30, 36, 28, 18, 24][self as usize]
+        [30, 36, 28, 18, 24, 1, 1, 1][self as usize]
     }
 }
 
@@ -50,9 +56,19 @@ fn brought_down(mut o: Mouth, kind: CityForm, [large, high, foot]: [f32; 3]) -> 
     o
 }
 
+fn is_flyer(kind: usize, style: Style) -> bool {
+    style == Style::Steel(Make::Floored) && kind == FLYER as usize
+}
+
 /// The mouths of a building, from its recipe (tools/ville/recettes_<style>_quartiers.py: x, y, z, radius there).
 fn mouths(kind: CityForm, style: Style, m: &CityMesh) -> Vec<Mouth> {
     use Breath::*;
+    if is_flyer(kind as usize, style) {
+        // (Where sculta/plancher/rue_volant.sculta has them.)
+        let at = |x: f32, y: f32, wide: f32, what: Breath| Mouth { at: [x, y, 0.0], wide, what };
+        let pair = |y: f32, x: f32, wide: f32, what: Breath| [at(-x, y, wide, what), at(x, y, wide, what)];
+        return pair(0.0, 2.06, 0.10, Pool).into_iter().chain(pair(1.55, 2.46, 0.33, Globe)).chain((0..12).map(|k| at(-1.43 + 0.26 * k as f32, 0.28, 0.06, Jet))).collect();
+    }
     // (The other towns of steel build workshops of their own, without a vent.)
     if style.borrows() && style.makes(kind as usize) {
         return Vec::new();
@@ -143,7 +159,7 @@ impl Mouths {
     /// Those of a kind, by its nearest mesh.
     pub fn add(&mut self, kind: usize, style: Style, m: &CityMesh) {
         let first = self.corners.len() as u32;
-        let [wide, tall] = natural(CITY_FORMS[kind]);
+        let [wide, tall] = if is_flyer(kind, style) { own_size(FLYER) } else { natural(CITY_FORMS[kind]) };
         for o in mouths(CITY_FORMS[kind], style, m) {
             let pos = [o.at[0] / wide, o.at[1] / tall, o.at[2] / wide];
             let n = o.what.puffs();
@@ -163,7 +179,7 @@ impl Mouths {
         use wgpu::util::DeviceExt;
         // (The wisps and the flares are lost far off: only what is great goes up to the horizon.)
         let lists: Vec<(usize, [u32; 2])> = self.parts.iter().flat_map(|&[kind, first, count]| {
-            let most = match kind { 57 | 58 => lods, 52 => 4, _ => 3 };
+            let most = match kind { 57 | 58 => lods, 52 | 122 => 4, _ => 3 };
             (0..most).map(move |lod| (kind as usize * lods + lod, [first, count]))
         }).collect();
         let draws: Vec<u32> = lists.iter().flat_map(|&(_, [first, count])| [count, 0, first, 0]).collect();
