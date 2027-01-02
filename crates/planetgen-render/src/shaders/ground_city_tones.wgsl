@@ -191,6 +191,8 @@ fn basin(i: PlantOut, v: vec3f, dist: f32, L: Light, night: f32) -> vec3f {
 
 // Where a place of a wall is on its tile: the cases of the tile dealt out again over the wall, some of
 // them turned round, so that nothing comes back at a fixed distance.
+// (The Monoliths, when their plates take the place of the lines of the tiles.)
+var<private> replated: bool = false;
 struct Moved { uv: vec2f, flip: vec2f, turn: bool, tag: vec2f }
 fn moved(id: i32, uv: vec2f, own: vec2f) -> Moved {
     var m = Moved(uv, vec2f(1.0), false, vec2f(0.0));
@@ -206,6 +208,7 @@ fn moved(id: i32, uv: vec2f, own: vec2f) -> Moved {
     let h = grain3(vec3f(col, select(row, 7.0, id == 0), own.x * 313.0 + own.y * 97.0));
     var pick = min(floor(h.xy * n), n - 1.0);
     if (id == 3) { pick.y = min(floor(grain3(vec3f(row, own * 127.0)).x * n.y), n.y - 1.0); }
+    if (replated) { pick = plain_case(id, pick); }
     var at = vec2f(x - col * c.x, uv.y - row * c.y);
     if (h.z < 0.5) { at.x = c.x - at.x; m.flip.x = -1.0; }
     if (id == 4) {
@@ -585,6 +588,11 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     }
     if (!below) { uv += vec2f(floor(own.x * 97.0) * TILE_STEP[id], floor(own.y * 53.0) * select(4.0, TILE_STEP[id], id == 4 || id == 5)); }
     let size = TILE_SIDE[id];
+    // (The pavement of the town on a floor is drawn by itself: `steel_paving`.)
+    let paved = floored() && flat_ && i.tone.y > 0.9 && !ship;
+    // (The houses of the town on a floor, its Monoliths: `MATTER` in ground_city_relief.wgsl.)
+    let monolithic = floored() && !paved && !ship && !small && !of_port && !laid && !flat_ && id < 9 && id != 5;
+    replated = monolithic && LINES.x == 2.0;
     let on_tile = moved(id, uv, own);
     place += on_tile.tag * vec2f(3.0, 7.0);
     let tile_x = select(uv_x, uv_x.yx, on_tile.turn) * select(on_tile.flip, on_tile.flip.yx, on_tile.turn);
@@ -620,12 +628,8 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     // ------------------------------------------------ its depth (ground_city_relief.wgsl)
     let axes = axes_of(N, uv_x, uv_y, at_x, at_y);
     let sharp = sqrt(max(fu * fv, 1e-8));
-    // (The pavement of the town on a floor is drawn by itself: `steel_paving`.)
-    let paved = floored() && flat_ && i.tone.y > 0.9 && !ship;
     let solid = select(0.0, smoothstep(0.42, 0.16, fp), !ship && !laid && OUT_TO[id] > 0.0 && !paved);
     let way = way_to(axes, N, v, 3.2) * solid;
-    // (The houses of the town on a floor, its Monoliths: `MATTER` in ground_city_relief.wgsl.)
-    let monolithic = floored() && !paved && !ship && !small && !of_port && !laid && !flat_ && id < 9 && id != 5;
     deeper = select(1.0, MATTER.z, monolithic && id < 4);
     var lies = 0.0;
     var slid = vec2f(0.0);
@@ -707,30 +711,34 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     var plate_lean = vec2f(0.0);
     var plate_shut = 0.0;
     var plate_sun = 1.0;
-    let plated = smoothstep(0.30, 0.06, fp) * f32(monolithic && abs(lies) < 0.03);
-    if (plated * MATTER.w > 0.0) {
+    let of_tile = LINES.x == 1.0;
+    let drawn_ = select(id < 9, id < 4, of_tile) && (LINES.x != 2.0 || id == 1 || id == 2 || id == 4);
+    let plated = smoothstep(0.30, 0.06, fp) * f32(monolithic && drawn_ && abs(lies) < 0.03);
+    if (plated * MATTER.w > 0.0 && (!of_tile || cast_line(min(id, 3), at_uv) < 0.5)) {
         let soft_ = 0.012 + fp;
-        var q = uv;
-        var z = 0.0;
+        // (The lines of the tile are told on it, and it may lie turned over.)
+        let over = select(vec2f(1.0), on_tile.flip, of_tile);
+        let way_ = way * over;
+        let from_ = select(uv, at_uv, of_tile);
+        var q = from_;
         for (var k = 1; k <= 8; k++) {
-            if (plates_at(q, own, soft_) * MATTER.w >= z) { break; }
-            z = -PLATES_IN * MATTER.w * f32(k) / 8.0;
-            q = uv + way * z;
+            let z = -PLATES_IN * MATTER.w * f32(k - 1) / 8.0;
+            if (plates_at(q, own, soft_, id) * MATTER.w >= z) { break; }
+            q = from_ + way_ * (z - PLATES_IN * MATTER.w / 8.0);
         }
-        at_uv += select(q - uv, (q - uv).yx, on_tile.turn) * select(on_tile.flip, on_tile.flip.yx, on_tile.turn);
-        uv = q;
-        let here = plates_at(q, own, soft_);
+        let went = (q - from_) * over;
+        at_uv += select(went, went.yx, on_tile.turn) * select(on_tile.flip, on_tile.flip.yx, on_tile.turn);
+        uv += went;
+        let here = plates_at(q, own, soft_, id);
         let e = 0.5 * soft_ + 0.004;
-        plate_lean = -vec2f(plates_at(q + vec2f(e, 0.0), own, soft_) - plates_at(q - vec2f(e, 0.0), own, soft_),
-            plates_at(q + vec2f(0.0, e), own, soft_) - plates_at(q - vec2f(0.0, e), own, soft_)) * MATTER.w / (2.0 * e);
-        plate_shut = clamp(-here / 0.05 - 0.6, 0.0, 1.0);
-        let to_sun = way_to(axes, N, G.sun.xyz, 4.0);
+        plate_lean = -vec2f(plates_at(q + vec2f(e, 0.0), own, soft_, id) - plates_at(q - vec2f(e, 0.0), own, soft_, id),
+            plates_at(q + vec2f(0.0, e), own, soft_, id) - plates_at(q - vec2f(0.0, e), own, soft_, id)) * over * MATTER.w / (2.0 * e) * plated;
+        plate_shut = clamp(-here / 0.05 - select(0.6, 0.1, of_tile), 0.0, 1.0) * plated * min(MATTER.w, 1.0);
+        let to_sun = way_to(axes, N, G.sun.xyz, 4.0) * over;
         for (var k = 1; k < 5; k++) {
             let r = 0.0125 * f32(k);
-            if ((plates_at(q + to_sun * r * MATTER.w, own, soft_) - here) > r + 0.004) { plate_sun = 0.35; }
+            if ((plates_at(q + to_sun * r * MATTER.w, own, soft_, id) - here) > r + 0.004) { plate_sun = 0.35; }
         }
-        plate_lean *= plated;
-        plate_shut *= plated * min(MATTER.w, 1.0);
         plate_sun = mix(1.0, plate_sun, plated * min(MATTER.w, 1.0));
     }
     var a = textureSampleGrad(walls, soft, at_uv / size, id, tile_x / size, tile_y / size);
