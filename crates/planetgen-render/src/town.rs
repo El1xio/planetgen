@@ -29,6 +29,7 @@ use crate::city_looks::CityLooks;
 use crate::flora::Vertex;
 use crate::flora_city::{self, CITY_FORMS, CITY_KINDS, CityForm, CityMesh, Style, is_block, is_small};
 pub use plan::{DECK, seek};
+pub(crate) use plan::floored::{FLYER, own_size};
 use plan::{BATCHES, Batch, Number, Quarter, SITES, Temper};
 
 /// How far down the buildings go under their foot, metres (as in ground_city.wgsl).

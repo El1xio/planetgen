@@ -107,7 +107,7 @@ const HOUSES: &[House] = &[
 const LAME: u8 = 128;
 const SIGNS_APART: f32 = 220.0;
 /// The one that hovers over the avenues: how far from one to the next, metres, and how high over the pavement.
-const FLYER: u8 = 122;
+pub(crate) const FLYER: u8 = 122;
 const FLYERS_APART: (f32, f32) = (90.0, 210.0);
 const FLYERS_HIGH: (f32, f32) = (8.5, 13.0);
 /// What stands on the pavement (tools/ville/recettes_plancher.py): a door, a covered passage, a lamp, people.
@@ -902,7 +902,7 @@ pub(crate) fn own_size(kind: u8) -> [f32; 2] {
         GATE => [6.0, 33.0],
         STAIR => [20.0, 31.2],
         LAME => [2.0, 4.0],
-        FLYER => [4.2, 3.2],
+        FLYER => [5.7, 3.2],
         129 => [9.4, 5.6],
         131 => [7.0, 6.6],
         89 => [32.0, 9.0],

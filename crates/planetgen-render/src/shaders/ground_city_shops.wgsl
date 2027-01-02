@@ -198,6 +198,10 @@ fn ware(i: PlantOut, N: vec3f, v: vec3f, uv_x: vec2f, uv_y: vec2f, L: Light, own
         let rim = abs(c - 0.5) * 2.0;
         return dull_lit(i, N, N, sheet * 0.55, L, night, 1.0) + sheet * (1.0 - 0.16 * (rim.x * rim.x * rim.x + rim.y * rim.y * rim.y)) * (0.07 * u.sun.w + 0.032 * night);
     }
+    // (Of the signs that hover: a globe, softer at its rim; a projector, a dark glass by day; the suspensors, faint.)
+    if (kind == 10 && tint == 6) { let nv = clamp(dot(N, v), 0.0, 1.0); return mix(vec3f(1.0, 0.50, 0.17), vec3f(1.0, 0.70, 0.38), nv) * lit * (0.45 + 0.75 * nv); }
+    if (kind == 10 && tint == 7) { return dull_lit(i, N, N, vec3f(0.04), L, night, 1.0) + WARE_LAMPS[1] * night * 1.2; }
+    if (kind == 10 && tint == 10) { return WARE_LAMPS[4] * lit * 0.22; }
     if (kind == 10) { return WARE_LAMPS[tint % 6] * lit * 1.1; }
     if (kind == 11) {
         // (One tube in a dozen flickers.)

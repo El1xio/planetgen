@@ -74,6 +74,7 @@ fn vs_plume(i: PuffIn) -> PuffOut {
     o.pos = vec4f(0.0);
     o.corner = i.corner;
     let what = i32(i.what.y);
+    if (what > 4) { return vs_shine(i, what); }
     let shape = vec2f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0)) * i.at.w;
     // Only a few of the works burn, whole houses at a time: smoke everywhere would mark nothing out. (The forges
     // have more works, so more smoke.) Of a house that burns, most mouths do.
@@ -166,6 +167,7 @@ fn vs_plume(i: PuffIn) -> PuffOut {
 
 @fragment
 fn fs_plume(i: PuffOut) -> @location(0) vec4f {
+    if (i.matter.w > 4.0) { return shine(i); }
     let q = i.corner * 1.25;
     let d2 = dot(q, q);
     if (d2 > 1.5) { discard; }
@@ -214,3 +216,110 @@ fn fs_plume(i: PuffOut) -> @location(0) vec4f {
     return vec4f((col * i.clear_ + air * share) * alpha, alpha);
 }
 fn sight_near() -> f32 { return sight.x; }
+
+// ---------------------------------------------------------------- the lights of the signs that hover
+// Not smoke but light, added to the picture: what a lamp gives to the air about it, and to what the depth says is there.
+
+// How far each goes, metres: the cone of a projector (down), the jet of a suspensor (down), the glow of a globe (all round).
+const SHINE_FAR: vec3f = vec3f(15.0, 0.55, 8.0);
+const POOL_OPEN: f32 = 0.30;   // how much wider the cone gets with each metre
+
+fn vs_shine(i: PuffIn, what: i32) -> PuffOut {
+    var o: PuffOut;
+    o.pos = vec4f(0.0);
+    o.corner = i.corner;
+    let c = cos(i.look.x);
+    let s = sin(i.look.x);
+    let v = i.pos * (vec2f(min(i.look.z, 1.0), min(1.0 / max(i.look.z, 1e-3), 1.0)) * i.at.w).xyx;
+    let lamp = i.at.xyz + vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z) - G.eye.xyz;
+    // (Lost one after the other: the small jets first.)
+    let strong = smoothstep(select(420.0, 110.0, what == 6), select(280.0, 60.0, what == 6), length(lamp)) * (1.0 - sight.y);
+    if (strong <= 0.0 || (what == 5 && city_night() <= 0.0)) { return o; }
+    o.sun = lamp;
+    o.matter = vec4f(strong, 0.0, 0.0, f32(what));
+    // A square round the ball that holds it; all of the picture for who stands in it.
+    let long = SHINE_FAR[what - 5];
+    let R = select(0.5 * long * sqrt(1.0 + 4.0 * POOL_OPEN * POOL_OPEN) + 0.2, long, what == 7);
+    let middle = lamp - vec3f(0.0, select(0.5 * long, 0.0, what == 7), 0.0);
+    let far = length(middle);
+    if (far < 1.15 * R) { o.pos = vec4f(i.corner, 0.5, 1.0); return o; }
+    let to = middle / far;
+    let side = normalize(cross(to, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0));
+    let p = middle + (side * i.corner.x + cross(side, to) * i.corner.y) * R / sqrt(1.0 - R * R / (far * far));
+    o.pos = G.view_proj * vec4f(p, 1.0);
+    return o;
+}
+
+// What is seen at a pixel, from the eye, metres.
+fn seen_at(px: vec2i) -> vec3f {
+    let n = (vec2f(px) + 0.5) / u.screen.xy * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+    let z = sight_near() / max(textureLoad(sight_depth, clamp(px, vec2i(0), vec2i(u.screen.xy) - 1), 0), 1e-9);
+    return (G.fore.xyz + G.right.xyz * n.x * G.right.w + cross(G.right.xyz, G.fore.xyz) * n.y * G.fore.w) * z;
+}
+// Which way it faces: of its neighbours on each side the one that is nearest, or edges would show.
+fn faced_at(px: vec2i, p: vec3f) -> vec3f {
+    let a = seen_at(px + vec2i(1, 0)) - p;
+    let b = p - seen_at(px - vec2i(1, 0));
+    let c = seen_at(px + vec2i(0, 1)) - p;
+    let d = p - seen_at(px - vec2i(0, 1));
+    let n = cross(select(b, a, dot(a, a) < dot(b, b)), select(d, c, dot(c, c) < dot(d, d)));
+    return n * select(-1.0, 1.0, dot(n, p) < 0.0) / max(length(n), 1e-9);
+}
+
+fn shine(i: PuffOut) -> vec4f {
+    let what = i32(i.matter.w + 0.5);
+    let lamp = i.sun;
+    let px = vec2i(i.pos.xy);
+    let p = seen_at(px);
+    let end_ = length(p);
+    let rd = p / end_;
+    let night = city_night();
+    let lit = 0.10 * u.sun.w + 0.62 * night;
+    if (what == 6) {
+        // Where the ray comes closest to the line under the suspensor: a thread of light, gone in half a metre.
+        let flat2 = max(1.0 - rd.y * rd.y, 1e-4);
+        let t = clamp(dot(lamp.xz, rd.xz) / flat2, 0.0, end_ + 0.02);
+        let q = rd * t - lamp;
+        let w = 0.045 + 0.05 * max(-q.y, 0.0);
+        let down = -q.y / SHINE_FAR.y;
+        if (down < -0.05 || down > 1.0) { discard; }
+        let g = exp(-dot(q.xz, q.xz) / (w * w)) * (1.0 - down) * (1.0 - down) * smoothstep(-0.05, 0.03, down);
+        return vec4f(vec3f(0.12, 0.42, 1.0) * g * i.matter.x * lit * 0.07, 0.0);
+    }
+    let to = p - lamp;
+    let d = length(to);
+    let N = faced_at(px, p);
+    let facing_ = max(dot(N, -to) / max(d, 1e-3), 0.0);
+    // (The ray's nearest point to the lamp, or to the line under it; the air is looked up evenly by the angle from there.)
+    if (what == 7) {
+        let t = dot(lamp, rd);
+        let near = max(length(lamp - rd * t), 0.33);
+        let edge = clamp(1.0 - near / SHINE_FAR.z, 0.0, 1.0);
+        let air = (atan((end_ - t) / near) - atan(-t / near)) / near * edge * edge;
+        let fall = clamp(1.0 - d / SHINE_FAR.z, 0.0, 1.0);
+        // (Not on the globe itself.)
+        let on = (0.25 + 0.75 * facing_) * fall * fall / (0.6 + d * d) * smoothstep(0.34, 0.42, d);
+        return vec4f(vec3f(1.0, 0.60, 0.27) * i.matter.x * (air * 0.0036 * lit + on * 0.050 * night), 0.0);
+    }
+    let flat2 = max(1.0 - rd.y * rd.y, 1e-4);
+    let t = dot(lamp.xz, rd.xz) / flat2;
+    let near = max(length(lamp.xz - rd.xz * t), 0.12);
+    let a = atan(-t / near);
+    let b = atan((min(end_, 400.0) - t) / near);
+    var air = 0.0;
+    for (var k = 0; k < 12; k++) {
+        let w = tan(mix(a, b, (f32(k) + 0.5) / 12.0));
+        let q = rd * (t + near * w) - lamp;
+        let wide = 0.10 - POOL_OPEN * q.y;
+        if (q.y > 0.0 || q.y < -SHINE_FAR.x) { continue; }
+        let fade = 1.0 + q.y / SHINE_FAR.x;
+        air += exp(-2.0 * dot(q.xz, q.xz) / (wide * wide)) / (0.35 + wide * wide) * fade * near * (1.0 + w * w);
+    }
+    air *= (b - a) / 12.0;
+    // Its pool: what is there shows its own matter brighter (the blending adds to what is drawn: less than nothing is hidden).
+    let wide = 0.10 - POOL_OPEN * to.y;
+    let r = length(to.xz) / max(wide, 0.05);
+    let on = exp(-1.8 * r * r) * smoothstep(1.7, 1.0, r) * step(to.y, -0.1) * facing_ * smoothstep(-SHINE_FAR.x - 3.0, -SHINE_FAR.x + 2.0, to.y) * i.matter.x;
+    let dark = clamp(night / max(u.city.w * u.sun.w, 1e-4), 0.0, 1.0);
+    return vec4f(vec3f(0.92, 0.96, 1.0) * night * (air * 0.0025 * i.matter.x + on * 0.0022), -2.6 * on * dark);
+}

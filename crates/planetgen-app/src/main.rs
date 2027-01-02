@@ -272,7 +272,10 @@ fn main() -> eframe::Result<()> {
     };
     let ended = eframe::run_native("planetgen", options, Box::new(|cc| Ok(Box::new(loading::Launch::new(cc)?))));
     match &ended {
-        Ok(()) => crash::end_session(),
+        Ok(()) => {
+            crash::event("Fermeture normale de la fenêtre");
+            crash::end_session();
+        }
         // Without a console, the window would just never show.
         Err(e) => crash::fatal(&format!("L'application n'a pas pu s'ouvrir ou s'est arrêtée : {e}")),
     }
@@ -2640,6 +2643,12 @@ pub(crate) fn fresh_seed(ui: &egui::Ui) -> u32 {
     (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
 }
 
+/// Ctrl + Q closes an egui window by default: here it is going left (Q) while setting the speed (Ctrl + wheel).
+/// Alt + F4 and the cross still close it.
+fn no_quit_key(ctx: &egui::Context) {
+    ctx.options_mut(|o| o.quit_shortcuts.clear());
+}
+
 /// Where the travel keys held lead, to the right and ahead of the view (length 1): Z and S
 /// ahead and back, Q and D to the sides. None while a text is being typed.
 fn travel_keys(ctx: &egui::Context) -> Option<[f64; 2]> {
@@ -2864,6 +2873,21 @@ fn save(dir: &Path, preset: &Preset) -> String {
 mod tests {
     use super::*;
     use clap::{CommandFactory, Parser};
+
+    /// Left at a changing speed (Ctrl + wheel, Q held) used to close the window, without a word.
+    #[test]
+    fn going_left_with_ctrl_does_not_quit() {
+        let closes = |ctx: &egui::Context| {
+            let modifiers = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+            let key = egui::Event::Key { key: egui::Key::Q, physical_key: None, pressed: true, repeat: true, modifiers };
+            let input = egui::RawInput { events: vec![egui::Event::ModifiersChanged(modifiers), key], ..Default::default() };
+            ctx.run_ui(input, |_| {}).viewport_output.values().any(|v| v.commands.contains(&egui::ViewportCommand::Close))
+        };
+        let ctx = egui::Context::default();
+        assert!(closes(&ctx), "egui no longer quits on Ctrl + Q: no_quit_key is of no use");
+        no_quit_key(&ctx);
+        assert!(!closes(&ctx));
+    }
 
     /// Two years on, at real speed: a second of frames is still a second.
     #[test]
