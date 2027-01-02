@@ -470,9 +470,10 @@ fn house(i_: PlantOut, uv_x: vec2f, uv_y: vec2f, at_x: vec3f, at_y: vec3f) -> ve
     isle_lit *= exp(-0.5 * max(i.model.y - 96.0, 0.0) / 9.0);
     isle_shut = 1.0 - 0.85 * smoothstep(0.04, 0.35, i.part.y);
     if (isle && id == 5 && N.y > 0.75) {
-        // (Its ground is the pavement of the town, without a seam: the light of its own lamps ends before its edge. Paler in the lower town.)
+        // (Its ground is the pavement of the town, without a seam: the light of its own lamps ends before its edge.)
         own = vec2f(0.24, 0.9);
-        i.tone.y = 1.0 + 1.6 * smoothstep(84.0, 66.0, i.model.y);
+        // (PAVEMENT in town/plan/floored.rs; the whole part is the tint: `made_of` reads the rest alone.)
+        i.tone.y = floor(i.tone.y) + 0.97;
         isle_lit *= max(smoothstep(120.0, 112.0, max(abs(i.model.x), abs(i.model.z))), smoothstep(84.0, 80.0, i.model.y));
     }
     let set_ = select(i.part.x - round(i.part.x), 0.0, isle);
@@ -1119,8 +1120,8 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     let r = reflect(-v, facing);
     let shown = clamp(pow(nv + open, exp2(-16.0 * dull - 1.0)) - 1.0 + open, 0.0, 1.0);
     col += greyed(city_seen(r, L, dull)) * mirror_of(f0, dull, nv) * shown * select(1.0, 0.45, paved) * select(1.0, 1.65, id == 7);
-    // (Dust takes most of the glare off a floor.)
-    if (shade > 0.0) { col += L.sun * shade * glint_of(ns, v, G.sun.xyz, rough2, f0) * select(select(1.0, 0.42, of_steel()), 0.30, id == 5); }
+    // (Dust takes most of the glare off a floor; off so dark a pavement nearly all, or it is white against the sun.)
+    if (shade > 0.0) { col += L.sun * shade * glint_of(ns, v, G.sun.xyz, rough2, f0) * select(select(select(1.0, 0.42, of_steel()), 0.30, id == 5), 0.08, paved); }
     if (shade > 0.0 && id == 7) {
         // The long line of light down a rib with the sun on it.
         let h = normalize(v + G.sun.xyz);
