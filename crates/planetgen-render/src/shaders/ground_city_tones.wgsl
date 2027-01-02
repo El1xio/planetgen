@@ -624,6 +624,9 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     let paved = floored() && flat_ && i.tone.y > 0.9 && !ship;
     let solid = select(0.0, smoothstep(0.42, 0.16, fp), !ship && !laid && OUT_TO[id] > 0.0 && !paved);
     let way = way_to(axes, N, v, 3.2) * solid;
+    // (The houses of the town on a floor, its Monoliths: `MATTER` in ground_city_relief.wgsl.)
+    let monolithic = floored() && !paved && !ship && !small && !of_port && !laid && !flat_ && id < 9 && id != 5;
+    deeper = select(1.0, MATTER.z, monolithic && id < 4);
     var lies = 0.0;
     var slid = vec2f(0.0);
     var hung = Hung(vec2f(0.0), -1, false, false, vec2f(0.0));
@@ -700,6 +703,36 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
         slid = way * lies;
     }
     uv += slid;
+    // Its plates: the look slides into their joints, the sun is stopped at their lips.
+    var plate_lean = vec2f(0.0);
+    var plate_shut = 0.0;
+    var plate_sun = 1.0;
+    let plated = smoothstep(0.30, 0.06, fp) * f32(monolithic && abs(lies) < 0.03);
+    if (plated * MATTER.w > 0.0) {
+        let soft_ = 0.012 + fp;
+        var q = uv;
+        var z = 0.0;
+        for (var k = 1; k <= 8; k++) {
+            if (plates_at(q, own, soft_) * MATTER.w >= z) { break; }
+            z = -PLATES_IN * MATTER.w * f32(k) / 8.0;
+            q = uv + way * z;
+        }
+        at_uv += select(q - uv, (q - uv).yx, on_tile.turn) * select(on_tile.flip, on_tile.flip.yx, on_tile.turn);
+        uv = q;
+        let here = plates_at(q, own, soft_);
+        let e = 0.5 * soft_ + 0.004;
+        plate_lean = -vec2f(plates_at(q + vec2f(e, 0.0), own, soft_) - plates_at(q - vec2f(e, 0.0), own, soft_),
+            plates_at(q + vec2f(0.0, e), own, soft_) - plates_at(q - vec2f(0.0, e), own, soft_)) * MATTER.w / (2.0 * e);
+        plate_shut = clamp(-here / 0.05 - 0.6, 0.0, 1.0);
+        let to_sun = way_to(axes, N, G.sun.xyz, 4.0);
+        for (var k = 1; k < 5; k++) {
+            let r = 0.0125 * f32(k);
+            if ((plates_at(q + to_sun * r * MATTER.w, own, soft_) - here) > r + 0.004) { plate_sun = 0.35; }
+        }
+        plate_lean *= plated;
+        plate_shut *= plated * min(MATTER.w, 1.0);
+        plate_sun = mix(1.0, plate_sun, plated * min(MATTER.w, 1.0));
+    }
     var a = textureSampleGrad(walls, soft, at_uv / size, id, tile_x / size, tile_y / size);
     var b = textureSampleGrad(slopes, soft, at_uv / size, id, tile_x / size, tile_y / size);
     var numbered = vec3f(at_uv / size, f32(id));
@@ -774,7 +807,14 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
     lean *= 1.35;
     let bare_ = 1.0 - a.a;
     // (A polished floor has less to feel than a cast wall.)
-    lean += close.xy * 1.33 * bare_ * smoothstep(0.10, 0.55, a.b);
+    lean += close.xy * 1.33 * bare_ * smoothstep(0.10, 0.55, a.b) * select(1.0, MATTER.y, monolithic);
+    if (monolithic) {
+        // The skin of its steel: the grain again, seen ten times larger, where the one from close by has died away.
+        let skin = textureSampleGrad(grain, soft, i.uv * 0.083 + own, 1, uv_x * 0.083, uv_y * 0.083);
+        lean += ((skin.xy - 0.5) * 2.0 * MATTER.x + clamp(plate_lean, vec2f(-1.0), vec2f(1.0)) * 0.8) * bare_;
+        a.g *= 1.0 - 0.55 * plate_shut;
+        a.r *= 1.0 - 0.18 * plate_shut;
+    }
     var glass = a.a;
     if (glass > 0.004 && !on_trim) {
         // (The number of a window is read whole: between two of them lies that of any other, whose lamp would dot its edges.)
@@ -1087,6 +1127,7 @@ let stall = id == 12 && !ship && shop_pane(i.part.y);
             shade *= 1.0 - 0.94 * kept_out * smoothstep(0.42, 0.20, fp);
         }
     }
+    shade *= plate_sun;
     let base = alb * (1.0 - metal);
     // (Pale matter fills its own hollows with light of its colour.)
     let am = clamp(alb, vec3f(0.0), vec3f(0.9));

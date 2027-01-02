@@ -10,7 +10,34 @@
 const OUT_TO: array<f32, 11> = array<f32, 11>(0.36, 0.70, 0.55, 0.46, 0.90, 0.02, 0.70, 0.0, 0.0, 0.90, 0.0);
 const IN_TO: array<f32, 11> = array<f32, 11>(1.00, 0.60, 0.90, 1.00, 0.45, 0.03, 0.90, 0.0, 0.0, 1.00, 0.0);
 
-fn height_of(t: f32) -> f32 { return t * 1.9 - 1.0; }
+// (The walls of the Monoliths are cut deeper than they were cast: `MATTER.z`.)
+var<private> deeper: f32 = 1.0;
+fn height_of(t: f32) -> f32 { return (t * 1.9 - 1.0) * deeper; }
+
+// ---------------------------------------------------------------- the matter of the Monoliths
+
+// How much of it: x: the skin of the steel seen from some steps to a hundred metres, y: its grain from close by, z: how much
+// deeper what is cut in the walls is, w: how far the great plates lie in or out, and how deep their joints are.
+const MATTER: vec4f = vec4f(0.30, 1.6, 1.5, 1.0);
+
+// Great plates hardly told apart, all of one tone: columns of 9 m, cut at uneven heights, each up to 3 cm further in than the
+// next, a joint of 4 cm round them, one in three left out. `soft_`: metres over which an edge turns. Metres, nought or below.
+const PLATES_IN: f32 = 0.07;
+fn plates_at(p: vec2f, own: vec2f, soft_: f32) -> f32 {
+    let col = floor(p.x / 9.0);
+    let c = grain3(vec3f(col, own * 149.0));
+    let y = p.y / 15.0 + c.x;
+    let row = floor(y);
+    let h = grain3(vec3f(col, row, own.x * 83.0 + 5.0));
+    let x = p.x - col * 9.0;
+    let e = (y - row) * 15.0;
+    let side = min(x, 9.0 - x);
+    // (Both plates of a joint must agree on it: each joint is told by the column, or the row, on its right or over it.)
+    let of_x = grain3(vec3f(select(col, col + 1.0, x > 4.5), own * 61.0)).x;
+    let of_y = grain3(vec3f(col, select(row, row + 1.0, e > 7.5), own.y * 47.0)).x;
+    let gap = max(smoothstep(0.02 + soft_, 0.02, side) * step(0.34, of_x), smoothstep(0.02 + soft_, 0.02, min(e, 15.0 - e)) * step(0.34, of_y));
+    return -(0.030 * h.x + 0.040 * gap);
+}
 
 // How u and v change along the wall, a metre, in the axes of the world: `uv_x`, `at_x`: from one pixel to the next.
 struct Axes { u: vec3f, v: vec3f }
